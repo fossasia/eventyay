@@ -1040,7 +1040,14 @@ class SubmissionContent(ActionFromUrl, ReviewerSubmissionFilter, SubmissionViewM
                                 biography=self.new_speaker_form.cleaned_data.get('biography'),
                                 send_immediately=self.new_speaker_form.cleaned_data.get('send_immediately', True),
                             )
-                            self.new_speaker_form.save_speaker_questions(speaker)
+                            with scope(event=self.request.event):
+                                is_removed = SpeakerProfile.objects.filter(
+                                    event=self.request.event,
+                                    user=speaker,
+                                    removed_at__isnull=False,
+                                ).exists()
+                            if not is_removed:
+                                self.new_speaker_form.save_speaker_questions(speaker)
                     elif existing_speaker_ids and self.request.user.has_perm(
                         'base.orga_list_speakerprofile', self.request.event
                     ):
@@ -1050,11 +1057,38 @@ class SubmissionContent(ActionFromUrl, ReviewerSubmissionFilter, SubmissionViewM
                             requested_ids = []
                         if requested_ids:
                             with scope(event=self.request.event):
-                                profiles = SpeakerProfile.objects.filter(
-                                    pk__in=requested_ids,
-                                    event=self.request.event,
-                                    user__isnull=False,
-                                ).select_related('user')
+                                pre_lock_pairs = list(
+                                    SpeakerProfile.objects.filter(
+                                        pk__in=requested_ids,
+                                        event=self.request.event,
+                                        user__isnull=False,
+                                    ).values_list('pk', 'user_id')
+                                )
+                                pre_lock_profile_ids = [pk for pk, _ in pre_lock_pairs]
+                                user_ids = sorted({user_id for _, user_id in pre_lock_pairs})
+                                if user_ids:
+                                    # Lock User before SpeakerProfile (same order as delete_event_profile)
+                                    # so a concurrent deletion cannot commit a session link without a profile.
+                                    locked_user_ids = list(
+                                        User.objects.select_for_update()
+                                        .filter(pk__in=user_ids)
+                                        .order_by('pk')
+                                        .values_list('pk', flat=True)
+                                    )
+                                    profiles = list(
+                                        SpeakerProfile.objects.select_for_update()
+                                        .filter(
+                                            pk__in=pre_lock_profile_ids,
+                                            event=self.request.event,
+                                            user_id__in=locked_user_ids,
+                                        )
+                                        .select_related('user')
+                                        .order_by('pk')
+                                    )
+                                else:
+                                    profiles = []
+                                if len(profiles) != len(pre_lock_profile_ids):
+                                    raise RollbackTransaction()
                             for profile in profiles:
                                 form.instance.speakers.add(profile.user)
                 else:

@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 from django import forms
 from django.core.cache import cache
 from django.core.files.base import ContentFile
-from django.test import Client, RequestFactory
+from django.test import Client, RequestFactory, override_settings
 from django.utils import timezone
 from django_scopes import scope
 from PIL import Image
@@ -14,7 +14,15 @@ from rest_framework import exceptions
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
-from eventyay.agenda.views.utils import clear_schedule_caches
+import eventyay.agenda.views.utils as agenda_utils
+from eventyay.agenda.views.utils import (
+    build_speaker_schedule_json,
+    build_talk_schedule_json,
+    clear_schedule_caches,
+    speaker_detail_cache_key,
+    talk_detail_cache_key,
+    warm_scoped_schedule_caches,
+)
 from eventyay.api.serializers.speaker import SpeakerUpdateSerializer
 from eventyay.base.models import (
     Answer,
@@ -22,14 +30,17 @@ from eventyay.base.models import (
     Event,
     QueuedMail,
     Review,
+    Room,
     SpeakerProfile,
     Submission,
     SubmissionStates,
     TalkQuestion,
     TalkQuestionTarget,
+    TalkSlot,
     Track,
     User,
 )
+from eventyay.base.services.stale_cache import bump_schedule_cache_version, get_schedule_cache_version
 from eventyay.orga.forms.submission import AddSpeakerForm
 from eventyay.orga.speaker_names import (
     event_speaker_sort_key,
@@ -302,10 +313,13 @@ def test_remove_speaker_details_is_event_only_and_idempotent(
     assert confirm_response.status_code == 200
     assert talk.code in confirm_response.text
     assert 'Remove speaker details' in confirm_response.text
+    assert f'name="profile_id" value="{older_profile.pk}"' in confirm_response.text
     assert storage.exists(first_name)
 
     with django_capture_on_commit_callbacks(execute=True):
-        assert orga_client.post(url, data={'action': 'remove_details'}).status_code == 302
+        assert orga_client.post(
+            url, data={'action': 'remove_details', 'profile_id': older_profile.pk}
+        ).status_code == 302
 
     with scope(event=event):
         profile.refresh_from_db()
@@ -326,7 +340,9 @@ def test_remove_speaker_details_is_event_only_and_idempotent(
     speaker.refresh_from_db()
     assert speaker.fullname == 'Account Name'
 
-    assert orga_client.post(url, data={'action': 'remove_details'}).status_code == 302
+    assert orga_client.post(
+        url, data={'action': 'remove_details', 'profile_id': older_profile.pk}
+    ).status_code == 302
     with scope(event=event):
         assert SpeakerProfile.objects.get(pk=profile.pk).removed_at == profile.removed_at
 
@@ -398,7 +414,7 @@ def test_remove_speaker_without_sessions_deletes_profile_and_keeps_account(
     assert f'href="{event.orga_urls.speakers}"' in confirm_response.text
 
     with django_capture_on_commit_callbacks(execute=True):
-        response = orga_client.post(url, data={'action': 'delete_profile'})
+        response = orga_client.post(url, data={'action': 'delete_profile', 'profile_id': profile.pk})
     assert response.status_code == 302
     assert response.url == str(event.orga_urls.speakers)
 
@@ -497,17 +513,24 @@ def test_track_limited_organizer_does_not_see_remove_details_link_when_forbidden
     assert client.get(profile.orga_urls.remove_details).status_code == 403
 
 
+@override_settings(
+    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'speaker-names-clear'}}
+)
 @pytest.mark.django_db
 def test_clear_schedule_caches_invalidates_speaker_v2_and_linked_talk_keys(event):
+    cache.clear()
     speaker = _user('cache-clear@example.com', 'Cache Speaker')
     with scope(event=event):
         SpeakerProfile.objects.create(event=event, user=speaker, display_name='Cache Speaker')
         talk = _submission(event, speaker)
         schedule = event.wip_schedule
+        cache_version = get_schedule_cache_version(event.pk)
         keys = [
             f'eagenda:speaker:{schedule.pk}:{speaker.code}:0',
             f'eagenda:speaker:v2:{schedule.pk}:{speaker.code}:0',
             f'eagenda:talk:{schedule.pk}:{talk.code}:0',
+            speaker_detail_cache_key(event.pk, schedule.pk, speaker.code, False, cache_version=cache_version),
+            talk_detail_cache_key(event.pk, schedule.pk, talk.code, False, cache_version=cache_version),
         ]
         for key in keys:
             cache.set(key, 'cached', 600)
@@ -537,7 +560,7 @@ def test_remove_speaker_with_draft_session_blocks_profile_deletion_and_allows_de
     assert 'name="action" value="remove_details"' in get_response.text
     assert 'name="action" value="delete_profile"' not in get_response.text
 
-    refused = orga_client.post(url, data={'action': 'delete_profile'})
+    refused = orga_client.post(url, data={'action': 'delete_profile', 'profile_id': profile.pk})
     assert refused.status_code == 302
     assert refused.url == url
     with scope(event=event):
@@ -545,7 +568,7 @@ def test_remove_speaker_with_draft_session_blocks_profile_deletion_and_allows_de
         assert profile.removed_at is None
         assert profile.display_name == 'Draft Speaker'
 
-    confirmed = orga_client.post(url, data={'action': 'remove_details'})
+    confirmed = orga_client.post(url, data={'action': 'remove_details', 'profile_id': profile.pk})
     assert confirmed.status_code == 302
     with scope(event=event):
         profile.refresh_from_db()
@@ -571,7 +594,7 @@ def test_remove_details_action_preserves_explicit_action_even_with_zero_sessions
         assert profile.display_name == 'Explicit Event Name'
 
     # Explicit remove_details stays details removal rather than deleting the row.
-    response = orga_client.post(url, data={'action': 'remove_details'})
+    response = orga_client.post(url, data={'action': 'remove_details', 'profile_id': profile.pk})
     assert response.status_code == 302
     with scope(event=event):
         profile.refresh_from_db()
@@ -622,3 +645,356 @@ def test_add_speaker_keeps_removed_profile_cleared(event):
         assert profile.biography is None
     speaker.refresh_from_db()
     assert speaker.fullname == ''
+
+
+@pytest.mark.django_db
+def test_api_update_returns_not_found_when_profile_deleted_before_lock(event):
+    speaker = _user('deleted-api@example.com', 'Deleted API Speaker')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Temp Name')
+        request = Request(APIRequestFactory().patch('/'))
+        request.event = event
+        request.user = speaker
+        serializer = SpeakerUpdateSerializer(
+            instance=profile,
+            data={'fullname': 'Updated Name'},
+            partial=True,
+            context={'request': request},
+        )
+        assert serializer.is_valid(), serializer.errors
+        SpeakerProfile.objects.filter(pk=profile.pk).delete()
+        with pytest.raises(exceptions.NotFound):
+            serializer.save()
+
+
+@pytest.mark.django_db
+def test_orga_speaker_edit_returns_404_when_profile_deleted_before_lock(orga_client, event, monkeypatch):
+    speaker = _user('deleted-orga-edit@example.com', 'Deleted Orga Speaker')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Temp Name')
+
+    original_select = SpeakerProfile.objects.select_for_update
+
+    def delete_then_select(*args, **kwargs):
+        SpeakerProfile.objects.filter(pk=profile.pk).delete()
+        return original_select(*args, **kwargs)
+
+    monkeypatch.setattr(SpeakerProfile.objects, 'select_for_update', delete_then_select)
+    response = orga_client.post(
+        profile.orga_urls.edit,
+        data={'fullname': 'New Name', 'email': speaker.email, 'biography': 'Updated biography'},
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_submission_create_skips_speaker_questions_for_removed_profile_and_rejects_stale_link(
+    orga_client, event, monkeypatch,
+):
+    removed_speaker = _user('removed-q@example.com', '')
+    active_speaker = _user('active-q@example.com', 'Active Q')
+    stale_speaker = _user('stale-link@example.com', 'Stale Link')
+    with scope(event=event):
+        type_pk = event.submission_types.first().pk
+        removed_profile = SpeakerProfile.objects.create(
+            event=event,
+            user=removed_speaker,
+            display_name=None,
+            removed_at=timezone.now(),
+        )
+        SpeakerProfile.objects.create(event=event, user=active_speaker, display_name='Active Q')
+        stale_profile = SpeakerProfile.objects.create(event=event, user=stale_speaker, display_name='Stale')
+        question = TalkQuestion.objects.create(
+            event=event,
+            target=TalkQuestionTarget.SPEAKER,
+            question='Dietary notes?',
+            variant='text',
+        )
+
+    # New submission linking a removed speaker skips saving speaker-question answers, while active speaker saves them.
+    resp_removed = orga_client.post(
+        event.orga_urls.new_submission,
+        data={
+            'title': 'Talk For Removed Speaker',
+            'abstract': 'Abstract',
+            'description': 'Description',
+            'duration': '',
+            'slot_count': 1,
+            'notes': 'Notes',
+            'internal_notes': 'Internal notes',
+            'submission_type': type_pk,
+            'state': 'submitted',
+            'content_locale': 'en',
+            'add_new_speaker': 'on',
+            'speaker-email': removed_speaker.email,
+            'speaker-name': 'Should Stay Cleared',
+            'speaker-biography': 'Removed Bio Input',
+            'speaker-locale': 'en',
+            f'speaker-question_{question.pk}': 'Secret answer',
+        },
+    )
+    assert resp_removed.status_code == 302, (
+        resp_removed.context['form'].errors,
+        resp_removed.context['new_speaker_form'].errors,
+    )
+    with scope(event=event):
+        sub_removed = event.submissions.get(title='Talk For Removed Speaker')
+        assert sub_removed.speakers.filter(pk=removed_speaker.pk).exists()
+        removed_profile.refresh_from_db()
+        assert removed_profile.display_name is None
+        assert not Answer.objects.filter(question=question, person=removed_speaker).exists()
+
+    resp_active = orga_client.post(
+        event.orga_urls.new_submission,
+        data={
+            'title': 'Talk For Active Speaker',
+            'abstract': 'Abstract',
+            'description': 'Description',
+            'duration': '',
+            'slot_count': 1,
+            'notes': 'Notes',
+            'internal_notes': 'Internal notes',
+            'submission_type': type_pk,
+            'state': 'submitted',
+            'content_locale': 'en',
+            'add_new_speaker': 'on',
+            'speaker-email': active_speaker.email,
+            'speaker-name': 'Active Q',
+            'speaker-biography': 'Active Bio',
+            'speaker-locale': 'en',
+            f'speaker-question_{question.pk}': 'Vegan',
+        },
+    )
+    assert resp_active.status_code == 302, (
+        resp_active.context['form'].errors,
+        resp_active.context['new_speaker_form'].errors,
+    )
+    with scope(event=event):
+        assert Answer.objects.get(question=question, person=active_speaker).answer == 'Vegan'
+
+    # Concurrent profile deletion while linking existing_speaker_id rolls back cleanly.
+    original_select = SpeakerProfile.objects.select_for_update
+
+    def delete_stale_then_select(*args, **kwargs):
+        SpeakerProfile.objects.filter(pk=stale_profile.pk).delete()
+        return original_select(*args, **kwargs)
+
+    monkeypatch.setattr(SpeakerProfile.objects, 'select_for_update', delete_stale_then_select)
+    resp_stale = orga_client.post(
+        event.orga_urls.new_submission,
+        data={
+            'title': 'Stale Speaker Proposal',
+            'abstract': 'Abstract',
+            'description': 'Description',
+            'duration': '',
+            'slot_count': 1,
+            'notes': 'Notes',
+            'internal_notes': 'Internal notes',
+            'submission_type': type_pk,
+            'state': 'submitted',
+            'content_locale': 'en',
+            'existing_speaker_id': [stale_profile.pk],
+        },
+    )
+    assert resp_stale.status_code == 200
+    with scope(event=event):
+        assert not event.submissions.filter(title='Stale Speaker Proposal').exists()
+
+
+@pytest.mark.django_db
+def test_removed_profile_shows_delete_action_after_last_session_unlinked(orga_client, event):
+    speaker = _user('removed-unlink@example.com', 'Unlink Account')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(
+            event=event,
+            user=speaker,
+            display_name=None,
+            removed_at=timezone.now(),
+        )
+        talk = _submission(event, speaker)
+
+    url = profile.orga_urls.remove_details
+    assert url not in orga_client.get(event.orga_urls.speakers).text
+    assert url not in orga_client.get(profile.orga_urls.base).text
+
+    with scope(event=event):
+        talk.speakers.remove(speaker)
+
+    list_response = orga_client.get(event.orga_urls.speakers)
+    detail_response = orga_client.get(profile.orga_urls.base)
+    assert f'{url}?from=list' in list_response.text
+    assert url in detail_response.text
+
+    delete_response = orga_client.post(url, data={'action': 'delete_profile', 'profile_id': profile.pk})
+    assert delete_response.status_code == 302
+    with scope(event=event):
+        assert not SpeakerProfile.objects.filter(pk=profile.pk).exists()
+
+
+@pytest.mark.django_db
+def test_remove_confirmation_rejects_stale_profile_id_when_replaced(orga_client, event):
+    speaker = _user('replaced-confirm@example.com', 'Replaced Account')
+    with scope(event=event):
+        old_profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Old Bio')
+        old_pk = old_profile.pk
+        old_profile.delete()
+        new_profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Replacement Bio')
+
+    url = new_profile.orga_urls.remove_details
+    response = orga_client.post(url, data={'action': 'delete_profile', 'profile_id': old_pk})
+    assert response.status_code == 302
+    assert response.url == url
+    with scope(event=event):
+        new_profile.refresh_from_db()
+        assert new_profile.display_name == 'Replacement Bio'
+
+
+@pytest.mark.django_db
+def test_remove_details_post_rechecks_track_scope_after_concurrent_track_move(client, event, user, team, monkeypatch):
+    with scope(event=event):
+        track_a = Track.objects.create(event=event, name='Allowed Track')
+        track_b = Track.objects.create(event=event, name='Restricted Track')
+        team.can_change_submissions = True
+        team.is_reviewer = False
+        team.save()
+        team.limit_tracks.add(track_a)
+        client.force_login(user)
+
+        speaker = _user('track-race@example.com', 'Track Race')
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Track Race')
+        sub = _submission(event, speaker)
+        sub.track = track_a
+        sub.save(update_fields=['track'])
+
+    original_select = Submission.all_objects.select_for_update
+
+    def move_track_then_select(*args, **kwargs):
+        Submission.all_objects.filter(pk=sub.pk).update(track=track_b)
+        return original_select(*args, **kwargs)
+
+    monkeypatch.setattr(Submission.all_objects, 'select_for_update', move_track_then_select)
+    response = client.post(
+        profile.orga_urls.remove_details,
+        data={'action': 'remove_details', 'profile_id': profile.pk},
+    )
+    assert response.status_code == 403
+    with scope(event=event):
+        profile.refresh_from_db()
+        assert profile.removed_at is None
+        assert profile.display_name == 'Track Race'
+
+
+@override_settings(
+    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'speaker-names-race'}}
+)
+@pytest.mark.django_db
+def test_in_flight_talk_and_speaker_detail_cache_builds_cannot_restore_removed_details(event, monkeypatch):
+    cache.clear()
+    speaker = _user('cache-race@example.com', 'Visible Before Removal')
+    speaker2 = _user('cache-race-speaker@example.com', 'Visible Speaker 2')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(
+            event=event,
+            user=speaker,
+            display_name='Visible Before Removal',
+            biography='Secret bio before removal',
+        )
+        profile2 = SpeakerProfile.objects.create(
+            event=event,
+            user=speaker2,
+            display_name='Visible Speaker 2',
+        )
+        talk = _submission(event, speaker)
+        talk.accept()
+        talk.confirm()
+        talk2 = _submission(event, speaker2)
+        talk2.accept()
+        talk2.confirm()
+        room = Room.objects.create(event=event, name='Main Hall')
+        slot_defaults = {
+            'is_visible': True,
+            'start': event.date_from + timedelta(hours=10),
+            'end': event.date_from + timedelta(hours=11),
+            'room': room,
+        }
+        TalkSlot.objects.update_or_create(submission=talk, schedule=event.wip_schedule, defaults=slot_defaults)
+        TalkSlot.objects.update_or_create(submission=talk2, schedule=event.wip_schedule, defaults=slot_defaults)
+        schedule, _ = event.release_schedule('v1')
+        TalkSlot.objects.update_or_create(submission=talk, schedule=schedule, defaults=slot_defaults)
+        TalkSlot.objects.update_or_create(submission=talk2, schedule=schedule, defaults=slot_defaults)
+        event.talks_published = True
+        event.save(update_fields=['talks_published'])
+        cache_version = get_schedule_cache_version(event.pk)
+        cache.delete_many([
+            talk_detail_cache_key(event.pk, schedule.pk, talk.code, False, cache_version=cache_version),
+            speaker_detail_cache_key(event.pk, schedule.pk, speaker.code, False, cache_version=cache_version),
+            talk_detail_cache_key(event.pk, schedule.pk, talk2.code, False, cache_version=cache_version),
+            speaker_detail_cache_key(event.pk, schedule.pk, speaker2.code, False, cache_version=cache_version),
+        ])
+
+    # Warm helper populates the current versioned detail keys.
+    with scope(event=event):
+        warm_scoped_schedule_caches(schedule, featured=False)
+        assert cache.get(
+            talk_detail_cache_key(event.pk, schedule.pk, talk.code, False, cache_version=cache_version)
+        ) is not None
+        assert cache.get(
+            speaker_detail_cache_key(event.pk, schedule.pk, speaker.code, False, cache_version=cache_version)
+        ) is not None
+        clear_schedule_caches(event, speaker=speaker)
+        assert cache.get(
+            talk_detail_cache_key(event.pk, schedule.pk, talk.code, False, cache_version=cache_version)
+        ) is None
+
+    # Simulate concurrent removal completing and bumping the version before an in-flight build caches its stale result.
+    real_serialize = agenda_utils._serialize_schedule_build_data
+    real_speaker_builder = agenda_utils.build_speaker_schedule_json_for_schedule
+    removed = False
+
+    def racing_serialize(*args, **kwargs):
+        nonlocal removed
+        payload = real_serialize(*args, **kwargs)
+        if not removed:
+            removed = True
+            profile.remove_event_details(actor=speaker)
+            clear_schedule_caches(event, speaker=speaker)
+            bump_schedule_cache_version(event.pk)
+        return payload
+
+    monkeypatch.setattr(agenda_utils, '_serialize_schedule_build_data', racing_serialize)
+    req = _request(event)
+    req.user = speaker
+    with scope(event=event):
+        stale_talk_json = build_talk_schedule_json(req, talk.code)
+        assert 'Visible Before Removal' in stale_talk_json
+
+    # A subsequent request sees the bumped version and rebuilds without the removed details.
+    monkeypatch.undo()
+    with scope(event=event):
+        fresh_talk_json = build_talk_schedule_json(req, talk.code)
+        assert 'Visible Before Removal' not in fresh_talk_json
+        assert 'Removed speaker' in fresh_talk_json
+
+    # Repeat the in-flight race for build_speaker_schedule_json.
+    speaker_removed = False
+
+    def racing_speaker_build(*args, **kwargs):
+        nonlocal speaker_removed
+        payload = real_speaker_builder(*args, **kwargs)
+        if not speaker_removed:
+            speaker_removed = True
+            profile2.remove_event_details(actor=speaker2)
+            clear_schedule_caches(event, speaker=speaker2)
+            bump_schedule_cache_version(event.pk)
+        return payload
+
+    monkeypatch.setattr(agenda_utils, 'build_speaker_schedule_json_for_schedule', racing_speaker_build)
+    with scope(event=event):
+        stale_speaker_json = build_speaker_schedule_json(req, speaker2.code)
+        assert 'Visible Speaker 2' in stale_speaker_json
+
+    monkeypatch.undo()
+    with scope(event=event):
+        fresh_speaker_json = build_speaker_schedule_json(req, speaker2.code)
+        assert 'Visible Speaker 2' not in fresh_speaker_json
+        assert 'Removed speaker' in fresh_speaker_json

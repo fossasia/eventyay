@@ -307,7 +307,10 @@ class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
         with transaction.atomic(), scope(event=instance.event):
             # Lock User before SpeakerProfile (same order as delete_event_profile and add_speaker).
             User.objects.select_for_update().filter(pk=instance.user_id).first()
-            locked = SpeakerProfile.objects.select_for_update().get(pk=instance.pk)
+            try:
+                locked = SpeakerProfile.objects.select_for_update().get(pk=instance.pk)
+            except SpeakerProfile.DoesNotExist as exc:
+                raise exceptions.NotFound('This speaker profile no longer exists.') from exc
             if locked.removed_at:
                 raise exceptions.PermissionDenied('This speaker profile has been removed for this event.')
             # Save only the submitted columns, so a photo the background task

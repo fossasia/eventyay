@@ -71,6 +71,7 @@
 
     <form method="post">
       {% csrf_token %}
+      <input type="hidden" name="profile_id" value="{{ profile.pk }}">
       <div class="submit-group">
         <a href="{{ back_url }}" class="btn btn-lg btn-outline-info">
           {{ phrases.base.back_button }}
@@ -94,6 +95,7 @@
     </p>
     <form method="post">
       {% csrf_token %}
+      <input type="hidden" name="profile_id" value="{{ profile.pk }}">
       <div class="submit-group">
         <a href="{{ back_url }}" class="btn btn-lg btn-outline-info">
           {{ phrases.base.back_button }}
