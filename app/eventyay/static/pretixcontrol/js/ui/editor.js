@@ -2040,11 +2040,18 @@ var editor = {
         $("#editor-save").on("click", editor._save);
         $("#editor-preview").on("click", editor._preview);
         $("#preview-modal").on("hidden.bs.modal", editor._revoke_preview_blob);
-        window.onbeforeunload = function () {
-            if (editor.dirty) {
-                return gettext("Do you really want to leave the editor without saving your changes?");
-            }
-        };
+        if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.register === "function") {
+            window.eventyayUnsavedChanges.register(
+                "pdf-editor",
+                function () {
+                    return Boolean(editor.dirty);
+                },
+                gettext("Do you really want to leave the editor without saving your changes?"),
+                function () {
+                    editor.dirty = false;
+                }
+            );
+        }
         $("#source-container").hide();
 
 

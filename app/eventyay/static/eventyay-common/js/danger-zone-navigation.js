@@ -1,7 +1,5 @@
 const clearDirtyForms = () => {
-    document.querySelectorAll('form.dirty').forEach((form) => {
-        form.classList.remove('dirty')
-    })
+    window.eventyayUnsavedChanges?.clearAll?.()
 }
 
 const initDangerZoneNavigation = () => {

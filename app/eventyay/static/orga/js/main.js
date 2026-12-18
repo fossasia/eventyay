@@ -223,7 +223,11 @@ const confirmDialogText = (msgid) => {
   return msgid
 }
 
-const showOrgaConfirmDialog = (message) => {
+const showOrgaConfirmDialog = (messageOrOptions) => {
+  const options = typeof messageOrOptions === 'string'
+    ? { message: messageOrOptions }
+    : (messageOrOptions || {})
+  const message = options.message || ''
   const dialog = document.getElementById('orga-confirm-dialog')
   const titleEl = document.getElementById('orga-confirm-dialog-title')
   const messageEl = document.getElementById('orga-confirm-dialog-message')
@@ -233,10 +237,11 @@ const showOrgaConfirmDialog = (message) => {
     return Promise.resolve(window.confirm(message))
   }
 
-  titleEl.textContent = confirmDialogText('Please confirm')
+  titleEl.textContent = options.title || confirmDialogText('Please confirm')
   messageEl.textContent = message
-  confirmBtn.textContent = confirmDialogText('Confirm')
-  cancelBtn.textContent = confirmDialogText('Cancel')
+  confirmBtn.textContent = options.confirmLabel || confirmDialogText('Confirm')
+  cancelBtn.textContent = options.cancelLabel || confirmDialogText('Cancel')
+  confirmBtn.className = 'btn ' + (options.confirmClass || 'btn-primary')
 
   return new Promise((resolve) => {
     const finish = (confirmed) => {

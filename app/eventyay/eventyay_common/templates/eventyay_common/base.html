@@ -63,6 +63,7 @@
             <script type="text/javascript" src="{% static "pretixcontrol/js/clipboard.js" %}"></script>
             <script type="text/javascript" src="{% static "pretixcontrol/js/menu.js" %}"></script>
             <script type="text/javascript" src="{% static "pretixcontrol/js/sb-admin-2.js" %}"></script>
+            <script type="module" src="{% static "pretixcontrol/js/ui/confirmDialog.js" %}"></script>
 		    <script type="text/javascript" src="{% static "pretixcontrol/js/ui/main.js" %}"></script>
             <script type="module" src="{% static "pretixcontrol/js/ui/advanced-filter.js" %}"></script>
             <script type="text/javascript" src="{% static "pretixcontrol/js/ui/quota.js" %}"></script>
@@ -85,7 +86,6 @@
             <script type="text/javascript" src="{% static 'fileupload/jquery.ui.widget.js' %}"></script>
             <script type="text/javascript" src="{% static 'fileupload/jquery.fileupload.js' %}"></script>
             <script type="text/javascript" src="{% static 'lightbox/js/lightbox.min.js' %}"></script>
-            <script type="text/javascript" src="{% static 'are-you-sure/jquery.are-you-sure.js' %}"></script>
             <script type="text/javascript" src="{% static 'eventyay-common/js/ui/popover.js' %}"></script>
             <script type="text/javascript" src="{% static 'utils/js/utils.js' %}"></script>
             <script type="text/javascript" src="{% static 'eventyay-common/js/ui/team.js' %}"></script>
@@ -93,6 +93,7 @@
             <script type="module" src="{% static 'common/js/searchable-select.js' %}"></script>
             <script defer src="{% static 'common/js/base.js' %}"></script>
             <script type="module" src="{% static 'common/js/fileInput.js' %}"></script>
+            <script type="module" src="{% static 'common/js/unsavedChanges.js' %}"></script>
             <script defer src="{% static 'common/js/formTools.js' %}"></script>
             <script type="module" src="{% static 'common/js/richtextPreview.js' %}"></script>
             <script defer src="{% static 'common/js/modalDialog.js' %}"></script>
@@ -412,6 +413,18 @@
                 </div>
             </div>
         </div>
+        <dialog id="pretix-confirm-dialog" class="pretix-confirm-dialog"
+                aria-labelledby="pretix-confirm-dialog-title"
+                aria-describedby="pretix-confirm-dialog-message">
+            <div class="pretix-confirm-dialog__content">
+                <h4 class="pretix-confirm-dialog__title" id="pretix-confirm-dialog-title"></h4>
+                <p class="pretix-confirm-dialog__message" id="pretix-confirm-dialog-message"></p>
+                <div class="pretix-confirm-dialog__actions text-right">
+                    <button type="button" class="btn btn-default" id="pretix-confirm-dialog-cancel"></button>
+                    <button type="button" class="btn btn-primary" id="pretix-confirm-dialog-confirm"></button>
+                </div>
+            </div>
+        </dialog>
         <span id="user-language-code" data-lang="{{ request.LANGUAGE_CODE|escapejs }}" style="display:none;"></span>
         <script type="module" src="{% static 'common/js/language-storage.js' %}"></script>
 	</body>
