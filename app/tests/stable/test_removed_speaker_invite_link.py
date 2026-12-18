@@ -174,6 +174,26 @@ def test_setting_pending_state_from_stale_copy_keeps_new_link(event, confirmed_s
     assert submission.invitation_token != old_token
 
 
+@pytest.mark.django_db
+def test_clearing_pending_state_from_stale_copy_keeps_new_link(client, event, confirmed_session):
+    """Applying pending changes loads every proposal first. If a speaker is
+    removed before their proposal's pending state (already equal to its state)
+    is cleared, clearing it must not bring the old invite link back."""
+    submission, co_speaker, old_link = confirmed_session
+    old_token = submission.invitation_token
+    with scope(event=event):
+        Submission.all_objects.filter(pk=submission.pk).update(pending_state=SubmissionStates.CONFIRMED)
+        stale = Submission.all_objects.get(pk=submission.pk)
+        submission.remove_speaker(co_speaker)
+        stale.apply_pending_state()
+        submission.refresh_from_db()
+
+    assert submission.pending_state is None
+    assert submission.invitation_token != old_token
+    _accept(client, co_speaker, old_link)
+    assert not _is_speaker(event, submission, co_speaker)
+
+
 # End-to-end: the same flows driven only through the real organiser and speaker views.
 
 INVALID_LINK = 'This invitation link is invalid or has expired.'

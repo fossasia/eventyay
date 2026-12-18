@@ -788,7 +788,10 @@ class Submission(GenerateCode, PretalxModel):
 
         if self.pending_state == self.state:
             self.pending_state = None
-            self.save()
+            # Only write the field that changed: callers may hold a copy loaded
+            # before a speaker was removed, and a full save would bring back the
+            # invite link that the removal replaced.
+            self.save(update_fields=['pending_state', 'updated'])
             return
 
         getattr(self, SubmissionStates.method_names[self.pending_state])(force=force, person=person, from_pending=True)
