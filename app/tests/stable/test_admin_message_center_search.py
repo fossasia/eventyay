@@ -19,16 +19,16 @@ def admin_session_client(client, staff_user):
     return client
 
 
-def _select2_ids(response):
+def select2_ids(response):
     assert response.status_code == 200
     return {result['id'] for result in response.json()['results']}
 
 
-def _make_organizer(name, slug):
+def make_organizer(name, slug):
     return Organizer.objects.create(name=name, slug=slug)
 
 
-def _make_event(organizer, name, slug):
+def make_event(organizer, name, slug):
     return Event.objects.create(
         organizer=organizer,
         name=name,
@@ -53,37 +53,37 @@ def test_compose_form_selector_search_lengths():
 
 @pytest.mark.django_db
 def test_organizer_select2_short_query_matches_exact_name_or_slug(admin_session_client):
-    short_name = _make_organizer('AB', 'first-org')
-    short_slug = _make_organizer('Some Organiser', 'ab')
-    _make_organizer('ABC Corp', 'abc-corp')
+    short_name = make_organizer('AB', 'first-org')
+    short_slug = make_organizer('Some Organiser', 'ab')
+    make_organizer('ABC Corp', 'abc-corp')
 
     response = admin_session_client.get(reverse('control:organizers.select2'), {'query': ' ab ', 'exact_short': '1'})
-    assert _select2_ids(response) == {short_name.pk, short_slug.pk}
+    assert select2_ids(response) == {short_name.pk, short_slug.pk}
 
 
 @pytest.mark.django_db
 def test_organizer_select2_long_query_still_matches_partially(admin_session_client):
-    corp = _make_organizer('ABC Corp', 'abc-corp')
-    _make_organizer('AB', 'first-org')
+    corp = make_organizer('ABC Corp', 'abc-corp')
+    make_organizer('AB', 'first-org')
 
     response = admin_session_client.get(reverse('control:organizers.select2'), {'query': 'corp', 'exact_short': '1'})
-    assert _select2_ids(response) == {corp.pk}
+    assert select2_ids(response) == {corp.pk}
 
 
 @pytest.mark.django_db
 def test_organizer_select2_short_query_without_flag_is_unchanged(admin_session_client):
-    short_name = _make_organizer('AB', 'first-org')
-    corp = _make_organizer('ABC Corp', 'abc-corp')
+    short_name = make_organizer('AB', 'first-org')
+    corp = make_organizer('ABC Corp', 'abc-corp')
 
     response = admin_session_client.get(reverse('control:organizers.select2'), {'query': 'ab'})
-    assert _select2_ids(response) == {short_name.pk, corp.pk}
+    assert select2_ids(response) == {short_name.pk, corp.pk}
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('url_name', ['control:organizers.select2', 'control:events.typeahead'])
 def test_exact_short_search_ignores_blank_queries(admin_session_client, url_name):
-    organizer = _make_organizer('AB', 'first-org')
-    _make_event(organizer, 'AI', 'ai')
+    organizer = make_organizer('AB', 'first-org')
+    make_event(organizer, 'AI', 'ai')
 
     for query in ('', '   '):
         response = admin_session_client.get(reverse(url_name), {'query': query, 'exact_short': '1'})
@@ -92,53 +92,53 @@ def test_exact_short_search_ignores_blank_queries(admin_session_client, url_name
 
 @pytest.mark.django_db
 def test_event_typeahead_short_query_matches_exact_name_in_any_language(admin_session_client):
-    organizer = _make_organizer('Organiser', 'organiser')
-    plain = _make_event(organizer, 'AI', 'first-event')
-    translated = _make_event(organizer, {'en': 'Artificial Intelligence', 'de': 'KI'}, 'second-event')
-    _make_event(organizer, 'AI Summit', 'third-event')
+    organizer = make_organizer('Organiser', 'organiser')
+    plain = make_event(organizer, 'AI', 'first-event')
+    translated = make_event(organizer, {'en': 'Artificial Intelligence', 'de': 'KI'}, 'second-event')
+    make_event(organizer, 'AI Summit', 'third-event')
 
     response = admin_session_client.get(reverse('control:events.typeahead'), {'query': 'ai', 'exact_short': '1'})
-    assert _select2_ids(response) == {plain.pk}
+    assert select2_ids(response) == {plain.pk}
 
     response = admin_session_client.get(reverse('control:events.typeahead'), {'query': 'ki', 'exact_short': '1'})
-    assert _select2_ids(response) == {translated.pk}
+    assert select2_ids(response) == {translated.pk}
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('query', ['ä', 'Ä', 'äö', 'ÄÖ', 'Äö'])
 def test_event_typeahead_short_query_ignores_case_of_non_ascii_letters(admin_session_client, query):
-    organizer = _make_organizer('Organiser', 'organiser')
-    single = _make_event(organizer, {'en': 'Ä'}, 'single-letter')
-    pair = _make_event(organizer, {'de': 'äÖ'}, 'two-letters')
+    organizer = make_organizer('Organiser', 'organiser')
+    single = make_event(organizer, {'en': 'Ä'}, 'single-letter')
+    pair = make_event(organizer, {'de': 'äÖ'}, 'two-letters')
 
     response = admin_session_client.get(reverse('control:events.typeahead'), {'query': query, 'exact_short': '1'})
-    assert _select2_ids(response) == ({single.pk} if len(query) == 1 else {pair.pk})
+    assert select2_ids(response) == ({single.pk} if len(query) == 1 else {pair.pk})
 
 
 @pytest.mark.django_db
 def test_event_typeahead_short_query_does_not_match_language_codes(admin_session_client):
-    organizer = _make_organizer('Organiser', 'organiser')
-    _make_event(organizer, {'en': 'Conference', 'de': 'Konferenz'}, 'conference')
+    organizer = make_organizer('Organiser', 'organiser')
+    make_event(organizer, {'en': 'Conference', 'de': 'Konferenz'}, 'conference')
 
     for query in ('en', 'de'):
         response = admin_session_client.get(reverse('control:events.typeahead'), {'query': query, 'exact_short': '1'})
-        assert _select2_ids(response) == set()
+        assert select2_ids(response) == set()
 
 
 @pytest.mark.django_db
 def test_event_typeahead_short_query_matches_slug_and_organiser(admin_session_client):
-    by_slug = _make_event(_make_organizer('Organiser', 'organiser'), 'Hackathon', 'hk')
-    by_organizer = _make_event(_make_organizer('HK', 'hong-kong'), 'Meetup', 'meetup')
+    by_slug = make_event(make_organizer('Organiser', 'organiser'), 'Hackathon', 'hk')
+    by_organizer = make_event(make_organizer('HK', 'hong-kong'), 'Meetup', 'meetup')
 
     response = admin_session_client.get(reverse('control:events.typeahead'), {'query': 'HK', 'exact_short': '1'})
-    assert _select2_ids(response) == {by_slug.pk, by_organizer.pk}
+    assert select2_ids(response) == {by_slug.pk, by_organizer.pk}
 
 
 @pytest.mark.django_db
 def test_event_typeahead_long_query_still_matches_partially(admin_session_client):
-    organizer = _make_organizer('Organiser', 'organiser')
-    summit = _make_event(organizer, 'AI Summit', 'summit')
-    _make_event(organizer, 'AI', 'ai')
+    organizer = make_organizer('Organiser', 'organiser')
+    summit = make_event(organizer, 'AI Summit', 'summit')
+    make_event(organizer, 'AI', 'ai')
 
     response = admin_session_client.get(reverse('control:events.typeahead'), {'query': 'summ', 'exact_short': '1'})
-    assert _select2_ids(response) == {summit.pk}
+    assert select2_ids(response) == {summit.pk}
