@@ -837,6 +837,9 @@ input.password_strength {
       border: 0;
       margin: 2px;
       padding-right: 5px;
+      white-space: normal;
+      word-break: normal;
+      overflow-wrap: break-word;
 
       &.choices__item--selectable {
         button {
@@ -917,10 +920,14 @@ input.password_strength {
     /* Make the corner radius look slightly less silly */
     margin-top: -2px;
     margin-bottom: -2px;
+    max-width: calc(100vw - 16px);
 
     .choices__item {
       font-size: 1rem;
       color: var(--color-text-input);
+      white-space: normal;
+      word-break: normal;
+      overflow-wrap: break-word;
 
       &.choice-item-color:before {
         margin-right: 5px;
