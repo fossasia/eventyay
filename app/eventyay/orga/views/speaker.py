@@ -299,6 +299,21 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
             return HttpResponse(status=400)
         return HttpResponse(status=204)
 
+    def _lock_event_speaker_profiles(self) -> None:
+        """Make order saves for one event run one after another.
+
+        Locks all of the event's speaker profiles, in pk order so two saves cannot
+        deadlock, before any position is read. A concurrent save waits until this
+        transaction commits and then reads the order saved here, so overlapping drags
+        cannot interleave their updates and leave duplicate positions.
+        """
+        list(
+            SpeakerProfile.objects.filter(event=self.request.event)
+            .select_for_update()
+            .order_by('pk')
+            .values_list('pk', flat=True)
+        )
+
     def _save_speaker_order(self, order: str) -> bool:
         try:
             requested_ids = [int(pk) for pk in order.split(',') if pk]
@@ -308,6 +323,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
             return False
 
         with transaction.atomic(), scope(event=self.request.event):
+            self._lock_event_speaker_profiles()
             profiles = list(
                 self._sort_queryset(
                     speaker_profiles_for_user(self.request.event, self.request.user)
@@ -360,6 +376,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
             return False
 
         with transaction.atomic(), scope(event=self.request.event):
+            self._lock_event_speaker_profiles()
             featured = speaker_profiles_for_user(self.request.event, self.request.user).filter(
                 is_featured=True,
                 pk__in=requested_ids,

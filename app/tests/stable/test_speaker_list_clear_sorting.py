@@ -3,7 +3,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from bs4 import BeautifulSoup
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django_scopes import scope
 
 import eventyay
@@ -22,6 +24,16 @@ ORDER_HELP = (
 def orga_client(client: Client, user: User, team) -> Client:
     team.can_change_submissions = True
     team.is_reviewer = False
+    team.save()
+    client.force_login(user)
+    return client
+
+
+@pytest.fixture
+def viewer_client(client: Client, user: User, team) -> Client:
+    """An organizer who can see the speaker list but not change speakers."""
+    team.can_change_submissions = False
+    team.is_reviewer = True
     team.save()
     client.force_login(user)
     return client
@@ -108,6 +120,10 @@ def test_clear_sorting_button_shows_while_column_sorting_is_active(orga_client, 
 
 @pytest.mark.django_db
 def test_clear_sorting_keeps_search_and_filters_and_restores_custom_order(orga_client, event, speakers):
+    # Custom order Dan before Ada, so it differs from the alphabetical order.
+    with scope(event=event):
+        SpeakerProfile.objects.filter(pk=speakers['Dan'].pk).update(position=0)
+        SpeakerProfile.objects.filter(pk=speakers['Cy'].pk).update(position=3)
     sorted_response = orga_client.get(
         event.orga_urls.speakers,
         {'sort': 'speaker_name', 'q': 'a', 'readiness': 'featured', 'page': '1'},
@@ -120,7 +136,7 @@ def test_clear_sorting_keeps_search_and_filters_and_restores_custom_order(orga_c
     cleared = orga_client.get(f'{event.orga_urls.speakers}{href}')
     body = cleared.content.decode()
     assert cleared.status_code == 200
-    assert _list_names(cleared) == ['Ada', 'Dan']
+    assert _list_names(cleared) == ['Dan', 'Ada']
     assert f'dragsort-url="{event.orga_urls.speakers}?readiness=featured"' in body
     assert _clear_link(cleared) is None
 
@@ -210,3 +226,49 @@ def test_new_speaker_order_texts_are_translatable():
     assert f"{{% translate '{ORDER_HELP}' as order_help %}}" in list_template
     assert "{% translate 'About the custom speaker order' %}" in help_template
     assert "{% translate 'Clear sorting' as clear_label %}" in clear_template
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('params', 'order'),
+    [
+        ('', ('Dan', 'Cy', 'Ada', 'Bea')),
+        ('?readiness=featured', ('Dan', 'Ada')),
+    ],
+)
+def test_order_save_locks_event_speakers_before_reading_positions(orga_client, event, speakers, params, order):
+    table = SpeakerProfile._meta.db_table
+    with CaptureQueriesContext(connection) as queries:
+        saved = orga_client.post(
+            f'{event.orga_urls.speakers}{params}', {'order': ','.join(str(speakers[name].pk) for name in order)}
+        )
+    assert saved.status_code == 204
+
+    profile_queries = [q['sql'] for q in queries.captured_queries if f'"{table}"' in q['sql']]
+    first_read = next(i for i, sql in enumerate(profile_queries) if '"position"' in sql)
+    lock = next(i for i, sql in enumerate(profile_queries) if 'FOR UPDATE' in sql)
+    # Concurrent saves wait for this lock, so they read the order saved here.
+    assert lock < first_read
+    assert '"position"' not in profile_queries[lock]
+
+    positions = _positions(event)
+    assert len(set(positions.values())) == len(positions)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('sort', ['', 'speaker_name'])
+def test_view_only_organizers_get_the_order_help_next_to_the_name_header(viewer_client, event, speakers, sort):
+    response = viewer_client.get(event.orga_urls.speakers, {'sort': sort} if sort else {})
+    assert response.status_code == 200
+    header = _header(response)
+    assert header.select_one('th.dragsort-handle-column') is None
+
+    name_header = header.select_one('th.speaker-list-name-cell')
+    info = name_header.select_one('button.speaker-order-help')
+    assert info is not None
+    assert info['title'] == ORDER_HELP
+    page = BeautifulSoup(response.content, 'html.parser')
+    assert page.select_one(f'#{info["aria-describedby"]}').get_text(strip=True) == ORDER_HELP
+    assert (name_header.select_one('a.speaker-clear-sorting') is not None) == bool(sort)
+    # The mobile bar has the help too.
+    assert _mobile_bar(response).select_one('button.speaker-order-help') is not None

@@ -73,22 +73,16 @@
         </form>
     {% endif %}
     <div data-ajax-results-region>
-    {% if can_update_speaker %}
-        {% translate 'Speakers can be arranged in a custom order to determine their display order in the Featured Speakers section. This custom order is displayed by default. To reorder only featured speakers, use the Featured filter above.' as order_help %}
-        {# Outside the table header, so it is not read as part of the column header. #}
-        <p id="speaker-order-help-text" class="sr-only">{{ order_help }}</p>
-    {% endif %}
-    {% if can_update_speaker or not is_manual_order %}
-        {# The table header is hidden on small screens; this bar shows the same controls there. #}
-        <div class="speaker-order-controls speaker-order-mobile">
-            {% if can_update_speaker %}
-                {% include 'orga/speaker/fragment_order_help.html' %}
-            {% endif %}
-            {% if not is_manual_order %}
-                {% include 'orga/speaker/fragment_clear_sorting.html' with show_label=True %}
-            {% endif %}
-        </div>
-    {% endif %}
+    {% translate 'Speakers can be arranged in a custom order to determine their display order in the Featured Speakers section. This custom order is displayed by default. To reorder only featured speakers, use the Featured filter above.' as order_help %}
+    {# Outside the table header, so it is not read as part of the column header. #}
+    <p id="speaker-order-help-text" class="sr-only">{{ order_help }}</p>
+    {# The table header is hidden on small screens; this bar shows the same controls there. #}
+    <div class="speaker-order-controls speaker-order-mobile">
+        {% include 'orga/speaker/fragment_order_help.html' %}
+        {% if not is_manual_order %}
+            {% include 'orga/speaker/fragment_clear_sorting.html' with show_label=True %}
+        {% endif %}
+    </div>
     <div class="table-responsive-md talk-list-table-scroll">
         <table class="table table-sm table-flip table-sticky speaker-list-table{% if speaker_vouchers_enabled and can_update_speaker %} speaker-list-table--selectable{% endif %}">
             <thead>
@@ -113,8 +107,14 @@
                         </th>
                     {% endif %}
                     <th class="speaker-list-name-cell">
-                        {% if not can_update_speaker and not is_manual_order %}
-                            <span class="speaker-order-controls">{% include 'orga/speaker/fragment_clear_sorting.html' %}</span>
+                        {% if not can_update_speaker %}
+                            {# Without the drag column, the order controls sit here for view-only organizers. #}
+                            <span class="speaker-order-controls">
+                                {% include 'orga/speaker/fragment_order_help.html' %}
+                                {% if not is_manual_order %}
+                                    {% include 'orga/speaker/fragment_clear_sorting.html' %}
+                                {% endif %}
+                            </span>
                         {% endif %}
                         {% translate "Name" %}
                         {% sort_links 'speaker_name' _('name') 'text' %}

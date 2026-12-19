@@ -4292,6 +4292,7 @@ button.btn-speaker-not-arrived {
 /* The controls sit at the left edge of the table: open the tooltip to the right. */
 .speaker-order-controls .speaker-order-button[data-toggle="tooltip"]::after,
 .speaker-order-controls .speaker-order-button[data-toggle="tooltip"]:hover::after,
+.speaker-order-controls .speaker-order-button[data-toggle="tooltip"]:focus::after,
 .speaker-order-controls .speaker-order-button[data-toggle="tooltip"][data-visibility="always"]::after {
   left: -0.5rem;
   transform: none;
