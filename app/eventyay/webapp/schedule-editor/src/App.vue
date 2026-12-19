@@ -459,6 +459,7 @@ const pendingBreakCreations = new Map<string, { dismissed: boolean }>()
 const pendingBreakDeletions = new Set<string>()
 const deletedBreakIds = new Set<string>()
 let activeGroupOps = 0
+let reconcileEpoch = 0
 const inFlightGroupTalkIds = new Set<string>()
 
 function acquireGroupIds(ids: (number | string)[]): string[] | null {
@@ -602,6 +603,7 @@ function findMatchingServerTalk(
 
 function reconcileScheduleFromServer(freshSchedule: Schedule): void {
   if (!schedule.value) return
+  reconcileEpoch += 1
   if (freshSchedule.version !== schedule.value.version) {
     window.location.reload()
     return
@@ -789,6 +791,7 @@ async function confirmBreakDelete() {
             .filter((r): r is Room => Boolean(r))
           if (remainingRooms.length) {
             editorSession.value.groupRooms = remainingRooms
+            editorSession.value.room = remainingRooms[0]
           }
         }
       }
@@ -2471,9 +2474,10 @@ async function pollUpdates() {
     return
   }
   isPolling = true
+  const pollEpoch = reconcileEpoch
   try {
     const sched = await fetchSchedule({ since: since.value, warnings: true })
-    if (isUnmounted || activeGroupOps > 0) return
+    if (isUnmounted || activeGroupOps > 0 || pollEpoch !== reconcileEpoch) return
     if (sched.version !== schedule.value.version) {
       window.location.reload()
       return

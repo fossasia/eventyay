@@ -2,11 +2,11 @@
 .c-grid-schedule(ref="rootEl", :class="['density-' + density, timeDensityMinutes <= 10 ? 'fine-steps' : '']")
 	.grid(ref="grid", :style="gridStyle", :class="gridClasses", @click="onGridClick($event)", @pointerup="stopDragging($event)")
 		template(v-for="slice of visibleTimeslices", :key="slice.name")
-			.timeslice(:ref="setTimesliceRef", :class="[slice.classes, slice.isExpanded && !slice.isMainStep ? 'expanded-substep' : '']", :data-slice="slice.iso", :data-name="slice.name", :style="slice.style", @click="slice.isMainStep && expandTimeslice(slice)") {{ (slice.isMainStep || slice.isExpanded) ? slice.label : '' }}
+			.timeslice(:ref="setTimesliceRef", :class="slice.classes", :data-slice="slice.iso", :data-name="slice.name", :style="slice.style", @click="slice.isMainStep && expandTimeslice(slice)") {{ slice.isMainStep ? slice.label : '' }}
 				svg(viewBox="0 0 10 10", v-if="slice.isMainStep && slice.classes && slice.classes.expandable").expand
 					path(d="M 0 4 L 5 0 L 10 4 z")
 					path(d="M 0 6 L 5 10 L 10 6 z")
-			.timeseparator(v-if="slice.isMainStep || slice.isExpanded", :class="[slice.classes, slice.isExpanded && !slice.isMainStep ? 'expanded-substep' : '']", :style="slice.separatorStyle")
+			.timeseparator(v-if="slice.isMainStep", :class="slice.classes", :style="slice.separatorStyle")
 		.room(:style="cornerRoomStyle")
 		.room(v-for="room of visibleRooms", :key="room.id", :style="roomHeaderStyles.get(String(room.id))")
 			span.room-name(:title="getLocalizedString(room.name)") {{ getLocalizedString(room.name) }}
@@ -683,7 +683,7 @@ const visibleTimeslices = computed<Timeslice[]>(() => {
     let nextMainIdx = -1
     if (isMainStep) {
       for (let j = index + 1; j < rawSlices.length; j++) {
-        if (sliceMeta[j].isMainStep || rawSlices[j].isExpanded) {
+        if (sliceMeta[j].isMainStep) {
           nextMainIdx = j
           break
         }
@@ -1479,9 +1479,13 @@ const clientYToDurationEnd = (clientY: number, state: StretchState): Moment => {
     }
   }
 
+  const currentEndMinutes = state.group.head.end.diff(dayStart, 'minutes')
   const snapped = Math.round(rawMinutes / snapStep) * snapStep
-  const minMinutes = Math.min(dayEndMinutes, startMinutes + snapStep)
-  const clamped = Math.max(minMinutes, Math.min(dayEndMinutes, snapped))
+  const minMinutes = Math.min(dayEndMinutes, currentEndMinutes, startMinutes + snapStep)
+  let clamped = Math.max(minMinutes, Math.min(dayEndMinutes, snapped))
+  if (rawMinutes < currentEndMinutes && clamped > currentEndMinutes) {
+    clamped = currentEndMinutes
+  }
   return dayStart.clone().add(clamped, 'minutes')
 }
 
@@ -1805,7 +1809,10 @@ watch(displayedSessions, () => {
     return
   }
   const active = document.activeElement
-  if (active && active !== document.body && active.closest('.c-grid-schedule') === rootEl.value && active.classList.contains(`handle-${pending.edge}`)) {
+  if (active && active !== document.body && active !== document.documentElement) {
+    if (!active.closest('.c-grid-schedule') || !active.classList.contains(`handle-${pending.edge}`)) {
+      pendingKeyboardStretchFocus = null
+    }
     return
   }
   const match = displayedSessions.value.find((session) => {
@@ -2244,17 +2251,6 @@ onUnmounted(() => {
 		font-size: 0
 		z-index: 24
 		pointer-events: none
-		&.expanded-substep
-			display: flex
-			align-items: center
-			justify-content: center
-			padding: 0 4px
-			font-size: 10px
-			line-height: 1
-			color: $clr-secondary-text-light
-			background-color: $clr-grey-50
-			border-top: 1px dashed $clr-dividers-light
-			z-index: 26
 	.grid > .timeslice.main-step
 		align-self: stretch
 		&.short-step
@@ -2283,8 +2279,6 @@ onUnmounted(() => {
 		z-index: 0
 		pointer-events: none
 		align-self: start
-		&.expanded-substep
-			opacity: 0.55
 		&.datebreak
 			height: 3px
 
