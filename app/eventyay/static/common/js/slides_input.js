@@ -29,6 +29,36 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (input && label) {
       label.dataset.original = label.textContent.trim();
+
+      const picker = input.closest('.eventyay-file-pick-wrapper');
+      if (picker) {
+        picker.addEventListener('click', (event) => {
+          if (event.target === input || event.target.closest('label')) return;
+          input.click();
+        });
+      }
+
+      // fileInput.js blanks every file name on form reset in its own animation
+      // frame, so restore ours only after those frames have run.
+      if (input.form) {
+        input.form.addEventListener('reset', () => {
+          requestAnimationFrame(() => {
+            setTimeout(() => {
+              label.textContent = label.dataset.original;
+              label.classList.add('text-muted');
+              errorMsg.style.display = 'none';
+              if (storageWarningMsg) {
+                storageWarningMsg.style.display = 'none';
+              }
+              try {
+                sessionStorage.removeItem(storageKey);
+              } catch (e) {
+                console.warn('Failed to clear stored slide after reset', e);
+              }
+            }, 0);
+          });
+        });
+      }
       
       // Restore from sessionStorage on load if re-rendering due to errors
       try {
