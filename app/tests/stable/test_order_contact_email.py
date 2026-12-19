@@ -124,16 +124,26 @@ def test_guest_order_is_accessible_after_registering_with_same_email(client, eve
     order = place_order(client, event_url, event)
     assert order.email == email
 
-    client.post(
+    signup_response = client.post(
         reverse('account_signup'),
         {'email': email, 'password1': 'unique-password-776!', 'password2': 'unique-password-776!'},
         secure=True,
+        follow=True,
     )
+    assert signup_response.request['PATH_INFO'] == reverse('account_email_verification_sent')
+    sent_notice = f'Confirmation email sent to {email}.'
+    signup_page = BeautifulSoup(signup_response.content, 'html.parser')
+    assert sent_notice in [notice.get_text(strip=True) for notice in signup_page.select('.flash-message-text')]
     user = User.objects.get(email=email)
     address = EmailAddress.objects.get(user=user, email=email)
     assert not address.verified
     confirmation_url = reverse('account_confirm_email', args=[EmailConfirmationHMAC(address).key])
-    assert client.post(confirmation_url, secure=True).status_code == 302
+    confirmation_response = client.post(confirmation_url, secure=True, follow=True)
+    assert confirmation_response.request['PATH_INFO'] == reverse('auth.login')
+    confirmation_page = BeautifulSoup(confirmation_response.content, 'html.parser')
+    notices = [notice.get_text(strip=True) for notice in confirmation_page.select('.flash-message-text')]
+    assert f'You have confirmed {email}.' in notices
+    assert sent_notice not in notices
     address.refresh_from_db()
     assert address.verified
     assert client.post(
