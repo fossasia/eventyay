@@ -1252,6 +1252,11 @@ a.event-public-text-link:visited {
   word-break: break-word;
 }
 
+/* "powered by eventyay" sits below the footer menu */
+footer .footer-attribution {
+  margin-top: 8px;
+}
+
 @media (max-width: 768px) {
   /* Generic mobile table flip layout */
   .table-flip {
@@ -1411,7 +1416,15 @@ a.event-public-text-link:visited {
   }
 
   /* Match pre-linkify print: hero/content title links should not show raw URLs */
-  a.event-public-text-link[href]::after {
+  a.event-public-text-link[href]::after,
+  .presale-sticky-tabs-wrap a[href]::after,
+  #header-tabs a[href]::after,
+  nav a[href]::after,
+  header a[href]::after,
+  footer a[href]::after,
+  a.header-nav[href]::after,
+  a.btn[href]::after,
+  a.button[href]::after {
     content: "";
   }
 

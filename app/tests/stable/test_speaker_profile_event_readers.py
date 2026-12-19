@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 from bs4 import BeautifulSoup
+from django.contrib.auth.models import AnonymousUser
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -221,6 +222,80 @@ def test_schedule_and_speaker_cards_show_event_name_and_photo(speaker, event, re
     assert cards[0]['name'] == 'Stage Name'
     assert _stem(profile.photo.name) in cards[0]['avatar']
     assert speaker_names == 'Stage Name'
+
+
+@pytest.mark.django_db
+def test_public_speaker_photo_attribution_respects_request_and_visibility(
+    speaker, event, profile_for, released_schedule
+):
+    profile = profile_for(speaker, event)
+    profile.photo_source = 'Photo by Example'
+    profile.photo_license = 'CC BY 4.0'
+    profile.save()
+    event.cfp.fields['avatar_source']['public'] = True
+    event.cfp.fields['avatar_license']['public'] = False
+    event.cfp.save(update_fields=['fields'])
+    request = Request(APIRequestFactory().get('/'))
+    request.user = AnonymousUser()
+    request.event = event
+
+    with scope(event=event):
+        card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
+        api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
+        schedule_data = released_schedule.build_data()
+        compact_schedule_data = released_schedule.build_data(compact=True)
+
+    assert card['avatar_source'] == 'Photo by Example'
+    assert 'avatar_license' not in card
+    assert api_data['avatar_source'] == 'Photo by Example'
+    assert 'avatar_license' not in api_data
+    schedule_speaker = next(item for item in schedule_data['speakers'] if item['code'] == speaker.code)
+    assert schedule_speaker['avatar_source'] == 'Photo by Example'
+    assert 'avatar_license' not in schedule_speaker
+    compact_speaker = next(item for item in compact_schedule_data['speakers'] if item['code'] == speaker.code)
+    assert 'avatar_source' not in compact_speaker
+    assert 'avatar_license' not in compact_speaker
+
+    event.cfp.fields['avatar_source']['public'] = False
+    event.cfp.fields['avatar_license']['public'] = True
+    event.cfp.save(update_fields=['fields'])
+    with scope(event=event):
+        card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
+        api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
+        schedule_data = released_schedule.build_data()
+
+    assert 'avatar_source' not in card
+    assert card['avatar_license'] == 'CC BY 4.0'
+    assert 'avatar_source' not in api_data
+    assert api_data['avatar_license'] == 'CC BY 4.0'
+    schedule_speaker = next(item for item in schedule_data['speakers'] if item['code'] == speaker.code)
+    assert 'avatar_source' not in schedule_speaker
+    assert schedule_speaker['avatar_license'] == 'CC BY 4.0'
+
+    event.cfp.fields['avatar']['public'] = False
+    event.cfp.save(update_fields=['fields'])
+    with scope(event=event):
+        card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
+        api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
+        schedule_data = released_schedule.build_data()
+
+    assert 'avatar_license' not in card
+    assert 'avatar_license' not in api_data
+    schedule_speaker = next(item for item in schedule_data['speakers'] if item['code'] == speaker.code)
+    assert 'avatar_license' not in schedule_speaker
+
+    event.cfp.fields['avatar']['public'] = True
+    event.cfp.fields['avatar_source']['visibility'] = 'do_not_ask'
+    event.cfp.save(update_fields=['fields'])
+    with scope(event=event):
+        card = build_speaker_cards(SpeakerProfile.objects.filter(pk=profile.pk).select_related('user'), event)[0]
+        api_data = SpeakerSerializer(profile, context={'event': event, 'request': request}).data
+        schedule_data = released_schedule.build_data()
+
+    assert 'avatar_source' not in card
+    assert 'avatar_source' not in api_data
+    schedule_speaker = next(item for item in schedule_data['speakers'] if item['code'] == speaker.code)
+    assert 'avatar_source' not in schedule_speaker
 
 
 @pytest.mark.django_db
@@ -880,6 +955,43 @@ def test_import_keeps_account_name_and_photo_of_existing_speaker(speaker, event,
     assert newcomer.fullname == 'Account Name'
     assert not newcomer.avatar
     assert speaker.avatar.name == account_photo
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('default_photo', ['cleared', 'account-picture', 'missing'])
+def test_speaker_import_uses_csv_photo_only_without_an_account_default(
+    event, user, monkeypatch, django_capture_on_commit_callbacks, default_photo
+):
+    account = User.objects.create_user(email='photo-default@example.com', password='x', fullname='Account Name')
+    if default_photo == 'account-picture':
+        account.profile_picture.save('account.png', ContentFile(_png_bytes('blue')), save=True)
+    elif default_photo == 'missing':
+        account.profile_picture = 'profile_pictures/missing.png'
+        account.save(update_fields=['profile_picture'])
+    else:
+        account.default_photo_cleared = True
+        account.avatar.save('legacy.png', ContentFile(_png_bytes('red')), save=True)
+    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
+    response = MagicMock(is_redirect=False)
+    response.iter_content.return_value = iter([_png_bytes('green')])
+    record = {
+        'email': account.email,
+        'full_name': 'Event Name',
+        'biography': 'Bio',
+        'avatar_url': 'https://example.com/photo.png',
+    }
+
+    with patch('eventyay.base.services.talkimport.requests.get', return_value=response):
+        with django_capture_on_commit_callbacks(execute=True):
+            result = import_speaker_records(event, [record], user)
+
+    assert result['errors'] == []
+    with scope(event=event):
+        profile = SpeakerProfile.objects.get(user=account, event=event)
+    assert profile.has_own_photo
+    with profile.photo.open('rb') as photo:
+        with Image.open(photo) as image:
+            assert image.getpixel((0, 0)) == ((0, 0, 255) if default_photo == 'account-picture' else (0, 128, 0))
 
 
 @pytest.mark.django_db

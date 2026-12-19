@@ -6,6 +6,7 @@ from django_scopes import scope, scopes_disabled
 
 from eventyay.agenda.tasks import export_schedule_html
 from eventyay.base.models import CachedFile, Event
+from eventyay.base.models.mail import MailTemplateRoles
 from eventyay.base.signals import periodic_task
 from eventyay.celery_app import app
 
@@ -28,9 +29,7 @@ def task_periodic_event_services(event_slug):
         if not event.settings.sent_mail_event_created and last_log_entry and (
             dt.timedelta(0) <= (_now - last_log_entry.timestamp) <= dt.timedelta(days=1)
         ):
-            if hasattr(event, 'send_orga_mail') and event.send_orga_mail(
-                event.settings.mail_text_event_created
-            ):
+            if event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED):
                 event.settings.sent_mail_event_created = True
 
         if (
@@ -39,9 +38,7 @@ def task_periodic_event_services(event_slug):
             and event.cfp.deadline
             and dt.timedelta(0) <= (_now - event.cfp.deadline) <= dt.timedelta(days=1)
         ):
-            if hasattr(event, 'send_orga_mail') and event.send_orga_mail(
-                event.settings.mail_text_cfp_closed
-            ):
+            if event.send_orga_notice_from_template(MailTemplateRoles.CFP_CLOSED, stats=True):
                 event.settings.sent_mail_cfp_closed = True
 
         if (
@@ -51,9 +48,7 @@ def task_periodic_event_services(event_slug):
             and event.current_schedule
             and event.current_schedule.talks.filter(is_visible=True).count()
         ):
-            if hasattr(event, 'send_orga_mail') and event.send_orga_mail(
-                event.settings.mail_text_event_over, stats=True
-            ):
+            if event.send_orga_notice_from_template(MailTemplateRoles.EVENT_OVER, stats=True):
                 event.settings.sent_mail_event_over = True
 
 

@@ -2,17 +2,40 @@ import logging
 
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db.models import Count, Q
 from django.shortcuts import redirect
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from django.views import View
-from django.views.generic import TemplateView
+from django.views.generic import ListView, TemplateView
+from django_scopes import scope
 
 from eventyay.base.email import get_email_context
 from eventyay.base.services.mail import INVALID_ADDRESS, SendMailException, mail
+from eventyay.common.views.helpers import build_login_url_with_next
 from eventyay.multidomain.urlreverse import eventreverse
 from eventyay.presale.forms.user import ResendLinkForm
+from eventyay.presale.utils import event_orders_for_email
 from eventyay.presale.views import EventViewMixin
+from eventyay.presale.views.robots import NoSearchIndexViewMixin
+
+
+class EventOrdersView(NoSearchIndexViewMixin, LoginRequiredMixin, EventViewMixin, ListView):
+    template_name = 'pretixpresale/event/my_orders.html'
+    paginate_by = 25
+
+    def get_login_url(self) -> str:
+        return build_login_url_with_next(self.request.get_full_path())
+
+    def get_queryset(self):
+        event = self.request.event
+        with scope(event=event, organizer=event.organizer):
+            return (
+                event_orders_for_email(event, self.request.user.email)
+                .select_related('event__organizer')
+                .annotate(pcnt=Count('all_positions', filter=Q(all_positions__canceled=False)))
+            )
 
 
 class ResendLinkView(EventViewMixin, TemplateView):
