@@ -93,7 +93,8 @@ def i18n_exact_q(field, query):
 
     Translated values are stored as JSON such as ``{"de": "Foo", "en": "Bar"}``,
     so a value is matched by its ``: "value"`` part, which keeps language keys
-    like ``en`` from matching. Plain string values are matched directly.
+    like ``en`` from matching. Plain string values are matched directly, and the
+    ``{"`` prefix keeps a plain name such as ``Note: "A"`` from matching ``A``.
 
     Non-ASCII letters are stored as escapes (``Ä`` as ``\\u00c4``), which the
     database cannot compare case-insensitively, so every case spelling of the
@@ -101,10 +102,10 @@ def i18n_exact_q(field, query):
     queries.
     """
     spellings = case_spellings(query)
-    match = Q(**{f'{field}__in': spellings})
+    translated = Q()
     for spelling in spellings:
-        match |= Q(**{f'{field}__icontains': f': "{i18ncomp(spelling)}"'})
-    return match
+        translated |= Q(**{f'{field}__icontains': f': "{i18ncomp(spelling)}"'})
+    return Q(**{f'{field}__in': spellings}) | (Q(**{f'{field}__startswith': '{"'}) & translated)
 
 
 def serialize_user(u):

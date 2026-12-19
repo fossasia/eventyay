@@ -156,6 +156,16 @@ def test_event_typeahead_short_query_matches_case_forms_of_plain_names(admin_ses
 
 
 @pytest.mark.django_db
+def test_event_typeahead_short_query_does_not_match_quoted_part_of_plain_name(admin_session_client):
+    organizer = make_organizer('Organiser', 'organiser')
+    make_event(organizer, 'Note: "A"', 'plain-name')
+    translated = make_event(organizer, {'en': 'A', 'de': 'Anders'}, 'translated-name')
+
+    response = admin_session_client.get(reverse('control:events.typeahead'), {'query': 'a', 'exact_short': '1'})
+    assert select2_ids(response) == {translated.pk}
+
+
+@pytest.mark.django_db
 def test_event_typeahead_short_query_does_not_match_language_codes(admin_session_client):
     organizer = make_organizer('Organiser', 'organiser')
     make_event(organizer, {'en': 'Conference', 'de': 'Konferenz'}, 'conference')
