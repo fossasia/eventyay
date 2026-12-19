@@ -1114,32 +1114,28 @@ export default {
 					border-radius: 6px
 					display: block
 				.caption
-					padding: 10px 6px 12px
+					padding: 6px 6px 12px
 					h4.speaker-name-caption
-						margin: 8px 0 0
-						color: $clr-primary-text-light
+						margin: 0
+						color: inherit
 						font-size: 20px
 						font-weight: 500
 						line-height: 1.3
-						height: calc(20px * 1.3)
 						min-height: calc(20px * 1.3)
-						overflow: hidden
 					.speaker-role-caption
 						margin: 3px 0 0
-						color: $clr-secondary-text-light
+						color: inherit
 						font-size: 14px
 						line-height: 1.3
-						height: calc(14px * 1.3)
-						min-height: calc(14px * 1.3)
-						overflow: hidden
+						min-height: calc(14px * 1.3 * 2)
 					.speaker-clamp
 						display: block
-						white-space: nowrap
-						overflow: hidden
-						text-overflow: ellipsis
+						white-space: normal
+						overflow: visible
+						overflow-wrap: anywhere
 					.featured-speaker-preview-bio
 						margin: 4px 0 0
-						color: $clr-secondary-text-light
+						color: inherit
 						font-size: 14px
 						line-height: 1.4
 						display: none
@@ -1293,7 +1289,7 @@ export default {
 		border: 1px solid $clr-grey-300
 		border-radius: 6px
 		text-decoration: none
-		color: $clr-primary-text-light
+		color: inherit
 		cursor: pointer
 		&:hover
 			background-color: $clr-grey-100
@@ -1328,19 +1324,14 @@ export default {
 			margin-bottom: 2px
 		.speaker-role
 			font-size: 13px
-			color: $clr-secondary-text-light
+			color: inherit
+			overflow-wrap: anywhere
 			line-height: 1.3
 			margin-bottom: 4px
 		.biography
 			font-size: 14px
-			color: $clr-secondary-text-light
-			display: -webkit-box
-			-webkit-line-clamp: 1
-			line-clamp: 1
-			-webkit-box-orient: vertical
-			overflow: hidden
+			color: inherit
 			overflow-wrap: anywhere
-			text-overflow: ellipsis
 			margin-bottom: 4px
 			.c-markdown-content
 				font-size: inherit
@@ -1354,7 +1345,7 @@ export default {
 						margin-bottom: 0
 		.sessions-list
 			font-size: 13px
-			color: $clr-secondary-text-light
+			color: inherit
 			.session-title
 				font-style: italic
 	.view-all-speakers
