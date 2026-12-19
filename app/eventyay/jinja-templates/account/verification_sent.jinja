@@ -8,7 +8,7 @@
   <div class='email-confirm-success-container'>
     <h1>{{ _('Verify Your Email Address') }}</h1>
 
-    {% for message in get_messages(request) %}
+    {% for message in email_confirmation_notices(request) %}
       <div class='alert alert-info'>
         <p>{{ message }}</p>
       </div>
