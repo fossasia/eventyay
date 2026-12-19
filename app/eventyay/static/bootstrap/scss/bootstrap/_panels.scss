@@ -168,7 +168,9 @@
     border-top: 1px solid $table-border-color;
   }
   > .table > tbody:first-child > tr:first-child th,
-  > .table > tbody:first-child > tr:first-child td {
+  > .table > tbody:first-child > tr:first-child td,
+  > .table-responsive > .table > tbody:first-child > tr:first-child th,
+  > .table-responsive > .table > tbody:first-child > tr:first-child td {
     border-top: 0;
   }
   > .table-bordered,
