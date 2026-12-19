@@ -1,0 +1,15 @@
+{% extends "error.html" %}
+{% load i18n %}
+{% load static %}
+{% block title %}{% trans "Too many attempts" %}{% endblock %}
+{% block content %}
+    <i class="fa fa-fw fa-clock-o big-icon"></i>
+    <div class="error-details">
+        <h1>{% trans "Too many attempts" %}</h1>
+        <p>{{ message }}</p>
+        <p class="links">
+            <a id='goback' href='#'>{% trans "Take a step back" %}</a>
+        </p>
+        <img src="{% static 'pretixbase/img/eventyay-logo.svg' %}" class="logo"/>
+    </div>
+{% endblock %}
