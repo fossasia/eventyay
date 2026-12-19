@@ -1,3 +1,4 @@
+import re
 import time
 from urllib.parse import urljoin, urlparse
 
@@ -19,8 +20,10 @@ from django.utils.http import http_date
 
 from eventyay.base.middleware import should_skip_session_save
 from eventyay.base.models import Event
+from eventyay.helpers.cookies import set_cookie_without_samesite, should_send_same_site_none
 
 LOCAL_HOST_NAMES = ('testserver', 'localhost', '127.0.0.1')
+WIDGET_CART_PATH = re.compile(r'/(?:widget|w)/[A-Za-z0-9]{16}(?:/|$)')
 ANY_DOMAIN_ALLOWED = ('robots.txt', 'redirect')
 MAIN_DOMAIN_AUTH_ROUTES = (
     'account_signup',
@@ -220,7 +223,9 @@ class SessionMiddleware(BaseSessionMiddleware):
                         request.session.save()
                     except UpdateError:  # pragma: no cover
                         request.session.create()
-                    response.set_cookie(
+                    set_cookie_without_samesite(
+                        request,
+                        response,
                         settings.SESSION_COOKIE_NAME,
                         request.session.session_key,
                         max_age=max_age,
@@ -229,7 +234,6 @@ class SessionMiddleware(BaseSessionMiddleware):
                         path=settings.SESSION_COOKIE_PATH,
                         secure=request.scheme == 'https',
                         httponly=settings.SESSION_COOKIE_HTTPONLY or None,
-                        samesite=settings.SESSION_COOKIE_SAMESITE,
                     )
         return response
 
@@ -256,7 +260,9 @@ class CsrfViewMiddleware(BaseCsrfMiddleware):
         else:
             # Set the CSRF cookie even if it's already set, so we renew
             # the expiry timer.
-            response.set_cookie(
+            set_cookie_without_samesite(
+                request,
+                response,
                 settings.CSRF_COOKIE_NAME,
                 request.META['CSRF_COOKIE'],
                 max_age=settings.CSRF_COOKIE_AGE,
@@ -264,10 +270,35 @@ class CsrfViewMiddleware(BaseCsrfMiddleware):
                 path=settings.CSRF_COOKIE_PATH,
                 secure=request.scheme == 'https',
                 httponly=settings.CSRF_COOKIE_HTTPONLY,
-                samesite=settings.CSRF_COOKIE_SAMESITE,
             )
             # Content varies with the CSRF cookie, so set the Vary header.
             patch_vary_headers(response, ('Cookie',))
+
+
+class WidgetCartCookieMiddleware:
+    """SameSite=None only on the HTTPS widget cart."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        cross_site = (
+            request.is_secure()
+            and WIDGET_CART_PATH.search(request.path or '') is not None
+            and should_send_same_site_none(request.headers.get('User-Agent', ''))
+        )
+        for name in (settings.SESSION_COOKIE_NAME, settings.CSRF_COOKIE_NAME, settings.LANGUAGE_COOKIE_NAME):
+            if name not in response.cookies:
+                continue
+            morsel = response.cookies[name]
+            if cross_site:
+                morsel['samesite'] = 'None'
+                morsel['secure'] = True
+                continue
+            morsel['samesite'] = settings.SESSION_COOKIE_SAMESITE or 'Lax'
+            morsel['secure'] = request.is_secure()
+        return response
 
 
 def get_cookie_domain(request):

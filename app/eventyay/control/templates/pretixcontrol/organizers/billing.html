@@ -41,7 +41,6 @@
            <fieldset>
                 <legend>{% trans "Payment information" %}</legend>
                 {% if is_general_information_fulfilled %}
-                    {{ base_path|json_script:"base_path" }}
                     <div class="notification"></div>
                     <script type="text/javascript" src="{% static "billing/js/billing.js" %}"></script>
                     <div id="payment-information">
@@ -54,7 +53,9 @@
                         </div>
                     </div>
                     <button id="change-card-btn">Use a different card</button>
-                    <div id="payment-element"></div>
+                    <div id="payment-element"
+                         data-setup-url="{% url 'control:organizer.setup_intent' organizer=request.organizer.slug %}"
+                         data-save-url="{% url 'control:organizer.save_payment_information' organizer=request.organizer.slug %}"></div>
                     <div class="alert alert-info" id="automatic-billing-consent">
                         <strong>{% trans "Automatic invoice payments" %}</strong>
                         <p>
@@ -68,26 +69,22 @@
                             {% endblocktrans %}
                         </p>
                     </div>
-                    <div class="form-group submit-group">
-                        <button type="button" class="btn btn-primary btn-save" id="save-payment-information">
-                            {% trans "Save and enable automatic payments" %}
-                        </button>
-                        <button type="button" class="btn btn-primary btn-save" id="back-btn">
-                            {% trans "Back" %}
-                        </button>
-                    </div>
                 {% else %}
-                    {{ base_path|json_script:"base_path" }}
                     <div class="notification">
                         <p>⚠️ Please complete the Billing Settings in the General tab before filling in the Payment Information tab.</p>
                     </div>
-                     <div class="form-group submit-group">
-                        <button type="button" class="btn btn-primary btn-save" id="back-btn">
-                            {% trans "Back" %}
-                        </button>
-                     <script type="text/javascript" src="{% static "billing/js/event.js" %}"></script>
-                    </div>
                 {% endif %}
+                <div class="form-group submit-group">
+                    {% if is_general_information_fulfilled %}
+                        <button type="button" class="btn btn-primary btn-save" id="save-payment-information">
+                            {% trans "Save and enable automatic payments" %}
+                        </button>
+                    {% endif %}
+                    <a class="btn btn-primary btn-save" id="back-btn"
+                       href="{% url 'eventyay_common:organizer.billing' organizer=request.organizer.slug %}">
+                        {% trans "Back" %}
+                    </a>
+                </div>
             </fieldset>
     </div>
 {% endblock %}
