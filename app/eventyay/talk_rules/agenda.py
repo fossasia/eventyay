@@ -232,11 +232,13 @@ def speaker_has_public_featured_submissions(user, profile):
 
 @rules.predicate
 def speaker_has_public_accepted_submissions(user, profile):
-    """Speaker profiles stay public when show_accepted_publicly is enabled and they have accepted talks."""
+    """Expose qualifying profiles through either accepted sessions or the early lineup."""
     if not profile or not profile.user_id:
         return False
     event = getattr(profile, 'event', None)
-    if not accepted_sessions_publicly_visible(event):
+    if not accepted_sessions_publicly_visible(event) and not (
+        pre_release_speakers_enabled(event) and profile.removed_at is None
+    ):
         return False
     # submission.py imports this module before SubmissionStates is defined.
     from eventyay.base.models.submission import SubmissionStates
@@ -277,7 +279,7 @@ def can_view_public_schedule_sessions(user, event, schedule=None):
 
 
 def can_list_released_schedule_speakers(user, event):
-    """Whether the public speakers overview is available.
+    """Whether speakers and their actual schedule slots are public.
 
     Same gate for every visitor (including organisers): the schedule must be
     publicly released (``talks_published``, ``show_schedule``, a released version)
@@ -300,31 +302,44 @@ def _speaker_profile_by_code(event, speaker_code, *, select_related=()):
     return queryset.first()
 
 
+def pre_release_speakers_enabled(event):
+    return bool(
+        event
+        and event.get_feature_flag('publish_speakers_early')
+        and not event.private_testmode_talks_enabled
+        and not (event.current_schedule and event.talks_published and event.get_feature_flag('show_schedule'))
+    )
+
+
+def public_speaker_profiles(event):
+    from eventyay.base.models import SpeakerProfile
+    from eventyay.base.models.submission import SubmissionStates
+
+    with scope(event=event):
+        profiles = SpeakerProfile.objects.filter(event=event, removed_at__isnull=True)
+        if pre_release_speakers_enabled(event):
+            speakers = event.submissions.filter(state__in=SubmissionStates.accepted_states).values('speakers')
+        else:
+            speakers = event.speakers
+        return profiles.filter(user__in=speakers)
+
+
 def public_speakers_list_available(user, event):
-    """Whether the full public speakers overview may be shown."""
-    event_obj = getattr(event, 'event', event)
-    if not can_list_released_schedule_speakers(user, event_obj):
+    event = getattr(event, 'event', event)
+    if not (pre_release_speakers_enabled(event) or can_list_released_schedule_speakers(user, event)):
         return False
-    return event_obj.speakers.exists()
+    with scope(event=event):
+        return public_speaker_profiles(event).exists()
 
 
 def public_speakers_nav_available(user, event):
-    """Whether the Speakers header tab may be shown.
-
-    The speakers page follows a released public schedule. Featured speakers on
-    the info page use their own setting and do not open this list.
-    """
     return public_speakers_list_available(user, event)
 
 
 def agenda_speakers_page_reachable(user, event):
-    """Whether the speakers list view may run and show schedule-style redirects.
-
-    A public released schedule opens the page. Otherwise the view may still run
-    so it can redirect, as long as the schedule is meant to be public. Featured
-    speakers do not open this page on their own.
-    """
     event_obj = getattr(event, 'event', event)
+    if pre_release_speakers_enabled(event_obj):
+        return True
     if not event_obj or not event_obj.get_feature_flag('show_schedule'):
         return False
     if can_list_released_schedule_speakers(user, event):
@@ -460,6 +475,7 @@ def agenda_page_allowed_without_talks_published(url_name, user, event, *, url_kw
             return bool(profile and is_speaker_viewable(user, profile))
         return (
             has_public_featured_speakers(user, event)
+            or pre_release_speakers_enabled(event)
             or can_list_released_schedule_speakers(user, event)
         )
     return are_featured_submissions_visible(user, event)

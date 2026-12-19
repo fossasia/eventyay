@@ -11,6 +11,7 @@ from i18nfield.fields import I18nFormField, I18nTextarea
 from i18nfield.forms import I18nFormMixin, I18nFormSetMixin, I18nModelForm
 
 from eventyay.base.models import Event, EventExtraLink, ReviewPhase, ReviewScore, ReviewScoreCategory
+from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.common.forms.mixins import (
     HierarkeyMixin,
@@ -69,6 +70,11 @@ class EventForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18nModelForm):
         choices=SHOW_FEATURED_VISIBILITY_CHOICES,
         help_text=SHOW_FEATURED_SPEAKERS_HELP,
         required=True,
+    )
+    publish_speakers_early = forms.BooleanField(
+        label=_('Publish speakers page before schedule release'),
+        help_text=_('List speakers with accepted or confirmed sessions without showing times or rooms.'),
+        required=False,
     )
     session_popularity_enabled = forms.BooleanField(
         label=_('Activate most popular session feature'),
@@ -179,6 +185,8 @@ class EventForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18nModelForm):
 
     def save(self, *args, **kwargs):
         result = super().save(*args, **kwargs)
+        if 'publish_speakers_early' in self.changed_data:
+            bump_schedule_cache_version_on_commit(self.instance.pk)
         css_text = self.cleaned_data.get('custom_css_text', '')
         if css_text and 'custom_css_text' in self.changed_data:
             self.instance.custom_css.save(self.instance.slug + '.css', ContentFile(css_text))
@@ -192,6 +200,7 @@ class EventForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18nModelForm):
         ]
         json_fields = {
             'show_featured': 'feature_flags',
+            'publish_speakers_early': 'feature_flags',
             'show_featured_speakers': 'feature_flags',
             'session_popularity_enabled': 'feature_flags',
             'session_popularity_show_on_schedule': 'feature_flags',

@@ -1,3 +1,4 @@
+import json
 from urllib.parse import urlparse
 
 import pytest
@@ -7,6 +8,7 @@ from django.urls import reverse
 from django_scopes import scope
 
 from eventyay.base.models import SpeakerProfile
+from eventyay.base.models.submission import Submission
 from eventyay.talk_rules.agenda import is_pre_agenda_featured_public, is_speaker_viewable
 
 User = get_user_model()
@@ -212,6 +214,7 @@ def test_speakers_list_blocked_for_organiser_until_public_release(organizer_clie
             is_featured=True,
         )
         event.talks_published = True
+        event.feature_flags['publish_speakers_early'] = True
         event.private_testmode = True
         event.settings.private_testmode_talks = True
         event.feature_flags['show_featured_speakers'] = 'always'
@@ -254,3 +257,87 @@ def test_speakers_list_blocked_in_private_talk_testmode(client, event):
     assert landing.context['featured_speakers_list_public'] is False
 
     _assert_speakers_list_redirects(client, event, expected_message='No published schedule.')
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('released', [False, True])
+def test_early_speaker_lineup(client, event, released, django_capture_on_commit_callbacks, settings):
+    settings.CACHES = {'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': f'early-speakers-{event.pk}-{released}',
+    }}
+    kwargs = {'event': event.slug, 'organizer': event.organizer.slug}
+    url = reverse('agenda:speakers', kwargs=kwargs)
+
+    def lineup(**params):
+        return client.get(url, {'format': 'json', **params}).json()['results']
+
+    with scope(event=event):
+        event.feature_flags.update(
+            publish_speakers_early=True, show_featured_speakers='never', show_schedule=True,
+            show_accepted_publicly=False,
+        )
+        event.talks_published = False
+        event.save(update_fields=['feature_flags', 'talks_published'])
+        if released:
+            event.release_schedule('v1')
+
+        def add_session(person, title, state):
+            talk = Submission.objects.create(
+                event=event, title=title, state=state, submission_type=event.cfp.default_type
+            )
+            with django_capture_on_commit_callbacks(execute=True):
+                talk.speakers.add(person)
+            return talk
+
+        for position, (name, state) in enumerate([
+            ('Ada', 'accepted'), ('Zoe', 'confirmed'), ('Ben', 'accepted'),
+            ('Cam', 'submitted'), ('Dan', 'rejected'), ('Eve', 'withdrawn'),
+        ], start=1):
+            person = User.objects.create_user(email=f'{name}@example.org', fullname=name, password='testpass123')
+            SpeakerProfile.objects.create(event=event, user=person, is_featured=name != 'Ada', position=position)
+            talk = add_session(person, name, state)
+            if name == 'Ada':
+                ada = person
+                first = talk
+                second = add_session(person, 'Second session', 'accepted')
+                add_session(person, 'Secret title', 'submitted')
+
+    assert [row['name'] for row in lineup()] == ['Zoe', 'Ben', 'Ada']
+    assert [row['name'] for row in lineup(sort='featured')] == ['Zoe', 'Ben', 'Ada']
+    assert [row['name'] for row in lineup(track='999', language='xx')] == ['Zoe', 'Ben', 'Ada']
+    assert [row['name'] for row in lineup(q='Second session')] == ['Ada']
+    assert not lineup(q='Secret title')
+    meta = json.loads(client.get(url).context['speakers_meta_json'])
+    assert meta['has_featured_speakers']
+    assert meta['feature_flags']['featured_speakers_enabled']
+    assert not meta['tracks'] and not meta['content_locales']
+    profile = client.get(reverse('agenda:speaker', kwargs={**kwargs, 'code': ada.code}))
+    cards = json.loads(profile.context['schedule_json'])['talks']
+    assert {card['code'] for card in cards} == {first.code, second.code}
+    for card in cards:
+        assert card['schedule_pending']
+        assert card['start'] is card['end'] is card['room'] is None
+
+    for session, remaining in [(first, 3), (second, 2)]:
+        with scope(event=event), django_capture_on_commit_callbacks(execute=True):
+            session.state = 'withdrawn'
+            session.save(update_fields=['state'])
+        assert len(lineup()) == remaining
+
+    with scope(event=event):
+        event.feature_flags['show_featured_speakers'] = 'always'
+        event.save(update_fields=['feature_flags'])
+    assert client.get(event.urls.base).context['featured_speakers_list_public']
+    with scope(event=event):
+        event.feature_flags['publish_speakers_early'] = False
+        event.save(update_fields=['feature_flags'])
+    assert not client.get(event.urls.base).context['featured_speakers_list_public']
+    assert client.get(url).status_code != 200
+    if released:
+        with scope(event=event):
+            event.feature_flags['publish_speakers_early'] = True
+            event.talks_published = True
+            event.save(update_fields=['feature_flags', 'talks_published'])
+        # No one is on the released timetable.
+        assert client.get(url).status_code != 200

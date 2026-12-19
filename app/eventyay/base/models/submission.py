@@ -11,7 +11,7 @@ from django.core.validators import MinValueValidator
 from django.db import models, transaction
 from django.db.models import JSONField, Q
 from django.db.models.fields.files import FieldFile
-from django.db.models.signals import post_save
+from django.db.models.signals import m2m_changed, post_save
 from django.dispatch import receiver
 from django.shortcuts import get_object_or_404
 from django.utils.crypto import get_random_string
@@ -25,6 +25,7 @@ from rest_framework import serializers
 
 from eventyay.base.models import Choices, User
 from eventyay.base.services.speaker_invite_limits import record_speaker_invite_send
+from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 from eventyay.common.exceptions import SubmissionError
 from eventyay.common.language import LANGUAGE_NAMES
 from eventyay.common.text.path import path_with_hash
@@ -1412,10 +1413,19 @@ class SubmissionFavourite(PretalxModel):
         unique_together = (('user', 'submission'),)
 
 
+@receiver(m2m_changed, sender=Submission.speakers.through)
+def invalidate_early_speakers_on_assignment(sender, instance, action, reverse, **kwargs):
+    if reverse or action not in {'post_add', 'post_remove', 'post_clear'}:
+        return
+    if instance.state in SubmissionStates.accepted_states and instance.event.get_feature_flag(
+        'publish_speakers_early'
+    ):
+        bump_schedule_cache_version_on_commit(instance.event_id)
+
+
 @receiver(post_save, sender=Submission)
 def invalidate_schedule_cache_on_submission_change(sender, instance, **kwargs):
     from eventyay.base.models.slot import TalkSlot
-    from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 
     if kwargs.get('created'):
         return
@@ -1432,7 +1442,9 @@ def invalidate_schedule_cache_on_submission_change(sender, instance, **kwargs):
         ).exists()
         if on_released_schedule:
             should_bump = True
-        elif instance.event.get_feature_flag('show_accepted_publicly'):
+        elif instance.event.get_feature_flag('show_accepted_publicly') or instance.event.get_feature_flag(
+            'publish_speakers_early'
+        ):
             # Public coming-soon pages read unscheduled accepted sessions.
             # A state change also drops a session that just left an accepted state.
             update_fields = kwargs.get('update_fields')

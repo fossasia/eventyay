@@ -43,6 +43,7 @@ from eventyay.agenda.views.utils import (
     store_speakers_list_json_payload,
 )
 from eventyay.base.models import SpeakerProfile, TalkQuestionTarget, User
+from eventyay.base.models.submission import SubmissionStates
 from eventyay.common.text.path import safe_filename
 from eventyay.common.urls import get_base_url
 from eventyay.common.utils.language import localize_event_text
@@ -56,6 +57,8 @@ from eventyay.talk_rules.agenda import (
     agenda_speaker_talks,
     can_list_released_schedule_speakers,
     is_speaker_viewable,
+    pre_release_speakers_enabled,
+    public_speaker_profiles,
     should_hide_public_speaker_sessions,
     speaker_may_show_pending_sessions,
 )
@@ -70,7 +73,13 @@ def public_speaker_search_q(event, query: str) -> Q:
     if include_biography:
         search_q |= Q(biography__icontains=query)
     schedule = event.current_schedule
-    if schedule:
+    if pre_release_speakers_enabled(event):
+        search_q |= Q(
+            user__submissions__event=event,
+            user__submissions__title__icontains=query,
+            user__submissions__state__in=SubmissionStates.accepted_states,
+        )
+    elif schedule:
         search_q |= Q(
             user__submissions__event=event,
             user__submissions__title__icontains=query,
@@ -130,19 +139,21 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
         return super().render_to_response(context, **response_kwargs)
 
     def has_permission(self):
-        return can_list_released_schedule_speakers(self.request.user, self.request.event)
+        return pre_release_speakers_enabled(self.request.event) or can_list_released_schedule_speakers(
+            self.request.user, self.request.event
+        )
 
     def dispatch(self, request, *args, **kwargs):
         if is_public_speakers_list_empty(request):
             return redirect_to_presale_with_warning(request, _('No published speakers.'))
-        if not can_list_released_schedule_speakers(request.user, request.event):
+        if not self.has_permission():
             return redirect_when_public_speakers_unavailable(request)
         return super().dispatch(request, *args, **kwargs)
 
     def get_queryset(self):
         event = self.request.event
         # Removed profiles are not listed or searchable on public pages.
-        qs = SpeakerProfile.objects.filter(user__in=event.speakers, event=event, removed_at__isnull=True)
+        qs = public_speaker_profiles(event)
         qs = qs.select_related('user', 'event', 'event__organizer').prefetch_related('social_links')
         sort = self.request.GET.get('sort')
         name = Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname'))
@@ -165,7 +176,7 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
         if query:
             qs = qs.filter(public_speaker_search_q(event, unquote(query)))
         schedule = event.current_schedule
-        if not schedule:
+        if not schedule or pre_release_speakers_enabled(event):
             return qs
 
         tracks = self.request.GET.getlist('track')
