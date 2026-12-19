@@ -1,0 +1,183 @@
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+STATIC = Path(__file__).resolve().parents[2] / 'eventyay/static'
+LABELS = (
+    'Confirmed speakers',
+    'Missing biography',
+    'Missing speaker photo',
+    'Non-accepted submitters',
+    'Fehlende Angaben zur Sprecherbiografie',
+)
+
+
+@pytest.mark.parametrize(('width', 'direction'), [(320, 'ltr'), (1024, 'ltr'), (320, 'rtl')])
+def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direction: str) -> None:
+    browser = shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('chrome.exe')
+    if browser is None:
+        pytest.skip('Chrome or Chromium is required for the dropdown layout test')
+
+    options = ''.join(
+        f'<option value="{index}"{" selected" if index == 2 else ""}>{label}</option>'
+        for index, label in enumerate(LABELS)
+    )
+    stylesheet_paths = (
+        'vendored/choices/choices.min.css',
+        'common/css/_forms.css',
+        'common/css/_dropdown.css',
+        'common/css/searchable-select.css',
+    )
+    styles = ''.join(
+        f'<link rel="stylesheet" href="{(STATIC / path).as_uri()}">' for path in stylesheet_paths
+    )
+    fixture = tmp_path / 'dropdowns.html'
+    fixture.write_text(
+        f"""<!doctype html>
+        <html dir="{direction}">
+        <meta charset="utf-8">
+        {styles}
+        <style>
+          * {{ box-sizing: border-box; }}
+          body {{ font-family: Arial, sans-serif; font-size: 16px; margin: 12px; }}
+          .fixture {{ width: 150px; margin-inline-start: auto; margin-bottom: 20px; }}
+        </style>
+        <div class="fixture">
+          <select id="choices" multiple>{options}</select>
+        </div>
+        <div class="fixture">
+          <select id="searchable" data-searchable-select>{options}</select>
+        </div>
+        <div class="fixture">
+          <details class="dropdown">
+            <summary>Actions</summary>
+            <div class="dropdown-content">
+              <a class="dropdown-item" href="#">Missing speaker photo</a>
+              <a class="dropdown-item" href="#">Fehlende Angaben zur Sprecherbiografie</a>
+            </div>
+          </details>
+        </div>
+        <script src="{(STATIC / 'vendored/choices/choices.min.js').as_uri()}"></script>
+        <script src="{(STATIC / 'common/js/searchable-select.js').as_uri()}" defer></script>
+        <script src="{(STATIC / 'common/js/dropdown.js').as_uri()}" type="module"></script>
+        <script src="measure.js" defer></script>
+        """,
+        encoding='utf-8',
+    )
+    (tmp_path / 'measure.js').write_text(
+        r"""
+        const assert = (condition, message) => {
+            if (!condition) throw new Error(message);
+        };
+
+        const nextFrame = () => new Promise(resolve => {
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+        });
+
+        function assertWrapping(element) {
+            const style = getComputedStyle(element);
+            assert(style.wordBreak === 'normal', 'Word breaking: ' + element.textContent);
+            assert(style.whiteSpace === 'normal', 'No wrapping: ' + element.textContent);
+            assert(element.scrollWidth <= element.clientWidth + 1, 'Clipped: ' + element.textContent);
+        }
+
+        function assertWordsStayTogether(element) {
+            const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = walker.nextNode())) {
+                for (const word of node.textContent.matchAll(/\p{L}+/gu)) {
+                    const range = document.createRange();
+                    range.setStart(node, word.index);
+                    range.setEnd(node, word.index + word[0].length);
+                    assert(range.getClientRects().length <= 1, 'Split word: ' + word[0]);
+                }
+            }
+        }
+
+        function assertPanel(panel, triggerWidth, optionSelector) {
+            const bounds = panel.getBoundingClientRect();
+            const viewport = document.documentElement.clientWidth;
+            assert(bounds.width > triggerWidth, 'Menu did not grow beyond the field');
+            assert(bounds.left >= 7 && bounds.right <= viewport - 7, 'Menu outside viewport');
+            assert(document.documentElement.scrollWidth <= viewport + 1, 'Horizontal scrolling');
+            const items = Array.from(panel.querySelectorAll(optionSelector))
+                .filter(item => item.getBoundingClientRect().width > 0);
+            assert(items.length > 0, 'No visible dropdown options');
+            for (const item of items) {
+                assertWrapping(item);
+                assertWordsStayTogether(item);
+            }
+        }
+
+        window.addEventListener('load', async () => {
+            try {
+                const choices = new Choices(document.querySelector('#choices'), {
+                    itemSelectText: '', removeItemButton: true, allowHTML: false, shouldSort: false,
+                });
+                const choicesField = document.querySelector('.choices');
+                const choice = choicesField.querySelector('.choices__list--multiple .choices__item');
+                assertWrapping(choice);
+                choices.showDropdown(true);
+                await nextFrame();
+                assertPanel(choicesField.querySelector('.choices__list--dropdown'),
+                    choicesField.clientWidth, '.choices__item--choice');
+                choices.hideDropdown(true);
+                await nextFrame();
+
+                const searchable = document.querySelector('.searchable-select');
+                const toggle = searchable.querySelector('.searchable-select__toggle');
+                assertWrapping(searchable.querySelector('.searchable-select__value'));
+                toggle.click();
+                await nextFrame();
+                assertPanel(searchable.querySelector('.searchable-select__panel'),
+                    toggle.clientWidth, '.searchable-select__option');
+                const search = searchable.querySelector('input[type=search]');
+                search.value = 'Missing biography';
+                search.dispatchEvent(new Event('input', { bubbles: true }));
+                search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                assert(document.querySelector('#searchable').value === '1', 'Keyboard selection failed');
+                assert(toggle.textContent.includes('Missing biography'), 'Selected label not updated');
+
+                const details = document.querySelector('details');
+                details.open = true;
+                await nextFrame();
+                assertPanel(details.querySelector('.dropdown-content'),
+                    details.clientWidth, '.dropdown-item');
+
+                window.parent.postMessage('Dropdown layout checks passed', '*');
+            } catch (error) {
+                window.parent.postMessage('Dropdown layout failure: ' + error.message, '*');
+            }
+        });
+        """,
+        encoding='utf-8',
+    )
+    harness = tmp_path / 'index.html'
+    (tmp_path / 'result.js').write_text(
+        "window.addEventListener('message', event => { document.body.textContent = event.data; });",
+        encoding='utf-8',
+    )
+    harness.write_text(
+        f'<script src="result.js"></script><iframe src="dropdowns.html" width="{width}" height="640"></iframe>',
+        encoding='utf-8',
+    )
+    result = subprocess.run(
+        [
+            browser,
+            '--headless',
+            '--disable-dev-shm-usage',
+            '--allow-file-access-from-files',
+            '--virtual-time-budget=5000',
+            f'--user-data-dir={tmp_path / "chrome"}',
+            '--dump-dom',
+            harness.as_uri(),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert '<body>Dropdown layout checks passed</body>' in result.stdout, result.stdout

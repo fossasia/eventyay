@@ -219,7 +219,8 @@ const initSearchableSelect = function(select) {
       return option.dataset.value === select.value
     })
     setActive(selected >= 0 ? selected : 0)
-    search.focus()
+    root.dispatchEvent(new CustomEvent('eventyay:dropdown-open', { bubbles: true }))
+    search.focus({ preventScroll: true })
   }
 
   const close = function(restoreFocus) {

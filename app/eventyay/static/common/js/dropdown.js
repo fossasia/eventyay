@@ -8,6 +8,41 @@
 const GLOBAL_INIT_FLAG = 'eventyayDropdownGlobalInit';
 const initializedDropdowns = new WeakSet();
 
+const fitOpenDropdowns = function() {
+    const viewportWidth = document.documentElement.clientWidth;
+    const padding = 8;
+    document.querySelectorAll('.dropdown-viewport-shifted').forEach(function(menu) {
+        menu.classList.remove('dropdown-viewport-shifted');
+        menu.style.removeProperty('--dropdown-viewport-left');
+    });
+    document.querySelectorAll([
+        'details.dropdown[open] > .dropdown-content',
+        '.choices.is-open > .choices__list--dropdown',
+        '.searchable-select.is-open > .searchable-select__panel',
+        '.open > .dropdown-menu:has(> li > a)',
+        '.select2-container--open > .select2-dropdown',
+    ].join(',')).forEach(function(menu) {
+        const rect = menu.getBoundingClientRect();
+        if (!rect.width) return;
+        const left = Math.max(padding, Math.min(rect.left, viewportWidth - padding - rect.width));
+        if (left !== rect.left) {
+            const marginLeft = parseFloat(window.getComputedStyle(menu).marginLeft) || 0;
+            const offset = menu.offsetLeft - marginLeft + left - rect.left;
+            menu.style.setProperty('--dropdown-viewport-left', `${offset}px`);
+            menu.classList.add('dropdown-viewport-shifted');
+        }
+    });
+};
+
+let fitFrame = null;
+const scheduleDropdownFit = function() {
+    if (fitFrame !== null) return;
+    fitFrame = requestAnimationFrame(function() {
+        fitFrame = null;
+        fitOpenDropdowns();
+    });
+};
+
 const getElementTopInContainer = function(element, container) {
     if (element.offsetParent === container) {
         return element.offsetTop;
@@ -67,6 +102,28 @@ const ensureGlobalListeners = function() {
         });
     };
     document.addEventListener('pointerdown', handlePossibleOutsideInteraction, true);
+
+    document.addEventListener('toggle', scheduleDropdownFit, true);
+    document.addEventListener('showDropdown', fitOpenDropdowns);
+    document.addEventListener('hideDropdown', scheduleDropdownFit);
+    document.addEventListener('eventyay:dropdown-open', fitOpenDropdowns);
+    document.addEventListener('click', function(event) {
+        if (event.target instanceof Element && event.target.closest('.dropdown-toggle, .select2-container')) {
+            scheduleDropdownFit();
+        }
+    }, true);
+    document.addEventListener('keydown', function(event) {
+        if (event.target instanceof Element && event.target.closest('.dropdown-toggle, .dropdown-menu, .select2-container')) {
+            scheduleDropdownFit();
+        }
+    }, true);
+    document.addEventListener('input', function(event) {
+        if (event.target instanceof Element
+            && event.target.matches('.choices__input, .searchable-select__search, .select2-search__field')) {
+            scheduleDropdownFit();
+        }
+    });
+    window.addEventListener('resize', scheduleDropdownFit);
 
     document.addEventListener('keydown', function(event) {
         if (event.key !== 'Escape' && event.key !== 'Esc') return;

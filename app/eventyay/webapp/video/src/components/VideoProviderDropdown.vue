@@ -203,7 +203,7 @@ export default {
 	.provider-menu
 		display: flex
 		flex-direction: column
-		min-width: 220px
+		min-width: unquote('min(220px, calc(100vw - 16px))')
 		position: relative
 		z-index: 1200
 	.provider-option
@@ -211,13 +211,16 @@ export default {
 		align-items: center
 		gap: 8px
 		width: 100%
-		height: 36px
-		padding: 0 16px
+		min-height: 36px
+		padding: 6px 16px
 		border: 0
 		background: transparent
 		color: inherit
 		font: inherit
 		text-align: left
+		white-space: normal
+		word-break: normal
+		overflow-wrap: anywhere
 		cursor: pointer
 		&:hover,
 		&:focus
@@ -226,4 +229,7 @@ export default {
 			outline: none
 		.mdi
 			font-size: 18px
+			flex-shrink: 0
+		span
+			min-width: 0
 </style>

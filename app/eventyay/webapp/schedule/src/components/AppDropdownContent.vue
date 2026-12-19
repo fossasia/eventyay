@@ -31,6 +31,9 @@ export default {
   max-width: calc(100% - 40px);
   max-height: 350px;
   overflow-y: auto;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 .dropdown-content .checkbox-line {
   margin: 8px;
