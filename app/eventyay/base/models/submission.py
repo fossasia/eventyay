@@ -11,7 +11,7 @@ from django.core.validators import MinValueValidator
 from django.db import models, transaction
 from django.db.models import JSONField, Q
 from django.db.models.fields.files import FieldFile
-from django.db.models.signals import m2m_changed, post_save
+from django.db.models.signals import m2m_changed, post_delete, post_save
 from django.dispatch import receiver
 from django.shortcuts import get_object_or_404
 from django.utils.crypto import get_random_string
@@ -1417,10 +1417,15 @@ class SubmissionFavourite(PretalxModel):
 def invalidate_early_speakers_on_assignment(sender, instance, action, reverse, **kwargs):
     if reverse or action not in {'post_add', 'post_remove', 'post_clear'}:
         return
-    if instance.state in SubmissionStates.accepted_states and instance.event.get_feature_flag(
-        'publish_speakers_early'
-    ):
+    if instance.state == SubmissionStates.CONFIRMED and instance.event.get_feature_flag('publish_speakers_early'):
         bump_schedule_cache_version_on_commit(instance.event_id)
+
+
+@receiver(post_save, sender=SpeakerRole)
+@receiver(post_delete, sender=SpeakerRole)
+def invalidate_early_speakers_on_role_change(sender, instance, **kwargs):
+    # Direct through-model writes (including imports) bypass m2m_changed.
+    bump_schedule_cache_version_on_commit(instance.submission.event_id)
 
 
 @receiver(post_save, sender=Submission)

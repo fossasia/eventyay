@@ -236,9 +236,8 @@ def speaker_has_public_accepted_submissions(user, profile):
     if not profile or not profile.user_id:
         return False
     event = getattr(profile, 'event', None)
-    if not accepted_sessions_publicly_visible(event) and not (
-        pre_release_speakers_enabled(event) and profile.removed_at is None
-    ):
+    accepted_public = accepted_sessions_publicly_visible(event)
+    if not accepted_public and not (pre_release_speakers_enabled(event) and profile.removed_at is None):
         return False
     # submission.py imports this module before SubmissionStates is defined.
     from eventyay.base.models.submission import SubmissionStates
@@ -246,7 +245,7 @@ def speaker_has_public_accepted_submissions(user, profile):
     with scope(event=event):
         return profile.user.submissions.filter(
             event=event,
-            state__in=SubmissionStates.accepted_states,
+            state__in=SubmissionStates.accepted_states if accepted_public else (SubmissionStates.CONFIRMED,),
         ).exists()
 
 
@@ -318,7 +317,7 @@ def public_speaker_profiles(event):
     with scope(event=event):
         profiles = SpeakerProfile.objects.filter(event=event, removed_at__isnull=True)
         if pre_release_speakers_enabled(event):
-            speakers = event.submissions.filter(state__in=SubmissionStates.accepted_states).values('speakers')
+            speakers = event.submissions.filter(state=SubmissionStates.CONFIRMED).values('speakers')
         else:
             speakers = event.speakers
         return profiles.filter(user__in=speakers)

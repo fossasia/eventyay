@@ -8,7 +8,7 @@ from django.urls import reverse
 from django_scopes import scope
 
 from eventyay.base.models import SpeakerProfile
-from eventyay.base.models.submission import Submission
+from eventyay.base.models.submission import SpeakerRole, Submission
 from eventyay.talk_rules.agenda import is_pre_agenda_featured_public, is_speaker_viewable
 
 User = get_user_model()
@@ -291,7 +291,7 @@ def test_early_speaker_lineup(client, event, released, django_capture_on_commit_
             return talk
 
         for position, (name, state) in enumerate([
-            ('Ada', 'accepted'), ('Zoe', 'confirmed'), ('Ben', 'accepted'),
+            ('Ada', 'confirmed'), ('Zoe', 'confirmed'), ('Ben', 'confirmed'), ('Max', 'accepted'),
             ('Cam', 'submitted'), ('Dan', 'rejected'), ('Eve', 'withdrawn'),
         ], start=1):
             person = User.objects.create_user(email=f'{name}@example.org', fullname=name, password='testpass123')
@@ -300,10 +300,34 @@ def test_early_speaker_lineup(client, event, released, django_capture_on_commit_
             if name == 'Ada':
                 ada = person
                 first = talk
-                second = add_session(person, 'Second session', 'accepted')
-                add_session(person, 'Secret title', 'submitted')
+                second = add_session(person, 'Second session', 'confirmed')
+                add_session(person, 'Secret title', 'accepted')
+            elif name == 'Zoe':
+                zoe = person
+            elif name == 'Max':
+                max_user = person
 
+        with django_capture_on_commit_callbacks(execute=True):
+            first.speakers.add(zoe)
+
+    assert 'View all speakers' in client.get(event.urls.base).content.decode()
     assert [row['name'] for row in lineup()] == ['Zoe', 'Ben', 'Ada']
+    with scope(event=event):
+        speaker = SpeakerProfile.objects.get(event=event, user=ada)
+        with django_capture_on_commit_callbacks(execute=True):
+            speaker.display_name = 'Ada updated'
+            speaker.save(update_fields=['display_name'])
+        assert lineup()[-1]['name'] == 'Ada updated'
+        with django_capture_on_commit_callbacks(execute=True):
+            speaker.display_name = 'Ada'
+            speaker.save(update_fields=['display_name'])
+        assert lineup()[-1]['name'] == 'Ada'
+        with django_capture_on_commit_callbacks(execute=True):
+            role = SpeakerRole.objects.create(user=max_user, submission=first)
+        assert len(lineup()) == 4
+        with django_capture_on_commit_callbacks(execute=True):
+            role.delete()
+        assert len(lineup()) == 3
     assert [row['name'] for row in lineup(sort='featured')] == ['Zoe', 'Ben', 'Ada']
     assert [row['name'] for row in lineup(track='999', language='xx')] == ['Zoe', 'Ben', 'Ada']
     assert [row['name'] for row in lineup(q='Second session')] == ['Ada']
@@ -313,9 +337,12 @@ def test_early_speaker_lineup(client, event, released, django_capture_on_commit_
     assert meta['feature_flags']['featured_speakers_enabled']
     assert not meta['tracks'] and not meta['content_locales']
     profile = client.get(reverse('agenda:speaker', kwargs={**kwargs, 'code': ada.code}))
-    cards = json.loads(profile.context['schedule_json'])['talks']
+    payload = json.loads(profile.context['schedule_json'])
+    assert {row['name'] for row in payload['speakers']} == {'Ada', 'Zoe'}
+    cards = payload['talks']
     assert {card['code'] for card in cards} == {first.code, second.code}
     for card in cards:
+        assert not card['detail_available']
         assert card['schedule_pending']
         assert card['start'] is card['end'] is card['room'] is None
 

@@ -73,7 +73,7 @@ class EventForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18nModelForm):
     )
     publish_speakers_early = forms.BooleanField(
         label=_('Publish speakers page before schedule release'),
-        help_text=_('List speakers with accepted or confirmed sessions without showing times or rooms.'),
+        help_text=_('List speakers with confirmed sessions without showing times or rooms.'),
         required=False,
     )
     session_popularity_enabled = forms.BooleanField(

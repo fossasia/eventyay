@@ -348,7 +348,7 @@ export function talkToSession (talk, {
 		base.fav_count = normalizePopularityCount(talk)
 	}
 	if (isPending) {
-		return { ...base, start: null, end: null, schedule_pending: true, room: null }
+		return { ...base, start: null, end: null, schedule_pending: true, room: null, detail_available: talk.detail_available }
 	}
 	return {
 		...base,

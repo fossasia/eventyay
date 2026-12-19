@@ -481,6 +481,8 @@ def should_bump_schedule_cache_for_speaker_profile(instance, **kwargs) -> bool:
     user_id = instance.user_id
     if not event or not user_id:
         return False
+    if event.get_feature_flag('publish_speakers_early'):
+        return True
     if speaker_profile_has_released_slot(event, user_id) or instance.is_featured:
         return True
     if kwargs.get('created'):

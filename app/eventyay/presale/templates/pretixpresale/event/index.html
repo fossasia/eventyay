@@ -378,6 +378,10 @@
                 {% vite_app_scripts 'schedule' 'src/main-wc.js' fallback='schedule/pretalx-schedule.js' %}
                 <pretalx-schedule event-url="{{ request.event.urls.base }}" locale="{{ request.LANGUAGE_CODE }}" view="featured-speakers" speakers-list-public="{% if featured_speakers_list_public %}true{% else %}false{% endif %}" style="--pretalx-clr-primary: {{ request.event.visible_primary_color }}"></pretalx-schedule>
             </section>
+        {% elif featured_speakers_list_public %}
+            <p class="text-center">
+                <a href="{{ request.event.talk_speaker_url }}">{% trans "View all speakers" %}</a>
+            </p>
         {% endif %}
     {% endif %}
     {% if guest_checkout_allowed %}

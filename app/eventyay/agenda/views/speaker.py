@@ -77,7 +77,7 @@ def public_speaker_search_q(event, query: str) -> Q:
         search_q |= Q(
             user__submissions__event=event,
             user__submissions__title__icontains=query,
-            user__submissions__state__in=SubmissionStates.accepted_states,
+            user__submissions__state=SubmissionStates.CONFIRMED,
         )
     elif schedule:
         search_q |= Q(

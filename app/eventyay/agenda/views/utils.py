@@ -817,12 +817,34 @@ def build_pending_speaker_schedule_json(event, user, speaker_code, featured):
         # Never read draft or unpublished slots, even for sessions already placed.
         with scope(event=event):
             submissions = (
-                event.submissions.filter(speakers=profile.user, state__in=SubmissionStates.accepted_states)
-                .select_related('submission_type')
+                event.submissions.filter(speakers=profile.user, state=SubmissionStates.CONFIRMED)
+                .select_related('submission_type', 'event')
                 .prefetch_related('speakers', 'tags')
                 .order_by('title', 'pk')
             )
-            data['talks'] = [_pending_featured_talk_data(submission, event) for submission in submissions]
+            show_all = accepted_sessions_publicly_visible(event)
+            show_featured = are_featured_speakers_visible(user, event)
+            featured_codes = set()
+            if show_featured:
+                featured_codes = set(
+                    public_speaker_profiles(event).filter(is_featured=True).values_list('user__code', flat=True)
+                )
+            for submission in submissions:
+                card = _pending_featured_talk_data(submission, event)
+                card['detail_available'] = bool(
+                    show_all or is_submission_visible_via_featured(user, submission)
+                    or featured_codes.intersection(card['speakers'])
+                )
+                data['talks'].append(card)
+            codes = {code for card in data['talks'] for code in card['speakers']}
+            profiles = (
+                public_speaker_profiles(event).filter(user__code__in=codes).exclude(pk=profile.pk)
+                .select_related('user', 'event').prefetch_related('social_links')
+            )
+            data['speakers'].extend(speaker_dict_from_profile(event, other) for other in profiles)
+            allowed = {speaker['code'] for speaker in data['speakers']}
+            for card in data['talks']:
+                card['speakers'] = [code for code in card['speakers'] if code in allowed]
     else:
         schedule = event.current_schedule or getattr(event, 'wip_schedule', None)
         _apply_pending_speaker_talks(data, event, user, schedule, {speaker_code}, featured=featured)

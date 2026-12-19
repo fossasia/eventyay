@@ -165,6 +165,7 @@ export default {
 			return this.scheduleData?.hasAmPm ?? this.hasAmPm
 		},
 		link () {
+			if (this.session.detail_available === false) return null
 			return this.generateSessionLinkUrl({eventUrl: this.eventUrl, session: this.session})
 		},
 		sessionHref () {
@@ -318,6 +319,7 @@ export default {
 	},
 	methods: {
 		onSessionClick (event) {
+			if (this.session.detail_available === false) return
 			this.onSessionLinkClick(event, this.session)
 		},
 		speakerLabel (speaker) {

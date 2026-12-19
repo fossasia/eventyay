@@ -87,6 +87,7 @@ from eventyay.presale.views.organizer import (
     filter_qs_by_attr,
     weeks_for_template,
 )
+from eventyay.talk_rules.agenda import public_speakers_list_available
 from ...eventyay_common.utils import encode_email
 from . import (
     CartMixin,
@@ -969,14 +970,12 @@ class EventIndex(EventViewMixin, EventListMixin, CartMixin, TemplateView):
         context['featured_speakers'] = []
         context['featured_speakers_widget_schedule'] = None
         context['featured_speakers_widget_schedule_json'] = ''
-        context['featured_speakers_list_public'] = False
-
         event = self.request.event
+        context['featured_speakers_list_public'] = public_speakers_list_available(self.request.user, event)
         schedule_data = get_or_build_landing_featured_widget_schedule(event, self.request.user)
         if schedule_data:
             context['featured_speakers'] = schedule_data.get('speakers') or []
             context['featured_speakers_widget_schedule'] = schedule_data
-            context['featured_speakers_list_public'] = schedule_data.get('speakers_list_public', False)
             context['featured_speakers_widget_schedule_json'] = serialize_widget_schedule_data(
                 schedule_data,
                 event=event,
