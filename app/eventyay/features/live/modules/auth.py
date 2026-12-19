@@ -58,6 +58,63 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 
 logger = logging.getLogger(__name__)
 
+
+def existing_kiosk_short_token(event, token_id, jwt_config):
+    """Return an unexpired short token already issued for this kiosk, if any."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    secret = jwt_config.get("secret", "")
+    audience = jwt_config.get("audience", "")
+    issuer = jwt_config.get("issuer", "")
+    rows = ShortToken.objects.filter(event=event, expires__gt=now).only(
+        "short_token", "long_token"
+    )
+    for row in rows.iterator():
+        try:
+            payload = jwt.decode(
+                row.long_token,
+                secret,
+                algorithms=["HS256"],
+                audience=audience,
+                issuer=issuer,
+            )
+        except jwt.InvalidTokenError:
+            continue
+        if payload.get("uid") == token_id and payload.get("traits") == ["-kiosk"]:
+            return row.short_token
+    return None
+
+
+def issue_kiosk_login_token(event, token_id):
+    """Return a kiosk login token, reusing an unexpired one when it exists."""
+    cfg = getattr(event, "config", None) or {}
+    jwt_secrets = cfg.get("JWT_secrets") or []
+    if not jwt_secrets or not token_id:
+        return None
+    jwt_config = jwt_secrets[0]
+    existing = existing_kiosk_short_token(event, token_id, jwt_config)
+    if existing:
+        return existing
+    iat = datetime.datetime.now(datetime.timezone.utc)
+    exp = iat + datetime.timedelta(days=365)
+    payload = {
+        "iss": jwt_config.get("issuer", ""),
+        "aud": jwt_config.get("audience", ""),
+        "exp": exp,
+        "iat": iat,
+        "uid": token_id,
+        "traits": ["-kiosk"],
+    }
+    token = jwt.encode(payload, jwt_config.get("secret", ""), algorithm="HS256")
+    short_token = ShortToken(event=event, long_token=token, expires=exp)
+    short_token.save()
+    return short_token.short_token
+
+
+def attach_kiosk_launch_tokens(event, users):
+    for user in users:
+        user["token"] = issue_kiosk_login_token(event, user.get("token_id"))
+    return users
+
 DROP_EXCESS_CHANNELS_LUA = """
 local total_channels = redis.call("LLEN", KEYS[1])
 local connection_limit = tonumber(ARGV[1])
@@ -538,6 +595,16 @@ class AuthModule(BaseModule):
             ),
             trait_badges_map=self._event_config().get("trait_badges_map"),
         )
+        if body.get("type") == User.UserType.KIOSK and users:
+            can_launch = await self.consumer.event.has_permission_async(
+                user=self.consumer.user,
+                permission=Permission.EVENT_KIOSKS_MANAGE,
+            )
+            if can_launch:
+                users = await database_sync_to_async(attach_kiosk_launch_tokens)(
+                    self.consumer.event,
+                    users,
+                )
         await self.consumer.send_success({"results": users})
 
     @command("list.search")
@@ -737,28 +804,7 @@ class AuthModule(BaseModule):
                 trait_badges_map=None,
                 include_client_state=True,
             )
-            cfg = self._event_config()
-            jwt_secrets = cfg.get("JWT_secrets") or []
-            if not jwt_secrets:
-                # Fail gracefully if JWT secrets are not configured
-                user["token"] = None
-                return user
-            jwt_config = jwt_secrets[0]
-            iat = datetime.datetime.now(datetime.timezone.utc)
-            exp = iat + datetime.timedelta(days=365)
-            payload = {
-                "iss": jwt_config.get("issuer", ""),
-                "aud": jwt_config.get("audience", ""),
-                "exp": exp,
-                "iat": iat,
-                "uid": user["token_id"],
-                "traits": ["-kiosk"],
-            }
-
-            token = jwt.encode(payload, jwt_config.get("secret", ""), algorithm="HS256")
-            st = ShortToken(event=self.consumer.event, long_token=token, expires=exp)
-            st.save()
-            user["token"] = st.short_token
+            user["token"] = issue_kiosk_login_token(self.consumer.event, user.get("token_id"))
             return user
 
         user = await get_user(body.get("id"))

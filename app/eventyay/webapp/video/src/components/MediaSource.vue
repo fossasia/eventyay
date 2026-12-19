@@ -1,6 +1,6 @@
 <template lang="pug">
-teleport(to="#room-manage-player", :disabled="!embedInStage")
-	.c-media-source(:class="{'in-background': background, 'in-room-manager': inRoomManager, 'is-embedded': embedInStage}")
+teleport(:to="stageTeleportTarget || '#room-manage-player'", :disabled="!embedInStage", defer)
+	.c-media-source(ref="mediaRoot", :class="{'in-background': background, 'in-room-manager': inRoomManager, 'is-embedded': embedInStage}")
 		transition(name="background-room")
 			router-link.background-room(v-if="background && !isVideoCall && !call", :to="backgroundRoomLink")
 				.description
@@ -280,12 +280,37 @@ const iframeOffline = computed(() => {
 
 const inRoomManager = computed(() => route.name === 'room:manage');
 const embedInStage = ref(false);
+const mediaRoot = ref(null);
+const stageTeleportTarget = ref(null);
 
 function stageHostElement() {
 	return document.getElementById('room-manage-player');
 }
 
 let stageSizeObserver = null;
+let stageHostObserver = null;
+
+function stopWatchingStageHost() {
+	stageHostObserver?.disconnect();
+	stageHostObserver = null;
+}
+
+function watchForStageHost(path) {
+	stopWatchingStageHost();
+	if (typeof MutationObserver === 'undefined') return;
+	stageHostObserver = new MutationObserver(() => {
+		if (props.background || route.name !== 'room:manage') {
+			stopWatchingStageHost();
+			return;
+		}
+		// A newer call already replaced this observer. Do not disconnect that one.
+		if (route.fullPath !== path) return;
+		if (!stageHostElement()) return;
+		stopWatchingStageHost();
+		syncStageEmbed();
+	});
+	stageHostObserver.observe(document.body, { childList: true, subtree: true });
+}
 
 function placeStageIframe() {
 	const iframe = iframeEl.value;
@@ -331,18 +356,34 @@ function placeStageIframe() {
 
 async function syncStageEmbed() {
 	const path = route.fullPath;
-	embedInStage.value = false;
-	placeStageIframe();
-	await nextTick();
-	await nextTick();
-	if (route.fullPath !== path || props.background || route.name !== 'room:manage') return;
-	let host = stageHostElement();
-	if (!host) {
-		await new Promise((resolve) => requestAnimationFrame(resolve));
-		host = stageHostElement();
+	const wantsStage = route.name === 'room:manage' && !props.background;
+	if (!wantsStage) {
+		embedInStage.value = false;
+		stageTeleportTarget.value = null;
+		stopWatchingStageHost();
+		placeStageIframe();
+		return;
 	}
-	if (route.fullPath !== path || props.background || route.name !== 'room:manage') return;
-	embedInStage.value = Boolean(host && host.isConnected);
+	const host = stageHostElement();
+	if (!host) {
+		embedInStage.value = false;
+		stageTeleportTarget.value = null;
+		placeStageIframe();
+		watchForStageHost(path);
+		return;
+	}
+	stopWatchingStageHost();
+	const root = mediaRoot.value;
+	if (stageTeleportTarget.value !== host || (root && !host.contains(root))) {
+		stageTeleportTarget.value = null;
+		embedInStage.value = false;
+		await nextTick();
+		if (route.fullPath !== path || props.background || route.name !== 'room:manage') return;
+		stageTeleportTarget.value = stageHostElement();
+	}
+	embedInStage.value = Boolean(stageTeleportTarget.value);
+	await nextTick();
+	if (route.fullPath !== path) return;
 	placeStageIframe();
 }
 
@@ -543,6 +584,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
 	isUnmounted.value = true;
+	stopWatchingStageHost();
 	stageSizeObserver?.disconnect();
 	stageSizeObserver = null;
 	window.removeEventListener('message', onWindowMessage);
@@ -1228,15 +1270,9 @@ defineExpose({ isPlaying });
 	width: 0
 	height: 0
 	&.is-embedded
-		position: absolute
-		top: 0
-		right: 0
-		bottom: 0
-		left: 0
-		width: auto
-		height: auto
 		z-index: 2
 		pointer-events: none
+		.c-video-call-frame,
 		.vimeo-chromeless-play-control,
 		.iframe-error,
 		.iframe-consent-gate,
@@ -1352,11 +1388,19 @@ defineExpose({ isPlaying });
 		z-index: 200
 		overflow: hidden
 		background-color: #ffffff
-.c-media-source.is-embedded .c-livestream:not(.size-tiny):not(.background),
-.c-media-source.is-embedded .c-video-call-frame:not(.size-tiny):not(.background),
-.c-media-source.is-embedded .iframe-error:not(.size-tiny):not(.background),
-.c-media-source.is-embedded .iframe-consent-gate:not(.size-tiny):not(.background),
-.c-media-source.is-embedded .player-load-error:not(.size-tiny):not(.background)
+#room-manage-player > .c-media-source.is-embedded
+	position: absolute
+	top: 0
+	right: 0
+	bottom: 0
+	left: 0
+	width: auto
+	height: auto
+#room-manage-player > .c-media-source.is-embedded .c-livestream:not(.size-tiny):not(.background),
+#room-manage-player > .c-media-source.is-embedded .c-video-call-frame:not(.size-tiny):not(.background),
+#room-manage-player > .c-media-source.is-embedded .iframe-error:not(.size-tiny):not(.background),
+#room-manage-player > .c-media-source.is-embedded .iframe-consent-gate:not(.size-tiny):not(.background),
+#room-manage-player > .c-media-source.is-embedded .player-load-error:not(.size-tiny):not(.background)
 	position: absolute
 	top: 0
 	right: 0

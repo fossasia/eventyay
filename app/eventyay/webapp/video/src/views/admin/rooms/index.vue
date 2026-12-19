@@ -25,7 +25,7 @@
 			.drag
 			.name {{ $t('Name') }}
 			.type {{ $t('Room Type') }}
-		SlickList.tbody(v-if="rooms", v-model:list="rooms", lockAxis="y", :useDragHandle="true", helperClass="sorting-helper", v-scrollbar.y="", @update:list="onListSort")
+		SlickList.tbody(v-if="rooms", v-model:list="rooms", lockAxis="y", :useDragHandle="true", helperClass="sorting-helper", @update:list="onListSort")
 			RoomListItem(
 				v-for="(room, index) of rooms",
 				:index="index",
@@ -156,8 +156,11 @@ export default {
 .c-admin-rooms
 	display: flex
 	flex-direction: column
+	flex: 1 1 auto
+	height: 100%
 	min-height: 0
 	min-width: 0
+	overflow: hidden
 	background-color: $clr-white
 	.ui-page-header
 		.title-row
@@ -193,7 +196,12 @@ export default {
 	}
 	.rooms-list
 		flex-table()
+		min-height: 0
 		min-width: 0
+		.tbody
+			min-height: 0
+			overflow-x: hidden
+			overflow-y: auto
 		.header, .c-room-list-item
 			.drag, .handle
 				flex: none
