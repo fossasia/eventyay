@@ -133,8 +133,11 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
 
     @cached_property
     def before_release(self):
-        """The pre-release list: speakers with accepted sessions, without schedule data."""
-        return shows_pre_release_speakers_list(self.request.user, self.request.event)
+        """The pre-release list: speakers with confirmed sessions, without schedule data.
+
+        Every visitor gets the same list, as for the cards and filter metadata.
+        """
+        return shows_pre_release_speakers_list(AnonymousUser(), self.request.event)
 
     def has_permission(self):
         return can_list_public_speakers(self.request.user, self.request.event)

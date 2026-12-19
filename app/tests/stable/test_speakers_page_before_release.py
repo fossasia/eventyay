@@ -16,6 +16,7 @@ from eventyay.base.models import SpeakerProfile, Submission, SubmissionStates, S
 from eventyay.base.models.submission import SpeakerRole
 from eventyay.talk_rules.agenda import public_speakers_nav_available
 
+
 User = get_user_model()
 
 
@@ -75,8 +76,8 @@ def line_up(event):
         event.save(update_fields=['talks_published'])
         _set_flags(event, show_schedule=True, show_featured_speakers='never')
         speakers = {
-            'accepted': _speaker(event, 'Ada Accepted', state=SubmissionStates.ACCEPTED, biography='Loves compilers'),
-            'confirmed': _speaker(event, 'Cy Confirmed', state=SubmissionStates.CONFIRMED),
+            'confirmed': _speaker(event, 'Cy Confirmed', state=SubmissionStates.CONFIRMED, biography='Loves compilers'),
+            'accepted': _speaker(event, 'Ada Accepted', state=SubmissionStates.ACCEPTED),
             'submitted': _speaker(event, 'Sam Submitted', state=SubmissionStates.SUBMITTED),
             'rejected': _speaker(event, 'Rita Rejected', state=SubmissionStates.REJECTED),
             'withdrawn': _speaker(event, 'Wes Withdrawn', state=SubmissionStates.WITHDRAWN),
@@ -84,17 +85,26 @@ def line_up(event):
                 event, 'Zed Featured', state=SubmissionStates.CONFIRMED, featured=True, position=1
             ),
             'featured_first': _speaker(
-                event, 'Yan Featured', state=SubmissionStates.ACCEPTED, featured=True, position=0
+                event, 'Yan Featured', state=SubmissionStates.CONFIRMED, featured=True, position=0
             ),
-            'featured_no_session': _speaker(event, 'Fay Featured', featured=True, position=2),
+            'featured_accepted': _speaker(
+                event, 'Xia Featured', state=SubmissionStates.ACCEPTED, featured=True, position=2
+            ),
+            'featured_no_session': _speaker(event, 'Fay Featured', featured=True, position=3),
         }
-        # A second accepted session must not list the speaker twice.
-        _, first = speakers['accepted']
-        second = Submission.objects.create(
-            event=event, submission_type=first.submission_type, title='Second talk', state=SubmissionStates.ACCEPTED
-        )
-        SpeakerRole.objects.create(submission=second, user=first.speakers.first())
+        # A second confirmed session must not list the speaker twice; an accepted one stays hidden.
+        profile, first = speakers['confirmed']
+        for title, state in (('Second talk', SubmissionStates.CONFIRMED), ('Accepted talk', SubmissionStates.ACCEPTED)):
+            extra = Submission.objects.create(
+                event=event, submission_type=first.submission_type, title=title, state=state
+            )
+            SpeakerRole.objects.create(submission=extra, user=profile.user)
     return speakers
+
+
+def _submission(event, title):
+    with scope(event=event):
+        return Submission.objects.get(event=event, title=title)
 
 
 @pytest.mark.django_db
@@ -105,18 +115,16 @@ def test_setting_off_keeps_speakers_page_closed_before_release(client, event, li
 
 
 @pytest.mark.django_db
-def test_pre_release_list_shows_accepted_and_confirmed_speakers_once(client, event, line_up):
+def test_pre_release_list_shows_confirmed_speakers_once(client, event, line_up):
     with scope(event=event):
         _set_flags(event, show_speakers_before_release=True)
         assert public_speakers_nav_available(AnonymousUser(), event) is True
 
     page = client.get(_url(event, 'speakers'))
     assert page.status_code == 200
-    names = _listed_names(client, event)
-    # Featured speakers with an accepted session first, in the organizer's order; then everyone else.
-    assert names[:2] == ['Yan Featured', 'Zed Featured']
-    assert sorted(names[2:]) == ['Ada Accepted', 'Cy Confirmed']
-    assert len(names) == 4
+    # Featured speakers with a confirmed session first, in the organizer's order; then everyone else.
+    # Speakers whose sessions are only accepted, submitted, rejected or withdrawn are not listed.
+    assert _listed_names(client, event) == ['Yan Featured', 'Zed Featured', 'Cy Confirmed']
 
 
 @pytest.mark.django_db
@@ -124,20 +132,40 @@ def test_pre_release_list_shows_accepted_and_confirmed_speakers_once(client, eve
 def test_pre_release_list_ignores_featured_speakers_setting(client, event, line_up, show_featured_speakers):
     with scope(event=event):
         _set_flags(event, show_speakers_before_release=True, show_featured_speakers=show_featured_speakers)
-    assert len(_listed_names(client, event)) == 4
+    assert len(_listed_names(client, event)) == 3
 
 
 @pytest.mark.django_db
-def test_withdrawing_last_accepted_session_removes_speaker_immediately(client, event, line_up):
+def test_withdrawing_last_confirmed_session_removes_speaker_immediately(client, event, line_up):
     with scope(event=event):
         _set_flags(event, show_speakers_before_release=True)
     assert 'Cy Confirmed' in _listed_names(client, event)
 
     with scope(event=event):
-        _, submission = line_up['confirmed']
-        submission.state = SubmissionStates.WITHDRAWN
-        submission.save(update_fields=['state'])
+        _, first = line_up['confirmed']
+        first.state = SubmissionStates.WITHDRAWN
+        first.save(update_fields=['state'])
+    # One confirmed session is left.
+    assert 'Cy Confirmed' in _listed_names(client, event)
+
+    second = _submission(event, 'Second talk')
+    with scope(event=event):
+        second.state = SubmissionStates.WITHDRAWN
+        second.save(update_fields=['state'])
     assert 'Cy Confirmed' not in _listed_names(client, event)
+
+
+@pytest.mark.django_db
+def test_session_going_back_to_accepted_removes_speaker_immediately(client, event, line_up):
+    with scope(event=event):
+        _set_flags(event, show_speakers_before_release=True)
+    assert 'Zed Featured' in _listed_names(client, event)
+
+    with scope(event=event):
+        _, submission = line_up['featured_second']
+        submission.state = SubmissionStates.ACCEPTED
+        submission.save(update_fields=['state'])
+    assert 'Zed Featured' not in _listed_names(client, event)
 
 
 @pytest.mark.django_db
@@ -158,10 +186,10 @@ def test_search_and_featured_sort_work_and_schedule_filters_are_hidden(client, e
         assert speaker_public_field_flags(event)[1] is True
 
     assert _listed_names(client, event, q='Cy Conf') == ['Cy Confirmed']
-    assert _listed_names(client, event, q='compilers') == ['Ada Accepted']
+    assert _listed_names(client, event, q='compilers') == ['Cy Confirmed']
     assert _listed_names(client, event, featured='true') == ['Yan Featured', 'Zed Featured']
     # The track filter is ignored before release.
-    assert len(_listed_names(client, event, track='1')) == 4
+    assert len(_listed_names(client, event, track='1')) == 3
 
     meta = json.loads(client.get(_url(event, 'speakers')).context['speakers_meta_json'])
     assert meta['tracks'] == []
@@ -175,8 +203,9 @@ def test_list_cards_show_sessions_as_to_be_announced(client, event, line_up):
         _set_flags(event, show_speakers_before_release=True)
     response = client.get(_url(event, 'speakers'), {'format': 'json'})
     cards = {card['name']: card for card in response.json()['results']}
-    sessions = cards['Ada Accepted']['sessions']
-    assert sorted(session['title'] for session in sessions) == ['Second talk', 'Talk by Ada Accepted']
+    sessions = cards['Cy Confirmed']['sessions']
+    # Only confirmed sessions; the accepted one stays hidden.
+    assert sorted(session['title'] for session in sessions) == ['Second talk', 'Talk by Cy Confirmed']
     for session in sessions:
         assert session['schedule_pending'] is True
         assert session['start'] is None
@@ -188,21 +217,26 @@ def test_speaker_and_talk_pages_open_for_listed_speakers(client, event, line_up)
     with scope(event=event):
         _set_flags(event, show_speakers_before_release=True)
         profile, submission = line_up['confirmed']
-        unlisted, _ = line_up['submitted']
+    second = _submission(event, 'Second talk')
+    accepted_talk = _submission(event, 'Accepted talk')
 
     response = client.get(_url(event, 'speaker', code=profile.user.code))
     assert response.status_code == 200
     assert 'Cy Confirmed' in response.content.decode()
     schedule = json.loads(response.context['schedule_json'])
-    talks = [talk for talk in schedule['talks'] if talk['code'] == submission.code]
-    assert talks and talks[0]['schedule_pending'] is True
-    assert talks[0]['start'] is None and talks[0]['room'] is None
+    talks = {talk['code']: talk for talk in schedule['talks']}
+    # Only confirmed sessions, as to be announced.
+    assert set(talks) == {submission.code, second.code}
+    for talk in talks.values():
+        assert talk['schedule_pending'] is True
+        assert talk['start'] is None and talk['room'] is None
 
-    talk = client.get(_url(event, 'talk.detail', slug=submission.code))
-    assert talk.status_code == 200
+    assert client.get(_url(event, 'talk.detail', slug=submission.code)).status_code == 200
+    assert client.get(_url(event, 'talk.detail', slug=accepted_talk.code)).status_code in (302, 404)
 
-    hidden = client.get(_url(event, 'speaker', code=unlisted.user.code))
-    assert hidden.status_code in (302, 404)
+    for key in ('accepted', 'submitted', 'featured_accepted'):
+        unlisted, _ = line_up[key]
+        assert client.get(_url(event, 'speaker', code=unlisted.user.code)).status_code in (302, 404), key
 
 
 @pytest.mark.django_db
@@ -233,7 +267,7 @@ def test_released_but_unpublished_schedule_shows_pre_release_list(client, event,
         event.release_schedule('v1')
         event.talks_published = False
         event.save(update_fields=['talks_published'])
-    assert len(_listed_names(client, event)) == 4
+    assert len(_listed_names(client, event)) == 3
 
 
 @pytest.mark.django_db

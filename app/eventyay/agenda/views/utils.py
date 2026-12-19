@@ -324,13 +324,13 @@ def _sort_speaker_sessions(sessions: list[dict]) -> list[dict]:
 
 
 def _pre_release_speaker_sessions(event, profiles, show_content_locale) -> dict[int, list[dict]]:
-    """Accepted and confirmed sessions of the listed speakers, as to-be-announced entries without date or room."""
+    """Confirmed sessions of the listed speakers, as to-be-announced entries without date or room."""
     user_ids = [profile.user_id for profile in profiles]
     if not user_ids:
         return {}
     with scope(event=event):
         submissions = (
-            event.submissions.filter(state__in=SubmissionStates.accepted_states, speakers__in=user_ids)
+            event.submissions.filter(state=SubmissionStates.CONFIRMED, speakers__in=user_ids)
             .prefetch_related('speakers')
             .distinct()
             .order_by('title', 'pk')

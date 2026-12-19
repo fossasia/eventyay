@@ -80,13 +80,13 @@ def submission_belongs_to_public_featured_speaker(user, submission):
 
 
 def submission_belongs_to_pre_release_listed_speaker(user, submission):
-    """Sessions on the pre-release speakers list open as to-be-announced talk pages."""
+    """Confirmed sessions on the pre-release speakers list open as to-be-announced talk pages."""
     if not submission or not speakers_page_before_release_active(submission.event):
         return False
     # submission.py imports this module before SubmissionStates is defined.
     from eventyay.base.models.submission import SubmissionStates
 
-    if submission.state not in SubmissionStates.accepted_states:
+    if submission.state != SubmissionStates.CONFIRMED:
         return False
     return submission.speakers.filter(profiles__event=submission.event, profiles__removed_at__isnull=True).exists()
 
@@ -329,13 +329,13 @@ def speakers_page_before_release_active(event) -> bool:
 
 
 def pre_release_speaker_profiles(event):
-    """Speaker profiles listed before release: each speaker with an accepted or confirmed session, once."""
+    """Speaker profiles listed before release: each speaker with a confirmed session, once."""
     from eventyay.base.models import SpeakerProfile, User
 
     # submission.py imports this module before SubmissionStates is defined.
     from eventyay.base.models.submission import SubmissionStates
 
-    speakers = User.objects.filter(submissions__event=event, submissions__state__in=SubmissionStates.accepted_states)
+    speakers = User.objects.filter(submissions__event=event, submissions__state=SubmissionStates.CONFIRMED)
     return SpeakerProfile.objects.filter(event=event, removed_at__isnull=True, user__in=speakers)
 
 
@@ -445,7 +445,7 @@ def pending_public_submission_codes_for_speaker(event, user, speaker_code):
         return set()
 
     featured_speaker = profile.is_featured and are_featured_speakers_visible(user, event)
-    # The pre-release speakers list shows every accepted session of a listed speaker as to be announced.
+    # The pre-release speakers list shows every confirmed session of a listed speaker as to be announced.
     listed_before_release = is_pre_release_listed_profile(profile)
     codes = set()
     with scope(event=event):
@@ -459,7 +459,7 @@ def pending_public_submission_codes_for_speaker(event, user, speaker_code):
         for submission in submissions:
             if (
                 featured_speaker
-                or listed_before_release
+                or (listed_before_release and submission.state == SubmissionStates.CONFIRMED)
                 or is_submission_visible_via_accepted(user, submission)
                 or is_submission_visible_via_featured(user, submission)
             ):
