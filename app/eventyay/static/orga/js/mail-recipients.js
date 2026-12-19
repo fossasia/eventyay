@@ -225,13 +225,12 @@ const initRecipientPreview = () => {
             const link = e.target.closest("[data-remove-filter]")
             if (!link) return
             if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+            if (!window.history || typeof window.history.replaceState !== "function") return
             e.preventDefault()
             const keys = (link.dataset.removeFilter || "").split(",").filter(Boolean)
             const url = new URL(window.location.href)
             keys.forEach((key) => url.searchParams.delete(key))
-            if (window.history && window.history.replaceState) {
-                window.history.replaceState(null, "", url.toString())
-            }
+            window.history.replaceState(null, "", url.toString())
             const notice = link.closest("[data-url-filter]")
             if (notice) notice.remove()
             filterList.querySelectorAll("[data-remove-filter]").forEach((remainingLink) => {
