@@ -1,5 +1,6 @@
 import django.utils.translation
 from django.conf import settings
+from django.contrib.messages import get_messages
 from django.template.defaultfilters import date
 from jinja2 import Environment
 
@@ -11,6 +12,7 @@ from .helpers.jinja import static_url, turnstile_script, turnstile_widget, url_f
 
 jj_globals = {
     'url_for': url_for,
+    'get_messages': get_messages,
     'settings': settings,
     'site_url': settings.SITE_URL,
     'INSTANCE_NAME': settings.INSTANCE_NAME,

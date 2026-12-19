@@ -294,3 +294,15 @@ def test_account_suspended_before_second_factor_is_not_signed_in(client, event, 
     assert '_auth_user_id' not in client.session
     assert 'sso_token' not in response.cookies
     assert 'eventyay_auth_2fa_user' not in client.session
+
+
+def test_confirmation_email_notice_shows_on_verify_page_not_at_checkout(client, event, ticket):
+    checkout_url = start_checkout(client, event, ticket)
+    confirmation_url = sign_up(client, 'new-buyer@example.com', checkout_url)
+
+    response = client.get(reverse('account_email_verification_sent'), secure=True)
+    assert 'Confirmation email sent to new-buyer@example.com' in response.content.decode()
+
+    response = client.post(confirmation_url, secure=True, follow=True)
+    assert '/checkout/' in response.request['PATH_INFO']
+    assert 'Confirmation email sent' not in response.content.decode()
