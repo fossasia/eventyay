@@ -163,6 +163,11 @@ urlpatterns = [
                     name='cfp.field.settings',
                 ),
                 path(
+                    'cfp/questions/step/<str:step>/settings/',
+                    cfp.CfPStepIntroSettings.as_view(),
+                    name='cfp.step.settings',
+                ),
+                path(
                     'cfp/questions/remind/',
                     cfp.CfPQuestionRemind.as_view(),
                     name='cfp.questions.remind',
@@ -412,8 +417,13 @@ urlpatterns = [
                         [
                             path(
                                 '',
-                                speaker.SpeakerDetail.as_view(),
+                                speaker.SpeakerDetailView.as_view(),
                                 name='speakers.view',
+                            ),
+                            path(
+                                'edit',
+                                speaker.SpeakerDetail.as_view(),
+                                name='speakers.edit',
                             ),
                             path(
                                 'reset',
