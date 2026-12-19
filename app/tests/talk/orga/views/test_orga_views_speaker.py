@@ -240,7 +240,7 @@ def test_speaker_profile_photo_preserves_custom_labels_and_help(speaker, event, 
 def test_cfp_speaker_profile_uses_speaker_photo_wording(speaker_client, event):
     event.talks_published = True
     event.save(update_fields=["talks_published"])
-    response = speaker_client.get(event.urls.user, follow=True)
+    response = speaker_client.get(event.urls.user_edit, follow=True)
     assert response.status_code == 200
     assert "Speaker photo" in response.text
     assert 'alt="Speaker photo"' in response.text

@@ -704,6 +704,7 @@ class TestCoSpeakerInviteHardening:
             view.kwargs = {'code': submission.code, 'invitation': submission.invitation_token}
             response = view.post(req, code=submission.code, invitation=submission.invitation_token)
             assert response.status_code == 302
+            assert response.url == event.urls.user_edit
             invitation.refresh_from_db()
             assert invitation.status == SpeakerInvitationStates.ACCEPTED
             assert invited_user in submission.speakers.all()

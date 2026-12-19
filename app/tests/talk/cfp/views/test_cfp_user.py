@@ -605,7 +605,7 @@ def test_cannot_edit_submission_type_after_acceptance(
 
 @pytest.mark.django_db
 def test_profile_page_does_not_allow_gravatar_in_csp(speaker_client, event):
-    response = speaker_client.get(event.urls.user, follow=True)
+    response = speaker_client.get(event.urls.user_edit, follow=True)
 
     assert response.status_code == 200
     csp = _parse_csp(response['Content-Security-Policy'])
@@ -616,7 +616,7 @@ def test_profile_page_does_not_allow_gravatar_in_csp(speaker_client, event):
 @pytest.mark.django_db
 def test_can_edit_profile(speaker, event, speaker_client):
     response = speaker_client.post(
-        event.urls.user,
+        event.urls.user_edit,
         data={
             "name": "Lady Imperator",
             "biography": "Ruling since forever.",
@@ -630,7 +630,7 @@ def test_can_edit_profile(speaker, event, speaker_client):
         assert speaker.profiles.get(event=event).biography == "Ruling since forever."
         assert speaker.fullname == "Lady Imperator"
     response = speaker_client.post(
-        event.urls.user,
+        event.urls.user_edit,
         data={
             "name": "Lady Imperator",
             "biography": "Ruling since forever.",
@@ -650,7 +650,7 @@ def test_must_provide_availabilities(speaker, event, speaker_client):
     event.cfp.fields["availabilities"]["visibility"] = "required"
     event.cfp.save()
     response = speaker_client.post(
-        event.urls.user,
+        event.urls.user_edit,
         data={
             "name": "Lady Imperator",
             "biography": "Ruling since forever.",
@@ -663,7 +663,7 @@ def test_must_provide_availabilities(speaker, event, speaker_client):
         speaker.refresh_from_db()
         assert speaker.profiles.get(event=event).biography != "Ruling since forever."
     response = speaker_client.post(
-        event.urls.user,
+        event.urls.user_edit,
         data={
             "name": "Lady Imperator",
             "biography": "Ruling since forever.",
@@ -681,7 +681,7 @@ def test_must_provide_availabilities(speaker, event, speaker_client):
 @pytest.mark.django_db
 def test_can_edit_login_info(speaker, event, speaker_client):
     response = speaker_client.post(
-        event.urls.user,
+        event.urls.user_edit,
         data={
             "old_password": "speakerpwd1!",
             "email": "new_email@speaker.org",
@@ -699,7 +699,7 @@ def test_can_edit_login_info(speaker, event, speaker_client):
 @pytest.mark.django_db
 def test_can_edit_login_info_wrong_password(speaker, event, speaker_client):
     response = speaker_client.post(
-        event.urls.user,
+        event.urls.user_edit,
         data={
             "old_password": "speakerpwd23!",
             "email": "new_email@speaker.org",
@@ -729,7 +729,7 @@ def test_can_edit_and_update_speaker_answers(
         assert not answer
     f = SimpleUploadedFile("testfile.txt", b"file_content")
     response = speaker_client.post(
-        event.urls.user,
+        event.urls.user_edit,
         data={
             f"question_{speaker_question.id}": "black as the night",
             f"question_{speaker_boolean_question.id}": "True",
@@ -759,7 +759,7 @@ def test_can_edit_and_update_speaker_answers(
         assert (settings.MEDIA_ROOT / file_answer.answer_file.name).exists()
 
     response = speaker_client.post(
-        event.urls.user,
+        event.urls.user_edit,
         data={
             f"question_{speaker_question.id}": "green as the sky",
             "form": "questions",
@@ -772,7 +772,7 @@ def test_can_edit_and_update_speaker_answers(
         assert answer.answer == "green as the sky"
 
     response = speaker_client.post(
-        event.urls.user,
+        event.urls.user_edit,
         data={
             f"question_{speaker_question.id}": "green as the sky",
             "form": "questions",
