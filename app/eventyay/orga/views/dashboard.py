@@ -17,7 +17,7 @@ from eventyay.base.models import Review, Submission, SubmissionStates
 from eventyay.base.models.event import Event
 from eventyay.base.models.log import LogEntry
 from eventyay.base.models.organizer import Organizer
-from eventyay.base.models.profile import SpeakerProfile
+from eventyay.base.models.profile import SpeakerProfile, profiles_without_photo
 from eventyay.base.settings import is_event_series_creation_enabled, is_meetup_creation_enabled
 from eventyay.common.permissions import is_admin_mode_active
 from eventyay.common.text.phrases import phrases
@@ -441,9 +441,11 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                     submission__state=SubmissionStates.CONFIRMED
                 ).count()
             
-            incomplete_speakers_count = SpeakerProfile.objects.filter(
-                Q(event=event, user__in=event.speakers) &
-                (Q(biography__isnull=True) | Q(biography='') | Q(user__avatar__isnull=True) | Q(user__avatar=''))
+            event_speaker_profiles = SpeakerProfile.objects.filter(event=event, user__in=event.speakers)
+            incomplete_speakers_count = event_speaker_profiles.filter(
+                Q(biography__isnull=True)
+                | Q(biography='')
+                | Q(pk__in=profiles_without_photo(event_speaker_profiles).values('pk'))
             ).distinct().count()
 
             pending_notifications_count = event.queued_mails.filter(
@@ -556,7 +558,7 @@ class EventDashboardView(EventPermissionRequired, SubmissionStatsMixin, Template
                     'total_speakers': speaker_profiles.count(),
                     'confirmed_speakers': speaker_profiles.filter(user__submissions__state=SubmissionStates.CONFIRMED, user__submissions__event=event).distinct().count(),
                     'missing_biography': missing_bio_count,
-                    'missing_profile_image': speaker_profiles.filter(Q(user__avatar__isnull=True) | Q(user__avatar='')).count(),
+                    'missing_profile_image': profiles_without_photo(speaker_profiles).count(),
                     'missing_affiliation': missing_org_count,
                     'without_session': speaker_profiles.exclude(
                         user__submissions__in=event.submissions.filter(

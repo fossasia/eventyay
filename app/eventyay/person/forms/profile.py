@@ -28,6 +28,7 @@ from eventyay.base.models.profile import (
     copy_image_file,
     give_account_first_name,
     preserve_profile_display_names,
+    profiles_without_photo,
 )
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.cfp.forms.cfp import CfPFormMixin
@@ -991,7 +992,7 @@ class SpeakerFilterForm(forms.Form):
                 empty_ids = [p.id for p in queryset if is_empty(p.biography)]
                 queryset = queryset.filter(id__in=empty_ids)
             elif readiness == 'missing_profile_image':
-                queryset = queryset.filter(Q(user__avatar__isnull=True) | Q(user__avatar=''))
+                queryset = profiles_without_photo(queryset)
             elif readiness == 'missing_affiliation':
                 import html
                 from django.utils.html import strip_tags

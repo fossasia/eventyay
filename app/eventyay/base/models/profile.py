@@ -408,6 +408,19 @@ class SpeakerProfile(PretalxModel):
             return self.get_photo_url()
 
 
+def profiles_without_photo(queryset):
+    """Narrow ``queryset`` to the speaker profiles that show no photo for their event.
+
+    Agrees with ``SpeakerProfile.has_photo``: the event's own photo counts, and
+    so does a photo from the account's single sign-on profile.
+    """
+    candidates = queryset.filter(
+        models.Q(photo__isnull=True) | models.Q(photo='') | models.Q(photo='False') | models.Q(removed_at__isnull=False)
+    ).select_related('user')
+    missing_ids = [profile.pk for profile in candidates if not profile.has_photo]
+    return queryset.filter(pk__in=missing_ids)
+
+
 def give_account_first_name(user, name) -> bool:
     """Name an account that has no name yet.
 
