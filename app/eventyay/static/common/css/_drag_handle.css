@@ -54,3 +54,14 @@
     width: auto;
   }
 }
+
+/* Lists reordered with Sortable (data-dnd-url): mark where the dragged row will land. */
+[data-dnd-url] > .sortable-ghost > td,
+[data-dnd-url] > .sortable-ghost > th {
+  background-color: var(--color-grey-lighter, #eeeeee);
+  opacity: 0.6;
+}
+
+[data-dnd-url] > .sortable-ghost > td:first-child {
+  box-shadow: inset 3px 0 0 var(--color-primary, #2185d0);
+}
