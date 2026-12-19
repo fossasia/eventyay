@@ -69,6 +69,12 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
     )
     (tmp_path / 'measure.js').write_text(
         r"""
+        // Headless Chrome's virtual-time budget advances timers, but may not
+        // deliver animation frames when dumping the DOM from a local fixture.
+        window.requestAnimationFrame = callback => window.setTimeout(
+            () => callback(performance.now()), 16);
+        window.cancelAnimationFrame = id => window.clearTimeout(id);
+
         const assert = (condition, message) => {
             if (!condition) throw new Error(message);
         };
@@ -157,7 +163,12 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
     )
     harness = tmp_path / 'index.html'
     (tmp_path / 'result.js').write_text(
-        "window.addEventListener('message', event => { document.body.textContent = event.data; });",
+        """window.addEventListener('message', event => { document.body.textContent = event.data; });
+        window.setTimeout(() => {
+            if (document.querySelector('iframe')) {
+                document.body.textContent = 'Dropdown layout checks did not report a result';
+            }
+        }, 4500);""",
         encoding='utf-8',
     )
     harness.write_text(
