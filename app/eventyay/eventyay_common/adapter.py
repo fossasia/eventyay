@@ -12,7 +12,12 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from pydantic import ValidationError
 
 from eventyay.base.auth import SPAM_ACCOUNT_ERROR, get_auth_backends
-from eventyay.common.consts import KEY_LAST_FORCE_LOGIN, KEY_LONG_SESSION, KEY_SOCIAL_KEEP_LOGGED_IN
+from eventyay.common.consts import (
+    EMAIL_CONFIRMATION_SENT_TAG,
+    KEY_LAST_FORCE_LOGIN,
+    KEY_LONG_SESSION,
+    KEY_SOCIAL_KEEP_LOGGED_IN,
+)
 from eventyay.plugins.socialauth.schemas.oauth2_params import OAuth2Params
 
 
@@ -97,6 +102,18 @@ class CustomAccountAdapter(DefaultAccountAdapter):
             email=email,
             signup=signup,
             redirect_url=redirect_url,
+        )
+
+    def add_message(self, request, level, message_template=None, message_context=None, extra_tags='', message=None):
+        if message_template == 'account/messages/email_confirmation_sent.txt':
+            extra_tags = f'{extra_tags} {EMAIL_CONFIRMATION_SENT_TAG}'.strip()
+        super().add_message(
+            request,
+            level,
+            message_template=message_template,
+            message_context=message_context,
+            extra_tags=extra_tags,
+            message=message,
         )
 
     def send_account_already_exists_mail(self, email: str) -> None:
