@@ -22,10 +22,12 @@ from eventyay.base.models import (
     WaitingListEntry,
 )
 from eventyay.base.models.event import AnonymizationFileDeletion
+from eventyay.base.models.storage_model import StoredFile
 from eventyay.base.models.waitinglist import WaitingListException
 from eventyay.base.services.anonymization_files import flush_deletions
 from eventyay.base.services.event_anonymization import anonymize_event, flush_pending_file_deletions
 from eventyay.base.settings import GlobalSettingsObject
+from eventyay.control.tasks import delete_organizer_data
 from eventyay.helpers.anonymization import ANONYMIZED_NAME, is_anonymized_email
 from eventyay.plugins.sendmail.models import EmailQueue, EmailQueueToUser
 
@@ -347,7 +349,9 @@ def test_stale_waiting_list_entry_cannot_restore_the_original_address(event):
 
 
 @pytest.mark.parametrize('event_wide', [True, False])
-def test_pending_file_deletions_survive_event_deletion_attempt(event, event_wide, settings, tmp_path):
+def test_pending_file_deletions_survive_event_deletion_attempt(
+    event, event_wide, settings, tmp_path, django_capture_on_commit_callbacks
+):
     settings.MEDIA_ROOT = str(tmp_path)
     with scope(event=event, organizer=event.organizer):
         if event_wide:
@@ -356,9 +360,14 @@ def test_pending_file_deletions_survive_event_deletion_attempt(event, event_wide
             )
         else:
             AnonymizationFileDeletion.objects.create(event=event, path='pending-badge.pdf')
-        event.delete_sub_objects()
+        stored = StoredFile.objects.create(event=event, filename='agenda.pdf')
+        stored.file.save('agenda.pdf', ContentFile(b'original'))
+        storage, path = stored.file.storage, stored.file.name
+        assert not event.allow_delete()
         with pytest.raises(ProtectedError), transaction.atomic():
-            event.delete()
+            event.delete_sub_objects()
+        stored.refresh_from_db()
+        assert storage.exists(path)
         if event_wide:
             run.refresh_from_db()
             assert run.pending_file_deletions == ['pending-badge.pdf']
@@ -366,5 +375,54 @@ def test_pending_file_deletions_survive_event_deletion_attempt(event, event_wide
         else:
             assert AnonymizationFileDeletion.objects.filter(event=event).exists()
             flush_deletions(event.pk)
-        event.delete()
+        assert event.allow_delete()
+        with django_capture_on_commit_callbacks(execute=True):
+            # A new deletion can arrive between the initial check and the final database delete.
+            with pytest.raises(ProtectedError), transaction.atomic():
+                event.delete_sub_objects()
+                if event_wide:
+                    run.pending_file_deletions = ['late.pdf']
+                    run.save(update_fields=['pending_file_deletions'])
+                else:
+                    AnonymizationFileDeletion.objects.create(event=event, path='late.pdf')
+                event.delete()
+        event.refresh_from_db()
+        stored.refresh_from_db()
+        assert storage.exists(path)
+        with django_capture_on_commit_callbacks(execute=True):
+            event.delete_sub_objects()
+            event.delete()
+            assert storage.exists(path)
         assert event.pk is None
+        assert not storage.exists(path)
+
+
+def test_organizer_deletion_checks_later_events_before_deleting_first(event, settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
+    with scope(event=event, organizer=event.organizer):
+        stored = StoredFile.objects.create(event=event, filename='first.pdf')
+        stored.file.save('first.pdf', ContentFile(b'first event'))
+        blocked = Event.objects.create(
+            name='Second', slug='second', organizer=event.organizer, date_from=event.date_from
+        )
+        with scope(event=blocked):
+            AnonymizationFileDeletion.objects.create(event=blocked, path='pending.pdf')
+        assert not event.organizer.allow_delete()
+        with pytest.raises(ProtectedError):
+            delete_organizer_data.run(event.organizer_id)
+        event.refresh_from_db()
+        stored.refresh_from_db()
+        assert stored.file.storage.exists(stored.file.name)
+
+
+def test_api_deletion_waits_for_pending_files(event, team, client, allow_all_entitlements):
+    url = f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/'
+    with scope(event=event, organizer=event.organizer):
+        token = team.tokens.create(name='Deletion test')
+        auth = {'HTTP_AUTHORIZATION': f'Token {token.token}'}
+        pending = AnonymizationFileDeletion.objects.create(event=event, path='pending.pdf')
+        response = client.delete(url, **auth)
+        assert response.status_code == 403
+        assert 'pending file deletions' in str(response.data['detail'])
+        pending.delete()
+        assert client.delete(url, **auth).status_code == 204
