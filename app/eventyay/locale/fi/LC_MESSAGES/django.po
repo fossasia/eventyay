@@ -18288,8 +18288,8 @@ msgid "Do nothing and keep the order as it is."
 msgstr "Älä tee mitään ja pidä tilaus ennallaan."
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and less than {}."
-msgstr "Hyvityssumman on oltava positiivinen ja pienempi kuin {}."
+msgid "The refund amount needs to be positive and no more than {}."
+msgstr "Hyvityssumman on oltava positiivinen eikä se saa olla suurempi kuin {}."
 
 #: eventyay/control/forms/orders.py:602
 msgid "You need to specify an amount for a partial refund."

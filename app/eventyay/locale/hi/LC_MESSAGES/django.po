@@ -18130,8 +18130,8 @@ msgid "Do nothing and keep the order as it is."
 msgstr "कुछ न करें और ऑर्डर जैसा है वैसा ही रखें।"
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and less than {}."
-msgstr "रिफंड राशि धनात्मक होनी चाहिए और {} से कम होनी चाहिए।"
+msgid "The refund amount needs to be positive and no more than {}."
+msgstr "रिफंड राशि धनात्मक होनी चाहिए और {} से अधिक नहीं होनी चाहिए।"
 
 #: eventyay/control/forms/orders.py:602
 msgid "You need to specify an amount for a partial refund."

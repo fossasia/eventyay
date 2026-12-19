@@ -18314,8 +18314,8 @@ msgid "Do nothing and keep the order as it is."
 msgstr "Neko nedarīt un saglabāt pasūtījumu, kāds tas ir."
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and less than {}."
-msgstr "Atmaksas summai jābūt pozitīvai un mazākai par {}."
+msgid "The refund amount needs to be positive and no more than {}."
+msgstr "Atmaksas summai jābūt pozitīvai un ne lielākai par {}."
 
 #: eventyay/control/forms/orders.py:602
 msgid "You need to specify an amount for a partial refund."
