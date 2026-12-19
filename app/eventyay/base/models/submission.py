@@ -532,9 +532,10 @@ class Submission(GenerateCode, PretalxModel):
         instance.loaded_invitation_token = instance.__dict__.get('invitation_token')
         return instance
 
-    def refresh_from_db(self, *args, **kwargs):
-        super().refresh_from_db(*args, **kwargs)
-        self.loaded_invitation_token = self.__dict__.get('invitation_token')
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        if fields is None or 'invitation_token' in fields:
+            self.loaded_invitation_token = self.__dict__.get('invitation_token')
 
     def save(self, *args, **kwargs):
         is_creating = not self.pk
@@ -554,7 +555,9 @@ class Submission(GenerateCode, PretalxModel):
                 if not field.primary_key and field.name != 'invitation_token' and field.attname not in deferred
             ]
         super().save(*args, **kwargs)
-        self.loaded_invitation_token = self.__dict__.get('invitation_token')
+        written = kwargs.get('update_fields')
+        if written is None or 'invitation_token' in written:
+            self.loaded_invitation_token = self.__dict__.get('invitation_token')
         if is_creating and not self.state == SubmissionStates.DRAFT:
             submission_state_change.send_robust(
                 self.event,
@@ -1315,6 +1318,7 @@ class Submission(GenerateCode, PretalxModel):
             # pending invitation can still accept with the old one.
             self.invitation_token = generate_invite_code()
             type(self).all_objects.filter(pk=self.pk).update(invitation_token=self.invitation_token)
+            self.loaded_invitation_token = self.invitation_token
             self.log_action(
                 'eventyay.submission.speakers.remove',
                 person=user or speaker,

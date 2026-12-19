@@ -235,6 +235,38 @@ def test_setting_a_new_link_on_purpose_is_still_saved(event, confirmed_session):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize('step', ['save other fields', 'reload other fields'])
+def test_new_link_set_in_code_survives_a_partial_save_or_reload(event, confirmed_session, step):
+    submission, _co_speaker, _old_link = confirmed_session
+    with scope(event=event):
+        copy = Submission.all_objects.get(pk=submission.pk)
+        copy.invitation_token = 'CHOSENTOKEN'
+        if step == 'save other fields':
+            copy.save(update_fields=['title'])
+        else:
+            copy.refresh_from_db(fields=['title'])
+        copy.save()
+        submission.refresh_from_db()
+    assert submission.invitation_token == 'CHOSENTOKEN'
+
+
+@pytest.mark.django_db
+def test_saving_after_a_removal_does_not_undo_a_later_removal(event, user, confirmed_session):
+    submission, co_speaker, _old_link = confirmed_session
+    with scope(event=event):
+        first = Submission.all_objects.get(pk=submission.pk)
+        first.remove_speaker(co_speaker)
+        second = Submission.all_objects.get(pk=submission.pk)
+        second.remove_speaker(user)
+        newest_token = Submission.all_objects.get(pk=submission.pk).invitation_token
+        first.title = 'Edited after removal'
+        first.save()
+        submission.refresh_from_db()
+    assert submission.title == 'Edited after removal'
+    assert submission.invitation_token == newest_token
+
+
+@pytest.mark.django_db
 def test_session_import_of_existing_proposal_keeps_new_link(client, event, user, confirmed_session, monkeypatch):
     """The session import loads an existing proposal, applies the CSV values and
     saves it. A speaker removed in between must not get the old link back."""
