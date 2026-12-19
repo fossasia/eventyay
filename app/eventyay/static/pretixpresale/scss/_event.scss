@@ -606,6 +606,47 @@ h2.subevent-head {
 .info-download {
     margin-top: 15px;
 }
+.alert.info-download {
+    &::before {
+        margin: 0;
+        min-width: 50px;
+        width: 50px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+    }
+
+    .info-download-content {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .info-download-text {
+        margin: 0;
+    }
+
+    .info-download-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        margin: 0;
+
+        .download-btn-form {
+            display: inline-flex;
+            margin: 0;
+
+            .btn {
+                white-space: normal;
+            }
+        }
+    }
+}
 .refund-gift-card-code {
     font-size: 24px;
     font-family: $font-family-monospace;
