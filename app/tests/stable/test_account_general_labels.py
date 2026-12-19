@@ -3,7 +3,7 @@ from bs4 import BeautifulSoup
 from django.urls import reverse
 
 STATIC_HEADINGS = [
-    'Notifications',
+    'Email options',
     'Email Address',
     'Two-factor authentication',
     'Authorized applications',
