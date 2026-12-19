@@ -10,7 +10,14 @@ from django_scopes import scope
 
 from eventyay.base.exporters.invoices import InvoiceDataExporter, InvoiceExporter
 from eventyay.base.i18n import language
-from eventyay.base.models import CachedFile, Event, EventAnonymizationRun, InvoiceAddress, OrderPosition
+from eventyay.base.models import (
+    CachedFile,
+    Event,
+    EventAnonymizationRun,
+    InvoiceAddress,
+    OrderPosition,
+    QuestionAnswer,
+)
 from eventyay.base.services.export import ExportError
 from eventyay.base.services.tasks import ProfiledEventTask
 from eventyay.base.shredder import (
@@ -18,6 +25,7 @@ from eventyay.base.shredder import (
     EmailAddressShredder,
     InvoiceAddressShredder,
     PhoneNumberShredder,
+    QuestionAnswerShredder,
     WaitingListShredder,
 )
 from eventyay.celery_app import app
@@ -35,6 +43,10 @@ def check_json_size(event: Event, categories: list[str]) -> None:
     queries = {
         'contacts': (event.orders.all(), OrderPosition.all.filter(order__event=event)),
         'billing': (InvoiceAddress.objects.filter(order__event=event),),
+        'answers': (
+            QuestionAnswer.objects.filter(orderposition__order__event=event),
+            OrderPosition.all.filter(order__event=event),
+        ),
         'waiting_list': (event.waitinglistentries.all(),),
     }
     for category in categories:
@@ -52,6 +64,7 @@ def check_json_size(event: Event, categories: list[str]) -> None:
 DATA_EXPORTS = {
     'contacts': (PhoneNumberShredder, EmailAddressShredder, AttendeeInfoShredder),
     'billing': (InvoiceAddressShredder,),
+    'answers': (QuestionAnswerShredder,),
     'waiting_list': (WaitingListShredder,),
 }
 
