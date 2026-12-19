@@ -2,11 +2,11 @@
 .c-grid-schedule(ref="rootEl", :class="['density-' + density, timeDensityMinutes <= 10 ? 'fine-steps' : '']")
 	.grid(ref="grid", :style="gridStyle", :class="gridClasses", @click="onGridClick($event)", @pointerup="stopDragging($event)")
 		template(v-for="slice of visibleTimeslices", :key="slice.name")
-			.timeslice(:ref="setTimesliceRef", :class="slice.classes", :data-slice="slice.iso", :data-name="slice.name", :style="slice.style", @click="slice.isMainStep && expandTimeslice(slice)") {{ slice.isMainStep ? slice.label : '' }}
+			.timeslice(:ref="setTimesliceRef", :class="[slice.classes, slice.isExpanded && !slice.isMainStep ? 'expanded-substep' : '']", :data-slice="slice.iso", :data-name="slice.name", :style="slice.style", @click="slice.isMainStep && expandTimeslice(slice)") {{ (slice.isMainStep || slice.isExpanded) ? slice.label : '' }}
 				svg(viewBox="0 0 10 10", v-if="slice.isMainStep && slice.classes && slice.classes.expandable").expand
 					path(d="M 0 4 L 5 0 L 10 4 z")
 					path(d="M 0 6 L 5 10 L 10 6 z")
-			.timeseparator(v-if="slice.isMainStep", :class="slice.classes", :style="slice.separatorStyle")
+			.timeseparator(v-if="slice.isMainStep || slice.isExpanded", :class="[slice.classes, slice.isExpanded && !slice.isMainStep ? 'expanded-substep' : '']", :style="slice.separatorStyle")
 		.room(:style="cornerRoomStyle")
 		.room(v-for="room of visibleRooms", :key="room.id", :style="roomHeaderStyles.get(String(room.id))")
 			span.room-name(:title="getLocalizedString(room.name)") {{ getLocalizedString(room.name) }}
@@ -23,6 +23,7 @@
 		template(v-for="session of displayedSessions", :key="session.id")
 			session(
 				v-if="hasValidPosition(session)"
+				:data-session-id="session.id"
 				:session="session",
 				:warnings="warningsFor(session)",
 				:isDragged="Boolean((draggedSession && (session.id === draggedSession.id || draggedGroupIds.has(String(session.id)))) || (stretchPreview && stretchPreview.session.id === session.id))",
@@ -203,6 +204,11 @@ function computeSliceRowHeight({ stepMinutes, sliceMinutes, baseRowHeightPx, isD
   return isDatebreak ? Math.max(raw, 52) : Math.max(1, raw)
 }
 
+function isRtlLayout(): boolean {
+  if (typeof document === 'undefined') return false
+  return document.documentElement.dir === 'rtl' || document.documentElement.classList.contains('rtl')
+}
+
 function resolveHorizontalStretchTarget({ rooms, edge, groupStartIndex, groupEndIndex, clientX }: {
   rooms: readonly { left: number; right: number; roomIndex: number }[]
   edge: 'left' | 'right'
@@ -211,25 +217,37 @@ function resolveHorizontalStretchTarget({ rooms, edge, groupStartIndex, groupEnd
   clientX: number
 }) {
   if (!rooms.length) return { startIndex: groupStartIndex, endIndex: groupEndIndex }
+  const isRtl = rooms.length > 1 ? rooms[1].left < rooms[0].left : isRtlLayout()
+  const physicalRooms = isRtl ? [...rooms].reverse() : rooms
+  const startPos = physicalRooms.findIndex((r) => r.roomIndex === groupStartIndex)
+  const endPos = physicalRooms.findIndex((r) => r.roomIndex === groupEndIndex)
+  if (startPos < 0 || endPos < 0) return { startIndex: groupStartIndex, endIndex: groupEndIndex }
+  const minPos = Math.min(startPos, endPos)
+  const maxPos = Math.max(startPos, endPos)
+
   if (edge === 'right') {
-    let endIndex = groupStartIndex
-    for (const r of rooms) {
-      if (r.roomIndex <= groupStartIndex) continue
+    let targetEndPos = minPos
+    for (let pos = minPos + 1; pos < physicalRooms.length; pos++) {
+      const r = physicalRooms[pos]
       const width = Math.max(1, r.right - r.left)
-      const threshold = r.roomIndex > groupEndIndex ? r.left + Math.min(24, width * 0.25) : (r.left + r.right) / 2
-      if (clientX >= threshold) endIndex = r.roomIndex
+      const threshold = pos > maxPos ? r.left + Math.min(24, width * 0.25) : (r.left + r.right) / 2
+      if (clientX >= threshold) targetEndPos = pos
     }
-    return { startIndex: groupStartIndex, endIndex }
+    const a = physicalRooms[minPos].roomIndex
+    const b = physicalRooms[targetEndPos].roomIndex
+    return { startIndex: Math.min(a, b), endIndex: Math.max(a, b) }
   }
-  let startIndex = groupEndIndex
-  for (let i = rooms.length - 1; i >= 0; i--) {
-    const r = rooms[i]
-    if (r.roomIndex >= groupEndIndex) continue
+
+  let targetStartPos = maxPos
+  for (let pos = maxPos - 1; pos >= 0; pos--) {
+    const r = physicalRooms[pos]
     const width = Math.max(1, r.right - r.left)
-    const threshold = r.roomIndex < groupStartIndex ? r.right - Math.min(24, width * 0.25) : (r.left + r.right) / 2
-    if (clientX <= threshold) startIndex = r.roomIndex
+    const threshold = pos < minPos ? r.right - Math.min(24, width * 0.25) : (r.left + r.right) / 2
+    if (clientX <= threshold) targetStartPos = pos
   }
-  return { startIndex, endIndex: groupEndIndex }
+  const a = physicalRooms[targetStartPos].roomIndex
+  const b = physicalRooms[maxPos].roomIndex
+  return { startIndex: Math.min(a, b), endIndex: Math.max(a, b) }
 }
 
 const mode = resolveMode()
@@ -389,6 +407,7 @@ interface DraggedBreakGroupState {
 }
 
 interface StretchState {
+  pointerId: number
   edge: 'left' | 'right' | 'bottom'
   group: EditorBreakGroup<SessionDatum, Room>
   startClientY: number
@@ -403,9 +422,19 @@ interface StretchState {
   legal: boolean
 }
 
+interface PendingKeyboardStretchFocus {
+  edge: 'left' | 'right'
+  targetRoomIds: Set<string>
+  startMs: number
+  endMs: number
+  titleKey: string
+  createdAt: number
+}
+
 const dragGroup = ref<DraggedBreakGroupState | null>(null)
 const stretchPreview = ref<{ session: SessionDatum; start: Moment; end: Moment; legal: boolean; isDuration: boolean } | null>(null)
 let stretchState: StretchState | null = null
+let pendingKeyboardStretchFocus: PendingKeyboardStretchFocus | null = null
 
 const draggedGroupIds = computed<Set<string>>(() => dragGroup.value?.idsSet ?? new Set())
 const previewSession = computed<SessionDatum | null>(() => stretchPreview.value?.session ?? props.draggedSession)
@@ -654,7 +683,7 @@ const visibleTimeslices = computed<Timeslice[]>(() => {
     let nextMainIdx = -1
     if (isMainStep) {
       for (let j = index + 1; j < rawSlices.length; j++) {
-        if (sliceMeta[j].isMainStep) {
+        if (sliceMeta[j].isMainStep || rawSlices[j].isExpanded) {
           nextMainIdx = j
           break
         }
@@ -1407,10 +1436,11 @@ const isStretchValid = (group: EditorBreakGroup<SessionDatum, Room>, targetRooms
 const clientYToDurationEnd = (clientY: number, state: StretchState): Moment => {
   const gridRects = ensureCachedGrid()
   const dayStart = state.group.head.start.clone().startOf('day')
-  const dayEnd = dayStart.clone().add(24, 'hours')
+  const dayEnd = dayStart.clone().add(1, 'day')
+  const dayEndMinutes = Math.max(1, dayEnd.diff(dayStart, 'minutes'))
   const step = timeStepMinutes()
   const snapStep = Math.min(5, step)
-  const startMinutes = state.group.head.start.hours() * 60 + state.group.head.start.minutes()
+  const startMinutes = state.group.head.start.diff(dayStart, 'minutes')
 
   let endLineY = state.endAnchorY - ((scrollParent.value?.scrollTop ?? 0) - state.startScrollTop)
   if (state.endAnchorSliceName && gridRects) {
@@ -1420,25 +1450,25 @@ const clientYToDurationEnd = (clientY: number, state: StretchState): Moment => {
   const scrollDelta = (scrollParent.value?.scrollTop ?? 0) - state.startScrollTop
   const targetY = endLineY + (clientY - state.startClientY) + scrollDelta
 
-  let rawMinutes = state.group.head.end.hours() * 60 + state.group.head.end.minutes()
+  let rawMinutes = state.group.head.end.diff(dayStart, 'minutes')
   const daySlices = (gridRects?.slices ?? []).filter((s) => s.time.isSame(dayStart, 'day'))
   if (daySlices.length) {
     const lastDaySlice = daySlices[daySlices.length - 1]
     const lastSliceNext = gridRects!.slices[gridRects!.slices.indexOf(lastDaySlice) + 1]
     if (targetY <= daySlices[0].top) {
       const pxPerMin = rowHeightPx.value / step
-      rawMinutes = (daySlices[0].time.hours() * 60 + daySlices[0].time.minutes()) - (daySlices[0].top - targetY) / pxPerMin
+      rawMinutes = daySlices[0].time.diff(dayStart, 'minutes') - (daySlices[0].top - targetY) / pxPerMin
     } else if (targetY >= lastDaySlice.bottom) {
       const endRefTime = lastSliceNext ? lastSliceNext.time : dayEnd
-      const endRefMin = endRefTime.isSame(dayStart, 'day') ? endRefTime.hours() * 60 + endRefTime.minutes() : 1440
+      const endRefMin = endRefTime.isSame(dayStart, 'day') ? endRefTime.diff(dayStart, 'minutes') : dayEndMinutes
       const pxPerMin = rowHeightPx.value / step
       rawMinutes = endRefMin + (targetY - lastDaySlice.bottom) / pxPerMin
     } else {
       for (let i = 0; i < daySlices.length; i++) {
         const cur = daySlices[i]
         const nextTime = daySlices[i + 1]?.time ?? (lastSliceNext ? lastSliceNext.time : dayEnd)
-        const curStartMin = cur.time.hours() * 60 + cur.time.minutes()
-        const curEndMin = nextTime.isSame(dayStart, 'day') ? nextTime.hours() * 60 + nextTime.minutes() : 1440
+        const curStartMin = cur.time.diff(dayStart, 'minutes')
+        const curEndMin = nextTime.isSame(dayStart, 'day') ? nextTime.diff(dayStart, 'minutes') : dayEndMinutes
         if (targetY >= cur.top && targetY <= cur.bottom) {
           const spanPx = Math.max(1, cur.bottom - cur.top)
           const ratio = Math.max(0, Math.min(1, (targetY - cur.top) / spanPx))
@@ -1450,7 +1480,8 @@ const clientYToDurationEnd = (clientY: number, state: StretchState): Moment => {
   }
 
   const snapped = Math.round(rawMinutes / snapStep) * snapStep
-  const clamped = Math.max(startMinutes + snapStep, Math.min(1440, snapped))
+  const minMinutes = Math.min(dayEndMinutes, startMinutes + snapStep)
+  const clamped = Math.max(minMinutes, Math.min(dayEndMinutes, snapped))
   return dayStart.clone().add(clamped, 'minutes')
 }
 
@@ -1458,7 +1489,8 @@ const durationPreviewHeightPx = (state: StretchState, targetEnd: Moment): number
   const gridRects = ensureCachedGrid()
   if (!gridRects?.slices.length) return null
   const dayStart = state.group.head.start.clone().startOf('day')
-  const dayEnd = dayStart.clone().add(24, 'hours')
+  const dayEnd = dayStart.clone().add(1, 'day')
+  const dayEndMinutes = Math.max(1, dayEnd.diff(dayStart, 'minutes'))
   const daySlices = gridRects.slices.filter((s) => s.time.isSame(dayStart, 'day'))
   if (!daySlices.length) return null
 
@@ -1470,20 +1502,20 @@ const durationPreviewHeightPx = (state: StretchState, targetEnd: Moment): number
   const step = timeStepMinutes()
   const pxPerMin = rowHeightPx.value / step
   const endMinutes = targetEnd.isSame(dayStart, 'day')
-    ? targetEnd.hours() * 60 + targetEnd.minutes()
-    : 1440
+    ? targetEnd.diff(dayStart, 'minutes')
+    : dayEndMinutes
 
   const lastDaySlice = daySlices[daySlices.length - 1]
   const lastSliceNext = gridRects.slices[gridRects.slices.indexOf(lastDaySlice) + 1]
   const lastEndRef = lastSliceNext ? lastSliceNext.time : dayEnd
-  const lastEndMin = lastEndRef.isSame(dayStart, 'day') ? lastEndRef.hours() * 60 + lastEndRef.minutes() : 1440
+  const lastEndMin = lastEndRef.isSame(dayStart, 'day') ? lastEndRef.diff(dayStart, 'minutes') : dayEndMinutes
 
   let endLineY = lastDaySlice.bottom + (endMinutes - lastEndMin) * pxPerMin
   for (let i = 0; i < daySlices.length; i++) {
     const cur = daySlices[i]
     const nextTime = daySlices[i + 1]?.time ?? lastEndRef
-    const curStartMin = cur.time.hours() * 60 + cur.time.minutes()
-    const curEndMin = nextTime.isSame(dayStart, 'day') ? nextTime.hours() * 60 + nextTime.minutes() : 1440
+    const curStartMin = cur.time.diff(dayStart, 'minutes')
+    const curEndMin = nextTime.isSame(dayStart, 'day') ? nextTime.diff(dayStart, 'minutes') : dayEndMinutes
     if (endMinutes <= curEndMin) {
       const spanMin = Math.max(1, curEndMin - curStartMin)
       const ratio = Math.max(0, Math.min(1, (endMinutes - curStartMin) / spanMin))
@@ -1500,16 +1532,21 @@ const horizontalPreviewStyle = (state: StretchState): Record<string, string> | n
   const gridRects = ensureCachedGrid()
   if (!gridRects?.rooms.length) return null
   const rooms = gridRects.rooms
+  const isRtl = rooms.length > 1 ? rooms[1].left < rooms[0].left : isRtlLayout()
   const anchorStart = rooms[state.group.startIndex]
   const anchorEnd = rooms[state.group.endIndex]
   if (!anchorStart || !anchorEnd) return null
   const gridLeft = grid.value.getBoundingClientRect().left
   const margin = state.cardMargin
+  const leftmostGroupRoom = isRtl ? anchorEnd : anchorStart
+  const rightmostGroupRoom = isRtl ? anchorStart : anchorEnd
+  const gridMinLeft = Math.min(...rooms.map((r) => r.left))
+  const gridMaxRight = Math.max(...rooms.map((r) => r.right))
 
   if (state.edge === 'right') {
-    const leftPx = (anchorStart.left - gridLeft) + margin
-    const minRightPx = (anchorStart.right - gridLeft) - margin
-    const maxRightPx = (rooms[rooms.length - 1].right - gridLeft) - margin
+    const leftPx = (leftmostGroupRoom.left - gridLeft) + margin
+    const minRightPx = (leftmostGroupRoom.right - gridLeft) - margin
+    const maxRightPx = (gridMaxRight - gridLeft) - margin
     const liveRightPx = Math.max(minRightPx, Math.min(maxRightPx, state.pointerClientX - gridLeft))
     return {
       'grid-row': gridRowSpan(state.group.head.start, state.targetEnd),
@@ -1520,9 +1557,9 @@ const horizontalPreviewStyle = (state: StretchState): Record<string, string> | n
     }
   }
 
-  const rightPx = (anchorEnd.right - gridLeft) - margin
-  const minLeftPx = (rooms[0].left - gridLeft) + margin
-  const maxLeftPx = (anchorEnd.left - gridLeft) + margin
+  const rightPx = (rightmostGroupRoom.right - gridLeft) - margin
+  const minLeftPx = (gridMinLeft - gridLeft) + margin
+  const maxLeftPx = (rightmostGroupRoom.left - gridLeft) + margin
   const liveLeftPx = Math.min(maxLeftPx, Math.max(minLeftPx, state.pointerClientX - gridLeft))
   return {
     'grid-row': gridRowSpan(state.group.head.start, state.targetEnd),
@@ -1567,7 +1604,7 @@ const updateStretchPreview = () => {
 }
 
 const onStretchPointerMove = (e: PointerEvent) => {
-  if (!stretchState || !e.isPrimary) return
+  if (!stretchState || e.pointerId !== stretchState.pointerId) return
   const gridRects = ensureCachedGrid()
   if (!gridRects) return
   const { group, edge } = stretchState
@@ -1602,16 +1639,22 @@ const cleanupStretch = () => {
   previewStyle.value = {}
 }
 
-const onStretchPointerCancel = () => {
+const onStretchPointerCancel = (e: PointerEvent) => {
+  if (!stretchState || e.pointerId !== stretchState.pointerId) return
   cleanupStretch()
 }
 
-const onStretchPointerUp = () => {
+const onStretchPointerUp = (e: PointerEvent) => {
+  if (!stretchState || e.pointerId !== stretchState.pointerId) return
   const finalState = stretchState
   cleanupStretch()
   if (!finalState) return
-  if (!finalState.legal) {
-    const targetRooms = visibleRooms.value.slice(finalState.targetStartIndex, finalState.targetEndIndex + 1)
+  const { edge, group, targetStartIndex, targetEndIndex, targetEnd } = finalState
+  const targetRooms = visibleRooms.value.slice(targetStartIndex, targetEndIndex + 1)
+  const legalNow = edge === 'bottom'
+    ? isStretchValid(group, group.rooms, group.head.start, targetEnd)
+    : isStretchValid(group, targetRooms, group.head.start, group.head.end)
+  if (!legalNow) {
     emit(
       'actionError',
       areRoomsContiguous(targetRooms, props.rooms)
@@ -1620,7 +1663,6 @@ const onStretchPointerUp = () => {
     )
     return
   }
-  const { edge, group, targetStartIndex, targetEndIndex, targetEnd } = finalState
 
   if (edge === 'bottom') {
     if (targetEnd.isSame(group.head.end)) return
@@ -1633,7 +1675,6 @@ const onStretchPointerUp = () => {
   }
 
   if (targetStartIndex === group.startIndex && targetEndIndex === group.endIndex) return
-  const targetRooms = visibleRooms.value.slice(targetStartIndex, targetEndIndex + 1)
   emit('stretchBreakRooms', {
     groupSessions: group.sessions,
     currentRooms: group.rooms,
@@ -1659,6 +1700,7 @@ const startStretch = ({ session, edge, event }: { session: SessionDatum; edge: '
     : ((cardEl?.getBoundingClientRect().bottom ?? event.clientY) + cardMargin)
 
   stretchState = {
+    pointerId: event.pointerId,
     edge,
     group,
     startClientY: event.clientY,
@@ -1684,9 +1726,21 @@ const stepStretch = ({ session, edge, delta }: { session: SessionDatum; edge: 'l
   if (edge === 'bottom') {
     const snapStep = Math.min(5, timeStepMinutes())
     const dayStart = group.head.start.clone().startOf('day')
-    const maxEnd = dayStart.clone().add(24, 'hours')
-    const minEnd = group.head.start.clone().add(snapStep, 'minutes')
+    const maxEnd = dayStart.clone().add(1, 'day')
     const nextEnd = group.head.end.clone().add(delta * snapStep, 'minutes')
+    if (delta < 0) {
+      const minEnd = group.head.start.clone().add(snapStep, 'minutes')
+      if (group.head.end.isSameOrBefore(minEnd)) return
+      const clampedEnd = nextEnd.isBefore(minEnd) ? minEnd : nextEnd
+      if (clampedEnd.isSameOrAfter(group.head.end)) return
+      emit('resizeBreakDuration', {
+        groupSessions: group.sessions,
+        start: group.head.start.format(),
+        end: clampedEnd.format(),
+      })
+      return
+    }
+    const minEnd = moment.min(maxEnd, group.head.start.clone().add(snapStep, 'minutes'))
     const clampedEnd = nextEnd.isBefore(minEnd) ? minEnd : (nextEnd.isAfter(maxEnd) ? maxEnd : nextEnd)
     if (clampedEnd.isSame(group.head.end)) return
     if (!isStretchValid(group, group.rooms, group.head.start, clampedEnd)) {
@@ -1701,10 +1755,18 @@ const stepStretch = ({ session, edge, delta }: { session: SessionDatum; edge: 'l
     return
   }
 
+  const gridRects = ensureCachedGrid()
+  const rooms = gridRects?.rooms ?? []
+  const isRtl = rooms.length > 1 ? rooms[1].left < rooms[0].left : isRtlLayout()
   let nextStart = group.startIndex
   let nextEnd = group.endIndex
-  if (edge === 'left') nextStart = Math.max(0, Math.min(group.endIndex, group.startIndex + delta))
-  else nextEnd = Math.min(visibleRooms.value.length - 1, Math.max(group.startIndex, group.endIndex + delta))
+  if (!isRtl) {
+    if (edge === 'left') nextStart = Math.max(0, Math.min(group.endIndex, group.startIndex + delta))
+    else nextEnd = Math.min(visibleRooms.value.length - 1, Math.max(group.startIndex, group.endIndex + delta))
+  } else {
+    if (edge === 'left') nextEnd = Math.min(visibleRooms.value.length - 1, Math.max(group.startIndex, group.endIndex - delta))
+    else nextStart = Math.max(0, Math.min(group.endIndex, group.startIndex - delta))
+  }
   if (nextStart === group.startIndex && nextEnd === group.endIndex) return
   const targetRooms = visibleRooms.value.slice(nextStart, nextEnd + 1)
   if (!isStretchValid(group, targetRooms, group.head.start, group.head.end)) {
@@ -1716,6 +1778,14 @@ const stepStretch = ({ session, edge, delta }: { session: SessionDatum; edge: 'l
     )
     return
   }
+  pendingKeyboardStretchFocus = {
+    edge,
+    targetRoomIds: new Set(targetRooms.map((r) => String(r.id))),
+    startMs: group.head.start.valueOf(),
+    endMs: group.head.end.valueOf(),
+    titleKey: canonicalTitleKey(group.head.title),
+    createdAt: Date.now(),
+  }
   emit('stretchBreakRooms', {
     groupSessions: group.sessions,
     currentRooms: group.rooms,
@@ -1726,6 +1796,35 @@ const stepStretch = ({ session, edge, delta }: { session: SessionDatum; edge: 'l
     description: group.head.abstract,
   })
 }
+
+watch(displayedSessions, () => {
+  const pending = pendingKeyboardStretchFocus
+  if (!pending || !rootEl.value) return
+  if (Date.now() - pending.createdAt > 5000) {
+    pendingKeyboardStretchFocus = null
+    return
+  }
+  const active = document.activeElement
+  if (active && active !== document.body && active.closest('.c-grid-schedule') === rootEl.value && active.classList.contains(`handle-${pending.edge}`)) {
+    return
+  }
+  const match = displayedSessions.value.find((session) => {
+    if (session.code || !session.room || !session.start || !session.end) return false
+    if (session.start.valueOf() !== pending.startMs || session.end.valueOf() !== pending.endMs) return false
+    if (canonicalTitleKey(session.title) !== pending.titleKey) return false
+    return pending.targetRoomIds.has(String(session.room.id))
+  })
+  if (!match) return
+  const handle = rootEl.value.querySelector<HTMLElement>(
+    `[data-session-id="${String(match.id)}"] .handle-${pending.edge}`
+  )
+  if (handle) {
+    handle.focus({ preventScroll: true })
+    if (Number(match.id) > 0) {
+      pendingKeyboardStretchFocus = null
+    }
+  }
+}, { flush: 'post' })
 
 const sessionStyles = computed(() => {
   const map = new Map<number | string, Record<string, string | number>>()
@@ -2145,6 +2244,17 @@ onUnmounted(() => {
 		font-size: 0
 		z-index: 24
 		pointer-events: none
+		&.expanded-substep
+			display: flex
+			align-items: center
+			justify-content: center
+			padding: 0 4px
+			font-size: 10px
+			line-height: 1
+			color: $clr-secondary-text-light
+			background-color: $clr-grey-50
+			border-top: 1px dashed $clr-dividers-light
+			z-index: 26
 	.grid > .timeslice.main-step
 		align-self: stretch
 		&.short-step
@@ -2173,6 +2283,8 @@ onUnmounted(() => {
 		z-index: 0
 		pointer-events: none
 		align-self: start
+		&.expanded-substep
+			opacity: 0.55
 		&.datebreak
 			height: 3px
 

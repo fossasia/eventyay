@@ -219,10 +219,11 @@ const startTime = computed<{ time: string; ampm?: string } | undefined>(() => {
 })
 
 const durationMinutes = computed<number>(() => {
-  const start = props.overrideStart || props.session.start
-  const end = props.overrideEnd || props.session.end
-  if (!start || !end) return props.session.duration
-  return moment(end).diff(start, 'minutes')
+  if (props.overrideStart && props.overrideEnd) {
+    return moment(props.overrideEnd).diff(props.overrideStart, 'minutes')
+  }
+  if (!props.session.start || !props.session.end) return props.session.duration
+  return moment(props.session.end).diff(props.session.start, 'minutes')
 })
 
 const isShortSession = computed<boolean>(() => {
@@ -247,16 +248,19 @@ const durationPretty = computed<string | undefined>(() => {
   return `${hours}${hourLabel}`
 })
 
-function onPointerDown(event: PointerEvent): void {
-  if (!event.isPrimary || event.button !== 0) return
-  const el = event.target as HTMLElement
-  if (el && el.releasePointerCapture) {
+function releaseCaptureIfHeld(el: HTMLElement | null, pointerId: number): void {
+  if (el?.releasePointerCapture && el.hasPointerCapture?.(pointerId)) {
     try {
-      el.releasePointerCapture(event.pointerId)
-    } catch {
-      // ignore pointer capture release failure
+      el.releasePointerCapture(pointerId)
+    } catch (error) {
+      console.warn('Failed to release pointer capture', { pointerId, error })
     }
   }
+}
+
+function onPointerDown(event: PointerEvent): void {
+  if (!event.isPrimary || event.button !== 0) return
+  releaseCaptureIfHeld(event.target as HTMLElement | null, event.pointerId)
   emit('startDragging', { session: props.session, event })
 }
 
@@ -266,14 +270,7 @@ function onUnschedule(): void {
 
 function onStretchPointerDown(edge: 'left' | 'right' | 'bottom', event: PointerEvent): void {
   if (!event.isPrimary || event.button !== 0) return
-  const el = event.target as HTMLElement
-  if (el && el.releasePointerCapture) {
-    try {
-      el.releasePointerCapture(event.pointerId)
-    } catch {
-      // ignore pointer capture release failure
-    }
-  }
+  releaseCaptureIfHeld(event.target as HTMLElement | null, event.pointerId)
   emit('startStretch', { session: props.session, edge, event })
 }
 
