@@ -14,7 +14,7 @@ from django_scopes import scope
 from eventyay.agenda.views.utils import speaker_public_field_flags
 from eventyay.base.models import SpeakerProfile, Submission, SubmissionStates, SubmissionType
 from eventyay.base.models.submission import SpeakerRole
-from eventyay.talk_rules.agenda import public_speakers_nav_available
+from eventyay.talk_rules.agenda import pre_release_speaker_profiles, public_speakers_nav_available
 
 
 User = get_user_model()
@@ -125,6 +125,28 @@ def test_pre_release_list_shows_confirmed_speakers_once(client, event, line_up):
     # Featured speakers with a confirmed session first, in the organizer's order; then everyone else.
     # Speakers whose sessions are only accepted, submitted, rejected or withdrawn are not listed.
     assert _listed_names(client, event) == ['Yan Featured', 'Zed Featured', 'Cy Confirmed']
+
+
+@pytest.mark.django_db
+def test_confirmed_speaker_with_two_active_profiles_is_listed_once(client, event, line_up):
+    profile, _ = line_up['confirmed']
+    with scope(event=event):
+        _set_flags(event, show_speakers_before_release=True)
+        # A second active profile for the same speaker and event, featured so a duplicate would sort first.
+        duplicate = SpeakerProfile.objects.create(
+            event=event, user=profile.user, display_name='Cy Duplicate', is_featured=True, position=0
+        )
+        assert duplicate.pk > profile.pk
+        listed = list(pre_release_speaker_profiles(event))
+        # One profile per speaker: the same one the public speaker page shows.
+        assert [p.pk for p in listed if p.user_id == profile.user_id] == [profile.pk]
+        assert SpeakerProfile.objects.filter(event=event, user__code__iexact=profile.user.code).first() == profile
+
+    response = client.get(_url(event, 'speakers'), {'format': 'json'})
+    assert [card['name'] for card in response.json()['results']] == ['Yan Featured', 'Zed Featured', 'Cy Confirmed']
+    assert response.json()['count'] == 3
+    # The single profile still gets a working speaker page.
+    assert client.get(_url(event, 'speaker', code=profile.user.code)).status_code == 200
 
 
 @pytest.mark.django_db

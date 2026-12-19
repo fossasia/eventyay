@@ -1,5 +1,5 @@
 import rules
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.http import Http404
 from django_scopes import scope
 
@@ -336,7 +336,11 @@ def pre_release_speaker_profiles(event):
     from eventyay.base.models.submission import SubmissionStates
 
     speakers = User.objects.filter(submissions__event=event, submissions__state=SubmissionStates.CONFIRMED)
-    return SpeakerProfile.objects.filter(event=event, removed_at__isnull=True, user__in=speakers)
+    active = SpeakerProfile.objects.filter(event=event, removed_at__isnull=True)
+    # A speaker can have several profiles in one event. Keep the first by pk, which is the
+    # one the public speaker page shows (it takes .first()), so each speaker is listed once.
+    first_profile = active.filter(user=OuterRef('user')).order_by('pk').values('pk')[:1]
+    return active.filter(user__in=speakers, pk=Subquery(first_profile))
 
 
 def is_pre_release_listed_profile(profile) -> bool:
