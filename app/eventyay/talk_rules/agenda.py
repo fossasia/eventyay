@@ -374,7 +374,10 @@ def can_list_public_speakers(user, event):
 def _speaker_profile_by_code(event, speaker_code, *, select_related=()):
     from eventyay.base.models import SpeakerProfile
 
-    queryset = SpeakerProfile.objects.filter(event=event, user__code__iexact=speaker_code)
+    # The same profile the pre-release list and the speaker pages pick.
+    queryset = SpeakerProfile.objects.filter(event=event, user__code__iexact=speaker_code).order_by(
+        *public_speaker_profile_order()
+    )
     if select_related:
         queryset = queryset.select_related(*select_related)
     return queryset.first()
