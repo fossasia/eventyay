@@ -192,6 +192,40 @@ summary.btn {
     margin: 0;
   }
 }
+
+span.copyable-text[role="button"] {
+  display: inline;
+  font-size: inherit;
+  font-weight: inherit;
+  font-family: inherit;
+  line-height: inherit;
+  appearance: none;
+  -webkit-appearance: none;
+  text-align: inherit;
+  user-select: auto;
+  text-decoration: inherit;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  transition: none;
+  padding: 0;
+  cursor: pointer;
+
+  &:not(:disabled):not(.disabled):active,
+  &:not(:disabled):not(.disabled):focus {
+    box-shadow: none;
+  }
+
+  &:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--color-primary, #2185d0);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+}
 a[data-toggle] {
   cursor: pointer;
 }

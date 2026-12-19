@@ -2,12 +2,13 @@ import pytest
 from django.contrib.auth.models import AnonymousUser
 from django_scopes import scope
 
-from eventyay.common.templatetags.event_tags import can_list_schedule, can_view_featured_sessions_public
-from eventyay.common.templatetags.copyable import copyable
-from eventyay.common.templatetags.html_signal import html_signal
 from eventyay.base.templatetags.rich_text import rich_text
+from eventyay.common.templatetags.copyable import copyable
+from eventyay.common.templatetags.event_tags import can_list_schedule, can_view_featured_sessions_public
+from eventyay.common.templatetags.html_signal import html_signal
 from eventyay.common.templatetags.times import times
 from eventyay.common.templatetags.xmlescape import xmlescape
+
 
 @pytest.mark.parametrize(
     "number,output",
@@ -70,12 +71,27 @@ def test_common_templatetag_rich_text(text, richer_text, noopener):
 @pytest.mark.parametrize(
     "value,copy",
     (
-        ('"foo', '"foo'),
+        (
+            '"foo',
+            """
+    <span data-destination="&quot;foo"
+            class="copyable-text"
+            role="button"
+            tabindex="0"
+            data-toggle="tooltip"
+            data-placement="top"
+            title="Copy"
+    >
+        &quot;foo
+    </span>""",
+        ),
         (
             "foo",
             """
     <span data-destination="foo"
             class="copyable-text"
+            role="button"
+            tabindex="0"
             data-toggle="tooltip"
             data-placement="top"
             title="Copy"
