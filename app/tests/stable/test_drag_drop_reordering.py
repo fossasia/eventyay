@@ -29,10 +29,11 @@ def drag_drop_env(settings):
     settings.SITE_URL = 'https://testserver'
     settings.SITE_NETLOC = 'testserver'
     settings.CACHES = {
+        **settings.CACHES,
         'default': {
             'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
             'LOCATION': 'drag-drop-reordering-test',
-        }
+        },
     }
     organizer = Organizer.objects.create(name='Reorder Org', slug='reorder-org')
     event = Event.objects.create(
@@ -256,11 +257,21 @@ def test_category_reorder_rejects_invalid_and_cross_event_payloads(drag_drop_env
         {'ids': [cat_a.pk, cat_a.pk]},
         {'ids': [True]},
         {'ids': ['not-a-number']},
+        {'ids': ['²']},
         {'ids': [cat_a.pk, foreign_cat.pk]},
+        {'move_id': cat_a.pk, 'direction': 'sideways'},
         {},
     ):
         resp = client.post(reorder_url, data=bad_payload, content_type='application/json')
         assert resp.status_code == 400
+
+    # Stale expected_ids returns 409 Conflict without overwriting the current order
+    stale_resp = client.post(
+        reorder_url,
+        data={'ids': [cat_b.pk, cat_a.pk], 'expected_ids': [cat_b.pk, cat_a.pk]},
+        content_type='application/json',
+    )
+    assert stale_resp.status_code == 409
 
     assert list(event.categories.order_by('position', 'id').values_list('pk', flat=True)) == [
         cat_a.pk,
@@ -335,7 +346,7 @@ def test_product_reorder_enforces_category_boundary_and_updates_public_shop(
         in (403, 404)
     )
 
-    # Cross-category and mismatched-category requests are rejected
+    # Cross-category, mismatched-category, and non-ASCII digit category requests are rejected with 400
     assert (
         client.post(
             reorder_url,
@@ -352,6 +363,25 @@ def test_product_reorder_enforces_category_boundary_and_updates_public_shop(
         ).status_code
         == 400
     )
+    assert (
+        client.post(
+            reorder_url,
+            data={'ids': [p1.pk, p2.pk], 'category': '²'},
+            content_type='application/json',
+        ).status_code
+        == 400
+    )
+
+    # Stale expected_ids returns 409 Conflict and leaves DB order untouched
+    stale_product_resp = client.post(
+        reorder_url,
+        data={'ids': [p3.pk, p1.pk, p2.pk], 'expected_ids': [p2.pk, p1.pk, p3.pk], 'category': cat_a.pk},
+        content_type='application/json',
+    )
+    assert stale_product_resp.status_code == 409
+    assert list(
+        event.products.filter(category=cat_a).order_by('position', 'id').values_list('pk', flat=True)
+    ) == [p1.pk, p2.pk, p3.pk]
 
     # Verify public shop order before reordering + cache sentinel
     before_html = client.get(presale_index_url(event)).content.decode()
@@ -469,3 +499,160 @@ def test_formset_pages_replace_up_down_buttons_with_left_drag_handles(drag_drop_
         opts[1].pk,
         opts[0].pk,
     ]
+
+
+@pytest.mark.django_db
+def test_paginated_categories_and_products_support_cross_page_reordering(drag_drop_env):
+    client, _readonly, event = drag_drop_env
+    categories = [
+        ProductCategory.objects.create(event=event, name=f'Category {idx:02d}', position=idx)
+        for idx in range(26)
+    ]
+
+    # Page 2 has only 1 category, yet its drag handle remains enabled and exposes prev-page navigation
+    cat_list_url = control_url(event, 'control:event.products.categories')
+    page2_resp = client.get(f'{cat_list_url}?page=2')
+    assert page2_resp.status_code == 200
+    page2_soup = BeautifulSoup(page2_resp.content.decode(), 'lxml')
+    cat_tbody = page2_soup.select_one('tbody[data-dnd-url]')
+    assert cat_tbody is not None
+    assert cat_tbody.get('data-dnd-has-prev') == 'true'
+    assert cat_tbody.select('button.dragsort-handle.dragsort-button')
+    assert page2_soup.select('span.dragsort-handle.disabled') == []
+    assert any('page_size=all' in a.get('href', '') for a in page2_soup.select('a[href]'))
+
+    # Show all renders all 26 categories on a single page for direct drag-and-drop
+    all_cats_resp = client.get(f'{cat_list_url}?page_size=all')
+    assert all_cats_resp.status_code == 200
+    all_cats_soup = BeautifulSoup(all_cats_resp.content.decode(), 'lxml')
+    assert len(all_cats_soup.select('tr[data-dnd-id]')) == 26
+
+    # Cross-page step move swaps category #26 ahead of category #25
+    cat_reorder_url = control_url(event, 'control:event.products.categories.reorder')
+    move_resp = client.post(
+        cat_reorder_url,
+        data={'move_id': categories[25].pk, 'direction': 'prev', 'expected_ids': [categories[25].pk]},
+        content_type='application/json',
+    )
+    assert move_resp.status_code == 200
+    reordered_cat_pks = list(event.categories.order_by('position', 'id').values_list('pk', flat=True))
+    assert reordered_cat_pks[24] == categories[25].pk
+    assert reordered_cat_pks[25] == categories[24].pk
+
+    # Products in a single category spanning pages also keep handle enabled and allow cross-page move
+    big_cat = categories[0]
+    products = [
+        make_purchasable_product(event, f'Ticket {idx:02d}', category=big_cat, position=idx)
+        for idx in range(26)
+    ]
+    prod_list_url = control_url(event, 'control:event.products')
+    prod_page2 = client.get(f'{prod_list_url}?page=2')
+    assert prod_page2.status_code == 200
+    prod_page2_soup = BeautifulSoup(prod_page2.content.decode(), 'lxml')
+    prod_tbody = prod_page2_soup.select_one('tbody[data-dnd-url]')
+    assert prod_tbody is not None
+    assert prod_tbody.get('data-dnd-has-prev') == 'true'
+    assert prod_tbody.select('button.dragsort-handle.dragsort-button')
+    assert prod_page2_soup.select('span.dragsort-handle.disabled') == []
+
+    prod_reorder_url = control_url(event, 'control:event.products.reorder')
+    prod_move_resp = client.post(
+        prod_reorder_url,
+        data={
+            'move_id': products[25].pk,
+            'direction': 'prev',
+            'category': big_cat.pk,
+            'expected_ids': [products[25].pk],
+        },
+        content_type='application/json',
+    )
+    assert prod_move_resp.status_code == 200
+    reordered_prod_pks = list(
+        event.products.filter(category=big_cat).order_by('position', 'id').values_list('pk', flat=True)
+    )
+    assert reordered_prod_pks[24] == products[25].pk
+    assert reordered_prod_pks[25] == products[24].pk
+
+    # Show all renders all 26 products on one page
+    all_prods_resp = client.get(f'{prod_list_url}?page_size=all')
+    assert all_prods_resp.status_code == 200
+    all_prods_soup = BeautifulSoup(all_prods_resp.content.decode(), 'lxml')
+    assert len(all_prods_soup.select('tr[data-dnd-id]')) == 26
+
+
+@pytest.mark.django_db
+def test_product_edit_with_blank_extra_addon_row_saves_cleanly(drag_drop_env):
+    client, _readonly, event = drag_drop_env
+    addon_cat = ProductCategory.objects.create(event=event, name='Addon Cat', is_addon=True, position=0)
+    product = Product.objects.create(
+        event=event,
+        name='Base Ticket',
+        default_price=Decimal('50.00'),
+        active=True,
+        admission=True,
+    )
+    existing_addon = ProductAddOn.objects.create(
+        base_product=product,
+        addon_category=addon_cat,
+        min_count=0,
+        max_count=1,
+        position=0,
+    )
+
+    edit_url = control_url(event, 'control:event.product', product=product.pk)
+    get_resp = client.get(edit_url)
+    assert get_resp.status_code == 200
+    soup = BeautifulSoup(get_resp.content.decode(), 'lxml')
+    addon_formset = soup.select_one('[data-formset-prefix="addons"]')
+    assert addon_formset is not None
+    form = addon_formset.find_parent('form')
+    assert form is not None
+
+    # Build a realistic POST payload from the rendered product form and add a blank extra add-on row
+    post_data: dict[str, str | list[str]] = {}
+
+    def add_field(field_name: str, field_value: str):
+        if field_name in post_data:
+            existing = post_data[field_name]
+            if isinstance(existing, list):
+                existing.append(field_value)
+            else:
+                post_data[field_name] = [existing, field_value]
+        else:
+            post_data[field_name] = field_value
+
+    for inp in form.select('input[name], select[name], textarea[name]'):
+        name = inp['name']
+        if inp.name == 'input':
+            itype = (inp.get('type') or 'text').lower()
+            if itype in ('submit', 'button', 'reset', 'file'):
+                continue
+            if itype in ('checkbox', 'radio'):
+                if inp.has_attr('checked'):
+                    add_field(name, inp.get('value', 'on'))
+                continue
+            add_field(name, inp.get('value', ''))
+        elif inp.name == 'select':
+            selected = inp.select('option[selected]')
+            if inp.has_attr('multiple'):
+                post_data[name] = [opt.get('value', '') for opt in selected]
+            elif selected:
+                add_field(name, selected[0].get('value', ''))
+            else:
+                add_field(name, '')
+        elif inp.name == 'textarea':
+            add_field(name, inp.text)
+
+    # Add an untouched blank extra add-on row with empty ORDER (as preserved by dragndroplist.js)
+    addon_prefix = 'addons'
+    total = int(post_data[f'{addon_prefix}-TOTAL_FORMS'])
+    post_data[f'{addon_prefix}-TOTAL_FORMS'] = str(total + 1)
+    post_data[f'{addon_prefix}-{total}-id'] = ''
+    post_data[f'{addon_prefix}-{total}-addon_category'] = ''
+    post_data[f'{addon_prefix}-{total}-min_count'] = '0'
+    post_data[f'{addon_prefix}-{total}-max_count'] = '1'
+    post_data[f'{addon_prefix}-{total}-ORDER'] = ''
+
+    post_resp = client.post(edit_url, data=post_data)
+    assert post_resp.status_code == 302
+    assert list(product.addons.values_list('pk', flat=True)) == [existing_addon.pk]

@@ -48,24 +48,33 @@ class ChartContainingView:
 
 class PaginationMixin:
     DEFAULT_PAGINATION = 25
+    allow_show_all = False
 
     def get_paginate_by(self, queryset):
         skey = 'stored_page_size_' + self.request.resolver_match.url_name
         default = self.request.session.get(skey) or self.paginate_by or self.DEFAULT_PAGINATION
-        if self.request.GET.get('page_size'):
+        raw_page_size = self.request.GET.get('page_size')
+        if self.allow_show_all and raw_page_size == 'all':
+            self.request.session[skey] = 'all'
+            return None
+        if raw_page_size:
             try:
-                size = min(250, int(self.request.GET.get('page_size')))
+                size = min(250, int(raw_page_size))
                 if size <= 0:
-                    return default
+                    return None if (self.allow_show_all and default == 'all') else default
                 self.request.session[skey] = size
                 return size
             except ValueError:
-                return default
+                return None if (self.allow_show_all and default == 'all') else default
+        if self.allow_show_all and default == 'all':
+            return None
         return default
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['page_size'] = self.get_paginate_by(None)
+        ctx['allow_show_all'] = self.allow_show_all
+        ctx['showing_all'] = self.allow_show_all and ctx['page_size'] is None
         return ctx
 
 

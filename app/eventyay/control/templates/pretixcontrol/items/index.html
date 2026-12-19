@@ -1,5 +1,6 @@
 {% extends "pretixcontrol/items/base.html" %}
 {% load i18n %}
+{% load urlreplace %}
 {% block title %}{% trans "Products" %}{% endblock %}
 {% block inside %}
     {% trans "Products" as header_title %}
@@ -28,6 +29,14 @@
             <a href="{% url "control:event.products.add" organizer=request.event.organizer.slug event=request.event.slug %}"
                     class="btn btn-default"><i class="fa fa-plus"></i> {% trans "Create a new product" %}</a>
         </p>
+        {% if is_paginated %}
+            <p class="help-block">
+                {% url_replace request 'page_size' 'all' 'page' '1' as show_all_query %}
+                {% blocktrans trimmed with url=show_all_query %}
+                    Showing one page at a time. <a href="?{{ url }}">Show all</a> to drag products across pages.
+                {% endblocktrans %}
+            </p>
+        {% endif %}
         <div class="table-responsive">
             <table class="table table-condensed table-hover table-flip tickets-table">
                 <thead>
@@ -45,11 +54,15 @@
                 {% trans 'At least two products in a category are needed to reorder.' as single_product_disabled_label %}
                 {% regroup products by category as cat_list %}
                 {% for c in cat_list %}
-                    <tbody data-dnd-url="{% url 'control:event.products.reorder' organizer=request.event.organizer.slug event=request.event.slug %}" data-dnd-category="{{ c.grouper.pk|default:'' }}">
+                    {% with first_item=c.list|first last_item=c.list|last %}
+                    <tbody data-dnd-url="{% url 'control:event.products.reorder' organizer=request.event.organizer.slug event=request.event.slug %}"
+                           data-dnd-category="{{ c.grouper.pk|default:'' }}"
+                           {% if first_item.id != first_item.category_first_pk %}data-dnd-has-prev="true"{% endif %}
+                           {% if last_item.id != last_item.category_last_pk %}data-dnd-has-next="true"{% endif %}>
                     {% for i in c.list %}
                         <tr data-dnd-id="{{ i.id }}">
                             <td class="dragsort-handle-column">
-                                {% if c.list|length < 2 %}
+                                {% if first_item.category_total_count < 2 %}
                                     {% include 'common/includes/drag_handle.html' with disabled=True disabled_label=single_product_disabled_label %}
                                 {% else %}
                                     {% include 'common/includes/drag_handle.html' %}
@@ -123,6 +136,7 @@
                         </tr>
                     {% endfor %}
                     </tbody>
+                    {% endwith %}
                 {% endfor %}
             </table>
         </div>

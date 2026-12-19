@@ -1,5 +1,6 @@
 {% extends "pretixcontrol/items/base.html" %}
 {% load i18n %}
+{% load urlreplace %}
 {% block title %}{% trans "Product categories" %}{% endblock %}
 {% block inside %}
     {% trans "Product categories" as header_title %}
@@ -26,6 +27,14 @@
             <a href="{% url "control:event.products.categories.add" organizer=request.event.organizer.slug event=request.event.slug %}" class="btn btn-default"><i class="fa fa-plus"></i> {% trans "Create a new category" %}
             </a>
         </p>
+        {% if is_paginated %}
+            <p class="help-block">
+                {% url_replace request 'page_size' 'all' 'page' '1' as show_all_query %}
+                {% blocktrans trimmed with url=show_all_query %}
+                    Showing one page at a time. <a href="?{{ url }}">Show all</a> to drag categories across pages.
+                {% endblocktrans %}
+            </p>
+        {% endif %}
         <div class="table-responsive">
             <table class="table table-hover table-flip tickets-table">
                 <thead>
@@ -36,11 +45,13 @@
                 </tr>
                 </thead>
                 {% trans 'At least two categories are needed to reorder.' as single_category_disabled_label %}
-                <tbody data-dnd-url="{% url 'control:event.products.categories.reorder' organizer=request.event.organizer.slug event=request.event.slug %}">
+                <tbody data-dnd-url="{% url 'control:event.products.categories.reorder' organizer=request.event.organizer.slug event=request.event.slug %}"
+                       {% if has_prev_categories %}data-dnd-has-prev="true"{% endif %}
+                       {% if has_next_categories %}data-dnd-has-next="true"{% endif %}>
                 {% for c in categories %}
                     <tr data-dnd-id="{{ c.id }}">
                         <td class="dragsort-handle-column">
-                            {% if categories|length < 2 %}
+                            {% if total_categories < 2 %}
                                 {% include 'common/includes/drag_handle.html' with disabled=True disabled_label=single_category_disabled_label %}
                             {% else %}
                                 {% include 'common/includes/drag_handle.html' %}
