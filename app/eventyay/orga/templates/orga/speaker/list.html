@@ -78,7 +78,7 @@
             <thead>
                 {% if not is_manual_order %}
                     <tr class="speaker-sort-clear-row">
-                        <th colspan="{% if speaker_vouchers_enabled and can_update_speaker %}9{% elif speaker_vouchers_enabled or can_update_speaker %}7{% else %}6{% endif %}">
+                        <th colspan="{{ table_column_count }}">
                             <div class="speaker-sort-clear-bar">
                                 <span class="speaker-sort-clear-hint">
                                     <i class="fa fa-sort" aria-hidden="true"></i>
@@ -94,22 +94,8 @@
                 {% endif %}
                 <tr class="speaker-list-header-row">
                     {% if can_update_speaker %}
-                        <th class="dragsort-handle-column">
-                            <span class="speaker-order-info-wrap">
-                                <button
-                                    type="button"
-                                    class="btn btn-link btn-sm speaker-order-info-btn"
-                                    aria-label="{% translate 'About custom speaker ordering' %}"
-                                    aria-describedby="speaker-order-tooltip"
-                                    aria-expanded="false"
-                                >
-                                    <i class="fa fa-info-circle" aria-hidden="true"></i>
-                                </button>
-                                <span id="speaker-order-tooltip" class="speaker-order-tooltip" role="tooltip" hidden>
-                                    {% translate 'Speakers can be arranged in a custom order to determine their display order in the Featured Speakers section. This custom order is displayed by default. To reorder only featured speakers, use the Featured filter above.' %}
-                                </span>
-                            </span>
-                            <span class="speaker-order-label">{% translate 'Order' %}</span>
+                        <th class="dragsort-handle-column speaker-order-info-th">
+                            {% include 'orga/speaker/includes/order_info_tooltip.html' %}
                         </th>
                     {% endif %}
                     {% if speaker_vouchers_enabled and can_update_speaker %}
@@ -120,8 +106,11 @@
                             </div>
                         </th>
                     {% endif %}
-                    <th class="speaker-list-name-cell">
-                        {% translate "Name" %}
+                    <th class="speaker-list-name-cell{% if not can_update_speaker %} speaker-order-info-th{% endif %}">
+                        {% if not can_update_speaker %}
+                            {% include 'orga/speaker/includes/order_info_tooltip.html' %}
+                        {% endif %}
+                        <span>{% translate "Name" %}</span>
                         {% sort_links 'speaker_name' _('name') 'text' %}
                     </th>
                     <th class="numeric">
@@ -298,7 +287,7 @@
                     </tr>
                 {% empty %}
                     <tr>
-                        <td colspan="{% if speaker_vouchers_enabled and can_update_speaker %}9{% elif speaker_vouchers_enabled or can_update_speaker %}7{% else %}6{% endif %}">{% translate "No submitters found." %}</td>
+                        <td colspan="{{ table_column_count }}">{% translate "No submitters found." %}</td>
                     </tr>
                 {% endfor %}
             </tbody>

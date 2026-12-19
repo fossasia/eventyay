@@ -133,10 +133,18 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
         )
         return (direction, 'speaker_name')
 
-    def sort_queryset(self, qs):
+    def _ensure_sortable_fields(self) -> None:
         # Only allow voucher sorting when the feature is enabled and annotated.
         if self.speaker_vouchers_enabled and 'voucher_sort' not in self.sortable_fields:
             self.sortable_fields = (*type(self).sortable_fields, 'voucher_sort')
+
+    @context
+    def current_sort(self) -> str:
+        self._ensure_sortable_fields()
+        return super().current_sort()
+
+    def sort_queryset(self, qs):
+        self._ensure_sortable_fields()
         sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
         if not sort_key or sort_key == 'default':
             sort_key = getattr(self, 'default_sort_field', None) or ''
@@ -255,6 +263,15 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        can_update_speaker = self.request.user.has_perm('base.update_speakerprofile', self.request.event)
+        column_count = 6
+        if can_update_speaker:
+            column_count += 1
+        if self.speaker_vouchers_enabled:
+            column_count += 1
+        if self.speaker_vouchers_enabled and can_update_speaker:
+            column_count += 1
+        context['table_column_count'] = column_count
         if self.speaker_vouchers_enabled:
             for profile in context.get('speakers') or []:
                 profile.voucher_row_state = speaker_voucher_row_state(profile)

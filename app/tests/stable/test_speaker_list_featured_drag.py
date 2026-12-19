@@ -10,6 +10,7 @@ from django_scopes import scope
 
 from eventyay.agenda.views.utils import get_public_featured_speaker_profiles, speaker_profile_display_order
 from eventyay.base.models import Room, SpeakerProfile, Submission, SubmissionStates, SubmissionType, TalkSlot, User
+from eventyay.base.models.speaker_voucher import SpeakerVoucherSettings
 
 
 @pytest.fixture
@@ -279,6 +280,7 @@ def test_speaker_list_clear_sorting_button_visibility_and_preserves_filters(orga
         doc = BeautifulSoup(sorted_res.content, 'html.parser')
         clear_link = doc.select_one('thead a.speaker-clear-sort-btn')
         assert clear_link is not None
+        assert clear_link.find_parent('th')['colspan'] == '7'
         assert 'Clear sorting' in clear_link.get_text(' ', strip=True)
         assert 'sort-link' not in clear_link.get('class', [])
         query = parse_qs(urlparse(clear_link['href']).query)
@@ -413,3 +415,54 @@ def test_public_featured_speakers_endpoint_reflects_custom_order(orga_client, cl
     res = client.get(url, {'featured': '1', 'format': 'json'})
     assert res.status_code == 200
     assert [row['name'] for row in res.json()['results']] == ['Cy', 'Ada']
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('sort_key', ['voucher_sort', '-voucher_sort'])
+def test_voucher_sort_blocks_reorder_post(orga_client, event, sort_key):
+    with scope(event=event):
+        SpeakerVoucherSettings.objects.update_or_create(
+            event=event,
+            defaults={'enabled': True, 'voucher_tag': 'speaker-pass'},
+        )
+        ada = _speaker(event, 'ada@example.org', 'Ada', featured=True, position=0)
+        bea = _speaker(event, 'bea@example.org', 'Bea', featured=False, position=1)
+
+    res = orga_client.post(
+        f'{event.orga_urls.speakers}?sort={sort_key}',
+        {'order': f'{bea.pk},{ada.pk}'},
+    )
+    assert res.status_code == 400
+
+    with scope(event=event):
+        ada.refresh_from_db()
+        bea.refresh_from_db()
+        assert (ada.position, bea.position) == (0, 1)
+
+
+@pytest.mark.django_db
+def test_readonly_speaker_list_shows_order_info_tooltip(client, user, team, event):
+    team.is_reviewer = True
+    team.can_change_submissions = False
+    team.can_change_event_settings = False
+    team.save()
+    client.force_login(user)
+
+    with scope(event=event):
+        ada = _speaker(event, 'ada@example.org', 'Ada', featured=True, position=0)
+        sub_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        sub = Submission.objects.create(
+            event=event,
+            title='Reviewable Talk',
+            submission_type=sub_type,
+            state=SubmissionStates.SUBMITTED,
+        )
+        sub.speakers.add(ada.user)
+
+    response = client.get(event.orga_urls.speakers, {'sort': 'speaker_name'})
+    assert response.status_code == 200
+    assert response.context['table_column_count'] == 6
+    doc = BeautifulSoup(response.content, 'html.parser')
+    assert len(doc.select('thead button.speaker-order-info-btn')) == 1
+    assert len(doc.select('#speaker-order-tooltip[role="tooltip"]')) == 1
+    assert doc.select_one('thead a.speaker-clear-sort-btn').find_parent('th')['colspan'] == '6'

@@ -3874,6 +3874,8 @@ a.btn-speaker-not-arrived {
   box-sizing: border-box;
   width: min(320px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.6rem 0.85rem;
   border-radius: var(--size-border-radius, 4px);
   background: rgb(17 17 17 / 0.94);
@@ -3885,6 +3887,11 @@ a.btn-speaker-not-arrived {
   text-transform: none;
   white-space: normal;
   box-shadow: 0 4px 14px rgb(0 0 0 / 0.22);
+}
+
+.speaker-list-name-cell .speaker-order-info-wrap {
+  margin-right: 0.25rem;
+  vertical-align: middle;
 }
 
 .speaker-order-label {
@@ -3931,13 +3938,17 @@ a.btn-speaker-not-arrived {
     display: none;
   }
 
-  .speaker-list-table.table-flip thead tr.speaker-list-header-row th.dragsort-handle-column {
+  .speaker-list-table.table-flip thead tr.speaker-list-header-row th.speaker-order-info-th {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
     width: auto;
     padding: 0;
     border: 0;
+  }
+
+  .speaker-list-table.table-flip thead tr.speaker-list-header-row th.speaker-list-name-cell.speaker-order-info-th > :not(.speaker-order-info-wrap):not(.speaker-order-label) {
+    display: none;
   }
 
   .speaker-order-label {
