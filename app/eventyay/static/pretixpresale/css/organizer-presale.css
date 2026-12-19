@@ -13,17 +13,17 @@ body.organizer-presale-page .presale-sticky-tabs-inner {
 
 body.organizer-presale-page .presale-tabs-scroll {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   flex: 1 1 auto;
   min-width: 0;
   gap: 0.25rem;
-  overflow-x: auto;
+  overflow: visible;
 }
 
 body.organizer-presale-page .presale-sticky-tabs a.header-tab {
   font-size: 1rem;
   font-weight: 500;
-  padding: 8px 10px 4px;
+  padding: 10px 12px;
   white-space: nowrap;
   color: var(--color-header-navigation);
   text-decoration: none;
@@ -107,8 +107,11 @@ body.organizer-presale-page h2.content-header {
   position: relative;
 }
 
-.organizer-export-dropdown > summary {
+details.organizer-export-dropdown > summary {
   list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 .organizer-export-dropdown > summary::-webkit-details-marker {
@@ -168,6 +171,40 @@ body.organizer-presale-page #main-card .event-list > .row.hidden-xs {
 body.organizer-presale-page #main-card .event-list .row strong {
   font-size: 18px;
   font-weight: 600;
+}
+
+.organizer-event-list-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.organizer-event-list-logo {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.organizer-event-list-logo img {
+  max-width: 40px;
+  max-height: 40px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.organizer-event-list-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-decoration: none;
+  color: inherit;
+}
+
+.organizer-event-list-date {
+  font-size: 16px;
 }
 
 body.organizer-presale-page #main-card .event-list .row em {
@@ -404,6 +441,21 @@ body.organizer-presale-page #main-card .week-calendar a.event.over {
 
   .organizer-event-toolbar {
     justify-content: flex-start;
+  }
+
+  .organizer-export-dropdown.dropdown .dropdown-content {
+    right: auto;
+    left: 0;
+  }
+
+  .organizer-export-dropdown.dropdown .dropdown-content-sw::before {
+    right: auto;
+    left: 9px;
+  }
+
+  .organizer-export-dropdown.dropdown .dropdown-content-sw::after {
+    right: auto;
+    left: 10px;
   }
 
   body.organizer-presale-page #main-card .week-calendar {
