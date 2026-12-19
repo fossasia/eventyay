@@ -665,11 +665,34 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
     template_name = 'cfp/event/invitation.html'
     context_object_name = 'submission'
 
+    def link_is_valid(self, submission, token):
+        """Whether ``token`` lets the current user use the invite page.
+
+        The current invite link works for anyone. Removing a speaker replaces
+        the link, so an older link stops working for people without an
+        invitation.
+
+        Someone with a pending invitation to this proposal can always use the
+        page, whatever token is in the URL: the invitation itself is what
+        authorises them, and the token only lets people without one join.
+        That keeps invitation emails sent before a rotation working.
+        """
+        if submission.invitation_token and submission.invitation_token.lower() == token.lower():
+            return True
+        user = self.request.user
+        if not user.is_authenticated:
+            return False
+        with scope(event=submission.event):
+            return submission.speaker_invitations.filter(
+                models.Q(email__iexact=user.email) | models.Q(user=user),
+                status=SpeakerInvitationStates.PENDING,
+            ).exists()
+
     def has_permission(self):
         try:
             submission = Submission.objects.get(code__iexact=self.kwargs.get('code'))
             token = self.kwargs.get('invitation')
-            if token and submission.invitation_token and submission.invitation_token.lower() == token.lower():
+            if token and self.link_is_valid(submission, token):
                 if self.request.user.is_authenticated:
                     user_invites = submission.speaker_invitations.filter(
                         models.Q(email__iexact=self.request.user.email) | models.Q(user=self.request.user)
@@ -696,9 +719,7 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
         try:
             submission = Submission.objects.get(code__iexact=kwargs['code'])
             token = kwargs.get('invitation') or self.kwargs.get('invitation')
-            if token and (
-                not submission.invitation_token or submission.invitation_token.lower() != token.lower()
-            ):
+            if token and not self.link_is_valid(submission, token):
                 messages.error(request, _('This invitation link is invalid or has expired.'))
                 return redirect(request.event.urls.user)
             user_invites = submission.speaker_invitations.filter(
@@ -749,10 +770,7 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
         with scope(event=self.request.event), transaction.atomic():
             locked_submission = type(submission).all_objects.select_for_update().get(pk=submission.pk)
             token = kwargs.get('invitation') or self.kwargs.get('invitation')
-            if token and (
-                not locked_submission.invitation_token
-                or locked_submission.invitation_token.lower() != token.lower()
-            ):
+            if token and not self.link_is_valid(locked_submission, token):
                 messages.error(self.request, _('This invitation link is invalid or has expired.'))
                 return redirect(self.request.event.urls.user)
 
