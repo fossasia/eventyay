@@ -10,6 +10,7 @@ import vobject
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.models import AnonymousUser
+from django.core.exceptions import PermissionDenied
 from django.db.models import F, Q
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404
@@ -25,12 +26,10 @@ from i18nfield.utils import I18nJSONEncoder
 from eventyay.agenda.export_resources import public_resource_attachments, public_resource_links
 from eventyay.agenda.signals import register_recording_provider
 from eventyay.agenda.feedback_access import (
-    TicketCheckResult,
     feedback_is_public_for_submission,
     feedback_period_open,
     get_feedback_anonymous_mode,
     user_can_give_feedback,
-    user_has_event_ticket,
 )
 from eventyay.agenda.views.utils import (
     WipAgendaPreviewPageMixin,
@@ -53,13 +52,19 @@ from eventyay.base.models import (
     User,
 )
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.base.services.video_join import (
+    authorize_ticket_video_join,
+    build_video_redirect_url,
+    resolve_email_video_uid,
+    select_video_position_for_user,
+    video_settings_configured,
+)
 from eventyay.cfp.views.event import EventPageMixin
 from eventyay.common.urls import get_base_url
 from eventyay.common.utils.language import localize_event_text
 from eventyay.common.video_embed import get_video_embed_info, parse_video_urls
 from eventyay.common.views.helpers import login_redirect_with_next, redirect_or_json_redirect
 from eventyay.common.views.mixins import (
-    EventPermissionRequired,
     PermissionRequired,
     SocialMediaCardMixin,
 )
@@ -727,40 +732,37 @@ class TalkSocialMediaCard(SocialMediaCardMixin, TalkView):
         return self.submission.image if self.request.event.cfp.public_image else None
 
 
-class OnlineVideoJoin(EventPermissionRequired, View):
-    permission_required = 'base.view_schedule'
-
+class OnlineVideoJoin(View):
     def get(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
             # After login, return here so the user continues into the live event.
             return login_redirect_with_next(request)
 
         event = request.event
-        logger.info('Checking video settings for event %s', event)
-        required_fields = [
-            ('venueless_url', 'event.settings.venueless_url'),
-            ('venueless_secret', 'event.settings.venueless_secret'),
-            ('venueless_issuer', 'event.settings.venueless_issuer'),
-            ('venueless_audience', 'event.settings.venueless_audience'),
-        ]
-        for attr, label in required_fields:
-            if not getattr(event.settings, attr):
-                logger.info('%s is missing.', label)
-                log_event('video', 'live.join', OUTCOME_FAILURE, error_code='misconfigured', event_id=event.pk)
-                return HttpResponse(status=HTTPStatus.FORBIDDEN, content=VideoJoinError.MISCONFIGURED)
+        if not video_settings_configured(event):
+            logger.info('Video settings are incomplete for event %s.', event.slug)
+            log_event('video', 'live.join', OUTCOME_FAILURE, error_code='misconfigured', event_id=event.pk)
+            return HttpResponse(status=HTTPStatus.FORBIDDEN, content=VideoJoinError.MISCONFIGURED)
 
-        # If the logged-in user does not have "orga.view_schedule" permission, we check
-        # if he/she owns a ticket.
-        if not request.user.has_perm('agenda.view_schedule', event):
-            res = user_has_event_ticket(request.user, event)
-            if res == TicketCheckResult.NO_TICKET:
+        is_schedule_orga = (
+            request.user.has_perm('base.orga_view_schedule', event)
+            or request.user.has_perm('base.change_event_settings', event)
+            or request.user.is_superuser
+        )
+        if not is_schedule_orga:
+            position, _ = select_video_position_for_user(event, request.user.email)
+            try:
+                if position is None:
+                    raise PermissionDenied()
+                token = authorize_ticket_video_join(event, position, user=request.user)
+            except PermissionDenied:
                 log_event('video', 'live.join', OUTCOME_FAILURE, error_code='not_allowed', event_id=event.pk)
                 return HttpResponse(status=HTTPStatus.FORBIDDEN, content=VideoJoinError.NOT_ALLOWED)
-            if res == TicketCheckResult.MISCONFIGURED:
-                log_event('video', 'live.join', OUTCOME_FAILURE, error_code='misconfigured', event_id=event.pk)
-                return HttpResponse(status=HTTPStatus.FORBIDDEN, content=VideoJoinError.MISCONFIGURED)
+            redirect_url = build_video_redirect_url(event, token)
+            logger.info('Redirecting to video for event %s', event.slug)
+            return redirect_or_json_redirect(request, redirect_url)
 
-        # Redirect user to online event
+        # Organizers/staff with schedule access can enter without a ticket.
         iat = dt.datetime.now(dt.UTC)
         exp = iat + dt.timedelta(days=30)
         profile = {
@@ -777,17 +779,15 @@ class OnlineVideoJoin(EventPermissionRequired, View):
             'aud': event.settings.venueless_audience,
             'exp': exp,
             'iat': iat,
-            'uid': encode_email(request.user.email),
+            'uid': resolve_email_video_uid(event, request.user.email),
             'profile': profile,
-            'traits': list(
-                {
-                    'attendee',
-                    f'eventyay-video-event-{request.event.slug}',
-                }
-            ),
+            'traits': [
+                'attendee',
+                f'eventyay-video-event-{request.event.slug}',
+            ],
         }
         token = jwt.encode(payload, event.settings.venueless_secret, algorithm='HS256')
-        redirect_url = urljoin(event.settings.venueless_url, f'#token={token}')
+        redirect_url = build_video_redirect_url(event, token)
         logger.info('Redirecting to video for event %s', event.slug)
         return redirect_or_json_redirect(request, redirect_url)
 

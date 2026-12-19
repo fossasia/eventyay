@@ -426,9 +426,12 @@ class BaseMailTextPlaceholder:
 
 
 class SimpleFunctionalMailTextPlaceholder(BaseMailTextPlaceholder):
-    def __init__(self, identifier, args, func, sample, explanation=None, is_visible=True):
+    def __init__(
+        self, identifier, args, func, sample, explanation=None, is_visible=True, *, optional_args: tuple[str, ...] = ()
+    ):
         self._identifier = identifier
         self._args = args
+        self._optional_args = optional_args
         self._func = func
         self._sample = sample
         self._explanation = explanation or ''
@@ -451,7 +454,9 @@ class SimpleFunctionalMailTextPlaceholder(BaseMailTextPlaceholder):
         return self._explanation
 
     def render(self, context):
-        return self._func(**{k: context[k] for k in self._args})
+        arguments = {key: context[key] for key in self._args}
+        arguments.update((key, context[key]) for key in self._optional_args if key in context)
+        return self._func(**arguments)
 
     def render_sample(self, event):
         if callable(self._sample):
@@ -659,8 +664,11 @@ def base_placeholders(sender: Event, **kwargs):
         build_absolute_uri,
         build_join_video_url,
     )
-    def render_video_join_link(event: Event, order) -> str:
-        url = build_join_video_url(event, order)
+
+    def render_video_join_link(event: Event, order, position=None) -> str:
+        url = build_join_video_url(event, order, position=position)
+        if not url:
+            return ''
         return mark_safe(f'<a href="{escape(url)}" class="button">{escape(_("Join online event"))}</a>')
 
     def sample_ticket_qr(event=None):
@@ -1031,8 +1039,9 @@ def base_placeholders(sender: Event, **kwargs):
             SimpleFunctionalMailTextPlaceholder(
                 'join_online_event',
                 ['order', 'event'],
-                lambda order, event: render_video_join_link(event, order),
+                render_video_join_link,
                 generate_sample_video_url(),
+                optional_args=('position',),
             ),
         )
     else:

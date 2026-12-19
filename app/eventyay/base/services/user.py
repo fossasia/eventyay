@@ -15,17 +15,17 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Lower
 from django.db.transaction import atomic, on_commit
 from django.utils.timezone import now
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from redis.exceptions import RedisError
 
 from eventyay.base.models import AuditLog
 from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
-from eventyay.base.models.event import EventView
+from eventyay.base.models.event import Event, EventView
 from eventyay.base.models.orders import Order, OrderPosition
 from eventyay.base.models.room import AnonymousInvite, RoomView
 from eventyay.base.operational_logging import OUTCOME_FAILURE, is_safe_identifier, log_event
 from eventyay.core.permissions import Permission
-from eventyay.eventyay_common.utils import encode_email
+from eventyay.eventyay_common.utils import email_token_candidates, encode_email, encode_normalized_email
 from eventyay.features.live.channels import GROUP_USER
 from eventyay.features.live.exceptions import ConsumerException
 
@@ -41,6 +41,7 @@ _WIKI_PROFILE_FIELD_KEYS = (
 # Non-empty sentinel: Redis cache may not round-trip empty strings reliably.
 _EMAIL_HASH_CACHE_MISS = "-"
 _EMAIL_HASH_CACHE_TTL = 1800
+_TICKET_HASH_MISS_TTL = 60
 # Negative account lookups use a shorter TTL and cache.add so a concurrent
 # account create can overwrite (or block) a stale miss.
 _ACCOUNT_HASH_MISS_TTL = 60
@@ -115,7 +116,7 @@ def _make_ticket_row(order_code, ticket_code, contact_email):
 
 
 def _email_hash_cache_key(event_id, token_hash):
-    return f'video:email_hash:{event_id}:{token_hash}'
+    return f'video:email_hash:v2:{event_id}:{token_hash}'
 
 
 def _account_hash_cache_key(token_hash):
@@ -423,43 +424,51 @@ def apply_video_jwt_contact_to_profile(user, event_id, token_id):
 
 
 def _latest_paid_ticket_row_for_email(event_id, email):
-    """Return the latest paid ticket row for an order email on this event."""
+    """Return the latest paid ticket row for an attendee or order email on this event."""
     normalized = (email or "").strip()
     if not normalized:
         return None
-    with scopes_disabled():
-        pos = (
+    event = Event.objects.select_related("organizer").filter(pk=event_id).first()
+    if event is None:
+        return None
+    with scope(event=event, organizer=event.organizer):
+        base_qs = (
             OrderPosition.objects.filter(
                 order__event_id=event_id,
-                order__email__iexact=normalized,
                 order__status=Order.STATUS_PAID,
                 addon_to__isnull=True,
                 canceled=False,
             )
             .select_related("order")
             .order_by("-order__datetime", "positionid")
-            .first()
         )
+        pos = base_qs.filter(attendee_email__iexact=normalized).first()
+        if not pos:
+            pos = base_qs.filter(order__email__iexact=normalized).first()
     if not pos:
         return None
-    return _make_ticket_row(pos.order.code, pos.secret, pos.order.email)
+    contact_email = (pos.attendee_email or "").strip() or pos.order.email
+    return _make_ticket_row(pos.order.code, pos.secret, contact_email)
 
 
 def build_admin_ticket_rows_by_token(event_id, token_ids):
     """
-    Map a video user's JWT ``uid`` (stored as ``User.token_id``) to Pretix order data.
+    Map a Video user's JWT ``uid`` (stored as ``User.token_id``) to ticket data.
 
-    Tokens are either ``OrderPosition.pseudonymization_id`` or ``encode_email(order.email)``
-    (seven hex characters) as used by presale video join links.
+    Resolve position pseudonymization IDs and seven-character hashes of attendee
+    emails, with order email supported as a fallback for presale Video links.
     """
     uniq = list(dict.fromkeys(t for t in token_ids if t))
     if not uniq:
+        return {}
+    event = Event.objects.select_related("organizer").filter(pk=event_id).first()
+    if event is None:
         return {}
     result = {}
     pseudonym_q = reduce(
         operator.or_, (Q(pseudonymization_id__iexact=t) for t in uniq), Q()
     )
-    with scopes_disabled():
+    with scope(event=event, organizer=event.organizer):
         for row in OrderPosition.objects.filter(
             pseudonym_q,
             order__event_id=event_id,
@@ -469,6 +478,7 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
         ).values(
             "pseudonymization_id",
             "secret",
+            "attendee_email",
             "order__code",
             "order__email",
         ):
@@ -476,7 +486,9 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
             for t in uniq:
                 if pid and t and pid.upper() == t.upper() and not _ticket_lookup(result, t):
                     result[t] = _make_ticket_row(
-                        row["order__code"], row["secret"], row["order__email"]
+                        row["order__code"],
+                        row["secret"],
+                        (row["attendee_email"] or "").strip() or row["order__email"],
                     )
                     break
     need_hash = [
@@ -494,44 +506,40 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
         uncached = set()
         for h in need_hash_upper:
             val = cache.get(_email_hash_cache_key(event_id, h))
-            if val is not None:
-                if val and val != _EMAIL_HASH_CACHE_MISS:
-                    hash_to_email[h] = val
-                # Sentinel marks a cached negative lookup (no matching email).
-            else:
+            if val is None:
                 uncached.add(h)
+            elif val != _EMAIL_HASH_CACHE_MISS:
+                hash_to_email[h] = val
 
         # Stream DB only for tokens that were not in cache.
         if uncached:
-            with scopes_disabled():
-                for email in (
-                    Order.objects.filter(event_id=event_id)
-                    .filter(status=Order.STATUS_PAID)
-                    .exclude(email__isnull=True)
-                    .exclude(email__exact="")
-                    .values_list('email', flat=True)
+            with scope(event=event, organizer=event.organizer):
+                paid_positions = (
+                    OrderPosition.objects.filter(
+                        order__event_id=event_id,
+                        order__status=Order.STATUS_PAID,
+                        addon_to__isnull=True,
+                        canceled=False,
+                    )
+                    .values_list("attendee_email", "order__email")
                     .iterator(chunk_size=2000)
-                ):
-                    matched_hash = None
-                    for h in _order_email_hash_keys(email):
-                        if h in uncached and h not in hash_to_email:
-                            matched_hash = h
-                            break
-                    if matched_hash:
-                        hash_to_email[matched_hash] = email
-                        _cache_email_hash_hits(event_id, email)
-                        uncached.discard(matched_hash)
-                        if not uncached:
-                            break
-        _set_hash_cache_values(
-            (
-                _email_hash_cache_key(event_id, h)
-                for h in need_hash_upper
-                if h not in hash_to_email
-            ),
-            _EMAIL_HASH_CACHE_MISS,
-        )
-
+                )
+                for attendee_email, order_email in paid_positions:
+                    for candidate_email in (attendee_email, order_email):
+                        email = (candidate_email or "").strip()
+                        if not email:
+                            continue
+                        for h in _order_email_hash_keys(email):
+                            if h in uncached and h not in hash_to_email:
+                                hash_to_email[h] = email
+                                _cache_email_hash_hits(event_id, email)
+                                uncached.discard(h)
+                    if not uncached:
+                        break
+            _add_hash_cache_misses(
+                (_email_hash_cache_key(event_id, h) for h in uncached),
+                ttl=_TICKET_HASH_MISS_TTL,
+            )
         resolved = [
             hash_to_email[t.upper()]
             for t in need_hash
@@ -541,9 +549,14 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
         positions_by_email = {}
         if emails:
             email_conditions = reduce(
-                operator.or_, (Q(order__email__iexact=e) for e in emails), Q()
+                operator.or_,
+                (
+                    Q(attendee_email__iexact=e) | Q(order__email__iexact=e)
+                    for e in emails
+                ),
+                Q(),
             )
-            with scopes_disabled():
+            with scope(event=event, organizer=event.organizer):
                 rows = (
                     OrderPosition.objects.filter(
                         email_conditions,
@@ -553,14 +566,29 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
                         canceled=False,
                     )
                     .select_related("order")
-                    .order_by("order__email", "-order__datetime", "positionid")
+                    .order_by("-order__datetime", "positionid")
                 )
+                attendee_matches = {}
+                order_matches = {}
                 for pos in rows:
-                    key = (pos.order.email or "").strip().lower()
-                    if key and key not in positions_by_email:
-                        positions_by_email[key] = _make_ticket_row(
-                            pos.order.code, pos.secret, pos.order.email
+                    att_key = (pos.attendee_email or "").strip().lower()
+                    ord_key = (pos.order.email or "").strip().lower()
+                    if att_key and att_key not in attendee_matches:
+                        attendee_matches[att_key] = _make_ticket_row(
+                            pos.order.code, pos.secret, pos.attendee_email
                         )
+                    if not att_key and ord_key and ord_key not in order_matches:
+                        order_matches[ord_key] = _make_ticket_row(
+                            pos.order.code,
+                            pos.secret,
+                            pos.order.email,
+                        )
+                for e in emails:
+                    key = e.strip().lower()
+                    if key in attendee_matches:
+                        positions_by_email[key] = attendee_matches[key]
+                    elif key in order_matches:
+                        positions_by_email[key] = order_matches[key]
         for t in need_hash:
             email = hash_to_email.get(t.upper())
             if not email:
@@ -1315,14 +1343,14 @@ def get_user(
     anonymous_invite = None
     token_traits = None
     if with_platform_user:
-        from eventyay.eventyay_common.utils import encode_email
         from eventyay.eventyay_common.video.permissions import video_attendee_trait
         from eventyay.eventyay_common.video.traits_sync import (
             apply_live_team_video_traits,
             is_platform_event_admin,
         )
 
-        token_id = encode_email(with_platform_user.email)
+        candidates = email_token_candidates(with_platform_user.email)
+        token_id = candidates[0] if candidates else encode_normalized_email(with_platform_user.email)
         base_traits = ['attendee', video_attendee_trait(event.slug)]
         if is_organizer:
             token_id = f"{token_id}:orga"
@@ -1341,6 +1369,9 @@ def get_user(
             token_traits = base_traits
 
         user = get_user_by_token_id(event.id, token_id)
+        if not user and len(candidates) > 1:
+            legacy_token_id = f"{candidates[1]}:orga" if is_organizer else candidates[1]
+            user = get_user_by_token_id(event.id, legacy_token_id)
         if not user:
             user = create_user(
                 event_id=event.id,
