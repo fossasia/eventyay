@@ -136,12 +136,15 @@ def test_pre_release_list_ignores_featured_speakers_setting(client, event, line_
 
 
 @pytest.mark.django_db
-def test_withdrawing_last_confirmed_session_removes_speaker_immediately(client, event, line_up):
+def test_withdrawing_last_confirmed_session_removes_speaker_immediately(
+    client, event, line_up, django_capture_on_commit_callbacks
+):
     with scope(event=event):
         _set_flags(event, show_speakers_before_release=True)
     assert 'Cy Confirmed' in _listed_names(client, event)
 
-    with scope(event=event):
+    # The public cache version is bumped on commit, as a real request does.
+    with scope(event=event), django_capture_on_commit_callbacks(execute=True):
         _, first = line_up['confirmed']
         first.state = SubmissionStates.WITHDRAWN
         first.save(update_fields=['state'])
@@ -149,19 +152,22 @@ def test_withdrawing_last_confirmed_session_removes_speaker_immediately(client, 
     assert 'Cy Confirmed' in _listed_names(client, event)
 
     second = _submission(event, 'Second talk')
-    with scope(event=event):
+    with scope(event=event), django_capture_on_commit_callbacks(execute=True):
         second.state = SubmissionStates.WITHDRAWN
         second.save(update_fields=['state'])
     assert 'Cy Confirmed' not in _listed_names(client, event)
 
 
 @pytest.mark.django_db
-def test_session_going_back_to_accepted_removes_speaker_immediately(client, event, line_up):
+def test_session_going_back_to_accepted_removes_speaker_immediately(
+    client, event, line_up, django_capture_on_commit_callbacks
+):
     with scope(event=event):
         _set_flags(event, show_speakers_before_release=True)
     assert 'Zed Featured' in _listed_names(client, event)
 
-    with scope(event=event):
+    # The public cache version is bumped on commit, as a real request does.
+    with scope(event=event), django_capture_on_commit_callbacks(execute=True):
         _, submission = line_up['featured_second']
         submission.state = SubmissionStates.ACCEPTED
         submission.save(update_fields=['state'])
