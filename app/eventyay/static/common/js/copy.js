@@ -18,5 +18,15 @@ const performCopy = (element) => {
 onReady(() => {
     document.querySelectorAll('.copyable-text').forEach((el) => {
         el.addEventListener('click', () => performCopy(el))
+        if (el.tagName.toUpperCase() !== 'BUTTON') {
+            el.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    if (!event.repeat) {
+                        performCopy(el)
+                    }
+                }
+            })
+        }
     })
 })
