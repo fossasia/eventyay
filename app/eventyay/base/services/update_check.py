@@ -18,6 +18,7 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.signals import periodic_task
 from eventyay.celery_app import app
+from eventyay.helpers.http import HTTP_REQUEST_TIMEOUT
 from eventyay.helpers.urls import build_absolute_uri
 
 
@@ -57,7 +58,7 @@ def update_check():
         'plugins': [{'name': p.module, 'version': p.version} for p in get_all_plugins()],
     }
     try:
-        r = requests.post('https://eventyay.org/.update_check/', json=check_payload)
+        r = requests.post('https://eventyay.org/.update_check/', json=check_payload, timeout=HTTP_REQUEST_TIMEOUT)
         gs.settings.set('update_check_last', now())
         if r.status_code != 200:
             log_event('core', 'connection.update_check', OUTCOME_FAILURE, error_code='http_error', status=r.status_code, backend='update_check')
