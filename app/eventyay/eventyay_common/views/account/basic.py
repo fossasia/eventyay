@@ -18,10 +18,17 @@ from django.utils.functional import cached_property
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import activate
 from django.utils.translation import gettext_lazy as _
-from django.views.generic import ListView, TemplateView, UpdateView, View
+from django.views.generic import FormView, ListView, TemplateView, UpdateView, View
 from django_scopes import scopes_disabled
 
-from eventyay.base.forms.user import SPEAKER_DEFAULT_FIELDS, UserSettingsForm
+from eventyay.base.forms.user import PublicProfileSettingsForm, SPEAKER_DEFAULT_FIELDS, UserSettingsForm
+from eventyay.base.services.user import save_account_public_profile
+from eventyay.base.video_public_profile import (
+    VISIBILITY_ANONYMOUS,
+    VISIBILITY_PRIVATE,
+    VISIBILITY_PUBLIC,
+    resolve_video_public_visibility,
+)
 from eventyay.base.models import Event, LogEntry, NotificationSetting, User
 from eventyay.base.models.profile import preserve_profile_display_names
 from eventyay.base.notifications import get_all_notification_types
@@ -208,6 +215,42 @@ class GeneralSettingsView(LoginRequiredMixin, AccountMenuMixIn, UpdateView):
             ctx['password_reset_form'] = ResetPasswordForm(initial={'email': primary_email})
             return ctx
         return ctx
+
+
+class PublicProfileSettingsView(LoginRequiredMixin, AccountMenuMixIn, FormView):
+    form_class = PublicProfileSettingsForm
+    template_name = 'eventyay_common/account/public-profile-settings.html'
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['user'] = self.request.user
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        form = ctx.get('form')
+        visibility = None
+        if form is not None:
+            visibility = form['visibility'].value() or form.fields['visibility'].initial
+        if visibility not in (VISIBILITY_PUBLIC, VISIBILITY_ANONYMOUS, VISIBILITY_PRIVATE):
+            visibility = resolve_video_public_visibility(self.request.user.profile)
+        ctx['preview_is_anonymous'] = visibility == VISIBILITY_ANONYMOUS
+        ctx['visibility_public'] = VISIBILITY_PUBLIC
+        ctx['visibility_anonymous'] = VISIBILITY_ANONYMOUS
+        ctx['visibility_private'] = VISIBILITY_PRIVATE
+        return ctx
+
+    def form_valid(self, form):
+        save_account_public_profile(
+            self.request.user,
+            display_name=form.cleaned_data['display_name'],
+            visibility=form.cleaned_data['visibility'],
+        )
+        messages.success(self.request, _('Your public profile has been saved.'))
+        return super().form_valid(form)
+
+    def get_success_url(self) -> str:
+        return reverse('eventyay_common:account.public-profile')
 
 
 class NotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateView):

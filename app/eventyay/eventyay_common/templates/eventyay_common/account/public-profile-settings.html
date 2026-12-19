@@ -1,0 +1,45 @@
+{% extends 'eventyay_common/base.html' %}
+{% load i18n %}
+{% load bootstrap3 %}
+{% block title %}{% translate "Public profile" %}{% endblock %}
+
+{% block nav_top_header %}
+  <a href='{% url "eventyay_common:account" %}' class='dropdown-toggle'>
+    <span class='fa-stack fa-lg'>
+      <i class='fa fa-circle fa-stack-2x'></i>
+      <i class='fa fa-user fa-stack-1x fa-inverse'></i>
+    </span>
+    <div class='context-indicator'>
+      <span class='context-name'>{% translate "Account" %}</span>
+    </div>
+  </a>
+{% endblock nav_top_header %}
+
+{% block content %}
+  <h1>{% translate "Public profile" %}</h1>
+  <form method="post" class="form-horizontal">
+    {% csrf_token %}
+    {% bootstrap_form form layout='horizontal' %}
+    <div class="panel panel-default">
+      <div class="panel-heading">
+        <strong>{% translate "Public display preview" %}</strong>
+      </div>
+      <div class="panel-body">
+        {% if preview_is_anonymous %}
+          <strong>{% translate "Anonymous attendee" %}</strong>
+          <p class="text-muted">{% translate "Profile information hidden" %}</p>
+        {% else %}
+          <p class="text-muted">{% translate "Other participants see your display name and avatar in video and attendee lists when your profile is public." %}</p>
+        {% endif %}
+      </div>
+    </div>
+    <p class="help-block">
+      {% blocktranslate trimmed %}
+        Event organizers can still identify your account for administration and moderation even when you participate anonymously.
+      {% endblocktranslate %}
+    </p>
+    <div class="form-group submit-group">
+      <button type="submit" class="btn btn-primary">{% translate "Save" %}</button>
+    </div>
+  </form>
+{% endblock %}

@@ -4,17 +4,18 @@ import time
 import jwt
 from channels.db import database_sync_to_async
 
+from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
 from eventyay.base.services.jitsi import (
     JitsiServerUnavailable,
     choose_server_for_room,
     normalize_server_url,
 )
-from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
 from eventyay.base.services.video_entitlements import (
     admit_to_jitsi_room,
     not_in_room_decision,
     release_jitsi_room,
 )
+from eventyay.base.video_public_profile import attendee_visible_join_identity
 from eventyay.core.permissions import Permission
 from eventyay.features.live.decorators import command, room_action
 from eventyay.features.live.exceptions import ConsumerException
@@ -241,17 +242,21 @@ class JitsiModule(BaseModule):
         module_required="call.jitsi",
     )
     async def room_config(self, body):
-        display_name = (
-            (self.consumer.user.profile or {}).get("display_name")
-            or getattr(self.consumer.user, "fullname", None)
-            or (self.consumer.user.email.split("@")[0] if getattr(self.consumer.user, "email", None) else None)
-            or "Attendee"
-        )
-        if hasattr(self.consumer.user, "profile") and isinstance(self.consumer.user.profile, dict):
-            if not self.consumer.user.profile.get("display_name"):
-                self.consumer.user.profile["display_name"] = display_name
-        elif not getattr(self.consumer.user, "profile", None):
-            self.consumer.user.profile = {"display_name": display_name}
+        display_name, avatar_url, anonymous = attendee_visible_join_identity(self.consumer.user)
+        if not display_name and not anonymous:
+            display_name = (
+                getattr(self.consumer.user, "fullname", None)
+                or (self.consumer.user.email.split("@")[0] if getattr(self.consumer.user, "email", None) else None)
+                or "Attendee"
+            )
+        if not display_name:
+            display_name = "Anonymous attendee" if anonymous else "Attendee"
+        if not anonymous:
+            if hasattr(self.consumer.user, "profile") and isinstance(self.consumer.user.profile, dict):
+                if not self.consumer.user.profile.get("display_name"):
+                    self.consumer.user.profile["display_name"] = display_name
+            elif not getattr(self.consumer.user, "profile", None):
+                self.consumer.user.profile = {"display_name": display_name}
 
         try:
             server_model = await database_sync_to_async(choose_server_for_room)(
@@ -285,12 +290,14 @@ class JitsiModule(BaseModule):
                 is_moderator=is_moderator,
             )
 
-        user_email = (
-            getattr(self.consumer.user, "email", "")
-            or (self.consumer.user.profile or {}).get("email")
-            or ""
-        )
-        user_avatar = get_safe_avatar_url(self.consumer.user.profile)
+        user_email = ""
+        if not anonymous:
+            user_email = (
+                getattr(self.consumer.user, "email", "")
+                or (self.consumer.user.profile or {}).get("email")
+                or ""
+            )
+        user_avatar = "" if anonymous else (avatar_url or get_safe_avatar_url(self.consumer.user.profile))
 
         result = {
             "domain": domain,
@@ -369,12 +376,15 @@ class JitsiModule(BaseModule):
             raise ConsumerException("jitsi.missing_jwt_config")
 
         now = int(time.time())
-        user_email = (
-            getattr(self.consumer.user, "email", "")
-            or (self.consumer.user.profile or {}).get("email")
-            or ""
-        )
-        user_avatar = get_safe_avatar_url(self.consumer.user.profile)
+        join_name, avatar_url, anonymous = attendee_visible_join_identity(self.consumer.user)
+        user_email = ""
+        if not anonymous:
+            user_email = (
+                getattr(self.consumer.user, "email", "")
+                or (self.consumer.user.profile or {}).get("email")
+                or ""
+            )
+        user_avatar = "" if anonymous else (avatar_url or get_safe_avatar_url(self.consumer.user.profile))
         payload = {
             "aud": "jitsi",
             "iss": app_id,
@@ -385,7 +395,7 @@ class JitsiModule(BaseModule):
             "context": {
                 "user": {
                     "id": str(self.consumer.user.pk),
-                    "name": display_name,
+                    "name": join_name or display_name,
                     "email": user_email,
                     "avatar": user_avatar,
                     "moderator": bool(is_moderator),

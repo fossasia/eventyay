@@ -2,24 +2,28 @@
 .v-preferences
 	.ui-page-header
 		bunt-icon-button.btn-back(@click="onBack", :aria-label="$t('Back to Overview')") arrow-left
-		h1 {{ $t('Your profile') }}
+		h1 {{ $t('Preferences') }}
 	scrollbars(y)
 		.inputs
 			.avatar-wrapper
 				avatar(:user="{profile}", :size="128")
 				bunt-button#btn-change-avatar(@click="showChangeAvatar = true") {{ $t('change avatar') }}
-			bunt-input.display-name(name="displayName", :label="`${$t('Display name')} *`", v-model.trim="profile.display_name", :validation="v$.profile.display_name")
+			template(v-if="usesAccountPublicProfile")
+				p.preferences-public-profile
+					a(:href="publicProfileUrl") {{ $t('Edit your public profile in account settings') }}
+			template(v-else)
+				bunt-input.display-name(name="displayName", :label="`${$t('Display name')} *`", v-model.trim="profile.display_name", :validation="v$.profile.display_name")
+				h2 {{ $t('Profile Visibility') }}
+				p {{ $t('Making your profile public allows other attendees to find you in the networking chat list and see you in room viewer lists. Private profiles are completely hidden.') }}
+				bunt-switch#switch-show-publicly(
+					name="showPublicly",
+					:label="showPublicly ? $t('Public – visible to other attendees') : $t('Private – hidden from attendee lists')",
+					:model-value="showPublicly",
+					@update:modelValue="toggleVisibility"
+				)
 			template(v-if="languages")
 				h2 {{ $t('Interface Language') }}
 				bunt-select#select-interface-language(name="interface-language", v-model="interfaceLanguage", :options="languages", option-value="code", option-label="nativeLabel", :placeholder="$t('Select Language')")
-			h2 {{ $t('Profile Visibility') }}
-			p {{ $t('Making your profile public allows other attendees to find you in the networking chat list and see you in room viewer lists. Private profiles are completely hidden.') }}
-			bunt-switch#switch-show-publicly(
-				name="showPublicly",
-				:label="showPublicly ? $t('Public – visible to other attendees') : $t('Private – hidden from attendee lists')",
-				:model-value="showPublicly",
-				@update:modelValue="toggleVisibility"
-			)
 			h2 {{ $t('Desktop Notifications') }}
 			p {{ $t('Get desktop notifications for direct messages, contact requests and more while the event is running in the background.') }}
 			bunt-button#btn-enable-desktop-notifications(v-if="notificationPermission === 'default'", icon="bell", @click="$store.dispatch('notifications/askForPermission')") {{ $t('Enable desktop notifications') }}
@@ -64,6 +68,9 @@ export default {
 		}
 	},
 	validations() {
+		if (this.usesAccountPublicProfile) {
+			return {}
+		}
 		return {
 			profile: {
 				display_name: {
@@ -77,8 +84,30 @@ export default {
 		...mapState('notifications', {
 			notificationPermission: 'permission'
 		}),
+		usesAccountPublicProfile() {
+			return Boolean((this.user?.account_name || '').trim())
+		},
 		showPublicly() {
 			return !!this.$store.state.user?.show_publicly
+		},
+		publicProfileUrl() {
+			try {
+				const { protocol, host } = window.location
+				const basePath = config?.basePath ?? ''
+				let prefix = '/'
+				if (basePath) {
+					const segments = String(basePath).split('/').filter(Boolean)
+					const videoIndex = segments.lastIndexOf('video')
+					if (videoIndex !== -1) {
+						const prefixSegments = segments.slice(0, Math.max(0, videoIndex - 2))
+						prefix = prefixSegments.length ? `/${prefixSegments.join('/')}/` : '/'
+					}
+				}
+				return `${protocol}//${host}${prefix}common/account/public-profile`
+			} catch (error) {
+				console.error('Could not build the public profile URL', error)
+				return '/common/account/public-profile'
+			}
 		},
 		languages() {
 			const options = resolveLanguageOptions(config.locales)
@@ -116,16 +145,21 @@ export default {
 		},
 		async uploadAvatar() {
 			this.savingAvatar = true
-			await this.$refs.avatar.update()
-			await this.$store.dispatch('updateUser', {profile: Object.assign({}, this.user.profile, {avatar: this.profile.avatar})})
-			this.showChangeAvatar = false
-			this.savingAvatar = false
+			try {
+				await this.$refs.avatar.update()
+				await this.$store.dispatch('updateUser', {profile: Object.assign({}, this.user.profile, {avatar: this.profile.avatar})})
+				this.showChangeAvatar = false
+			} finally {
+				this.savingAvatar = false
+			}
 		},
 		async save() {
 			this.v$.$touch()
 			if (this.v$.$invalid) return
 			this.saving = true
-			await this.$store.dispatch('updateUser', {profile: this.profile})
+			if (!this.usesAccountPublicProfile) {
+				await this.$store.dispatch('updateUser', {profile: this.profile})
+			}
 			this.$store.dispatch('notifications/updateSettings', this.notificationSettings)
 			this.$store.dispatch('schedule/setCurrentLanguage', this.interfaceLanguage)
 			try {

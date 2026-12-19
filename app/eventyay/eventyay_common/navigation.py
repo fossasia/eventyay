@@ -568,6 +568,12 @@ def get_account_navigation(request: HttpRequest) -> List[MenuItem]:
             'icon': 'user',
         },
         {
+            'label': _('Public profile'),
+            'url': reverse('eventyay_common:account.public-profile'),
+            'active': is_url_matched(visiting_url_name, ('account.public-profile',)),
+            'icon': 'id-card',
+        },
+        {
             'label': _('Notifications'),
             'url': reverse('eventyay_common:account.notifications'),
             'active': is_url_matched(visiting_url_name, ('account.notifications',)),

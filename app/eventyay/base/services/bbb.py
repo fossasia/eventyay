@@ -20,6 +20,8 @@ from yarl import URL
 
 from eventyay.base.models import BBBCall, BBBServer
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
+from eventyay.base.video_public_profile import attendee_visible_join_identity
+
 from .video_server_routing import filter_servers_for_event, is_server_available_for_event
 
 
@@ -365,23 +367,21 @@ class BBBService:
         if req is False:
             return
 
-        avatar = {}
-        if user and getattr(user, "profile", None) and isinstance(user.profile, dict):
-            avatar_url = user.profile.get("avatar", {}).get("url")
-            if avatar_url:
-                avatar = {"avatarURL": avatar_url}
+        display_name, avatar_url, anonymous = attendee_visible_join_identity(user)
+        avatar = {"avatarURL": avatar_url} if avatar_url else {}
+        if not display_name and not anonymous:
+            display_name = (
+                getattr(user, "fullname", None)
+                or (user.email.split("@")[0] if user and getattr(user, "email", None) else None)
+                or "Attendee"
+            )
+        if not display_name:
+            display_name = "Anonymous attendee" if anonymous else "Attendee"
 
         scheme = (
             "http://" if settings.DEBUG else "https://"
         )  # TODO: better determinator?
         domain = self.event.domain or settings.SITE_NETLOC
-        user_profile = getattr(user, "profile", None) or {}
-        display_name = (
-            user_profile.get("display_name")
-            or getattr(user, "fullname", None)
-            or (user.email.split("@")[0] if getattr(user, "email", None) else None)
-            or "Attendee"
-        )
         user_id = str(user.pk) if user else "anonymous"
         join_params = {
             "meetingID": create_params["meetingID"],
@@ -439,10 +439,16 @@ class BBBService:
         if await self._get(create_url, disable_ssl=getattr(server, "disable_ssl", False)) is False:
             return
 
-        if user.profile.get("avatar", {}).get("url"):
-            avatar = {"avatarURL": user.profile.get("avatar", {}).get("url")}
-        else:
-            avatar = {}
+        display_name, avatar_url, anonymous = attendee_visible_join_identity(user)
+        avatar = {"avatarURL": avatar_url} if avatar_url else {}
+        if not display_name and not anonymous:
+            display_name = (
+                getattr(user, "fullname", None)
+                or (user.email.split("@")[0] if user and getattr(user, "email", None) else None)
+                or "Attendee"
+            )
+        if not display_name:
+            display_name = "Anonymous attendee" if anonymous else "Attendee"
 
         scheme = (
             "http://" if settings.DEBUG else "https://"
@@ -452,7 +458,7 @@ class BBBService:
             "join",
             {
                 "meetingID": create_params["meetingID"],
-                "fullName": escape_name(user.profile.get("display_name", "")),
+                "fullName": escape_name(display_name),
                 **avatar,
                 "userID": str(user.pk),
                 "password": create_params["moderatorPW"],

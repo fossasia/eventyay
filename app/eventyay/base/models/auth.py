@@ -231,6 +231,7 @@ def display_name_sort_key(prefix: str = '') -> Lower:
 PRIVATE_PROFILE_KEYS = frozenset({
     'contact_email',
     'video_show_publicly',
+    'video_public_visibility',
     'video_profile_revision',
     'video_display_name_override',
 })
@@ -1384,9 +1385,16 @@ the eventyay team"""
         """Serialize user for public display in video/event context"""
         # Important: If this is updated, eventyay.base.services.user.get_public_users also needs to be updated!
         # For performance reasons, it does not use this method directly.
+        from eventyay.base.video_public_profile import profile_for_public_display
+
         d = {
             "id": str(self.id),
-            "profile": public_profile(self.profile),
+            "profile": profile_for_public_display(
+                self.profile,
+                self.id,
+                include_admin_info=include_admin_info,
+                include_personal_data=include_personal_data,
+            ),
             "pretalx_id": self.pretalx_id,
             "deleted": self.deleted,
             "badges": (
