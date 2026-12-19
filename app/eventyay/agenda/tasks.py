@@ -2,6 +2,8 @@ import logging
 
 from django.conf import settings
 from django.core.cache import cache
+from django.core.management import call_command
+from django.db import transaction
 from django.utils.translation import activate
 from django_scopes import scope, scopes_disabled
 
@@ -14,8 +16,6 @@ LOGGER = logging.getLogger(__name__)
 
 @app.task(name='pretalx.agenda.export_schedule_html')
 def export_schedule_html(*, event_id: int, make_zip=True):
-    from django.core.management import call_command
-
     with scopes_disabled():
         event = Event.objects.prefetch_related('submissions').filter(pk=event_id).first()
     if not event:
@@ -27,10 +27,21 @@ def export_schedule_html(*, event_id: int, make_zip=True):
             LOGGER.error('Event %s could not be exported: it has no schedule.', event.slug)
             return
 
+        pending_key = 'schedule_export_rebuild_pending'
+        pending = None
+        if make_zip:
+            pending = event._settings_objects.filter(key=pending_key).values_list('value', flat=True).first()
+
     cmd = ['export_schedule_html', event.slug]
     if make_zip:
         cmd.append('--zip')
     call_command(*cmd)
+
+    if pending:
+        # A removal during the export needs its own rebuild.
+        with scope(event=event), transaction.atomic():
+            if event._settings_objects.select_for_update().filter(key=pending_key, value=pending).exists():
+                event.settings.delete(pending_key)
 
 
 @app.task(name='eventyay.agenda.warm_schedule_caches')

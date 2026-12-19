@@ -358,6 +358,7 @@ class AddSpeakerForm(QuestionFieldsMixin, forms.Form):
             # CfP full name is always required.
             self.fields['name'].required = not self.draft_save
         email_key = self.add_prefix('email')
+        posted_email = (self.data.get(email_key) or '').strip()
         name_key = self.add_prefix('name')
         email_widget = self.fields['email'].widget
         if isinstance(email_widget, forms.Select) and self.is_bound and (email := self.data.get(email_key)):
@@ -379,7 +380,7 @@ class AddSpeakerForm(QuestionFieldsMixin, forms.Form):
             with scope(event=event):
                 existing_profile = (
                     SpeakerProfile.objects
-                    .filter(event=event, user__email__iexact=self.data[email_key], removed_at__isnull=True)
+                    .filter(event=event, user__email__iexact=posted_email, removed_at__isnull=True)
                     .select_related('user')
                     .first()
                 )
@@ -391,9 +392,9 @@ class AddSpeakerForm(QuestionFieldsMixin, forms.Form):
             'biography' in self.fields
             and self.fields['biography'].required
             and self.is_bound
-            and (email := self.data.get(email_key))
+            and posted_email
         ):
-            existing_user = User.objects.filter(email__iexact=email).first()
+            existing_user = User.objects.filter(email__iexact=posted_email).first()
             existing_profile = None
             if existing_user:
                 with scope(event=self.event):
@@ -420,25 +421,25 @@ class AddSpeakerForm(QuestionFieldsMixin, forms.Form):
             self.fields = {k: self.fields[k] for k in field_order}
 
         resolved_speaker = None
-        resolved_profile_removed = False
+        self.removed_speaker_id = None
         no_email_key = self.add_prefix('no_email')
         using_no_email = self.allow_no_email and forms.BooleanField(required=False).to_python(
             self.data.get(no_email_key)
         )
-        if not using_no_email and self.is_bound and self.data.get(email_key) and event is not None:
-            email = self.data[email_key]
+        if not using_no_email and self.is_bound and posted_email and event is not None:
             with scope(event=event):
                 existing_profile = (
                     SpeakerProfile.objects
-                    .filter(event=event, user__email__iexact=email)
+                    .filter(event=event, user__email__iexact=posted_email)
                     .select_related('user')
                     .first()
                 )
             if existing_profile:
                 resolved_speaker = existing_profile.user
-                resolved_profile_removed = bool(existing_profile.removed_at)
+                if existing_profile.removed_at:
+                    self.removed_speaker_id = existing_profile.user_id
 
-        if include_speaker_questions and event is not None and not resolved_profile_removed:
+        if include_speaker_questions and event is not None and self.removed_speaker_id is None:
             self.inject_questions_into_fields(
                 target=TalkQuestionTarget.SPEAKER,
                 event=event,

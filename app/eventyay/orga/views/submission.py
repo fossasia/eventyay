@@ -1032,6 +1032,18 @@ class SubmissionContent(ActionFromUrl, ReviewerSubmissionFilter, SubmissionViewM
                             )
                             self.new_speaker_form.save_speaker_questions(speaker)
                         elif email:
+                            # Recheck skipped questions before add_speaker can create a profile or send mail.
+                            removed_id = self.new_speaker_form.removed_speaker_id
+                            if removed_id is not None:
+                                with scope(event=self.request.event):
+                                    user_exists = User.objects.select_for_update().filter(
+                                        pk=removed_id, email__iexact=email
+                                    ).exists()
+                                    if not user_exists or not SpeakerProfile.objects.select_for_update().filter(
+                                        event=self.request.event, user_id=removed_id, removed_at__isnull=False
+                                    ).exists():
+                                        form.add_error(None, _('The speaker profile changed. Reload and try again.'))
+                                        raise RollbackTransaction()
                             speaker, _invitation = form.instance.add_speaker(
                                 email=email,
                                 name=self.new_speaker_form.cleaned_data.get('name', ''),

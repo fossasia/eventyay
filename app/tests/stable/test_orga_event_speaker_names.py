@@ -15,6 +15,7 @@ from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
 import eventyay.agenda.views.utils as agenda_utils
+from eventyay.agenda.tasks import export_schedule_html
 from eventyay.agenda.views.utils import (
     build_enriched_schedule_json,
     build_speaker_schedule_json,
@@ -1202,8 +1203,7 @@ def test_remove_details_export_rebuild_survives_cache_clear_failure(
         raise RuntimeError('cache unavailable')
 
     monkeypatch.setattr('eventyay.orga.views.speaker.clear_schedule_caches', failing_clear)
-    fresh_event = Event.objects.get(pk=event.pk)
-    fresh_event.cache.delete('rebuild_schedule_export')
+    event.cache.delete('rebuild_schedule_export')
 
     with django_capture_on_commit_callbacks(execute=True):
         response = orga_client.post(
@@ -1211,8 +1211,12 @@ def test_remove_details_export_rebuild_survives_cache_clear_failure(
             data={'action': 'remove_details', 'profile_id': profile.pk},
         )
     assert response.status_code == 302
+    # The request may have invalidated the pre-request event cache namespace.
+    fresh_event = Event.objects.get(pk=event.pk)
     assert fresh_event.cache.get('rebuild_schedule_export') is True
-    assert fresh_event.settings.get('schedule_export_rebuild_pending', False, as_type=bool) is True
+    pending_key = 'schedule_export_rebuild_pending'
+    token = fresh_event.settings.get(pending_key)
+    assert token
 
     # Even if the cache marker write also failed, the DB-backed pending flag triggers rebuild.
     fresh_event.cache.delete('rebuild_schedule_export')
@@ -1224,13 +1228,48 @@ def test_remove_details_export_rebuild_survives_cache_clear_failure(
     )
     task_periodic_schedule_export(event.slug)
     assert queued == [{'kwargs': {'event_id': event.id}, 'ignore_result': True}]
-    assert Event.objects.get(pk=event.pk).settings.get(
-        'schedule_export_rebuild_pending', False, as_type=bool
-    ) is False
+    assert Event.objects.get(pk=event.pk).settings.get(pending_key) == token
 
 
 @pytest.mark.django_db
-def test_new_session_allows_removed_speaker_without_required_question(orga_client, event):
+def test_export_only_acknowledges_successful_zip_for_same_removal(event, monkeypatch, tmp_path, settings):
+    settings.HTMLEXPORT_ROOT = tmp_path
+    key = 'schedule_export_rebuild_pending'
+    with scope(event=event):
+        schedule = event.wip_schedule
+        schedule.published = timezone.now()
+        schedule.version = '1'
+        schedule.save()
+        event.settings.set(key, 'first')
+
+    def fail_export(event, directory):
+        raise OSError('Export failed')
+
+    target = 'eventyay.agenda.management.commands.export_schedule_html.export_event'
+    monkeypatch.setattr(target, fail_export)
+    with pytest.raises(OSError, match='Export failed'):
+        export_schedule_html(event_id=event.pk)
+    assert Event.objects.get(pk=event.pk).settings.get(key) == 'first'
+
+    def export_during_removal(event, directory):
+        event.settings.set(key, 'second')
+
+    monkeypatch.setattr(target, export_during_removal)
+    export_schedule_html(event_id=event.pk)
+    assert Event.objects.get(pk=event.pk).settings.get(key) == 'second'
+    monkeypatch.setattr(target, lambda event, directory: None)
+    export_schedule_html(event_id=event.pk, make_zip=False)
+    assert Event.objects.get(pk=event.pk).settings.get(key) == 'second'
+    export_schedule_html(event_id=event.pk)
+    assert (tmp_path / f'{event.slug}.zip').exists()
+    assert Event.objects.get(pk=event.pk).settings.get(key) is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('delete_before_save', [False, True])
+def test_new_session_allows_removed_speaker_without_required_question(
+    orga_client, event, monkeypatch, delete_before_save
+):
     speaker = _user('removed-req-q@example.com', 'Removed Required')
     with scope(event=event):
         SpeakerProfile.objects.create(
@@ -1248,6 +1287,17 @@ def test_new_session_allows_removed_speaker_without_required_question(orga_clien
             question_required=TalkQuestionRequired.REQUIRED,
         )
 
+    if delete_before_save:
+        validate = AddSpeakerForm.is_valid
+
+        def delete_after_validation(form):
+            valid = validate(form)
+            with scope(event=event):
+                SpeakerProfile.objects.filter(event=event, user=speaker).delete()
+            return valid
+
+        monkeypatch.setattr(AddSpeakerForm, 'is_valid', delete_after_validation)
+
     response = orga_client.post(
         event.orga_urls.new_submission,
         data={
@@ -1262,12 +1312,19 @@ def test_new_session_allows_removed_speaker_without_required_question(orga_clien
             'state': SubmissionStates.SUBMITTED,
             'content_locale': event.locale,
             'add_new_speaker': 'on',
-            'speaker-email': speaker.email,
+            'speaker-email': f'  {speaker.email}  ',
             'speaker-name': 'Attempted Restore',
             'speaker-biography': 'Removed Bio Input',
             'speaker-locale': event.locale,
         },
     )
+    if delete_before_save:
+        assert response.status_code == 200
+        assert 'The speaker profile changed' in response.content.decode()
+        with scope(event=event):
+            assert not event.submissions.filter(title='Proposal With Removed Speaker').exists()
+            assert not SpeakerProfile.objects.filter(event=event, user=speaker).exists()
+        return
     assert response.status_code == 302
     with scope(event=event):
         created = event.submissions.get(title='Proposal With Removed Speaker')
@@ -1276,27 +1333,37 @@ def test_new_session_allows_removed_speaker_without_required_question(orga_clien
 
 
 @pytest.mark.django_db
-def test_new_session_rejects_deleted_existing_speaker_id_before_lock(orga_client, event):
+@pytest.mark.parametrize('deleted', [False, True])
+def test_new_session_requires_existing_speaker_id_before_lock(orga_client, event, deleted):
     speaker = _user('already-gone@example.com', 'Gone Speaker')
     with scope(event=event):
         profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Gone Speaker')
-        deleted_profile_id = profile.pk
-        profile.delete()
+        profile_id = profile.pk
+        if deleted:
+            profile.delete()
         sub_type = event.submission_types.first()
 
     response = orga_client.post(
         event.orga_urls.new_submission,
         data={
-            'title': 'Proposal With Deleted Speaker',
+            'title': 'Proposal With Selected Speaker',
+            'abstract': 'Abstract',
+            'description': 'Description',
+            'slot_count': 1,
             'submission_type': sub_type.pk,
             'state': SubmissionStates.SUBMITTED,
             'content_locale': event.locale,
-            'existing_speaker_id': str(deleted_profile_id),
+            'existing_speaker_id': str(profile_id),
         },
     )
-    assert response.status_code == 200
     with scope(event=event):
-        assert not event.submissions.filter(title='Proposal With Deleted Speaker').exists()
+        proposals = event.submissions.filter(title='Proposal With Selected Speaker')
+        if deleted:
+            assert response.status_code == 200
+            assert not proposals.exists()
+        else:
+            assert response.status_code == 302
+            assert proposals.get().speakers.filter(pk=speaker.pk).exists()
 
 
 @pytest.mark.django_db

@@ -70,7 +70,7 @@ def task_periodic_schedule_export(event_slug):
         _now = now()
         if last_time and _now - last_time < dt.timedelta(hours=1):
             return
-        pending_rebuild = event.settings.get('schedule_export_rebuild_pending', False, as_type=bool)
+        pending_rebuild = event.settings.get('schedule_export_rebuild_pending')
         should_rebuild_schedule = (
             event.cache.get('rebuild_schedule_export') or pending_rebuild or not zip_path.exists()
         )
@@ -78,8 +78,6 @@ def task_periodic_schedule_export(event_slug):
             event.cache.delete('rebuild_schedule_export')
             event.cache.set('last_schedule_rebuild', _now, None)
             export_schedule_html.apply_async(kwargs={'event_id': event.id}, ignore_result=True)
-            if pending_rebuild:
-                event.settings.delete('schedule_export_rebuild_pending')
 
 
 @receiver(periodic_task)

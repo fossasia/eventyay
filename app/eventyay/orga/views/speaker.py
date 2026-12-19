@@ -1,5 +1,6 @@
 from collections import defaultdict
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from django import forms
 from django.conf import settings
@@ -1102,7 +1103,7 @@ class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
                 mutated = locked_profile.remove_event_details(actor=request.user)
 
             if mutated:
-                request.event.settings.set('schedule_export_rebuild_pending', True)
+                request.event.settings.set('schedule_export_rebuild_pending', uuid4().hex)
                 bump_schedule_cache_version_on_commit(request.event.pk)
                 transaction.on_commit(
                     lambda: clear_schedule_caches(request.event, speaker=speaker_user),
