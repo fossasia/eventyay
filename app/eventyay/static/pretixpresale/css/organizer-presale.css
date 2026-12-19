@@ -18,6 +18,8 @@ body.organizer-presale-page .presale-tabs-scroll {
   min-width: 0;
   gap: 0.25rem;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
 
 body.organizer-presale-page .presale-sticky-tabs a.header-tab {
@@ -402,8 +404,7 @@ body.organizer-presale-page #main-card .week-calendar a.event.over {
   }
 
   /* The tab bar has no room for this link on phones, so it moves next to the heading */
-  body.organizer-presale-page #header-tabs .organizer-toggle-past,
-  body.organizer-presale-page #header-tabs .presale-tabs-scroll > .header-tab .fa {
+  body.organizer-presale-page #header-tabs .organizer-toggle-past {
     display: none;
   }
 
@@ -672,5 +673,12 @@ body.organizer-presale-page .organizer-calendar-nav select[name="year"] {
     min-width: 0;
     flex: 0 0 5rem;
     width: 5rem;
+  }
+}
+
+/* The tabs only fit next to the header icons without their own icons */
+@media (max-width: 359px) {
+  body.organizer-presale-page #header-tabs .presale-tabs-scroll > .header-tab .fa {
+    display: none;
   }
 }
