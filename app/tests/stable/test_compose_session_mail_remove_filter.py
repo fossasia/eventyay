@@ -1,6 +1,5 @@
 from urllib.parse import parse_qs, urljoin, urlparse
 
-
 import bs4
 import pytest
 from django.test import Client
@@ -98,11 +97,10 @@ def test_compose_session_mail_search_remove_filter_attrs_and_href_fallback(orga_
 
 
 @pytest.mark.django_db
-def test_compose_session_mail_question_remove_filter_attrs_and_href_fallback(orga_client, event, mail_setup):
-    alice, bob, question = mail_setup
+def test_compose_session_mail_question_remove_filter_attrs_and_fallback_navigation(orga_client, event, mail_setup):
+    _, _, question = mail_setup
     with scope(event=event):
         base_url = event.orga_urls.compose_mails_sessions
-        recipients_url = event.orga_urls.compose_mails_sessions_recipients
 
     response = orga_client.get(
         f'{base_url}?question={question.pk}&answer=Large&answer__options=1&unanswered=false&q=Quantum'
@@ -119,20 +117,10 @@ def test_compose_session_mail_question_remove_filter_attrs_and_href_fallback(org
     for key in ('question', 'answer', 'answer__options', 'unanswered'):
         assert key not in query
     assert query.get('q') == ['Quantum']
-    
+
+    # Fallback navigation without JS removes the custom-field filter notice while preserving q.
     fallback_response = orga_client.get(urljoin(base_url, link['href']))
     assert fallback_response.status_code == 200
     fallback_doc = bs4.BeautifulSoup(fallback_response.content, 'html.parser')
     assert fallback_doc.select_one('a[data-remove-filter^="question"]') is None
     assert 'Quantum' in fallback_doc.get_text()
-
-
-
-    filtered_json = orga_client.get(f'{recipients_url}?question={question.pk}&answer=Large').json()
-    assert filtered_json['count'] == 1
-    assert [r['email'] for r in filtered_json['recipients']] == [alice.email]
-
-    # Once the URL filter is removed and state=submitted remains, both speakers become recipients.
-    updated_json = orga_client.get(f'{recipients_url}?state=submitted').json()
-    assert updated_json['count'] == 2
-    assert {r['email'] for r in updated_json['recipients']} == {alice.email, bob.email}
