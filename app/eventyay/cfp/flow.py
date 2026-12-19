@@ -2,6 +2,7 @@ import copy
 import json
 import logging
 from collections import OrderedDict
+from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +21,7 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.datastructures import MultiValueDict
 from django.utils.functional import Promise, cached_property
-from django.utils.translation import gettext, override
+from django.utils.translation import get_language, gettext, override
 from django.utils.translation import gettext_lazy as _
 from django.views.generic.base import TemplateResponseMixin
 from i18nfield.strings import LazyI18nString
@@ -38,6 +39,7 @@ from eventyay.common.language import language
 from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.common.social_links import get_social_link_value
 from eventyay.common.text.phrases import phrases
+from eventyay.common.utils.language import get_current_event_language
 from eventyay.helpers.http import redirect_to_local_url
 from eventyay.person.forms import (
     SpeakerProfileForm,
@@ -184,13 +186,107 @@ FIELD_DEFAULTS = {
 }
 
 
-def get_field_default(field_key: str, attr: str, locale: str) -> str:
-    defaults = FIELD_DEFAULTS.get(field_key, {})
+STEP_INTRO_DEFAULTS = {
+    'info': {
+        'title': _('Hey, nice to meet you!'),
+        'text': _(
+            'We’re glad that you want to contribute to our event with your proposal. '
+            'Let’s get started, this won’t take long.'
+        ),
+    },
+    'profile': {
+        'title': _('Tell us something about yourself!'),
+        'text': _(
+            'This information will be publicly displayed next to your session - '
+            'you can always edit for as long as proposals are still open.'
+        ),
+    },
+}
+
+
+def _get_localized_default(defaults_map: dict, key: str, attr: str, locale: str) -> str:
+    defaults = defaults_map.get(key, {})
     val = defaults.get(attr, '')
     if not val:
         return ''
     with override(locale):
         return str(val)
+
+
+def get_field_default(field_key: str, attr: str, locale: str) -> str:
+    return _get_localized_default(FIELD_DEFAULTS, field_key, attr, locale)
+
+
+def get_step_default(step_id: str, attr: str, locale: str) -> str:
+    return _get_localized_default(STEP_INTRO_DEFAULTS, step_id, attr, locale)
+
+
+def get_flow_config(event) -> dict:
+    config = copy.deepcopy(event.cfp.settings.get('flow') or {})
+    if isinstance(config, str):
+        try:
+            config = json.loads(config)
+        except (ValueError, TypeError):
+            config = {}
+    if not isinstance(config, dict):
+        config = {}
+    return config
+
+
+def get_flow_step_entry(event, step_id: str) -> tuple[dict, dict]:
+    """Retrieve the flow config and the mutable step_data dict for step_id."""
+    config = get_flow_config(event)
+    steps = config.get('steps')
+    if not isinstance(steps, dict):
+        steps = {}
+        config['steps'] = steps
+    step_data = steps.get(step_id)
+    if not isinstance(step_data, dict):
+        step_data = {}
+        steps[step_id] = step_data
+    return config, step_data
+
+
+def _localize_step_value(value, locale: str, *, preserve_empty: bool = False) -> str | None:
+    if preserve_empty and (isinstance(value, LazyI18nString) or isinstance(getattr(value, 'data', None), dict)):
+        if locale in value.data:
+            if value.data[locale] == '':
+                return ''
+        elif '-' in locale:
+            base_locale = locale.split('-')[0]
+            if base_locale in value.data and value.data[base_locale] == '':
+                return ''
+    if hasattr(value, 'localize'):
+        return value.localize(locale)
+    if isinstance(value, dict):
+        return value.get(locale)
+    return str(value) if value is not None else None
+
+
+def get_flow_step_texts(event, step_id: str, locale: str) -> tuple[str, str]:
+    """Resolve customized heading and introductory text for a step with default fallback."""
+    _, step_data = get_flow_step_entry(event, step_id)
+    locales = getattr(event, 'locales', None) or [event.locale]
+
+    raw_title = step_data.get('title')
+    if raw_title:
+        normalized_title = i18n_string(raw_title, locales)
+        title = _localize_step_value(normalized_title, locale, preserve_empty=False)
+    else:
+        title = None
+    if not title:
+        title = get_step_default(step_id, 'title', locale)
+
+    raw_text = step_data.get('text') if 'text' in step_data else None
+    if raw_text is not None:
+        normalized_text = i18n_string(raw_text, locales)
+        text_val = _localize_step_value(normalized_text, locale, preserve_empty=True)
+    else:
+        text_val = None
+    if text_val is None:
+        text_val = get_step_default(step_id, 'text', locale)
+    text = sanitize_rich_text(str(text_val)) if text_val else ''
+    return title, text
 
 
 def get_flow_field_entry(event, field_key: str, create: bool = False):
@@ -201,17 +297,7 @@ def get_flow_field_entry(event, field_key: str, create: bool = False):
     Returns (config, field_entry).
     """
     step_id = FIELD_STEP_MAP.get(field_key, 'info')
-    config = copy.deepcopy(event.cfp.settings.get('flow') or {})
-    if isinstance(config, str):
-        try:
-            config = json.loads(config)
-        except (ValueError, TypeError):
-            config = {}
-    if not isinstance(config, dict):
-        config = {}
-
-    steps = config.setdefault('steps', {})
-    step_data = steps.setdefault(step_id, {})
+    config, step_data = get_flow_step_entry(event, step_id)
     fields_list = step_data.setdefault('fields', [])
     if isinstance(fields_list, dict):
         converted = []
@@ -243,18 +329,53 @@ class FlowFieldTexts(NamedTuple):
 def _localize_flow_value(value, locale: str, *, allow_empty: bool = True) -> str | None:
     if hasattr(value, 'localize'):
         localized = value.localize(locale)
-        return localized if (allow_empty or localized) else None
+        return localized if isinstance(localized, str) and (allow_empty or localized) else None
     if isinstance(value, dict):
-        if not value:
+        sanitized = {k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)}
+        if not sanitized:
             return None
-        if locale in value and (allow_empty or value[locale]):
-            return value[locale]
-        localized = LazyI18nString(value).localize(locale)
-        return localized if (allow_empty or localized) else None
-    if value is None:
-        return None
-    text = str(value)
-    return text if (allow_empty or text) else None
+        if locale in sanitized and (allow_empty or sanitized[locale]):
+            return sanitized[locale]
+        localized = LazyI18nString(sanitized).localize(locale)
+        return localized if isinstance(localized, str) and (allow_empty or localized) else None
+    if isinstance(value, str):
+        return value if (allow_empty or value) else None
+    return None
+
+
+def iter_flow_fields(config: dict) -> Iterator[tuple[str, str, dict]]:
+    """Yield mutable field entries from both list and legacy dictionary configurations."""
+    steps = config.get('steps')
+    if not isinstance(steps, dict):
+        return
+    for step_id, step in steps.items():
+        if not isinstance(step, dict):
+            continue
+        fields = step.get('fields')
+        if isinstance(fields, dict):
+            for key, field in fields.items():
+                if isinstance(key, str) and isinstance(field, dict):
+                    yield step_id, key, field
+        elif isinstance(fields, list):
+            for field in fields:
+                if isinstance(field, dict) and isinstance(field.get('key'), str):
+                    yield step_id, field['key'], field
+
+
+def get_overview_field_texts(event, locale: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Collect built-in defaults and Editor overrides for the Forms overview in one pass."""
+    labels = {key: get_field_default(key, 'label', locale) for key in FIELD_STEP_MAP}
+    help_texts = {key: get_field_default(key, 'help_text', locale) for key in FIELD_STEP_MAP}
+    for step_id, key, field in iter_flow_fields(get_flow_config(event)):
+        if FIELD_STEP_MAP.get(key) != step_id and not key.startswith('question_'):
+            continue
+        label = _localize_flow_value(field.get('label'), locale, allow_empty=False)
+        if label:
+            labels[key] = label
+        help_text = _localize_flow_value(field.get('help_text'), locale)
+        if help_text is not None:
+            help_texts[key] = help_text
+    return labels, help_texts
 
 
 def get_flow_field_texts(event, field_key: str, locale: str) -> FlowFieldTexts:
@@ -302,12 +423,17 @@ def i18n_string(data, locales):
 
     for locale in locales:
         if locale != 'en':
+            if locale not in data and '-' in locale and data.get(locale.split('-')[0]) == '':
+                continue
+            if locale in data and data[locale] == '':
+                continue
             stored = data.get(locale, '')
             # Re-evaluate if missing OR if the stored value is identical to English,
             # which indicates a failed gettext lookup that was cached as a fallback.
             if not stored or stored == english:
-                with language(locale):
-                    data[locale] = gettext(english)
+                if english:
+                    with language(locale):
+                        data[locale] = gettext(english)
     return LazyI18nString(data)
 
 
@@ -795,7 +921,31 @@ class GenericFlowStep:
 
     def get_context_data(self, **kwargs):
         result = super().get_context_data(**kwargs)
-        result['text'] = self.text
+        text = self.text
+        if isinstance(getattr(text, 'data', None), dict):
+            for lang in (
+                get_current_event_language(),
+                get_language(),
+                settings.LANGUAGE_CODE,
+            ):
+                if not lang:
+                    continue
+                matched = (
+                    lang
+                    if lang in text.data
+                    else (
+                        lang.split('-')[0]
+                        if '-' in lang and lang.split('-')[0] in text.data
+                        else None
+                    )
+                )
+                if matched:
+                    if text.data[matched] == '':
+                        text = ''
+                    break
+                if text.localize(lang):
+                    break
+        result['text'] = text
         result['title'] = self.title
         return result
 
@@ -893,14 +1043,11 @@ class InfoStep(GenericFlowStep, FormFlowStep):
 
     @property
     def _title(self):
-        return _('Hey, nice to meet you!')
+        return STEP_INTRO_DEFAULTS['info']['title']
 
     @property
     def _text(self):
-        return _(
-            'We’re glad that you want to contribute to our event with your proposal. '
-            'Let’s get started, this won’t take long.'
-        )
+        return STEP_INTRO_DEFAULTS['info']['text']
 
 
 class UserStep(GenericFlowStep, FormFlowStep):
@@ -1128,14 +1275,11 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
 
     @property
     def _title(self):
-        return _('Tell us something about yourself!')
+        return STEP_INTRO_DEFAULTS['profile']['title']
 
     @property
     def _text(self):
-        return _(
-            'This information will be publicly displayed next to your session - '
-            'you can always edit for as long as proposals are still open.'
-        )
+        return STEP_INTRO_DEFAULTS['profile']['text']
 
 
 DEFAULT_STEPS = (

@@ -407,60 +407,40 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
     def perform_destroy(self, request, *args, **kwargs):
         self.get_object().remove(force=True, person=self.request.user)
 
-    @action(detail=True, methods=['POST'])
-    def accept(self, request, **kwargs):
+    def update_submission_status(self, request, transition: str) -> Response:
         submission = self.get_object()
         try:
-            submission.accept(person=request.user, orga=True)
+            getattr(submission, transition)(person=request.user, orga=True)
             return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except SubmissionError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            # Preserve the status actions' JSON response for unexpected failures.
+            logger.exception('Submission status update failed for transition %s', transition)
+            return Response(
+                {'detail': 'Could not update submission status.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @action(detail=True, methods=['POST'])
+    def accept(self, request, **kwargs):
+        return self.update_submission_status(request, 'accept')
 
     @action(detail=True, methods=['POST'])
     def reject(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.reject(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'reject')
 
     @action(detail=True, methods=['POST'])
     def confirm(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.confirm(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'confirm')
 
     @action(detail=True, methods=['POST'])
     def cancel(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.cancel(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'cancel')
 
     @action(detail=True, methods=['POST'], url_path='make-submitted')
     def make_submitted(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.make_submitted(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'make_submitted')
 
     @action(detail=True, methods=['POST'], url_path='add-speaker')
     def add_speaker(self, request, **kwargs):
@@ -655,10 +635,10 @@ class SubmissionFavouriteDeprecatedView(View):
         except Http404:
             # As user not have any favourite talk yet
             return JsonResponse([], safe=False)
-        except Exception as e:
-            logger.error('unexpected error happened: %s', e)
+        except Exception:
+            logger.exception('Could not retrieve favourite submissions')
             return JsonResponse(
-                {'error': str(e)},
+                {'error': 'Favourite submissions are temporarily unavailable.'},
                 safe=False,
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
@@ -699,13 +679,13 @@ class SubmissionFavouriteDeprecatedView(View):
         except Http404:
             logger.info("User not login yet, so can't add favourite talks.")
             return JsonResponse('user_not_logged_in', safe=False, status=status.HTTP_400_BAD_REQUEST)
-        except IntegrityError as e:
-            logger.error('Integrity error: %s', e)
-            return JsonResponse({'error': str(e)}, safe=False, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            logger.error('Unexpected error: %s', e)
+        except IntegrityError:
+            logger.exception('Could not save favourite submissions')
+            return JsonResponse({'error': 'Could not save favourite submissions.'}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.exception('Could not save favourite submissions')
             return JsonResponse(
-                {'error': str(e)},
+                {'error': 'Favourite submissions are temporarily unavailable.'},
                 safe=False,
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )

@@ -6,7 +6,7 @@
 		.header-filters
 			bunt-input.search(name="search", :placeholder="$t('Search users')", icon="search", v-model="search")
 
-	.users-list(v-if="!isMobileCards")
+	.users-list(v-if="users && !isMobileCards")
 		.header
 			.avatar
 			.id {{ $t('ID') }}
@@ -31,7 +31,7 @@
 					avatar.avatar(:user="user", :size="24")
 					.id(:title="user.id") {{ user.id }}
 					.tokenid(:title="user.token_id || ''") {{ user.token_id || '–' }}
-					.name
+					.name(:title="userIdentityTitle(user)")
 						| {{ user.profile.display_name }}
 						.ui-badge(v-for="badge in user.badges") {{ badge }}
 					.email(:title="user.email || ''") {{ user.email || '–' }}
@@ -66,9 +66,8 @@
 			template(#after)
 				.load-more(v-if="!isLastPage")
 					bunt-button(@click="loadUsers(page + 1)", :loading="loadingMore") {{ $t('Load more') }}
-		bunt-progress-circular(v-else, size="huge", :page="true")
 
-	.users-cards.bunt-scrollbar(v-else, v-scrollbar.y="")
+	.users-cards.bunt-scrollbar(v-else-if="users", v-scrollbar.y="")
 		template(v-if="users")
 			article.user-card(
 				v-for="user in users",
@@ -87,6 +86,7 @@
 							| {{ user.profile.display_name }}
 							.ui-badge(v-for="badge in user.badges") {{ badge }}
 						.email {{ user.email || '–' }}
+						.account-name(v-if="showsAccountName(user)") {{ user.account_name }}
 					.state.state-pill(v-if="user.moderation_state", :class="stateClass(user)") {{ user.moderation_state }}
 				.user-card-meta
 					.meta-item
@@ -128,7 +128,6 @@
 						@click="promptUserAction(user, 'reactivate')") {{ user.moderation_state === 'banned' ? $t('unban') : $t('unsilence') }}
 			.load-more(v-if="!isLastPage")
 				bunt-button(@click="loadUsers(page + 1)", :loading="loadingMore") {{ $t('Load more') }}
-		bunt-progress-circular(v-else, size="huge", :page="true")
 
 	transition(name="prompt")
 		user-action-prompt(
@@ -153,6 +152,8 @@ export default {
 	data() {
 		return {
 			users: null,
+			_unwatchConnected: null,
+			_isUnmounted: false,
 			search: '',
 			page: 1,
 			isLastPage: false,
@@ -166,7 +167,8 @@ export default {
 	computed: {
 		...mapState({
 			ownUser: 'user',
-			world: 'world'
+			world: 'world',
+			connected: 'connected',
 		}),
 		...mapGetters(['hasPermission', 'eventRouting']),
 		isMobileCards() {
@@ -195,17 +197,39 @@ export default {
 	async created() {
 		this.debouncedSearch = debounce(this.doSearch, 300)
 		await this.loadUsers(1)
+		if (!this.users) {
+			this.watchConnectedForLoad()
+		}
 	},
 	beforeUnmount() {
+		this._isUnmounted = true
+		this.clearConnectedWatcher()
 		if (this.debouncedSearch) {
 			this.debouncedSearch.cancel()
 		}
 	},
 	methods: {
+		clearConnectedWatcher() {
+			if (!this._unwatchConnected) return
+			this._unwatchConnected()
+			this._unwatchConnected = null
+		},
+		watchConnectedForLoad() {
+			if (this._unwatchConnected || this._isUnmounted) return
+			this._unwatchConnected = this.$store.watch(
+				state => state.connected,
+				(connected) => {
+					if (connected && !this.users) {
+						this.loadUsers(1)
+					}
+				}
+			)
+		},
 		async doSearch() {
 			await this.loadUsers(1)
 		},
 		async loadUsers(page) {
+			if (this._isUnmounted) return
 			if (page === 1) {
 				this.users = null
 			} else {
@@ -231,12 +255,12 @@ export default {
 				}
 				this.isLastPage = response.isLastPage
 				this.page = page
+				if (page === 1) {
+					this.clearConnectedWatcher()
+				}
 			} catch (e) {
 				if (this.currentSearchRequestId === requestId) {
 					console.error(e)
-					if (page === 1 && !this.users) {
-						this.users = []
-					}
 				}
 			} finally {
 				if (this.currentSearchRequestId === requestId) {
@@ -251,8 +275,19 @@ export default {
 		goToUser(user) {
 			this.$router.push({ name: 'admin:user', params: { userId: user.id } })
 		},
+		userIdentityTitle(user) {
+			const display = (user.profile?.display_name || '').trim()
+			const account = (user.account_name || '').trim()
+			if (account && account !== display) return `${display} (${account})`
+			return display
+		},
+		showsAccountName(user) {
+			const display = (user.profile?.display_name || '').trim()
+			const account = (user.account_name || '').trim()
+			return Boolean(account && account !== display)
+		},
 		userRowAriaLabel(user) {
-			const name = user.profile?.display_name
+			const name = this.userIdentityTitle(user)
 			return name ? `User ${name}` : `User ${user.id}`
 		},
 		stateClass(user) {
@@ -522,7 +557,7 @@ export default {
 				.ui-badge
 					margin-left: 6px
 					vertical-align: middle
-			.email
+			.email, .account-name
 				font-size: 13px
 				line-height: 1.35
 				color: #64748b

@@ -105,6 +105,7 @@ from eventyay.talk_rules.agenda import is_agenda_submission_visible
 from eventyay.talk_rules.person import is_only_reviewer
 from eventyay.talk_rules.submission import (
     annotate_assigned,
+    annotate_reviewer_access,
     get_reviewer_tracks,
     limit_for_reviewers,
 )
@@ -1225,16 +1226,14 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
 
     @context
     def current_sort(self) -> str:
-        sort_key = self.request.GET.get('sort')
-        if not sort_key or sort_key == 'default':
-            return self.default_sort_field
-        if sort_key.lstrip('-') == 'speakers' and not self.can_view_speakers:
-            return self.default_sort_field
-        return sort_key
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
+        if sort_key in ('speakers', '-speakers'):
+            return sort_key if self.can_view_speakers else ''
+        return super().current_sort()
 
     def sort_queryset(self, qs):
-        sort_key = self.request.GET.get('sort') or ''
-        if sort_key.lstrip('-') != 'speakers' or not self.can_view_speakers:
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
+        if sort_key not in ('speakers', '-speakers') or not self.can_view_speakers:
             return super().sort_queryset(qs)
         # Sort by the first speaker shown in the Speakers column, so a session with
         # several speakers has exactly one, predictable position. Sessions without
@@ -1273,14 +1272,17 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
     def session_videos_enabled(self):
         return event_session_videos_enabled(self.request.event)
 
-    @context
-    def submission_colspan(self):
-        can_change_submission = has_event_perm(
+    @cached_property
+    def can_change_submission(self) -> bool:
+        return has_event_perm(
             'base.state_change_submission',
             self.request.user,
             self.request,
             self.request.event,
         )
+
+    @context
+    def submission_colspan(self):
         can_view_speakers = has_event_perm(
             'base.orga_list_speakerprofile',
             self.request.user,
@@ -1298,7 +1300,7 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
             colspan += 1
         if use_tracks:
             colspan += 1
-        if can_change_submission:
+        if self.can_change_submission:
             colspan += 2  # Featured and Actions columns
             if session_videos_enabled:
                 colspan += 1
@@ -1322,6 +1324,12 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
             return ()
         return tuple((state, orga_submission_state_label(state)) for state in BULK_STATUS_STATES)
 
+    def get_reviewable_pks(self, submissions) -> set[int]:
+        event, user = self.request.event, self.request.user
+        queryset = event.submissions(manager='all_objects').filter(pk__in=[submission.pk for submission in submissions])
+        queryset = annotate_reviewer_access(annotate_assigned(queryset, event, user), event, user)
+        return set(queryset.filter(reviewer_has_access=True).values_list('pk', flat=True))
+
     def get_queryset(self):
         qs = super().get_queryset()
         if event_session_videos_enabled(self.request.event):
@@ -1332,6 +1340,10 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
         ctx = super().get_context_data(**kwargs)
         submissions = ctx.get('submissions') or ctx.get('object_list') or []
         enabled = event_session_videos_enabled(self.request.event)
+        # Organizers can open every review page, so only check access for reviewers who see the action column.
+        reviewable_pks = set()
+        if self.can_change_submission and not self.can_bulk_change:
+            reviewable_pks = self.get_reviewable_pks(submissions)
         for submission in submissions:
             if enabled:
                 urls = video_urls_from_prefetched_submission(submission)
@@ -1339,6 +1351,7 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
                 urls = []
             submission.session_video_urls = urls
             submission.session_video_urls_json = json.dumps(urls)
+            submission.show_review_link = self.can_bulk_change or submission.pk in reviewable_pks
         if self.request.event.tracks.exists():
             ctx['track_colors'] = {
                 track.pk: track.color
