@@ -6,6 +6,7 @@ import pytest
 from bs4 import BeautifulSoup
 from django.test import override_settings
 from django.urls import reverse
+from django.utils import translation
 from django.utils.safestring import SafeString
 from django_scopes import scope
 
@@ -25,30 +26,31 @@ def orga_client(organizer_client, team):
 
 
 def test_copyable_filter_renders_keyboard_accessible_span():
-    rendered = copyable('ACCESS123')
-    assert isinstance(rendered, SafeString)
+    with translation.override('en'):
+        rendered = copyable('ACCESS123')
+        assert isinstance(rendered, SafeString)
 
-    soup = BeautifulSoup(rendered, 'lxml')
-    span = soup.find('span', class_='copyable-text')
-    assert span is not None
-    assert span.get('role') == 'button'
-    assert span.get('tabindex') == '0'
-    assert span.get('data-destination') == 'ACCESS123'
-    assert span.get('data-toggle') == 'tooltip'
-    assert span.get('data-placement') == 'top'
-    assert span.get('title') == 'Copy'
-    assert span.get_text(strip=True) == 'ACCESS123'
+        soup = BeautifulSoup(rendered, 'lxml')
+        span = soup.find('span', class_='copyable-text')
+        assert span is not None
+        assert span.get('role') == 'button'
+        assert span.get('tabindex') == '0'
+        assert span.get('data-destination') == 'ACCESS123'
+        assert span.get('data-toggle') == 'tooltip'
+        assert span.get('data-placement') == 'top'
+        assert span.get('title') == 'Copy'
+        assert span.get_text(strip=True) == 'ACCESS123'
 
-    quoted_rendered = copyable('<script>"quoted&')
-    assert isinstance(quoted_rendered, SafeString)
-    quoted_soup = BeautifulSoup(quoted_rendered, 'lxml')
-    quoted_span = quoted_soup.find('span', class_='copyable-text')
-    assert quoted_span is not None
-    assert quoted_span.get('role') == 'button'
-    assert quoted_span.get('tabindex') == '0'
-    assert quoted_span.get('data-destination') == '<script>"quoted&'
-    assert quoted_span.get_text(strip=True) == '<script>"quoted&'
-    assert quoted_soup.find('script') is None
+        quoted_rendered = copyable('<script>"quoted&')
+        assert isinstance(quoted_rendered, SafeString)
+        quoted_soup = BeautifulSoup(quoted_rendered, 'lxml')
+        quoted_span = quoted_soup.find('span', class_='copyable-text')
+        assert quoted_span is not None
+        assert quoted_span.get('role') == 'button'
+        assert quoted_span.get('tabindex') == '0'
+        assert quoted_span.get('data-destination') == '<script>"quoted&'
+        assert quoted_span.get_text(strip=True) == '<script>"quoted&'
+        assert quoted_soup.find('script') is None
 
 
 def _assert_copy_js_module_loaded(soup):
@@ -60,7 +62,7 @@ def _assert_copy_js_module_loaded(soup):
 
 
 @pytest.mark.django_db
-@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
+@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False, COMPRESS_PRECOMPILERS=())
 def test_access_code_list_renders_keyboard_accessible_copyable_code(orga_client, event):
     with scope(event=event):
         event.build_initial_data()
@@ -86,7 +88,7 @@ def test_access_code_list_renders_keyboard_accessible_copyable_code(orga_client,
 
 
 @pytest.mark.django_db
-@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
+@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False, COMPRESS_PRECOMPILERS=())
 def test_submission_invitation_renders_keyboard_accessible_copyable_link(authenticated_client, event, user):
     with scope(event=event):
         event.build_initial_data()
@@ -111,7 +113,7 @@ def test_submission_invitation_renders_keyboard_accessible_copyable_link(authent
 
 
 @pytest.mark.django_db
-@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
+@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False, COMPRESS_PRECOMPILERS=())
 def test_system_config_renders_keyboard_accessible_copyable_values(staff_client, staff_user):
     session = staff_client.session
     session.save()
