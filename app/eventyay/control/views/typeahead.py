@@ -1,4 +1,7 @@
+import sys
+from collections import defaultdict
 from datetime import datetime, time
+from functools import cache
 
 from zoneinfo import ZoneInfo
 from dateutil.parser import parse
@@ -29,6 +32,80 @@ from eventyay.control.forms.vouchers import ALL_PRODUCTS
 from eventyay.control.permissions import event_permission_required
 from eventyay.helpers.daterange import daterange
 from eventyay.helpers.i18n import i18ncomp
+
+# Searches shorter than this only return exact name or slug matches when the caller
+# asks for it with ``exact_short=1`` (used by the admin message center), so short
+# names stay findable without listing every record that merely contains the text.
+SHORT_QUERY_LENGTH = 3
+EMPTY_SELECT2_RESPONSE = {'results': [], 'pagination': {'more': False}}
+
+
+def wants_exact_short_match(request):
+    return request.GET.get('exact_short') == '1'
+
+
+@cache
+def casefold_sources():
+    """Map each case-folded form to the characters that fold to it.
+
+    ``ß`` and ``ẞ`` both fold to ``ss``, and ``ſ`` folds to ``s``, so this map
+    leads from a folded query back to every character that spells it.
+    """
+    sources = defaultdict(set)
+    for code in range(sys.maxunicode + 1):
+        char = chr(code)
+        folded = char.casefold()
+        if folded != char:
+            sources[folded].add(char)
+    return sources
+
+
+def case_spellings(text):
+    """Every spelling of ``text`` that has the same Unicode case folding.
+
+    Case folding covers titlecase letters (``ǆ``, ``ǅ``, ``Ǆ``), letters with
+    more than one lower case form (``σ``, ``ς``, ``Σ``) and letters whose case
+    forms have a different length (``ß``, ``ẞ``, ``ss``, ``SS``). The folded
+    text is split into folded forms, and each form is replaced by every
+    character that folds to it.
+    """
+    folded = text.casefold()
+    sources = casefold_sources()
+    longest = max(map(len, sources))
+
+    @cache
+    def spellings_from(start):
+        if start == len(folded):
+            return frozenset({''})
+        result = set()
+        for end in range(start + 1, min(len(folded), start + longest) + 1):
+            form = folded[start:end]
+            chars = sources.get(form, set()) | ({form} if len(form) == 1 else set())
+            for char in chars:
+                result.update(char + rest for rest in spellings_from(end))
+        return frozenset(result)
+
+    return spellings_from(0)
+
+
+def i18n_exact_q(field, query):
+    """Case-insensitive exact match on any language value of an I18nCharField.
+
+    Translated values are stored as JSON such as ``{"de": "Foo", "en": "Bar"}``,
+    so a value is matched by its ``: "value"`` part, which keeps language keys
+    like ``en`` from matching. Plain string values are matched directly, and the
+    ``{"`` prefix keeps a plain name such as ``Note: "A"`` from matching ``A``.
+
+    Non-ASCII letters are stored as escapes (``Ä`` as ``\\u00c4``), which the
+    database cannot compare case-insensitively, so every case spelling of the
+    query is tried (see :func:`case_spellings`). Callers only use this for short
+    queries.
+    """
+    spellings = case_spellings(query)
+    translated = Q()
+    for spelling in spellings:
+        translated |= Q(**{f'{field}__icontains': f': "{i18ncomp(spelling)}"'})
+    return Q(**{f'{field}__in': spellings}) | (Q(**{f'{field}__startswith': '{"'}) & translated)
 
 
 def serialize_user(u):
@@ -117,6 +194,11 @@ def serialize_voucher(v):
 
 def event_list(request):
     query = request.GET.get('query', '')
+    exact_short = wants_exact_short_match(request)
+    if exact_short:
+        query = query.strip()
+        if not query:
+            return JsonResponse(EMPTY_SELECT2_RESPONSE)
     try:
         page = int(request.GET.get('page', '1'))
     except ValueError:
@@ -127,13 +209,23 @@ def event_list(request):
     else:
         qs = request.user.get_events_with_any_permission(request)
 
-    qs = (
-        qs.filter(
+    if exact_short and len(query) < SHORT_QUERY_LENGTH:
+        query_filter = (
+            i18n_exact_q('name', query)
+            | Q(slug__iexact=query)
+            | Q(organizer__name__iexact=query)
+            | Q(organizer__slug__iexact=query)
+        )
+    else:
+        query_filter = (
             Q(name__icontains=i18ncomp(query))
             | Q(slug__icontains=query)
             | Q(organizer__name__icontains=i18ncomp(query))
             | Q(organizer__slug__icontains=query)
         )
+
+    qs = (
+        qs.filter(query_filter)
         .annotate(
             min_from=Min('subevents__date_from'),
             max_from=Max('subevents__date_from'),
@@ -569,12 +661,19 @@ def productvarquota_select2(request, **kwargs):
 
 def organizer_select2(request):
     term = request.GET.get('query', '')
+    exact_short = wants_exact_short_match(request)
+    if exact_short:
+        term = term.strip()
+        if not term:
+            return JsonResponse(EMPTY_SELECT2_RESPONSE)
     try:
         page = int(request.GET.get('page', '1'))
     except ValueError:
         page = 1
     qs = Organizer.objects.all()
-    if term:
+    if exact_short and len(term) < SHORT_QUERY_LENGTH:
+        qs = qs.filter(Q(name__iexact=term) | Q(slug__iexact=term))
+    elif term:
         qs = qs.filter(Q(name__icontains=term) | Q(slug__icontains=term))
     if not request.user.has_active_staff_session(request.session.session_key):
         if 'can_create' in request.GET:
