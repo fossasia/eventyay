@@ -10,6 +10,8 @@ const initializedDropdowns = new WeakSet();
 
 const fitOpenDropdowns = function() {
     const viewportWidth = document.documentElement.clientWidth;
+    // A classic scrollbar can occupy the left edge in RTL documents.
+    const viewportLeft = document.documentElement.getBoundingClientRect().left;
     const padding = 8;
     document.querySelectorAll('.dropdown-viewport-shifted').forEach(function(menu) {
         menu.classList.remove('dropdown-viewport-shifted');
@@ -22,9 +24,11 @@ const fitOpenDropdowns = function() {
         '.open > .dropdown-menu:has(> li > a)',
         '.select2-container--open > .select2-dropdown',
     ].join(',')).forEach(function(menu) {
+        menu.style.setProperty('--dropdown-max-width', `${viewportWidth - 2 * padding}px`);
         const rect = menu.getBoundingClientRect();
         if (!rect.width) return;
-        const left = Math.max(padding, Math.min(rect.left, viewportWidth - padding - rect.width));
+        const rightLimit = viewportLeft + viewportWidth - padding;
+        const left = Math.max(viewportLeft + padding, Math.min(rect.left, rightLimit - rect.width));
         if (left !== rect.left) {
             const marginLeft = parseFloat(window.getComputedStyle(menu).marginLeft) || 0;
             const offset = menu.offsetLeft - marginLeft + left - rect.left;
@@ -106,6 +110,9 @@ const ensureGlobalListeners = function() {
     document.addEventListener('toggle', scheduleDropdownFit, true);
     document.addEventListener('showDropdown', fitOpenDropdowns);
     document.addEventListener('hideDropdown', scheduleDropdownFit);
+    // Choices can restore filtered options without reopening the menu.
+    document.addEventListener('addItem', scheduleDropdownFit);
+    document.addEventListener('removeItem', scheduleDropdownFit);
     document.addEventListener('eventyay:dropdown-open', fitOpenDropdowns);
     document.addEventListener('click', function(event) {
         if (event.target instanceof Element && event.target.closest('.dropdown-toggle, .select2-container')) {

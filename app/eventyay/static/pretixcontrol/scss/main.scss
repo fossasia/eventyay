@@ -47,7 +47,7 @@
     }
 
     .select2-dropdown {
-        max-width: calc(100vw - 16px);
+        max-width: var(--dropdown-max-width, calc(100vw - 16px));
     }
 }
 

@@ -43,6 +43,7 @@ export default {
 				placement: this.placement,
 				strategy: this.strategy,
 				modifiers: [
+						{ name: 'preventOverflow', options: { padding: 8, altAxis: true } },
 					{
 						name: 'offset',
 						options: {

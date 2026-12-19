@@ -926,8 +926,8 @@ input.password_strength {
   .choices__list.choices__list--dropdown {
     /* Keep normal word boundaries and grow beyond narrow filter fields. */
     width: max-content;
-    min-width: min(100%, calc(100vw - 16px));
-    max-width: min(36rem, calc(100vw - 16px));
+    min-width: min(100%, var(--dropdown-max-width, calc(100vw - 16px)));
+    max-width: min(36rem, var(--dropdown-max-width, calc(100vw - 16px)));
     inset-inline-start: 0;
     white-space: normal;
     word-break: normal;

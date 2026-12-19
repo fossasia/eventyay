@@ -127,6 +127,7 @@ export default {
 				return
 			}
 			try {
+				this.scrollToHighlight()
 				this.popper = createPopper(this.$refs.shell, this.$refs.menu, {
 					placement: 'top-start',
 					strategy: 'fixed',
@@ -164,6 +165,9 @@ export default {
 			this.internalSelectedLanguage = language
 			this.closeMenu()
 		},
+		scrollToHighlight() {
+			this.$refs.menu?.querySelector('.highlight')?.scrollIntoView({ block: 'nearest' })
+		},
 		onToggleKeydown(event) {
 			if (event.key === 'Escape' && this.menuOpen) {
 				event.preventDefault()
@@ -190,6 +194,7 @@ export default {
 				const count = this.languageOptions.length
 				if (!count) return
 				this.highlightedIndex = (this.highlightedIndex + delta + count) % count
+				this.$nextTick(this.scrollToHighlight)
 			}
 		}
 	}
@@ -275,6 +280,7 @@ ul.language-menu
 	color: var(--clr-text-primary, #1e293b)
 	li
 		display: block
+		flex-shrink: 0
 		box-sizing: border-box
 		margin: 0
 		min-height: 26px

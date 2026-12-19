@@ -50,9 +50,9 @@ details.dropdown[open]:not(.details-open) .dropdown-content {
 details.dropdown .dropdown-content {
   position: absolute;
   top: 100%;
-  min-width: min(160px, calc(100vw - 16px));
+  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 16px)));
   width: max-content;
-  max-width: min(400px, calc(100vw - 16px));
+  max-width: min(400px, var(--dropdown-max-width, calc(100vw - 16px)));
   max-height: 50vh;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -72,8 +72,8 @@ details.dropdown .dropdown-content {
 }
 
 #user-dropdown {
-  min-width: min(160px, calc(100vw - 16px));
-  max-width: min(400px, calc(100vw - 16px));
+  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 16px)));
+  max-width: min(400px, var(--dropdown-max-width, calc(100vw - 16px)));
   width: max-content;
 }
 
@@ -285,9 +285,9 @@ details.dropdown .dropdown-content {
 .presale-sticky-tabs .header-row-right #user-dropdown,
 .presale-sticky-tabs .header-row-right #locale-dropdown,
 .presale-sticky-tabs .header-row-right #event-hub-menu {
-  min-width: min(160px, calc(100vw - 16px));
+  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 16px)));
   width: max-content;
-  max-width: calc(100vw - 16px);
+  max-width: var(--dropdown-max-width, calc(100vw - 16px));
 }
 
 /* Follow the event theme so light navigation text stays readable on dark designs. */
@@ -847,8 +847,8 @@ nav.navbar #language-dropdown .dropdown-content .dropdown-item.active {
 .navbar-inverse details.dropdown .dropdown-content,
 .navbar details.dropdown .dropdown-content,
 nav.navbar details.dropdown .dropdown-content {
-  min-width: min(160px, calc(100vw - 16px));
-  max-width: min(400px, calc(100vw - 16px));
+  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 16px)));
+  max-width: min(400px, var(--dropdown-max-width, calc(100vw - 16px)));
   width: max-content;
   padding: 0;
   margin-top: 8px;

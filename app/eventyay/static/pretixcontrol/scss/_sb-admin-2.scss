@@ -146,8 +146,8 @@ body {
       top: 100%;
       margin-top: 6px;
 
-      min-width: unquote("min(160px, calc(100vw - 16px))");
-      max-width: unquote("min(400px, calc(100vw - 16px))");
+      min-width: unquote("min(160px, var(--dropdown-max-width, calc(100vw - 16px)))");
+      max-width: unquote("min(400px, var(--dropdown-max-width, calc(100vw - 16px)))");
       max-height: 400px;
 
       padding: 0;

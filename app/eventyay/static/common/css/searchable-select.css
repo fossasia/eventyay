@@ -83,8 +83,8 @@
   flex-direction: column;
   box-sizing: border-box;
   width: max-content;
-  min-width: min(max(100%, 220px), calc(100vw - 16px));
-  max-width: min(36rem, calc(100vw - 16px));
+  min-width: min(max(100%, 220px), var(--dropdown-max-width, calc(100vw - 16px)));
+  max-width: min(36rem, var(--dropdown-max-width, calc(100vw - 16px)));
   max-height: 260px;
   background: var(--color-bg, #fff);
   border: 1px solid var(--color-grey-lighter, #e9ecef);

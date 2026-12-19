@@ -43,6 +43,7 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
         <style>
           * {{ box-sizing: border-box; }}
           body {{ font-family: Arial, sans-serif; font-size: 16px; margin: 12px; }}
+          body {{ min-height: 150vh; }}
           .fixture {{ width: 150px; margin-inline-start: auto; margin-bottom: 20px; }}
         </style>
         <div class="fixture">
@@ -61,9 +62,9 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
           </details>
         </div>
         <script src="{(STATIC / 'vendored/choices/choices.min.js').as_uri()}"></script>
-        <script src="{(STATIC / 'common/js/searchable-select.js').as_uri()}" defer></script>
+        <script src="{(STATIC / 'common/js/searchable-select.js').as_uri()}" type="module"></script>
         <script src="{(STATIC / 'common/js/dropdown.js').as_uri()}" type="module"></script>
-        <script src="measure.js" defer></script>
+        <script src="measure.js" type="module"></script>
         """,
         encoding='utf-8',
     )
@@ -98,21 +99,23 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
                     const range = document.createRange();
                     range.setStart(node, word.index);
                     range.setEnd(node, word.index + word[0].length);
-                    assert(range.getClientRects().length <= 1, 'Split word: ' + word[0]);
+                    assert(range.getClientRects().length === 1, 'Split word: ' + word[0]);
                 }
             }
         }
 
-        function assertPanel(panel, triggerWidth, optionSelector) {
+        function assertPanel(panel, triggerWidth, optionSelector, labels) {
             const bounds = panel.getBoundingClientRect();
             const viewport = document.documentElement.clientWidth;
             assert(bounds.width > triggerWidth, 'Menu did not grow beyond the field');
-            assert(bounds.left >= 7 && bounds.right <= viewport - 7, 'Menu outside viewport');
+            const left = document.documentElement.getBoundingClientRect().left;
+            assert(bounds.left >= left + 7 && bounds.right <= left + viewport - 7, 'Menu outside viewport');
             assert(document.documentElement.scrollWidth <= viewport + 1, 'Horizontal scrolling');
             const items = Array.from(panel.querySelectorAll(optionSelector))
                 .filter(item => item.getBoundingClientRect().width > 0);
-            assert(items.length > 0, 'No visible dropdown options');
-            for (const item of items) {
+            assert(items.length === labels.length, 'Unexpected number of options: ' + items.length);
+            for (const [index, item] of items.entries()) {
+                assert(item.innerText.trim() === labels[index], 'Expected option: ' + labels[index]);
                 assertWrapping(item);
                 assertWordsStayTogether(item);
             }
@@ -120,6 +123,7 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
 
         window.addEventListener('load', async () => {
             try {
+                const labels = Array.from(document.querySelectorAll('#searchable option'), option => option.text);
                 const choices = new Choices(document.querySelector('#choices'), {
                     itemSelectText: '', removeItemButton: true, allowHTML: false, shouldSort: false,
                 });
@@ -129,18 +133,34 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
                 choices.showDropdown(true);
                 await nextFrame();
                 assertPanel(choicesField.querySelector('.choices__list--dropdown'),
-                    choicesField.clientWidth, '.choices__item--choice');
+                    choicesField.clientWidth, '.choices__item--choice', labels.filter((_, i) => i !== 2));
+                const input = choicesField.querySelector('.choices__input--cloned');
+                input.focus();
+                input.value = labels[1];
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new KeyboardEvent('keyup', { key: 'y', bubbles: true }));
+                await nextFrame();
+                const filtered = choicesField.querySelector('.choices__item--choice');
+                assert(filtered.innerText.trim() === labels[1], 'Choices filter failed');
+                filtered.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                await nextFrame();
+                assertPanel(choicesField.querySelector('.choices__list--dropdown'),
+                    choicesField.clientWidth, '.choices__item--choice', [labels[0], labels[3], labels[4]]);
                 choices.hideDropdown(true);
                 await nextFrame();
 
                 const searchable = document.querySelector('.searchable-select');
                 const toggle = searchable.querySelector('.searchable-select__toggle');
                 assertWrapping(searchable.querySelector('.searchable-select__value'));
+                searchable.style.marginTop = '500px';
+                toggle.scrollIntoView({ block: 'end' });
                 toggle.click();
                 await nextFrame();
                 assertPanel(searchable.querySelector('.searchable-select__panel'),
-                    toggle.clientWidth, '.searchable-select__option');
+                    toggle.clientWidth, '.searchable-select__option', labels);
                 const search = searchable.querySelector('input[type=search]');
+                assert(document.activeElement === search && search.getBoundingClientRect().bottom <= innerHeight,
+                    'Focused search is offscreen');
                 search.value = 'Missing biography';
                 search.dispatchEvent(new Event('input', { bubbles: true }));
                 search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -151,7 +171,7 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
                 details.open = true;
                 await nextFrame();
                 assertPanel(details.querySelector('.dropdown-content'),
-                    details.clientWidth, '.dropdown-item');
+                    details.clientWidth, '.dropdown-item', [labels[2], labels[4]]);
 
                 window.parent.postMessage('Dropdown layout checks passed', '*');
             } catch (error) {
@@ -163,16 +183,18 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
     )
     harness = tmp_path / 'index.html'
     (tmp_path / 'result.js').write_text(
-        """window.addEventListener('message', event => { document.body.textContent = event.data; });
-        window.setTimeout(() => {
-            if (document.querySelector('iframe')) {
-                document.body.textContent = 'Dropdown layout checks did not report a result';
-            }
-        }, 4500);""",
+        """const timeout = window.setTimeout(() => {
+            document.body.textContent = 'Dropdown layout checks did not report a result';
+        }, 4500);
+        window.addEventListener('message', event => {
+            window.clearTimeout(timeout);
+            document.body.textContent = event.data;
+        }, { once: true });""",
         encoding='utf-8',
     )
     harness.write_text(
-        f'<script src="result.js"></script><iframe src="dropdowns.html" width="{width}" height="640"></iframe>',
+        '<script type="module" src="result.js"></script>'
+        f'<iframe src="dropdowns.html" width="{width}" height="640"></iframe>',
         encoding='utf-8',
     )
     result = subprocess.run(
