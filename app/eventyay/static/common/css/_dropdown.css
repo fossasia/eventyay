@@ -45,7 +45,9 @@ details.dropdown .dropdown-content {
   top: 100%;
   min-width: 160px;
   width: max-content;
-  max-width: 400px;
+  max-width: min(400px, calc(100vw - 16px));
+  word-break: normal;
+  overflow-wrap: break-word;
   max-height: 50vh;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -104,6 +106,8 @@ details.dropdown .dropdown-content {
     padding: 4px 16px;
     overflow: hidden;
     white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
     color: var(--color-grey-dark);
     text-decoration: none;
     transition:
@@ -334,6 +338,8 @@ details.dropdown .dropdown-content button.dropdown-item {
   font-weight: 400;
   overflow: hidden;
   white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
   color: var(--dropdown-item-accent);
   text-decoration: none;
   transition:
