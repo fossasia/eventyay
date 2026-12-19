@@ -1,8 +1,9 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import jwt
 import pytest
 
-from eventyay.base.models.auth import User
+from eventyay.base.models.auth import ShortToken, User
 from eventyay.core.permissions import Permission
 from eventyay.features.live.modules.auth import AuthModule, issue_kiosk_login_token
 from eventyay.features.live.modules.poll import poll_module_is_active
@@ -18,6 +19,43 @@ def test_poll_module_without_active_flag_stays_on():
 def test_issue_kiosk_login_token_without_secrets():
     event = MagicMock(config={})
     assert issue_kiosk_login_token(event, 'kiosk-uid') is None
+
+
+@pytest.mark.django_db
+def test_issue_kiosk_login_token_signs_and_reuses(event):
+    event.config = {
+        'JWT_secrets': [
+            {
+                'secret': 'kiosk-secret-for-tests-32bytes!!',
+                'issuer': 'eventyay',
+                'audience': 'eventyay',
+            }
+        ]
+    }
+    event.save(update_fields=['config'])
+
+    first = issue_kiosk_login_token(event, 'kiosk-uid')
+    second = issue_kiosk_login_token(event, 'kiosk-uid')
+    assert first
+    assert first == second
+
+    row = ShortToken.objects.get(event=event, short_token=first)
+    payload = jwt.decode(
+        row.long_token,
+        'kiosk-secret-for-tests-32bytes!!',
+        algorithms=['HS256'],
+        audience='eventyay',
+        issuer='eventyay',
+    )
+    assert payload['uid'] == 'kiosk-uid'
+    assert payload['traits'] == ['-kiosk']
+    assert payload['iss'] == 'eventyay'
+    assert payload['aud'] == 'eventyay'
+    assert ShortToken.objects.filter(event=event).count() == 1
+
+    other = issue_kiosk_login_token(event, 'other-uid')
+    assert other != first
+    assert ShortToken.objects.filter(event=event).count() == 2
 
 
 def _kiosk_consumer(*, can_manage_kiosks):

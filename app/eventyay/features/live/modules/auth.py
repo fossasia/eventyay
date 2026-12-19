@@ -59,13 +59,41 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 logger = logging.getLogger(__name__)
 
 
+def existing_kiosk_short_token(event, token_id, jwt_config):
+    """Return an unexpired short token already issued for this kiosk, if any."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    secret = jwt_config.get("secret", "")
+    audience = jwt_config.get("audience", "")
+    issuer = jwt_config.get("issuer", "")
+    rows = ShortToken.objects.filter(event=event, expires__gt=now).only(
+        "short_token", "long_token"
+    )
+    for row in rows.iterator():
+        try:
+            payload = jwt.decode(
+                row.long_token,
+                secret,
+                algorithms=["HS256"],
+                audience=audience,
+                issuer=issuer,
+            )
+        except jwt.InvalidTokenError:
+            continue
+        if payload.get("uid") == token_id and payload.get("traits") == ["-kiosk"]:
+            return row.short_token
+    return None
+
+
 def issue_kiosk_login_token(event, token_id):
-    """Create a one-year kiosk login token, or None when JWT is not configured."""
+    """Return a kiosk login token, reusing an unexpired one when it exists."""
     cfg = getattr(event, "config", None) or {}
     jwt_secrets = cfg.get("JWT_secrets") or []
     if not jwt_secrets or not token_id:
         return None
     jwt_config = jwt_secrets[0]
+    existing = existing_kiosk_short_token(event, token_id, jwt_config)
+    if existing:
+        return existing
     iat = datetime.datetime.now(datetime.timezone.utc)
     exp = iat + datetime.timedelta(days=365)
     payload = {
