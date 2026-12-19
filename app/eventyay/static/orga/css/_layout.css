@@ -4224,6 +4224,10 @@ button.btn-speaker-not-arrived {
     overflow-wrap: break-word;
   }
 
+  .speaker-list-table th.speaker-list-count-col {
+    font-size: 0.72rem;
+  }
+
   .speaker-list-table .speaker-header-controls {
     white-space: normal;
   }
@@ -4244,7 +4248,19 @@ button.btn-speaker-not-arrived {
   }
 }
 
-@media (min-width: 1025px) {
+@media (min-width: 1025px) and (max-width: 1099px) {
+  .speaker-list-table th,
+  .speaker-list-table td {
+    padding: 0.35rem 0.3rem;
+  }
+
+  .speaker-list-table .dragsort-handle-column {
+    padding-left: 0.2rem;
+    padding-right: 0.2rem;
+  }
+}
+
+@media (min-width: 1100px) {
   .speaker-list-table th,
   .speaker-list-table td {
     padding: 0.4rem 0.65rem;
@@ -4253,20 +4269,6 @@ button.btn-speaker-not-arrived {
   .speaker-list-table .dragsort-handle-column {
     padding-left: 0.25rem;
     padding-right: 0.25rem;
-  }
-}
-
-@media (min-width: 1100px) {
-  .speaker-list-table th.speaker-list-count-col,
-  .speaker-list-table td.numeric {
-    width: auto;
-    min-width: 7.25rem;
-  }
-
-  .speaker-list-table th.speaker-list-featured-col,
-  .speaker-list-table td.submission_featured {
-    width: 1%;
-    min-width: 7.25rem;
   }
 }
 

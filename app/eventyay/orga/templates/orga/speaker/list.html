@@ -94,12 +94,10 @@
                         <span class="speaker-header-controls">{% sort_links 'speaker_name' _('name') 'text' %}</span>
                     </th>
                     <th class="numeric speaker-list-count-col">
-                        {% translate "Accepted Proposals" %}
-                        <span class="speaker-header-controls">{% sort_links 'accepted_submission_count' _('accepted proposals') 'number' %}</span>
+                        {% translate "Accepted Proposals" %}&nbsp;<span class="speaker-header-controls">{% sort_links 'accepted_submission_count' _('accepted proposals') 'number' %}</span>
                     </th>
                     <th class="numeric speaker-list-count-col">
-                        {% translate "Proposals" %}
-                        <span class="speaker-header-controls">{% sort_links 'submission_count' _('proposals') 'number' %}</span>
+                        {% translate "Proposals" %}&nbsp;<span class="speaker-header-controls">{% sort_links 'submission_count' _('proposals') 'number' %}</span>
                     </th>
                     <th class="text-center speaker-list-featured-col">
                         {% translate "Featured" %}

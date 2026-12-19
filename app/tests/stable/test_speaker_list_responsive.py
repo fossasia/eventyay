@@ -194,9 +194,16 @@ def test_speaker_list_css_removes_desktop_horizontal_scroll_and_truncation():
     assert 'min-width' not in desktop_table
 
     assert rules[(desktop_media, '#page-content .speaker-list-filters .search-form.filter-form')]['display'] == 'flex'
-    assert rules[(desktop_media, '.speaker-list-table th.speaker-list-count-col')]['text-align'] == 'center'
+    desktop_count_th = rules[(desktop_media, '.speaker-list-table th.speaker-list-count-col')]
+    assert desktop_count_th['width'] == '1%'
+    assert desktop_count_th['text-align'] == 'center'
+    assert 'min-width' not in desktop_count_th
+    assert rules[(desktop_media, '.speaker-list-table td.numeric')]['width'] == '1%'
     assert rules[(desktop_media, '.speaker-list-table td.numeric')]['text-align'] == 'center'
-    assert rules[(desktop_media, '.speaker-list-table .speaker-list-featured-col')]['text-align'] == 'center'
+    desktop_featured_th = rules[(desktop_media, '.speaker-list-table .speaker-list-featured-col')]
+    assert desktop_featured_th['width'] == '1%'
+    assert desktop_featured_th['text-align'] == 'center'
+    assert 'min-width' not in desktop_featured_th
     assert rules[(desktop_media, '.speaker-list-table td.submission_featured')]['text-align'] == 'center'
 
     desktop_name_link = rules[(desktop_media, '.speaker-list-table td.speaker-list-name-cell a')]
@@ -206,10 +213,12 @@ def test_speaker_list_css_removes_desktop_horizontal_scroll_and_truncation():
 
     tablet_media = '(min-width: 769px) and (max-width: 1024px)'
     assert (tablet_media, '.talk-list-table-scroll') not in rules
+    assert rules[(tablet_media, '.speaker-list-table th.speaker-list-count-col')]['font-size'] == '0.72rem'
     assert rules[(tablet_media, '.speaker-list-table .speaker-header-controls')]['white-space'] == 'normal'
     assert rules[(tablet_media, '.speaker-list-table button.btn-speaker-arrived')]['white-space'] == 'normal'
     assert rules[(tablet_media, '.speaker-list-table button.btn-speaker-not-arrived')]['white-space'] == 'normal'
-    assert rules[('(min-width: 1100px)', '.speaker-list-table th.speaker-list-count-col')]['min-width'] == '7.25rem'
+    assert ('(min-width: 1100px)', '.speaker-list-table th.speaker-list-count-col') not in rules
+    assert ('(min-width: 1100px)', '.speaker-list-table th.speaker-list-featured-col') not in rules
     assert rules[('(min-width: 769px) and (max-width: 1400px)', '.speaker-action-label--long')]['display'] == 'none'
     assert rules[('(min-width: 769px) and (max-width: 1400px)', '.speaker-action-label--short')]['display'] == 'inline'
     assert rules[('(max-width: 768px)', '#page-content .talk-list-table-scroll')]['overflow-x'] == 'visible'
