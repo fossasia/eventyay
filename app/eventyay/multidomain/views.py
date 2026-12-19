@@ -15,7 +15,6 @@ from django.urls.exceptions import NoReverseMatch
 from django.utils.decorators import method_decorator
 from django.utils.encoding import force_str
 from django.utils.functional import Promise
-from django.utils.timezone import now
 from django.utils.translation import get_language, gettext as _, pgettext
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -28,7 +27,6 @@ from eventyay.agenda.views.utils import build_public_schedule_exporters, escape_
 from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
 from eventyay.common.templatetags.event_tags import short_user_label
 from eventyay.base.models import Event
-from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.services.event import get_event_timezone_name
 from eventyay.base.services.video_theme import build_video_theme_for_event, public_video_header_context
 from eventyay.base.settings import get_video_provider_visibility
@@ -424,34 +422,6 @@ class VideoAssetView(View):
             return gzip_if_accepted(request, resp)
         logger.warning('Video asset not found: %s', path)
         raise Http404()
-
-
-class AnonymousInviteRedirectView(View):
-    """
-    Handle anonymous room invite short tokens (e.g., /eGHhXr/).
-    Redirects to the video SPA standalone anonymous room view:
-    /{organizer}/{event}/video/standalone/{room_id}/anonymous#invite={token}
-    """
-    def get(self, request, token, *args, **kwargs):
-        try:
-            invite = AnonymousInvite.objects.select_related(
-                'event', 'event__organizer', 'room'
-            ).get(
-                short_token=token,
-                expires__gte=now(),
-            )
-        except AnonymousInvite.DoesNotExist:
-            raise Http404("Invalid or expired anonymous room link")
-
-        # Build redirect URL to the video SPA standalone anonymous view
-        event = invite.event
-        organizer_slug = event.organizer.slug
-        event_slug = event.slug
-        room_id = invite.room_id
-
-        # Redirect to /{organizer}/{event}/video/standalone/{room_id}/anonymous#invite={token}
-        redirect_url = f"/{organizer_slug}/{event_slug}/video/standalone/{room_id}/anonymous#invite={token}"
-        return redirect(redirect_url)
 
 
 class VideoAdminRedirectView(View):
