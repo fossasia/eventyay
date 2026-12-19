@@ -203,7 +203,7 @@
 							.col-md-9
 								.i18n-form-group
 									template(v-for="locale of locales")
-										input.form-control(v-model="editorSession.title[locale]", :required="true", :lang="locale", type="text")
+										input.form-control(v-model="editorSession.title[locale]", :required="true", :lang="locale", type="text", :disabled="editorSessionWaiting")
 						.data-row(v-if="editorSession.track && caps.showTracks").form-group.row
 							label.data-label.col-form-label.col-md-3 {{ $t('Track') }}
 							.col-md-9.data-value {{ getLocalizedString(editorSession.track.name) }}
@@ -216,20 +216,20 @@
 						.data-row.form-group.row
 							label.data-label.col-form-label.col-md-3 {{ $t('Duration') }}
 							.col-md-9.number.input-group
-								input.form-control(v-model="editorSession.duration", type="number", min="1", max="1440", step="1", :required="true")
+								input.form-control(v-model="editorSession.duration", type="number", min="1", max="1440", step="1", :required="true", :disabled="editorSessionWaiting")
 								.input-group-append
 									span.input-group-text {{ $t('minutes') }}
 						.data-row(v-if="caps.canEditRoles").form-group.row
 							label.data-label.col-form-label.col-md-3 {{ $t('Roles') }}
 							.col-md-9
 								.role-row(v-for="(r, index) in editorSession.roles" :key="index")
-									select.form-control.role-select(v-model="r.id", required)
+									select.form-control.role-select(v-model="r.id", required, :disabled="editorSessionWaiting")
 										option(:value="undefined" disabled) {{ $t('Select a role') }}
 										option(v-for="role in schedule?.roles", :key="role.id", :value="role.id") {{ getLocalizedString(role.name) }}
-									input.form-control.role-capacity(v-model.number="r.capacity", type="number", min="1", required, :title="$t('Capacity')")
-									a.text-danger(href="#", @click.prevent="editorSession.roles.splice(index, 1)")
+									input.form-control.role-capacity(v-model.number="r.capacity", type="number", min="1", required, :title="$t('Capacity')", :disabled="editorSessionWaiting")
+									a.text-danger(href="#", @click.prevent="!editorSessionWaiting && editorSession.roles.splice(index, 1)")
 										i.fa.fa-trash
-								a(href="#", @click.prevent="editorSession.roles.push({id: undefined, capacity: 1})")
+								a(href="#", @click.prevent="!editorSessionWaiting && editorSession.roles.push({id: undefined, capacity: 1})")
 									i.fa.fa-plus
 									|  {{ $t('Add Role') }}
 
@@ -441,6 +441,7 @@ const editorDeleteWaiting = ref<boolean>(false)
 const editorSessionWaiting = computed(() => editorSaveWaiting.value || editorDeleteWaiting.value)
 const editorSessionError = ref<string>('')
 let lastModalClosedAt = 0
+let lastClosedSessionId: string | number | null = null
 const assigningSession = ref<SessionData | null>(null)
 const assigningWaiting = ref<boolean>(false)
 const assignModalError = ref<string>('')
@@ -1277,18 +1278,23 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
   }
 }
 
-function closeEditorModal(resetSaveWaiting = true): void {
-  if (resetSaveWaiting) {
-    editorSaveWaiting.value = false
-  }
+function closeEditorModal(): void {
+  lastModalClosedAt = Date.now()
+  lastClosedSessionId = editorSession.value?.id ?? null
+  editorSaveWaiting.value = false
   editorDeleteWaiting.value = false
   editorSession.value = null
   editorSessionError.value = ''
-  lastModalClosedAt = Date.now()
 }
 
 function editorStart(session: SessionData | Talk): void {
-  if (editorSession.value || editorSessionWaiting.value || Date.now() - lastModalClosedAt < 400) return
+  if (
+    editorSession.value ||
+    editorSessionWaiting.value ||
+    (lastClosedSessionId !== null &&
+      String(session.id) === String(lastClosedSessionId) &&
+      Date.now() - lastModalClosedAt < 400)
+  ) return
   if (String(session.id).startsWith('temp-')) return
   editorSaveWaiting.value = false
   editorDeleteWaiting.value = false
@@ -1345,6 +1351,12 @@ async function editorSave(): Promise<void> {
   const activeEditor = editorSession.value
   if (!activeEditor || editorSessionWaiting.value) return
 
+  const form = document.getElementById('session-editor') as HTMLFormElement | null
+  if (form && !form.checkValidity()) {
+    form.reportValidity()
+    return
+  }
+
   editorSaveWaiting.value = true
   const duration = activeEditor.duration ?? 0
   if (activeEditor.start) {
@@ -1387,7 +1399,7 @@ async function editorSave(): Promise<void> {
         sessionInSchedule.title = talk.title as Record<string, string>
       }
     }
-    closeEditorModal(false)
+    closeEditorModal()
 
     try {
       if (caps.showRoles) {
