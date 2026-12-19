@@ -71,7 +71,20 @@ def test_common_templatetag_rich_text(text, richer_text, noopener):
 @pytest.mark.parametrize(
     "value,copy",
     (
-        ('"foo', '"foo'),
+        (
+            '"foo',
+            """
+    <span data-destination="&quot;foo"
+            class="copyable-text"
+            role="button"
+            tabindex="0"
+            data-toggle="tooltip"
+            data-placement="top"
+            title="Copy"
+    >
+        &quot;foo
+    </span>""",
+        ),
         (
             "foo",
             """

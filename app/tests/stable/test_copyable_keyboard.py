@@ -39,7 +39,24 @@ def test_copyable_filter_renders_keyboard_accessible_span():
     assert span.get('title') == 'Copy'
     assert span.get_text(strip=True) == 'ACCESS123'
 
-    assert copyable('"quoted') == '"quoted'
+    quoted_rendered = copyable('<script>"quoted&')
+    assert isinstance(quoted_rendered, SafeString)
+    quoted_soup = BeautifulSoup(quoted_rendered, 'lxml')
+    quoted_span = quoted_soup.find('span', class_='copyable-text')
+    assert quoted_span is not None
+    assert quoted_span.get('role') == 'button'
+    assert quoted_span.get('tabindex') == '0'
+    assert quoted_span.get('data-destination') == '<script>"quoted&'
+    assert quoted_span.get_text(strip=True) == '<script>"quoted&'
+    assert quoted_soup.find('script') is None
+
+
+def _assert_copy_js_module_loaded(soup):
+    copy_scripts = [
+        script for script in soup.find_all('script', src=True) if script.get('src', '').endswith('common/js/copy.js')
+    ]
+    assert copy_scripts
+    assert any(script.get('type') == 'module' for script in copy_scripts)
 
 
 @pytest.mark.django_db
@@ -65,8 +82,7 @@ def test_access_code_list_renders_keyboard_accessible_copyable_code(orga_client,
     assert link_button is not None
     assert link_button.get('type') == 'button'
 
-    scripts = [script.get('src', '') for script in soup.find_all('script', src=True)]
-    assert any(src.endswith('common/js/copy.js') for src in scripts)
+    _assert_copy_js_module_loaded(soup)
 
 
 @pytest.mark.django_db
@@ -91,8 +107,7 @@ def test_submission_invitation_renders_keyboard_accessible_copyable_link(authent
     assert link_span.get('title') == 'Copy'
     assert link_span.get_text(strip=True) == accept_url
 
-    scripts = [script.get('src', '') for script in soup.find_all('script', src=True)]
-    assert any(src.endswith('common/js/copy.js') for src in scripts)
+    _assert_copy_js_module_loaded(soup)
 
 
 @pytest.mark.django_db
@@ -117,8 +132,32 @@ def test_system_config_renders_keyboard_accessible_copyable_values(staff_client,
         assert span.get('tabindex') == '0'
         assert span.get('data-destination') is not None
 
-    scripts = [script.get('src', '') for script in soup.find_all('script', src=True)]
-    assert any(src.endswith('common/js/copy.js') for src in scripts)
+    _assert_copy_js_module_loaded(soup)
+
+
+def test_copyable_role_button_css_preserves_inline_styles():
+    base_css = (REPO_APP_DIR / 'static/common/css/base.css').read_text(encoding='utf-8')
+    fonts_css = (REPO_APP_DIR / 'static/common/css/_fonts.css').read_text(encoding='utf-8')
+    main_scss = (REPO_APP_DIR / 'static/pretixcontrol/scss/main.scss').read_text(encoding='utf-8')
+
+    assert 'span.copyable-text[role="button"]' in base_css
+    for prop in (
+        'display: inline;',
+        'font-size: inherit;',
+        'font-weight: inherit;',
+        'font-family: inherit;',
+        'line-height: inherit;',
+        'user-select: auto;',
+        'border: 0;',
+        'background: transparent;',
+        'color: inherit;',
+        'padding: 0;',
+        '&:focus-visible',
+    ):
+        assert prop in base_css
+
+    assert '[role="button"]:not(.copyable-text)' in fonts_css
+    assert 'span.copyable-text[role="button"]' in main_scss
 
 
 def test_copy_js_supports_click_enter_and_space_without_double_firing_buttons():
@@ -128,10 +167,7 @@ def test_copy_js_supports_click_enter_and_space_without_double_firing_buttons():
     copy_js_path = REPO_APP_DIR / 'static/common/js/copy.js'
     node_script = r"""
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-
-const code = fs.readFileSync(process.argv[1], 'utf8');
+const { pathToFileURL } = require('node:url');
 
 function createElement(tagName, attrs, destination) {
     const listeners = {};
@@ -141,6 +177,9 @@ function createElement(tagName, attrs, destination) {
         title: attributes.title || '',
         dataset: { destination },
         listeners,
+        hasAttribute(name) {
+            return Object.prototype.hasOwnProperty.call(attributes, name);
+        },
         getAttribute(name) {
             return Object.prototype.hasOwnProperty.call(attributes, name) ? attributes[name] : null;
         },
@@ -159,6 +198,9 @@ function createElement(tagName, attrs, destination) {
             const event = {
                 key: '',
                 repeat: false,
+                altKey: false,
+                ctrlKey: false,
+                metaKey: false,
                 preventDefault() {
                     defaultPrevented = true;
                 },
@@ -179,38 +221,66 @@ const spanEl = createElement(
     { 'data-toggle': 'tooltip', title: 'Copy', role: 'button', tabindex: '0' },
     'ACCESS123',
 );
+const bootstrapSpanEl = createElement(
+    'SPAN',
+    { 'data-toggle': 'tooltip', 'data-original-title': 'Copy', role: 'button', tabindex: '0' },
+    'SYSCONFIG',
+);
 const buttonEl = createElement('BUTTON', { title: 'Copy link' }, 'https://example.com/invite');
 
 const copiedValues = [];
-const timers = [];
+const timers = new Map();
+let nextTimerId = 1;
+let rejectNextCopy = false;
+const consoleErrors = [];
 
-const sandbox = {
-    onReady: (fn) => fn(),
-    document: {
-        querySelectorAll(selector) {
-            assert.strictEqual(selector, '.copyable-text');
-            return [spanEl, buttonEl];
-        },
+globalThis.document = {
+    readyState: 'complete',
+    querySelectorAll(selector) {
+        assert.strictEqual(selector, '.copyable-text');
+        return [spanEl, bootstrapSpanEl, buttonEl];
     },
-    navigator: {
+};
+Object.defineProperty(globalThis, 'navigator', {
+    value: {
         clipboard: {
             writeText(text) {
+                if (rejectNextCopy) {
+                    rejectNextCopy = false;
+                    return Promise.reject(new Error('Clipboard blocked'));
+                }
                 copiedValues.push(text);
                 return Promise.resolve();
             },
         },
     },
-    setTimeout: (fn, delay) => {
-        timers.push({ fn, delay });
-        return timers.length;
-    },
+    configurable: true,
+});
+globalThis.setTimeout = (fn, delay) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, delay });
+    return id;
+};
+globalThis.clearTimeout = (id) => {
+    timers.delete(id);
+};
+const originalConsoleError = console.error;
+console.error = (...args) => {
+    consoleErrors.push(args.join(' '));
 };
 
-vm.runInNewContext(code, sandbox, { filename: process.argv[1] });
-
 (async () => {
+    const mod = await import(pathToFileURL(process.argv[1]).href);
+    assert.strictEqual(typeof mod.initCopyable, 'function');
+    assert.strictEqual(typeof mod.performCopy, 'function');
+
+    // Calling initCopyable again must not double-bind listeners
+    mod.initCopyable(globalThis.document);
+
     assert.strictEqual((spanEl.listeners.click || []).length, 1);
     assert.strictEqual((spanEl.listeners.keydown || []).length, 1);
+    assert.strictEqual((bootstrapSpanEl.listeners.click || []).length, 1);
+    assert.strictEqual((bootstrapSpanEl.listeners.keydown || []).length, 1);
     assert.strictEqual((buttonEl.listeners.click || []).length, 1);
     assert.strictEqual((buttonEl.listeners.keydown || []).length, 0);
 
@@ -219,49 +289,88 @@ vm.runInNewContext(code, sandbox, { filename: process.argv[1] });
     assert.deepStrictEqual(copiedValues, ['ACCESS123']);
     assert.strictEqual(spanEl.title, 'Copied!');
     assert.strictEqual(spanEl.getAttribute('data-toggle'), 'tooltip');
-    assert.strictEqual(timers.length, 1);
-    assert.strictEqual(timers[0].delay, 1000);
-    timers.pop().fn();
+    assert.strictEqual(timers.size, 1);
+    const [firstTimerId, firstTimer] = timers.entries().next().value;
+    assert.strictEqual(firstTimer.delay, 1000);
+    timers.delete(firstTimerId);
+    firstTimer.fn();
     assert.strictEqual(spanEl.title, 'Copy');
     assert.strictEqual(spanEl.getAttribute('data-toggle'), 'tooltip');
 
-    // Enter on copyable span
-    const enterResult = await spanEl.dispatch('keydown', { key: 'Enter' });
-    assert.strictEqual(enterResult.defaultPrevented, true);
-    assert.deepStrictEqual(copiedValues, ['ACCESS123', 'ACCESS123']);
+    // Overlapping Enter activations reset the timer and restore original 'Copy' title
+    const enter1 = await spanEl.dispatch('keydown', { key: 'Enter' });
+    assert.strictEqual(enter1.defaultPrevented, true);
     assert.strictEqual(spanEl.title, 'Copied!');
-    timers.pop().fn();
+    assert.strictEqual(timers.size, 1);
+    const firstOverlapId = timers.keys().next().value;
+
+    const enter2 = await spanEl.dispatch('keydown', { key: 'Enter' });
+    assert.strictEqual(enter2.defaultPrevented, true);
+    assert.strictEqual(spanEl.title, 'Copied!');
+    assert.strictEqual(timers.has(firstOverlapId), false);
+    assert.strictEqual(timers.size, 1);
+    const [secondOverlapId, secondOverlapTimer] = timers.entries().next().value;
+    timers.delete(secondOverlapId);
+    secondOverlapTimer.fn();
     assert.strictEqual(spanEl.title, 'Copy');
+    assert.deepStrictEqual(copiedValues, ['ACCESS123', 'ACCESS123', 'ACCESS123']);
 
     // Space on copyable span
     const spaceResult = await spanEl.dispatch('keydown', { key: ' ' });
     assert.strictEqual(spaceResult.defaultPrevented, true);
-    assert.deepStrictEqual(copiedValues, ['ACCESS123', 'ACCESS123', 'ACCESS123']);
     assert.strictEqual(spanEl.title, 'Copied!');
-    timers.pop().fn();
+    for (const [id, t] of timers.entries()) {
+        timers.delete(id);
+        t.fn();
+    }
     assert.strictEqual(spanEl.title, 'Copy');
 
     // Repeated Space keydown prevents scroll without duplicate copies
     const repeatResult = await spanEl.dispatch('keydown', { key: ' ', repeat: true });
     assert.strictEqual(repeatResult.defaultPrevented, true);
-    assert.deepStrictEqual(copiedValues, ['ACCESS123', 'ACCESS123', 'ACCESS123']);
+    assert.strictEqual(copiedValues.length, 4);
 
-    // Unrelated keys do not intercept default behavior or copy
+    // Modifier combos and unrelated keys do not intercept or copy
+    const cmdSpace = await spanEl.dispatch('keydown', { key: ' ', metaKey: true });
+    assert.strictEqual(cmdSpace.defaultPrevented, false);
     const tabResult = await spanEl.dispatch('keydown', { key: 'Tab' });
     assert.strictEqual(tabResult.defaultPrevented, false);
-    assert.deepStrictEqual(copiedValues, ['ACCESS123', 'ACCESS123', 'ACCESS123']);
+    assert.strictEqual(copiedValues.length, 4);
 
-    // Button without initial tooltip toggles tooltip temporarily on click
+    // Bootstrap 3 tooltip (data-original-title) updates and restores across overlapping copies
+    await bootstrapSpanEl.dispatch('keydown', { key: 'Enter' });
+    assert.strictEqual(bootstrapSpanEl.getAttribute('data-original-title'), 'Copied!');
+    assert.strictEqual(bootstrapSpanEl.title, '');
+    await bootstrapSpanEl.dispatch('keydown', { key: ' ' });
+    assert.strictEqual(bootstrapSpanEl.getAttribute('data-original-title'), 'Copied!');
+    for (const [id, t] of timers.entries()) {
+        timers.delete(id);
+        t.fn();
+    }
+    assert.strictEqual(bootstrapSpanEl.getAttribute('data-original-title'), 'Copy');
+
+    // Button without initial tooltip restores title and removes data-toggle even on overlapping clicks
     await buttonEl.dispatch('click');
-    assert.deepStrictEqual(copiedValues, ['ACCESS123', 'ACCESS123', 'ACCESS123', 'https://example.com/invite']);
+    await buttonEl.dispatch('click');
     assert.strictEqual(buttonEl.title, 'Copied!');
     assert.strictEqual(buttonEl.getAttribute('data-toggle'), 'tooltip');
-    timers.pop().fn();
+    assert.strictEqual(timers.size, 1);
+    for (const [id, t] of timers.entries()) {
+        timers.delete(id);
+        t.fn();
+    }
     assert.strictEqual(buttonEl.title, 'Copy link');
     assert.strictEqual(buttonEl.getAttribute('data-toggle'), null);
-})().catch((err) => {
-    console.error(err);
-    process.exit(1);
-});
+
+    // Clipboard failure logs error and leaves title unchanged
+    rejectNextCopy = true;
+    await spanEl.dispatch('click');
+    assert.strictEqual(spanEl.title, 'Copy');
+    assert.strictEqual(consoleErrors.length, 1);
+})()
+    .catch((err) => {
+        originalConsoleError(err);
+        process.exit(1);
+    });
 """
     subprocess.run([node, '-e', node_script, str(copy_js_path)], check=True)
