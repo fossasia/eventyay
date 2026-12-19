@@ -1,0 +1,10 @@
+{% comment %}
+  Custom order controls in the speaker list table header. Their tooltips float
+  outside the scrolling table, so the table cannot clip them.
+{% endcomment %}
+<span class="speaker-order-controls speaker-order-header">
+  {% include 'orga/speaker/fragment_order_help.html' with floating=True %}
+  {% if not is_manual_order %}
+    {% include 'orga/speaker/fragment_clear_sorting.html' %}
+  {% endif %}
+</span>

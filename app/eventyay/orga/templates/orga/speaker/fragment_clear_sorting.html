@@ -3,12 +3,13 @@
 {% comment %}
   Removes the active column sorting and returns to the custom speaker order.
   Search terms and filters stay in the link. With `show_label`, the text is
-  shown next to the icon instead of only in the tooltip.
+  shown next to the icon; otherwise it is shown in a tooltip that floats in
+  #speaker-order-floating-tooltip, outside the scrolling table.
 {% endcomment %}
 {% translate 'Clear sorting' as clear_label %}
 <a href="{% clear_sort_url %}"
    class="speaker-order-button speaker-clear-sorting"
-   {% if not show_label %}data-toggle="tooltip" data-placement="bottom" title="{{ clear_label }}" aria-label="{{ clear_label }}"{% endif %}>
+   {% if not show_label %}data-floating-tooltip="{{ clear_label }}" aria-label="{{ clear_label }}"{% endif %}>
   <i class="fa fa-undo" aria-hidden="true"></i>
   {% if show_label %}<span>{{ clear_label }}</span>{% endif %}
 </a>

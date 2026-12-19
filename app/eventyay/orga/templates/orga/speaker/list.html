@@ -76,19 +76,24 @@
     {% translate 'Speakers can be arranged in a custom order to determine their display order in the Featured Speakers section. This custom order is displayed by default. To reorder only featured speakers, use the Featured filter above.' as order_help %}
     {# Outside the table header, so it is not read as part of the column header. #}
     <p id="speaker-order-help-text" class="sr-only">{{ order_help }}</p>
-    {# Above the scrolling table, so the help tooltip is never clipped; also shown on small screens. #}
-    <div class="speaker-order-controls speaker-order-bar">
+    {# The table header is hidden on small screens; this bar shows the same controls there. #}
+    <div class="speaker-order-controls speaker-order-mobile">
         {% include 'orga/speaker/fragment_order_help.html' %}
         {% if not is_manual_order %}
             {% include 'orga/speaker/fragment_clear_sorting.html' with show_label=True %}
         {% endif %}
     </div>
+    {# Tooltips of the header controls render here, outside the scrolling table, so it cannot clip them. #}
+    <div id="speaker-order-floating-tooltip" class="speaker-order-floating-tooltip" popover="manual" aria-hidden="true"></div>
     <div class="table-responsive-md talk-list-table-scroll">
         <table class="table table-sm table-flip table-sticky speaker-list-table{% if speaker_vouchers_enabled and can_update_speaker %} speaker-list-table--selectable{% endif %}">
             <thead>
                 <tr>
                     {% if can_update_speaker %}
-                        <th class="dragsort-handle-column"><span class="sr-only">{% translate 'Order' %}</span></th>
+                        <th class="dragsort-handle-column">
+                            <span class="sr-only">{% translate 'Order' %}</span>
+                            {% include 'orga/speaker/fragment_order_controls.html' %}
+                        </th>
                     {% endif %}
                     {% if speaker_vouchers_enabled and can_update_speaker %}
                         <th class="checkbox-column text-center">
@@ -99,6 +104,10 @@
                         </th>
                     {% endif %}
                     <th class="speaker-list-name-cell">
+                        {% if not can_update_speaker %}
+                            {# Without the drag column, the order controls sit here for view-only organizers. #}
+                            {% include 'orga/speaker/fragment_order_controls.html' %}
+                        {% endif %}
                         {% translate "Name" %}
                         {% sort_links 'speaker_name' _('name') 'text' %}
                     </th>

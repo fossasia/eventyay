@@ -2,13 +2,12 @@
 {% comment %}
   Info button explaining the custom speaker order. Expects `order_help`, the
   translated help text; #speaker-order-help-text holds the same text outside
-  the table header.
+  the table header. With `floating`, the tooltip is shown in
+  #speaker-order-floating-tooltip, outside the scrolling table.
 {% endcomment %}
 <button type="button"
         class="speaker-order-button speaker-order-help"
-        data-toggle="tooltip"
-        data-placement="bottom"
-        title="{{ order_help }}"
+        {% if floating %}data-floating-tooltip="{{ order_help }}"{% else %}data-toggle="tooltip" data-placement="bottom" title="{{ order_help }}"{% endif %}
         aria-label="{% translate 'About the custom speaker order' %}"
         aria-describedby="speaker-order-help-text">
   <i class="fa fa-info-circle" aria-hidden="true"></i>

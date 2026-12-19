@@ -4311,20 +4311,65 @@ button.btn-speaker-not-arrived {
   pointer-events: none;
 }
 
-/* The controls sit above the scrolling table, at every width, so nothing clips the tooltip. */
-.speaker-order-controls.speaker-order-bar {
-  display: flex;
-  gap: 1rem;
-  margin: 0 0 0.75rem;
-}
-
-.speaker-order-bar .speaker-order-button {
-  gap: 0.35rem;
+/* The table header is hidden on small screens, so the controls move above the table. */
+.speaker-order-controls.speaker-order-mobile {
+  display: none;
 }
 
 @media (max-width: 768px) {
-  .speaker-order-bar .speaker-order-button {
+  .speaker-order-controls.speaker-order-mobile {
+    display: flex;
+    gap: 1rem;
+    margin: 0 0 0.75rem;
+  }
+
+  .speaker-order-mobile .speaker-order-button {
+    gap: 0.35rem;
     min-height: 2.75rem;
     min-width: 2.75rem;
   }
+}
+
+/* Tooltip of the header controls. It is placed with fixed coordinates (in the
+   top layer where popovers are supported), so the scrolling table does not clip it. */
+.speaker-order-floating-tooltip {
+  display: none;
+  position: fixed;
+  inset: auto;
+  z-index: 1000;
+  margin: 0;
+  padding: 0.5em 1em;
+  border: 0;
+  border-radius: var(--size-border-radius);
+  overflow: visible;
+  background: rgb(17 17 17 / 0.9);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: normal;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  max-width: min(22rem, calc(100vw - 1rem));
+  pointer-events: none;
+}
+
+.speaker-order-floating-tooltip.is-open {
+  display: block;
+}
+
+.speaker-order-floating-tooltip::before {
+  content: "";
+  position: absolute;
+  left: var(--speaker-order-arrow-left, 1rem);
+  bottom: 100%;
+  margin-left: -6px;
+  border: 6px solid transparent;
+  border-bottom-color: rgb(17 17 17 / 0.9);
+}
+
+.speaker-order-floating-tooltip[data-side="top"]::before {
+  top: 100%;
+  bottom: auto;
+  border-top-color: rgb(17 17 17 / 0.9);
+  border-bottom-color: transparent;
 }

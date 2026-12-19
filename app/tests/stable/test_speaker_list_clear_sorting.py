@@ -75,12 +75,16 @@ def _header(response):
     return BeautifulSoup(response.content, 'html.parser').select_one('table.speaker-list-table thead')
 
 
-def _order_bar(response):
-    return BeautifulSoup(response.content, 'html.parser').select_one('.speaker-order-bar')
+def _mobile_bar(response):
+    return BeautifulSoup(response.content, 'html.parser').select_one('.speaker-order-mobile')
+
+
+def _header_controls(response):
+    return _header(response).select_one('.speaker-order-controls')
 
 
 def _clear_link(response):
-    return _order_bar(response).select_one('a.speaker-clear-sorting')
+    return _header_controls(response).select_one('a.speaker-clear-sorting')
 
 
 def _query(href: str) -> dict[str, list[str]]:
@@ -96,11 +100,13 @@ def test_custom_order_is_default_with_info_icon_and_no_clear_button(orga_client,
     assert f'dragsort-url="{event.orga_urls.speakers}"' in response.content.decode()
     assert _clear_link(response) is None
 
-    info = _order_bar(response).select_one('button.speaker-order-help')
+    info = _header_controls(response).select_one('button.speaker-order-help')
     assert info is not None
     assert info['type'] == 'button'
-    assert info['title'] == ORDER_HELP
-    assert info['data-toggle'] == 'tooltip'
+    assert info['data-floating-tooltip'] == ORDER_HELP
+    # The header scrolls with the table: no CSS tooltip there, it would be clipped.
+    assert not info.has_attr('data-toggle')
+    assert _mobile_bar(response).select_one('a.speaker-clear-sorting') is None
     # Keyboard and screen reader users get the same text through the description,
     # which sits outside the header so it is not read as part of the column header.
     page = BeautifulSoup(response.content, 'html.parser')
@@ -117,9 +123,13 @@ def test_clear_sorting_button_shows_while_column_sorting_is_active(orga_client, 
 
     link = _clear_link(response)
     assert link is not None
-    assert link.get_text(strip=True) == 'Clear sorting'
+    assert link['aria-label'] == 'Clear sorting'
+    assert link['data-floating-tooltip'] == 'Clear sorting'
     assert 'dragsort-url' not in response.content.decode()
-    assert _order_bar(response).select_one('button.speaker-order-help') is not None
+    assert _header_controls(response).select_one('button.speaker-order-help') is not None
+    mobile_link = _mobile_bar(response).select_one('a.speaker-clear-sorting')
+    assert mobile_link.get_text(strip=True) == 'Clear sorting'
+    assert mobile_link['href'] == link['href']
 
 
 @pytest.mark.django_db
@@ -204,22 +214,41 @@ def test_searched_list_reorder_preserves_relative_order_of_hidden_speakers(orga_
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('sort', ['', 'speaker_name'])
-def test_order_controls_sit_outside_the_scrolling_table(orga_client, event, speakers, sort):
+def test_order_controls_sit_in_the_table_header_with_tooltips_outside_the_scrolling_table(
+    orga_client, event, speakers, sort
+):
     response = orga_client.get(event.orga_urls.speakers, {'sort': sort, 'q': 'a'} if sort else {})
-    bar = _order_bar(response)
-    # The table wrapper scrolls and would clip the tooltip; the controls sit above it.
-    assert bar.find_parent(class_='talk-list-table-scroll') is None
-    assert bar.find_parent('table') is None
-    assert bar.select_one('button.speaker-order-help') is not None
-    # One set of controls only, none inside the table header.
-    assert not _header(response).select('.speaker-order-button')
     page = BeautifulSoup(response.content, 'html.parser')
-    assert len(page.select('button.speaker-order-help')) == 1
+
+    # Desktop: the controls sit in the header of the drag handle column.
+    controls = _header_controls(response)
+    assert controls.find_parent('th')['class'] == ['dragsort-handle-column']
+    assert controls.select_one('button.speaker-order-help') is not None
+    # The table wrapper scrolls and would clip a CSS tooltip, so header controls only
+    # use the floating tooltip, which sits outside the wrapper.
+    assert not controls.select('[data-toggle="tooltip"]')
+    tooltip = page.select_one('#speaker-order-floating-tooltip')
+    assert tooltip.has_attr('popover')
+    assert tooltip['aria-hidden'] == 'true'
+    assert tooltip.find_parent(class_='talk-list-table-scroll') is None
+    assert tooltip.find_parent('table') is None
+
+    # Small screens hide the header; the bar above the table has the same controls.
+    mobile = _mobile_bar(response)
+    assert mobile.find_parent(class_='talk-list-table-scroll') is None
+    assert mobile.find_parent('table') is None
+    assert mobile.select_one('button.speaker-order-help[data-toggle="tooltip"]')['title'] == ORDER_HELP
+
+    assert len(page.select('button.speaker-order-help')) == 2
     assert len(page.select('#speaker-order-help-text')) == 1
+    for info in page.select('button.speaker-order-help'):
+        assert info['aria-describedby'] == 'speaker-order-help-text'
     if sort:
         assert _query(_clear_link(response)['href']) == {'q': ['a']}
+        assert _query(mobile.select_one('a.speaker-clear-sorting')['href']) == {'q': ['a']}
     else:
         assert _clear_link(response) is None
+        assert mobile.select_one('a.speaker-clear-sorting') is None
 
 
 @pytest.mark.django_db
@@ -267,9 +296,12 @@ def test_view_only_organizers_get_the_order_help_and_clear_sorting(viewer_client
     assert response.status_code == 200
     assert _header(response).select_one('th.dragsort-handle-column') is None
 
-    info = _order_bar(response).select_one('button.speaker-order-help')
+    # Without the drag column, the controls sit in the name column header.
+    controls = _header_controls(response)
+    assert controls.find_parent('th')['class'] == ['speaker-list-name-cell']
+    info = controls.select_one('button.speaker-order-help')
     assert info is not None
-    assert info['title'] == ORDER_HELP
+    assert info['data-floating-tooltip'] == ORDER_HELP
     page = BeautifulSoup(response.content, 'html.parser')
     assert page.select_one(f'#{info["aria-describedby"]}').get_text(strip=True) == ORDER_HELP
     assert (_clear_link(response) is not None) == bool(sort)
