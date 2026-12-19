@@ -1,6 +1,8 @@
+import logging
 from datetime import timedelta
 from pathlib import Path
 
+import cssutils
 import pytest
 from bs4 import BeautifulSoup
 from django.test import Client
@@ -147,16 +149,71 @@ def test_speaker_list_sorting_and_pagination_preserved(orga_client, event, monke
     assert [p.user.fullname for p in sorted_page_2.context['speakers']] == ['Speaker C']
 
 
+def _collect_css_declarations(css_text: str) -> dict[tuple[str | None, str], dict[str, str]]:
+    """Parse CSS rules keyed by ``(media_query_or_none, selector)`` to property declarations."""
+    parser = cssutils.CSSParser(loglevel=logging.CRITICAL)
+    stylesheet = parser.parseString(css_text, validate=False)
+    declarations: dict[tuple[str | None, str], dict[str, str]] = {}
+
+    def record_style_rule(rule, media_query: str | None) -> None:
+        props = {prop.name: prop.value for prop in rule.style}
+        for selector in rule.selectorList:
+            key = (media_query, ' '.join(selector.selectorText.split()))
+            declarations.setdefault(key, {}).update(props)
+
+    for rule in stylesheet:
+        if rule.type == rule.STYLE_RULE:
+            record_style_rule(rule, None)
+        elif rule.type == rule.MEDIA_RULE:
+            media_query = ' '.join(rule.media.mediaText.split())
+            for child in rule.cssRules:
+                if child.type == child.STYLE_RULE:
+                    record_style_rule(child, media_query)
+
+    return declarations
+
+
 def test_speaker_list_css_removes_desktop_horizontal_scroll_and_truncation():
     css = LAYOUT_CSS_PATH.read_text(encoding='utf-8')
+    rules = _collect_css_declarations(css)
 
-    assert 'min-width: 56rem;' not in css
-    assert 'min-width: 58rem;' not in css
-    assert 'overflow-x: visible;' in css
-    assert 'overflow-x: auto;' in css
-    assert '.speaker-list-filters' in css
-    assert '.speaker-list-table thead th' in css
-    assert '.speaker-list-table th.speaker-list-count-col' in css
-    assert 'text-align: center;' in css
-    assert 'overflow-wrap: anywhere;' in css
-    assert '@media (min-width: 769px) and (max-width: 1400px)' in css
+    assert rules[(None, '#page-content')]['min-width'] == '0'
+    assert rules[(None, '.talk-list-table-scroll')]['overflow-x'] == 'visible'
+    assert rules[(None, '.speaker-list-table thead th')]['white-space'] == 'normal'
+    assert rules[(None, '.speaker-list-table thead th')]['overflow-wrap'] == 'break-word'
+    assert rules[(None, '.speaker-header-controls')]['white-space'] == 'nowrap'
+    assert rules[(None, '.speaker-list-table .speaker-sessions-cell')]['white-space'] == 'normal'
+    assert rules[(None, '.speaker-list-table .speaker-sessions-cell')]['overflow-wrap'] == 'anywhere'
+    assert rules[(None, '.speaker-session-list a')]['white-space'] == 'normal'
+    assert rules[(None, '.speaker-session-list a')]['overflow-wrap'] == 'anywhere'
+
+    desktop_media = '(min-width: 769px)'
+    desktop_table = rules[(desktop_media, '.speaker-list-table')]
+    assert desktop_table['width'] == '100%'
+    assert desktop_table['max-width'] == '100%'
+    assert 'min-width' not in desktop_table
+
+    assert rules[(desktop_media, '#page-content .speaker-list-filters .search-form.filter-form')]['display'] == 'flex'
+    assert rules[(desktop_media, '.speaker-list-table th.speaker-list-count-col')]['text-align'] == 'center'
+    assert rules[(desktop_media, '.speaker-list-table td.numeric')]['text-align'] == 'center'
+    assert rules[(desktop_media, '.speaker-list-table .speaker-list-featured-col')]['text-align'] == 'center'
+    assert rules[(desktop_media, '.speaker-list-table td.submission_featured')]['text-align'] == 'center'
+
+    desktop_name_link = rules[(desktop_media, '.speaker-list-table td.speaker-list-name-cell a')]
+    assert desktop_name_link['white-space'] == 'normal'
+    assert desktop_name_link['overflow-wrap'] == 'anywhere'
+    assert 'text-overflow' not in desktop_name_link
+
+    tablet_media = '(min-width: 769px) and (max-width: 1024px)'
+    assert (tablet_media, '.talk-list-table-scroll') not in rules
+    assert rules[(tablet_media, '.speaker-list-table .speaker-header-controls')]['white-space'] == 'normal'
+    assert rules[(tablet_media, '.speaker-list-table button.btn-speaker-arrived')]['white-space'] == 'normal'
+    assert rules[(tablet_media, '.speaker-list-table button.btn-speaker-not-arrived')]['white-space'] == 'normal'
+    assert rules[('(min-width: 1100px)', '.speaker-list-table th.speaker-list-count-col')]['min-width'] == '7.25rem'
+    assert rules[('(min-width: 769px) and (max-width: 1400px)', '.speaker-action-label--long')]['display'] == 'none'
+    assert rules[('(min-width: 769px) and (max-width: 1400px)', '.speaker-action-label--short')]['display'] == 'inline'
+    assert rules[('(max-width: 768px)', '#page-content .talk-list-table-scroll')]['overflow-x'] == 'visible'
+    assert (
+        rules[('(max-width: 768px)', '#page-content .speaker-list-filters .search-form.filter-form')]['flex-direction']
+        == 'column'
+    )
