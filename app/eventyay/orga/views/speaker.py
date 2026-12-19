@@ -287,6 +287,8 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
     def post(self, request, *args, **kwargs):
         if not request.user.has_perm('base.update_speakerprofile', request.event):
             raise Http404
+        if not self.is_manual_order():
+            return HttpResponse(status=400)
         order = request.POST.get('order')
         if not order:
             return HttpResponse(status=400)

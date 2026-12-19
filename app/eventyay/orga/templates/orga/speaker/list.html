@@ -19,6 +19,7 @@
     {% compress js %}
         <script defer src="{% static 'orga/js/dragsort.js' %}"></script>
     {% endcompress %}
+    <script type="module" src="{% static 'orga/js/speaker_list_sort.js' %}"></script>
 {% endblock scripts %}
 
 {% block content %}
@@ -75,9 +76,41 @@
     <div class="table-responsive-md talk-list-table-scroll">
         <table class="table table-sm table-flip table-sticky speaker-list-table{% if speaker_vouchers_enabled and can_update_speaker %} speaker-list-table--selectable{% endif %}">
             <thead>
-                <tr>
+                {% if not is_manual_order %}
+                    <tr class="speaker-sort-clear-row">
+                        <th colspan="{% if speaker_vouchers_enabled and can_update_speaker %}9{% elif speaker_vouchers_enabled or can_update_speaker %}7{% else %}6{% endif %}">
+                            <div class="speaker-sort-clear-bar">
+                                <span class="speaker-sort-clear-hint">
+                                    <i class="fa fa-sort" aria-hidden="true"></i>
+                                    {% translate 'Sorted by column. Clear sorting to restore the custom order.' %}
+                                </span>
+                                <a href="{% querystring sort=None page=None %}" class="btn btn-sm btn-outline-secondary speaker-clear-sort-btn">
+                                    <i class="fa fa-undo" aria-hidden="true"></i>
+                                    {% translate 'Clear sorting' %}
+                                </a>
+                            </div>
+                        </th>
+                    </tr>
+                {% endif %}
+                <tr class="speaker-list-header-row">
                     {% if can_update_speaker %}
-                        <th class="dragsort-handle-column"><span class="sr-only">{% translate 'Order' %}</span></th>
+                        <th class="dragsort-handle-column">
+                            <span class="speaker-order-info-wrap">
+                                <button
+                                    type="button"
+                                    class="btn btn-link btn-sm speaker-order-info-btn"
+                                    aria-label="{% translate 'About custom speaker ordering' %}"
+                                    aria-describedby="speaker-order-tooltip"
+                                    aria-expanded="false"
+                                >
+                                    <i class="fa fa-info-circle" aria-hidden="true"></i>
+                                </button>
+                                <span id="speaker-order-tooltip" class="speaker-order-tooltip" role="tooltip" hidden>
+                                    {% translate 'Speakers can be arranged in a custom order to determine their display order in the Featured Speakers section. This custom order is displayed by default. To reorder only featured speakers, use the Featured filter above.' %}
+                                </span>
+                            </span>
+                            <span class="speaker-order-label">{% translate 'Order' %}</span>
+                        </th>
                     {% endif %}
                     {% if speaker_vouchers_enabled and can_update_speaker %}
                         <th class="checkbox-column text-center">
