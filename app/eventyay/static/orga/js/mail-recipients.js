@@ -234,6 +234,20 @@ const initRecipientPreview = () => {
             }
             const notice = link.closest("[data-url-filter]")
             if (notice) notice.remove()
+            filterList.querySelectorAll("[data-remove-filter]").forEach((remainingLink) => {
+                const rawHref = remainingLink.getAttribute("href")
+                if (!rawHref) return
+                try {
+                    const remainingUrl = new URL(rawHref, window.location.href)
+                    keys.forEach((key) => remainingUrl.searchParams.delete(key))
+                    const nextHref = rawHref.startsWith("?")
+                        ? `${remainingUrl.search || "?"}${remainingUrl.hash}`
+                        : `${remainingUrl.pathname}${remainingUrl.search}${remainingUrl.hash}`
+                    remainingLink.setAttribute("href", nextHref)
+                } catch (error) {
+                    console.debug("Could not update remove-filter fallback link", { href: rawHref, error })
+                }
+            })
             if (!filterList.querySelector("[data-url-filter]")) filterList.remove()
             invalidateCount()
             window.clearTimeout(timer)
