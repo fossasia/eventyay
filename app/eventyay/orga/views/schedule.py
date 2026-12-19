@@ -589,6 +589,8 @@ class RoomView(Sortable, OrderActionMixin, OrgaCRUDView):
         return self.sort_queryset(qs)
 
     def get_permission_required(self):
+        if self.action == 'list' and self.request.method == 'POST':
+            return self.model.get_perm('update')
         permission_map = {'list': 'orga_list', 'detail': 'orga_detail'}
         permission = permission_map.get(self.action, self.action)
         return self.model.get_perm(permission)
