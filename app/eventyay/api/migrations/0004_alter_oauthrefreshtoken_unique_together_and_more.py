@@ -88,7 +88,12 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name='oauthaccesstoken',
             name='token_checksum',
-            field=oauth2_provider.models.TokenChecksumField(db_index=True, max_length=64, unique=True, verbose_name='token checksum'),
+            field=oauth2_provider.models.TokenChecksumField(
+                db_index=True,
+                max_length=64,
+                unique=True,
+                verbose_name='token checksum',
+            ),
         ),
         migrations.AlterField(
             model_name='oauthaccesstoken',
