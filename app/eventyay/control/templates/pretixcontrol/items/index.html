@@ -57,8 +57,8 @@
                     {% with first_item=c.list|first last_item=c.list|last %}
                     <tbody data-dnd-url="{% url 'control:event.products.reorder' organizer=request.event.organizer.slug event=request.event.slug %}"
                            data-dnd-category="{{ c.grouper.pk|default:'' }}"
-                           {% if first_item.id != first_item.category_first_pk %}data-dnd-has-prev="true"{% endif %}
-                           {% if last_item.id != last_item.category_last_pk %}data-dnd-has-next="true"{% endif %}>
+                           {% if first_item.category_prev_pk %}data-dnd-has-prev="true" data-dnd-prev-id="{{ first_item.category_prev_pk }}"{% endif %}
+                           {% if last_item.category_next_pk %}data-dnd-has-next="true" data-dnd-next-id="{{ last_item.category_next_pk }}"{% endif %}>
                     {% for i in c.list %}
                         <tr data-dnd-id="{{ i.id }}">
                             <td class="dragsort-handle-column">

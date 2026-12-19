@@ -161,11 +161,18 @@ def compute_reordered_objects(ordered_objects, submitted_ids: list[int], expecte
     return changed
 
 
+def parse_optional_int_id(payload: dict, key: str) -> int | None:
+    if key not in payload or payload[key] in (None, ''):
+        return None
+    return parse_int_id(payload[key])
+
+
 def compute_step_moved_objects(
     ordered_objects,
     move_id: int,
     direction: str,
     expected_ids: list[int] | None = None,
+    expected_neighbor_id: int | None = None,
 ):
     """Move a single item one step across the full ordered list (including across page boundaries)."""
     ordered = list(ordered_objects)
@@ -175,6 +182,9 @@ def compute_step_moved_objects(
     validate_expected_order(ordered, expected_ids)
     idx = pks.index(move_id)
     target_idx = idx - 1 if direction == 'prev' else idx + 1
+    if expected_neighbor_id is not None:
+        if not (0 <= target_idx < len(ordered)) or ordered[target_idx].pk != expected_neighbor_id:
+            raise OrderConflictError('boundary neighbor changed since page load')
     if 0 <= target_idx < len(ordered):
         ordered[idx], ordered[target_idx] = ordered[target_idx], ordered[idx]
     changed = []
@@ -217,6 +227,12 @@ class ProductList(EventPermissionRequiredMixin, PaginationMixin, ListView):
             product.category_total_count = len(pks)
             product.category_first_pk = pks[0] if pks else None
             product.category_last_pk = pks[-1] if pks else None
+            try:
+                pos = pks.index(product.id)
+            except ValueError:
+                pos = -1
+            product.category_prev_pk = pks[pos - 1] if pos > 0 else None
+            product.category_next_pk = pks[pos + 1] if 0 <= pos < len(pks) - 1 else None
         return ctx
 
 
@@ -229,6 +245,7 @@ def reorder_products(request, organizer, event):
         if not isinstance(payload, dict):
             raise ValueError('expected JSON object')
         expected_ids = parse_optional_expected_ids(payload)
+        expected_neighbor_id = parse_optional_int_id(payload, 'expected_neighbor_id')
         is_step_move = 'move_id' in payload
         if is_step_move:
             move_id = parse_int_id(payload['move_id'])
@@ -282,7 +299,13 @@ def reorder_products(request, organizer, event):
         )
         try:
             if is_step_move:
-                changed = compute_step_moved_objects(category_products, move_id, direction, expected_ids=expected_ids)
+                changed = compute_step_moved_objects(
+                    category_products,
+                    move_id,
+                    direction,
+                    expected_ids=expected_ids,
+                    expected_neighbor_id=expected_neighbor_id,
+                )
             else:
                 changed = compute_reordered_objects(category_products, submitted_ids, expected_ids=expected_ids)
         except OrderConflictError:
@@ -439,6 +462,17 @@ class CategoryList(EventPermissionRequiredMixin, PaginationMixin, ListView):
         ctx['total_categories'] = page_obj.paginator.count if page_obj else len(ctx['categories'])
         ctx['has_prev_categories'] = bool(page_obj and page_obj.has_previous())
         ctx['has_next_categories'] = bool(page_obj and page_obj.has_next())
+        ctx['prev_category_pk'] = None
+        ctx['next_category_pk'] = None
+        if page_obj and (ctx['has_prev_categories'] or ctx['has_next_categories']):
+            with scope(organizer=self.request.organizer, event=self.request.event):
+                all_cat_pks = list(self.get_queryset().values_list('id', flat=True))
+            start_idx = page_obj.start_index() - 1
+            end_idx = page_obj.end_index() - 1
+            if start_idx > 0 and start_idx <= len(all_cat_pks):
+                ctx['prev_category_pk'] = all_cat_pks[start_idx - 1]
+            if end_idx + 1 < len(all_cat_pks):
+                ctx['next_category_pk'] = all_cat_pks[end_idx + 1]
         return ctx
 
 
@@ -451,6 +485,7 @@ def reorder_categories(request, organizer, event):
         if not isinstance(payload, dict):
             raise ValueError('expected JSON object')
         expected_ids = parse_optional_expected_ids(payload)
+        expected_neighbor_id = parse_optional_int_id(payload, 'expected_neighbor_id')
         is_step_move = 'move_id' in payload
         if is_step_move:
             move_id = parse_int_id(payload['move_id'])
@@ -474,7 +509,13 @@ def reorder_categories(request, organizer, event):
         )
         try:
             if is_step_move:
-                changed = compute_step_moved_objects(categories, move_id, direction, expected_ids=expected_ids)
+                changed = compute_step_moved_objects(
+                    categories,
+                    move_id,
+                    direction,
+                    expected_ids=expected_ids,
+                    expected_neighbor_id=expected_neighbor_id,
+                )
             else:
                 changed = compute_reordered_objects(categories, submitted_ids, expected_ids=expected_ids)
         except OrderConflictError:
@@ -703,10 +744,16 @@ class QuestionMixin:
                     form.instance.delete()
                     form.instance.pk = None
 
-            forms = self.formset.ordered_forms + [
+            forms = [
+                f
+                for f in self.formset.ordered_forms
+                if f not in self.formset.deleted_forms and (f.instance.pk or f.has_changed())
+            ] + [
                 ef
                 for ef in self.formset.extra_forms
-                if ef not in self.formset.ordered_forms and ef not in self.formset.deleted_forms
+                if ef.has_changed()
+                and ef not in self.formset.ordered_forms
+                and ef not in self.formset.deleted_forms
             ]
             for i, form in enumerate(forms):
                 form.instance.position = i

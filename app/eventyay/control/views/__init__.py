@@ -52,21 +52,23 @@ class PaginationMixin:
 
     def get_paginate_by(self, queryset):
         skey = 'stored_page_size_' + self.request.resolver_match.url_name
+        show_all_key = skey + '_show_all'
         default = self.request.session.get(skey) or self.paginate_by or self.DEFAULT_PAGINATION
         raw_page_size = self.request.GET.get('page_size')
         if self.allow_show_all and raw_page_size == 'all':
-            self.request.session[skey] = 'all'
+            self.request.session[show_all_key] = True
             return None
         if raw_page_size:
             try:
                 size = min(250, int(raw_page_size))
                 if size <= 0:
-                    return None if (self.allow_show_all and default == 'all') else default
+                    return None if (self.allow_show_all and self.request.session.get(show_all_key)) else default
                 self.request.session[skey] = size
+                self.request.session.pop(show_all_key, None)
                 return size
             except ValueError:
-                return None if (self.allow_show_all and default == 'all') else default
-        if self.allow_show_all and default == 'all':
+                return None if (self.allow_show_all and self.request.session.get(show_all_key)) else default
+        if self.allow_show_all and self.request.session.get(show_all_key):
             return None
         return default
 

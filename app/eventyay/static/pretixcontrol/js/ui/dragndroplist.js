@@ -36,34 +36,46 @@ function getTargetLists(activeList, allLists) {
 function getScopeQueue(scopeKey) {
     let queue = scopeQueues.get(scopeKey)
     if (!queue) {
-        queue = { pending: Promise.resolve(), epoch: 0 }
+        queue = {
+            pending: Promise.resolve(),
+            epoch: 0,
+            recovering: false,
+            sortables: [],
+            errorBanner: null,
+        }
         scopeQueues.set(scopeKey, queue)
     }
     return queue
+}
+
+function setScopeRecovering(queue, recovering) {
+    queue.recovering = recovering
+    for (const sortable of queue.sortables) {
+        sortable.option('disabled', recovering)
+    }
 }
 
 function getAlertAnchor(list) {
     return list.closest('.table-responsive') || list.closest('table') || list
 }
 
-function clearOrderError(list) {
-    const anchor = getAlertAnchor(list)
-    const prev = anchor.previousElementSibling
-    if (prev && prev.classList.contains('dragsort-error')) {
-        prev.remove()
+function clearOrderError(queue) {
+    if (queue.errorBanner) {
+        queue.errorBanner.remove()
+        queue.errorBanner = null
     }
 }
 
-function showOrderError(list, message) {
+function showOrderError(queue, list, message) {
     const anchor = getAlertAnchor(list)
-    let banner = anchor.previousElementSibling
-    if (!banner || !banner.classList.contains('dragsort-error')) {
-        banner = document.createElement('div')
+    if (!queue.errorBanner || !queue.errorBanner.isConnected) {
+        const banner = document.createElement('div')
         banner.className = 'alert alert-danger dragsort-error'
         banner.setAttribute('role', 'alert')
         anchor.insertAdjacentElement('beforebegin', banner)
+        queue.errorBanner = banner
     }
-    banner.textContent = message
+    queue.errorBanner.textContent = message
 }
 
 function restoreOrder(targetLists) {
@@ -105,6 +117,8 @@ async function syncOrderFromServer(targetLists) {
         const html = await response.text()
         const doc = new DOMParser().parseFromString(html, 'text/html')
 
+        // Validate membership equality across every list before mutating DOM or confirmedOrders.
+        const planned = []
         for (let idx = 0; idx < targetLists.length; idx += 1) {
             const list = targetLists[idx]
             const serverList = findMatchingServerList(doc, list, idx)
@@ -117,18 +131,24 @@ async function syncOrderFromServer(targetLists) {
             const liveRowsById = new Map(
                 [...list.querySelectorAll(':scope > [data-dnd-id]')].map(row => [row.dataset.dndId, row])
             )
+            const serverIdSet = new Set(serverIds)
+            if (serverIdSet.size !== serverIds.length || serverIds.length !== liveRowsById.size) {
+                return false
+            }
             const orderedRows = []
             for (const id of serverIds) {
                 const row = liveRowsById.get(id)
-                if (row) {
-                    list.appendChild(row)
-                    orderedRows.push(row)
-                    liveRowsById.delete(id)
+                if (!row) {
+                    return false
                 }
+                orderedRows.push(row)
             }
-            for (const remainingRow of liveRowsById.values()) {
-                list.appendChild(remainingRow)
-                orderedRows.push(remainingRow)
+            planned.push({ list, orderedRows })
+        }
+
+        for (const { list, orderedRows } of planned) {
+            for (const row of orderedRows) {
+                list.appendChild(row)
             }
             confirmedOrders.set(list, orderedRows)
         }
@@ -154,6 +174,10 @@ function saveOrder(activeList, allLists) {
     const url = activeList.dataset.dndUrl
     const targetLists = getTargetLists(activeList, allLists)
     const queue = getScopeQueue(targetLists[0])
+    if (queue.recovering) {
+        restoreOrder(targetLists)
+        return
+    }
     const myEpoch = queue.epoch
     const snapshots = targetLists.map(list => ({
         list,
@@ -161,7 +185,7 @@ function saveOrder(activeList, allLists) {
     }))
     const ids = snapshots.flatMap(({ rows }) => rows.map(row => row.dataset.dndId))
 
-    clearOrderError(activeList)
+    clearOrderError(queue)
 
     queue.pending = queue.pending.then(async () => {
         if (myEpoch !== queue.epoch) {
@@ -189,26 +213,33 @@ function saveOrder(activeList, allLists) {
                 redirect: 'error',
             })
         } catch (error) {
-            // Transport/timeout failure: commit state on the server is ambiguous, so invalidate
-            // queued moves and refresh the authoritative order from the server.
+            // Transport/timeout failure: commit state on the server is ambiguous, so block new
+            // moves until authoritative recovery finishes and invalidate stale queued moves.
             console.error('Could not confirm the new item order due to a network error', { url, error })
-            queue.epoch += 1
-            const synced = await syncOrderFromServer(targetLists)
-            if (synced) {
-                showOrderError(
-                    activeList,
-                    gettextSafe(
-                        'The connection was interrupted while saving. The displayed order has been refreshed from the server.'
+            setScopeRecovering(queue, true)
+            try {
+                const synced = await syncOrderFromServer(targetLists)
+                if (synced) {
+                    showOrderError(
+                        queue,
+                        activeList,
+                        gettextSafe(
+                            'The connection was interrupted while saving. The displayed order has been refreshed from the server.'
+                        )
                     )
-                )
-            } else {
-                restoreOrder(targetLists)
-                showOrderError(
-                    activeList,
-                    gettextSafe(
-                        'The new order could not be confirmed due to a network error. Please reload the page to verify the current order.'
+                } else {
+                    restoreOrder(targetLists)
+                    showOrderError(
+                        queue,
+                        activeList,
+                        gettextSafe(
+                            'The new order could not be confirmed because of a network error or page change. Please reload the page to verify the current order.'
+                        )
                     )
-                )
+                }
+            } finally {
+                queue.epoch += 1
+                setScopeRecovering(queue, false)
             }
             return
         }
@@ -220,22 +251,28 @@ function saveOrder(activeList, allLists) {
                 status: response.status,
                 serverMessage,
             })
-            queue.epoch += 1
             if (response.status === 409) {
-                const synced = await syncOrderFromServer(targetLists)
-                if (!synced) {
-                    restoreOrder(targetLists)
+                setScopeRecovering(queue, true)
+                try {
+                    const synced = await syncOrderFromServer(targetLists)
+                    if (!synced) {
+                        restoreOrder(targetLists)
+                    }
+                    const conflictFallback = gettextSafe(
+                        'The order has changed since this page was loaded. Please reload and try again.'
+                    )
+                    showOrderError(queue, activeList, serverMessage || conflictFallback)
+                } finally {
+                    queue.epoch += 1
+                    setScopeRecovering(queue, false)
                 }
-                const conflictFallback = gettextSafe(
-                    'The order has changed since this page was loaded. Please reload and try again.'
-                )
-                showOrderError(activeList, serverMessage || conflictFallback)
             } else {
+                queue.epoch += 1
                 restoreOrder(targetLists)
                 const fallback = gettextSafe(
                     'The new order could not be saved. Your previous order has been restored.'
                 )
-                showOrderError(activeList, serverMessage || fallback)
+                showOrderError(queue, activeList, serverMessage || fallback)
             }
             return
         }
@@ -243,7 +280,7 @@ function saveOrder(activeList, allLists) {
         for (const { list, rows } of snapshots) {
             confirmedOrders.set(list, rows)
         }
-        clearOrderError(activeList)
+        clearOrderError(queue)
     })
 }
 
@@ -251,9 +288,12 @@ function moveAcrossPage(activeList, allLists, moveId, direction) {
     const url = activeList.dataset.dndUrl
     const targetLists = getTargetLists(activeList, allLists)
     const queue = getScopeQueue(targetLists[0])
+    if (queue.recovering) {
+        return
+    }
     const myEpoch = queue.epoch
 
-    clearOrderError(activeList)
+    clearOrderError(queue)
 
     queue.pending = queue.pending.then(async () => {
         if (myEpoch !== queue.epoch) {
@@ -263,7 +303,12 @@ function moveAcrossPage(activeList, allLists, moveId, direction) {
         const expectedIds = targetLists.flatMap(list =>
             (confirmedOrders.get(list) || []).map(row => row.dataset.dndId)
         )
+        const expectedNeighborId =
+            direction === 'prev' ? activeList.dataset.dndPrevId : activeList.dataset.dndNextId
         const payload = { move_id: moveId, direction, expected_ids: expectedIds }
+        if (expectedNeighborId) {
+            payload.expected_neighbor_id = expectedNeighborId
+        }
         if (activeList.dataset.dndCategory !== undefined) {
             payload.category = activeList.dataset.dndCategory === '' ? null : activeList.dataset.dndCategory
         }
@@ -284,6 +329,7 @@ function moveAcrossPage(activeList, allLists, moveId, direction) {
             console.error('Could not move item across pages due to a network error', { url, error })
             queue.epoch += 1
             showOrderError(
+                queue,
                 activeList,
                 gettextSafe(
                     'The new order could not be confirmed due to a network error. Please reload the page to verify the current order.'
@@ -296,7 +342,7 @@ function moveAcrossPage(activeList, allLists, moveId, direction) {
             const serverMessage = await extractServerError(response)
             queue.epoch += 1
             const fallback = gettextSafe('The new order could not be saved. Please reload and try again.')
-            showOrderError(activeList, serverMessage || fallback)
+            showOrderError(queue, activeList, serverMessage || fallback)
             return
         }
 
@@ -328,7 +374,9 @@ function initAjaxSortableLists() {
         disableNativeHandleDrag(list)
         confirmedOrders.set(list, [...list.querySelectorAll(':scope > [data-dnd-id]')])
 
-        Sortable.create(list, {
+        const targetLists = getTargetLists(list, lists)
+        const queue = getScopeQueue(targetLists[0])
+        const sortable = Sortable.create(list, {
             handle: '.dragsort-handle:not(.disabled)',
             draggable: '[data-dnd-id]',
             animation: 150,
@@ -337,9 +385,11 @@ function initAjaxSortableLists() {
             dragClass: 'dragsort-dragging',
             onUpdate: () => saveOrder(list, lists),
         })
+        queue.sortables.push(sortable)
 
         list.addEventListener('keydown', event => {
             if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+            if (queue.recovering) return
             const handle = event.target.closest('.dragsort-handle')
             if (!handle || handle.disabled || handle.classList.contains('disabled')) return
             const row = handle.closest('[data-dnd-id]')
@@ -453,6 +503,19 @@ function shouldAssignOrder(formRow, initialFormsCount) {
     return false
 }
 
+function restoreBoundOrderInputs(body, initialFormsCount) {
+    for (const row of body.querySelectorAll(':scope > [data-formset-form]')) {
+        const orderInput = row.querySelector('input[name$="-ORDER"]')
+        if (!orderInput) continue
+        if (orderInput.defaultValue.trim() !== '') {
+            // Undo jquery.formset.js prefillOrder() overwrite of server-submitted ORDER values.
+            orderInput.value = orderInput.defaultValue
+        } else if (!isInitialFormRow(row, initialFormsCount)) {
+            orderInput.value = ''
+        }
+    }
+}
+
 function restoreFormsetDomOrder(body) {
     const activeForms = [...body.querySelectorAll(':scope > [data-formset-form]:not([data-formset-form-deleted])')]
     const entries = activeForms.map((row, index) => {
@@ -489,11 +552,19 @@ function syncFormsetOrder(body) {
     }
 }
 
+let formsetsSortableInitialized = false
+
 function initSortableFormsets() {
+    if (formsetsSortableInitialized) return
+    formsetsSortableInitialized = true
+
     const bodies = [...document.querySelectorAll('[data-formset-body][data-formset-sortable]')]
     for (const body of bodies) {
         const initialFormsCount = getInitialFormsCount(body)
         disableNativeHandleDrag(body)
+        // Runs after jquery.formset.js binds each row to its original prefix so delete buttons
+        // stay bound to the right prefix when DOM rows are restored to their submitted ORDER.
+        restoreBoundOrderInputs(body, initialFormsCount)
         restoreFormsetDomOrder(body)
         for (const row of body.querySelectorAll(':scope > [data-formset-form]')) {
             snapshotExtraRow(row, initialFormsCount)
@@ -532,7 +603,13 @@ function initSortableFormsets() {
             disableNativeHandleDrag(body)
             const currentInitialCount = getInitialFormsCount(body)
             for (const row of body.querySelectorAll(':scope > [data-formset-form]')) {
-                snapshotExtraRow(row, currentInitialCount)
+                if (!extraRowSnapshots.has(row) && !isInitialFormRow(row, currentInitialCount)) {
+                    const orderInput = row.querySelector('input[name$="-ORDER"]')
+                    if (orderInput && orderInput.defaultValue.trim() === '') {
+                        orderInput.value = ''
+                    }
+                    snapshotExtraRow(row, currentInitialCount)
+                }
             }
         })
         observer.observe(body, { childList: true })
@@ -551,7 +628,13 @@ function initSortableFormsets() {
 function initDragAndDropLists() {
     // django-compressor strips module deferral in production, so query only after DOM is ready.
     initAjaxSortableLists()
-    initSortableFormsets()
+    if (document.documentElement.dataset.formsetsInitialized === 'true') {
+        initSortableFormsets()
+    } else if (typeof window.jQuery === 'function' && window.jQuery.fn && window.jQuery.fn.formset) {
+        document.addEventListener('eventyay:formsets-initialized', initSortableFormsets, { once: true })
+    } else {
+        initSortableFormsets()
+    }
 }
 
 if (document.readyState === 'loading') {

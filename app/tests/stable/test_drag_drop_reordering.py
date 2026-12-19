@@ -500,6 +500,35 @@ def test_formset_pages_replace_up_down_buttons_with_left_drag_handles(drag_drop_
         opts[0].pk,
     ]
 
+    # Submitting a blank untouched extra answer option does not insert an empty QuestionOption
+    blank_opt_resp = client.post(
+        edit_q_url,
+        data={
+            'question_0': 'T-shirt size',
+            'type': Question.TYPE_CHOICE,
+            'identifier': question.identifier,
+            'products': [str(product.pk)],
+            'form-TOTAL_FORMS': '3',
+            'form-INITIAL_FORMS': '2',
+            'form-MIN_NUM_FORMS': '0',
+            'form-MAX_NUM_FORMS': '1000',
+            'form-0-id': str(opts[1].pk),
+            'form-0-answer_0': 'Large',
+            'form-0-ORDER': '1',
+            'form-1-id': str(opts[0].pk),
+            'form-1-answer_0': 'Small',
+            'form-1-ORDER': '2',
+            'form-2-id': '',
+            'form-2-answer_0': '',
+            'form-2-ORDER': '',
+        },
+    )
+    assert blank_opt_resp.status_code == 302
+    assert list(question.options.order_by('position', 'id').values_list('pk', flat=True)) == [
+        opts[1].pk,
+        opts[0].pk,
+    ]
+
 
 @pytest.mark.django_db
 def test_paginated_categories_and_products_support_cross_page_reordering(drag_drop_env):
@@ -517,21 +546,46 @@ def test_paginated_categories_and_products_support_cross_page_reordering(drag_dr
     cat_tbody = page2_soup.select_one('tbody[data-dnd-url]')
     assert cat_tbody is not None
     assert cat_tbody.get('data-dnd-has-prev') == 'true'
+    assert cat_tbody.get('data-dnd-prev-id') == str(categories[24].pk)
     assert cat_tbody.select('button.dragsort-handle.dragsort-button')
     assert page2_soup.select('span.dragsort-handle.disabled') == []
     assert any('page_size=all' in a.get('href', '') for a in page2_soup.select('a[href]'))
 
-    # Show all renders all 26 categories on a single page for direct drag-and-drop
+    # Show all renders all 26 categories on a single page without storing 'all' in the integer session key
     all_cats_resp = client.get(f'{cat_list_url}?page_size=all')
     assert all_cats_resp.status_code == 200
     all_cats_soup = BeautifulSoup(all_cats_resp.content.decode(), 'lxml')
     assert len(all_cats_soup.select('tr[data-dnd-id]')) == 26
+    assert client.session.get('stored_page_size_event.products.categories') != 'all'
+    assert client.session.get('stored_page_size_event.products.categories_show_all') is True
+    # Switching back to an integer page size clears the _show_all flag
+    assert client.get(f'{cat_list_url}?page_size=25').status_code == 200
+    assert client.session.get('stored_page_size_event.products.categories') == 25
+    assert 'stored_page_size_event.products.categories_show_all' not in client.session
 
-    # Cross-page step move swaps category #26 ahead of category #25
+    # Stale boundary neighbor on cross-page move is rejected with 409 Conflict
     cat_reorder_url = control_url(event, 'control:event.products.categories.reorder')
+    stale_neighbor_resp = client.post(
+        cat_reorder_url,
+        data={
+            'move_id': categories[25].pk,
+            'direction': 'prev',
+            'expected_ids': [categories[25].pk],
+            'expected_neighbor_id': categories[0].pk,
+        },
+        content_type='application/json',
+    )
+    assert stale_neighbor_resp.status_code == 409
+
+    # Cross-page step move with matching boundary neighbor swaps category #26 ahead of category #25
     move_resp = client.post(
         cat_reorder_url,
-        data={'move_id': categories[25].pk, 'direction': 'prev', 'expected_ids': [categories[25].pk]},
+        data={
+            'move_id': categories[25].pk,
+            'direction': 'prev',
+            'expected_ids': [categories[25].pk],
+            'expected_neighbor_id': categories[24].pk,
+        },
         content_type='application/json',
     )
     assert move_resp.status_code == 200
@@ -552,10 +606,25 @@ def test_paginated_categories_and_products_support_cross_page_reordering(drag_dr
     prod_tbody = prod_page2_soup.select_one('tbody[data-dnd-url]')
     assert prod_tbody is not None
     assert prod_tbody.get('data-dnd-has-prev') == 'true'
+    assert prod_tbody.get('data-dnd-prev-id') == str(products[24].pk)
     assert prod_tbody.select('button.dragsort-handle.dragsort-button')
     assert prod_page2_soup.select('span.dragsort-handle.disabled') == []
 
     prod_reorder_url = control_url(event, 'control:event.products.reorder')
+    assert (
+        client.post(
+            prod_reorder_url,
+            data={
+                'move_id': products[25].pk,
+                'direction': 'prev',
+                'category': big_cat.pk,
+                'expected_ids': [products[25].pk],
+                'expected_neighbor_id': products[0].pk,
+            },
+            content_type='application/json',
+        ).status_code
+        == 409
+    )
     prod_move_resp = client.post(
         prod_reorder_url,
         data={
@@ -563,6 +632,7 @@ def test_paginated_categories_and_products_support_cross_page_reordering(drag_dr
             'direction': 'prev',
             'category': big_cat.pk,
             'expected_ids': [products[25].pk],
+            'expected_neighbor_id': products[24].pk,
         },
         content_type='application/json',
     )
@@ -656,3 +726,92 @@ def test_product_edit_with_blank_extra_addon_row_saves_cleanly(drag_drop_env):
     post_resp = client.post(edit_url, data=post_data)
     assert post_resp.status_code == 302
     assert list(product.addons.values_list('pk', flat=True)) == [existing_addon.pk]
+
+
+@pytest.mark.django_db
+def test_product_formset_validation_error_retry_preserves_order_and_deletion(drag_drop_env):
+    client, _readonly, event = drag_drop_env
+    addon_cat_a = ProductCategory.objects.create(event=event, name='Addon A', is_addon=True, position=0)
+    addon_cat_b = ProductCategory.objects.create(event=event, name='Addon B', is_addon=True, position=1)
+    product = Product.objects.create(
+        event=event,
+        name='Retry Ticket',
+        default_price=Decimal('50.00'),
+        active=True,
+        admission=True,
+    )
+    addon_a = ProductAddOn.objects.create(
+        base_product=product,
+        addon_category=addon_cat_a,
+        min_count=0,
+        max_count=1,
+        position=0,
+    )
+    addon_b = ProductAddOn.objects.create(
+        base_product=product,
+        addon_category=addon_cat_b,
+        min_count=0,
+        max_count=1,
+        position=1,
+    )
+
+    edit_url = control_url(event, 'control:event.product', product=product.pk)
+    soup = BeautifulSoup(client.get(edit_url).content.decode(), 'lxml')
+    form = soup.select_one('[data-formset-prefix="addons"]').find_parent('form')
+
+    def extract_post_data(target_form):
+        data: dict[str, str | list[str]] = {}
+        for inp in target_form.select('input[name], select[name], textarea[name]'):
+            name = inp['name']
+            if inp.name == 'input':
+                itype = (inp.get('type') or 'text').lower()
+                if itype in ('submit', 'button', 'reset', 'file'):
+                    continue
+                if itype in ('checkbox', 'radio'):
+                    if inp.has_attr('checked'):
+                        existing = data.get(name)
+                        val = inp.get('value', 'on')
+                        if existing is None:
+                            data[name] = val
+                        elif isinstance(existing, list):
+                            existing.append(val)
+                        else:
+                            data[name] = [existing, val]
+                    continue
+                data[name] = inp.get('value', '')
+            elif inp.name == 'select':
+                selected = inp.select('option[selected]')
+                if inp.has_attr('multiple'):
+                    data[name] = [opt.get('value', '') for opt in selected]
+                elif selected:
+                    data[name] = selected[0].get('value', '')
+                else:
+                    data[name] = ''
+            elif inp.name == 'textarea':
+                data[name] = inp.text
+        return data
+
+    # Swap add-on ORDER values and trigger a validation error via empty product name
+    invalid_data = extract_post_data(form)
+    invalid_data['name_0'] = ''
+    invalid_data['addons-0-ORDER'] = '2'
+    invalid_data['addons-1-ORDER'] = '1'
+    err_resp = client.post(edit_url, data=invalid_data)
+    assert err_resp.status_code == 200
+    err_soup = BeautifulSoup(err_resp.content.decode(), 'lxml')
+    err_form = err_soup.select_one('[data-formset-prefix="addons"]').find_parent('form')
+
+    # Re-rendered form retains submitted ORDER values and original prefixes for delete inputs
+    assert err_form.select_one('input[name="addons-0-ORDER"]')['value'] == '2'
+    assert err_form.select_one('input[name="addons-1-ORDER"]')['value'] == '1'
+    assert err_form.select_one('input[name="addons-0-DELETE"]') is not None
+    assert err_form.select_one('input[name="addons-1-DELETE"]') is not None
+
+    # Retry with valid name and delete addons-0; addons-1 stays saved
+    retry_data = extract_post_data(err_form)
+    retry_data['name_0'] = 'Retry Ticket Fixed'
+    retry_data['addons-0-DELETE'] = 'on'
+    retry_resp = client.post(edit_url, data=retry_data)
+    assert retry_resp.status_code == 302
+    assert list(product.addons.order_by('position', 'id').values_list('pk', flat=True)) == [addon_b.pk]
+    assert not ProductAddOn.objects.filter(pk=addon_a.pk).exists()
