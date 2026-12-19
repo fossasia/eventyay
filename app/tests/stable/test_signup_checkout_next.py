@@ -2,14 +2,8 @@ from decimal import Decimal
 from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
-from allauth.account.adapter import get_adapter
 from allauth.account.models import EmailAddress, EmailConfirmationHMAC
-from django.contrib import messages
-from django.contrib.messages.storage.session import SessionStorage
-from django.contrib.sessions.backends.db import SessionStore
-from django.core.cache import cache
-from django.http import HttpResponse
-from django.test import Client, RequestFactory
+from django.test import Client
 from django.urls import reverse
 from django_otp.oath import TOTP
 from django_otp.plugins.otp_totp.models import TOTPDevice
@@ -17,7 +11,6 @@ from django_scopes import scope
 
 from eventyay.base.models import CartPosition, Product, Quota, User
 from eventyay.common.consts import KEY_LONG_SESSION, KEY_SOCIAL_KEEP_LOGGED_IN
-from eventyay.helpers.jinja import email_confirmation_notices
 
 
 pytestmark = pytest.mark.django_db
@@ -301,40 +294,3 @@ def test_account_suspended_before_second_factor_is_not_signed_in(client, event, 
     assert '_auth_user_id' not in client.session
     assert 'sso_token' not in response.cookies
     assert 'eventyay_auth_2fa_user' not in client.session
-
-
-def test_confirmation_email_notice_shows_on_verify_page_not_at_checkout(client, event, ticket):
-    # allauth skips the email and its notice if the same address signed up in the last few
-    # minutes, and earlier tests here use this address. With a Redis cache (as in CI) that
-    # cooldown carries over between tests.
-    cache.clear()
-    checkout_url = start_checkout(client, event, ticket)
-    confirmation_url = sign_up(client, 'new-buyer@example.com', checkout_url)
-
-    response = client.get(reverse('account_email_verification_sent'), secure=True)
-    assert 'Confirmation email sent to new-buyer@example.com' in response.content.decode()
-
-    response = client.post(confirmation_url, secure=True, follow=True)
-    assert '/checkout/' in response.request['PATH_INFO']
-    assert 'Confirmation email sent' not in response.content.decode()
-
-
-def test_verify_page_leaves_other_messages_for_their_own_page():
-    request = RequestFactory().get('/')
-    request.session = SessionStore()
-    request._messages = SessionStorage(request)
-    messages.success(request, 'Password reset link sent.')
-    get_adapter(request).add_message(
-        request,
-        messages.INFO,
-        'account/messages/email_confirmation_sent.txt',
-        {'email': 'new-buyer@example.com', 'login': False, 'signup': True},
-    )
-
-    notices = [str(message) for message in email_confirmation_notices(request)]
-    request._messages.update(HttpResponse())
-
-    assert len(notices) == 1
-    assert 'Confirmation email sent to new-buyer@example.com' in notices[0]
-    remaining = [str(message) for message in SessionStorage(request)]
-    assert remaining == ['Password reset link sent.']

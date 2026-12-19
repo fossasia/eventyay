@@ -13,7 +13,3 @@ KEY_SOCIAL_KEEP_LOGGED_IN = 'socialauth_keep_logged_in'
 # Session key set by SignupView when the user ticks "Keep me logged in" on the
 # signup form, so the login after email confirmation can honour that choice.
 KEY_SIGNUP_KEEP_LOGGED_IN = 'signup_keep_logged_in'
-
-# Extra message tag for allauth's "Confirmation email sent" notice, so the verify
-# email page can show that notice and leave other messages for their own pages.
-EMAIL_CONFIRMATION_SENT_TAG = 'email-confirmation-sent'

@@ -2,7 +2,6 @@ from urllib.parse import urljoin
 
 from django.apps import apps
 from django.conf import settings
-from django.contrib import messages
 from django.urls import reverse
 from django.utils.html import format_html
 from jinja2 import pass_context
@@ -13,7 +12,6 @@ from eventyay.base.services.turnstile import (
     get_turnstile_settings,
     is_turnstile_enabled_for_action,
 )
-from eventyay.common.consts import EMAIL_CONFIRMATION_SENT_TAG
 
 
 @pass_context
@@ -105,16 +103,3 @@ def turnstile_script(context: Context, action: str | None = None):
     )
 
 
-def email_confirmation_notices(request):
-    """Return the "Confirmation email sent" notices and keep other messages for later pages."""
-    storage = messages.get_messages(request)
-    notices = []
-    others = []
-    for message in storage:
-        if EMAIL_CONFIRMATION_SENT_TAG in message.extra_tags.split():
-            notices.append(message)
-        else:
-            others.append(message)
-    for message in others:
-        storage.add(message.level, message.message, message.extra_tags)
-    return notices
