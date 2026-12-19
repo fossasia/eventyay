@@ -31,6 +31,9 @@
 					.field-row(v-else)
 						.field-label {{ $t('Display name') }}
 						.field-value {{ (user.profile && user.profile.display_name) || '–' }}
+					.field-row(v-if="user.account_name && user.account_name !== (user.profile && user.profile.display_name)")
+						.field-label {{ $t('Account name') }}
+						.field-value {{ user.account_name }}
 					.field-row
 						.field-label {{ $t('Login UID (JWT uid)') }}
 						.field-value {{ user.token_id || '–' }}
