@@ -4262,3 +4262,50 @@ button.btn-speaker-not-arrived {
     margin-left: 0;
   }
 }
+
+/* Custom speaker order controls in the speaker list header */
+.speaker-order-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: normal;
+}
+
+.speaker-order-button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.speaker-order-button:hover,
+.speaker-order-button:focus-visible,
+.speaker-order-button[data-visibility="always"] {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+/* The controls sit at the left edge of the table: open the tooltip to the right. */
+.speaker-order-controls .speaker-order-button[data-toggle="tooltip"]::after,
+.speaker-order-controls .speaker-order-button[data-toggle="tooltip"]:hover::after,
+.speaker-order-controls .speaker-order-button[data-toggle="tooltip"][data-visibility="always"]::after {
+  left: -0.5rem;
+  transform: none;
+}
+
+.speaker-order-controls .speaker-order-help[data-toggle="tooltip"]::after {
+  width: min(22rem, 80vw);
+  white-space: normal;
+  text-align: left;
+  line-height: 1.4;
+}
+
+.speaker-order-controls .speaker-order-help[data-toggle="tooltip"][data-dismissed]::before,
+.speaker-order-controls .speaker-order-help[data-toggle="tooltip"][data-dismissed]::after {
+  opacity: 0;
+  pointer-events: none;
+}

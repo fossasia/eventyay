@@ -88,3 +88,9 @@ def sort_links(
         options.append(SortOption(key=key, icon=icon, href=href, label=label, is_active=is_active))
 
     return {'sort_options': options}
+
+
+@register.simple_tag(takes_context=True)
+def clear_sort_url(context: template.Context) -> str:
+    """Link to the current list without column sorting, keeping search terms and filters."""
+    return _build_sort_href(context['request'], None)

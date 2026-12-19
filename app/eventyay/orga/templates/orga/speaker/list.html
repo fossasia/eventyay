@@ -18,6 +18,7 @@
 {% block scripts %}
     {% compress js %}
         <script defer src="{% static 'orga/js/dragsort.js' %}"></script>
+        <script defer src="{% static 'orga/js/speaker_list_order.js' %}"></script>
     {% endcompress %}
 {% endblock scripts %}
 
@@ -77,7 +78,25 @@
             <thead>
                 <tr>
                     {% if can_update_speaker %}
-                        <th class="dragsort-handle-column"><span class="sr-only">{% translate 'Order' %}</span></th>
+                        <th class="dragsort-handle-column">
+                            <span class="sr-only">{% translate 'Order' %}</span>
+                            <span class="speaker-order-controls">
+                                {% translate 'Speakers can be arranged in a custom order to determine their display order in the Featured Speakers section. This custom order is displayed by default. To reorder only featured speakers, use the Featured filter above.' as order_help %}
+                                <button type="button"
+                                        class="speaker-order-button speaker-order-help"
+                                        data-toggle="tooltip"
+                                        data-placement="bottom"
+                                        title="{{ order_help }}"
+                                        aria-label="{% translate 'About the custom speaker order' %}"
+                                        aria-describedby="speaker-order-help-text">
+                                    <i class="fa fa-info-circle" aria-hidden="true"></i>
+                                </button>
+                                <span id="speaker-order-help-text" class="sr-only">{{ order_help }}</span>
+                                {% if not is_manual_order %}
+                                    {% include 'orga/speaker/fragment_clear_sorting.html' %}
+                                {% endif %}
+                            </span>
+                        </th>
                     {% endif %}
                     {% if speaker_vouchers_enabled and can_update_speaker %}
                         <th class="checkbox-column text-center">
@@ -88,6 +107,9 @@
                         </th>
                     {% endif %}
                     <th class="speaker-list-name-cell">
+                        {% if not can_update_speaker and not is_manual_order %}
+                            <span class="speaker-order-controls">{% include 'orga/speaker/fragment_clear_sorting.html' %}</span>
+                        {% endif %}
                         {% translate "Name" %}
                         {% sort_links 'speaker_name' _('name') 'text' %}
                     </th>

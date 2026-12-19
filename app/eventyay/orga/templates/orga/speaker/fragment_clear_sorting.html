@@ -1,0 +1,15 @@
+{% load i18n %}
+{% load orga_sort %}
+{% comment %}
+  Removes the active column sorting and returns to the custom speaker order.
+  Search terms and filters stay in the link.
+{% endcomment %}
+{% translate 'Clear sorting' as clear_label %}
+<a href="{% clear_sort_url %}"
+   class="speaker-order-button speaker-clear-sorting"
+   data-toggle="tooltip"
+   data-placement="bottom"
+   title="{{ clear_label }}"
+   aria-label="{{ clear_label }}">
+    <i class="fa fa-undo" aria-hidden="true"></i>
+</a>
