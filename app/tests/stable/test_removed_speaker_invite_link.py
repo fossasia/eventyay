@@ -1,8 +1,19 @@
 import pytest
 from django.core import mail as djmail
+from django.test import Client
 from django_scopes import scope
 
-from eventyay.base.models import SpeakerInvitationStates, Submission, SubmissionStates, SubmissionType, User
+from eventyay.base.models import (
+    SpeakerInvitationStates,
+    Submission,
+    SubmissionStates,
+    SubmissionType,
+    TalkSlot,
+    Team,
+    User,
+)
+from eventyay.base.services import talkimport
+from eventyay.orga.views.submission import SubmissionStateChange
 
 
 @pytest.fixture
@@ -157,7 +168,6 @@ def test_setting_pending_state_from_stale_copy_keeps_new_link(event, confirmed_s
     """The organiser's state-change form loads the proposal at the start of the
     request. If a speaker is removed meanwhile, saving the pending state must
     not bring the old invite link back."""
-    from eventyay.orga.views.submission import SubmissionStateChange
 
     submission, co_speaker, _old_link = confirmed_session
     old_token = submission.invitation_token
@@ -194,6 +204,96 @@ def test_clearing_pending_state_from_stale_copy_keeps_new_link(client, event, co
     assert not _is_speaker(event, submission, co_speaker)
 
 
+@pytest.mark.django_db
+def test_plain_save_of_stale_copy_keeps_new_link_and_other_edits(client, event, confirmed_session):
+    """Any code that loads a proposal, then saves it after a speaker was removed,
+    keeps its own edits but must not bring the old invite link back."""
+    submission, co_speaker, old_link = confirmed_session
+    old_token = submission.invitation_token
+    with scope(event=event):
+        stale = Submission.all_objects.get(pk=submission.pk)
+        submission.remove_speaker(co_speaker)
+        stale.title = 'Edited title'
+        stale.save()
+        submission.refresh_from_db()
+
+    assert submission.title == 'Edited title'
+    assert submission.invitation_token != old_token
+    _accept(client, co_speaker, old_link)
+    assert not _is_speaker(event, submission, co_speaker)
+
+
+@pytest.mark.django_db
+def test_setting_a_new_link_on_purpose_is_still_saved(event, confirmed_session):
+    submission, _co_speaker, _old_link = confirmed_session
+    with scope(event=event):
+        copy = Submission.all_objects.get(pk=submission.pk)
+        copy.invitation_token = 'CHOSENTOKEN'
+        copy.save()
+        submission.refresh_from_db()
+    assert submission.invitation_token == 'CHOSENTOKEN'
+
+
+@pytest.mark.django_db
+def test_session_import_of_existing_proposal_keeps_new_link(client, event, user, confirmed_session, monkeypatch):
+    """The session import loads an existing proposal, applies the CSV values and
+    saves it. A speaker removed in between must not get the old link back."""
+
+    submission, co_speaker, old_link = confirmed_session
+    old_token = submission.invitation_token
+    real_apply = talkimport._apply_submission_fields
+
+    def apply_then_remove(target, **fields):
+        with scope(event=event):
+            Submission.all_objects.get(pk=target.pk).remove_speaker(co_speaker)
+        return real_apply(target, **fields)
+
+    monkeypatch.setattr(talkimport, '_apply_submission_fields', apply_then_remove)
+    with scope(event=event):
+        created = talkimport._import_submission_row(
+            event,
+            {'title': 'csv:title', 'abstract': 'csv:abstract'},
+            {'title': submission.title, 'abstract': 'Imported abstract'},
+            user,
+        )
+        submission.refresh_from_db()
+
+    assert created is False
+    assert submission.abstract == 'Imported abstract'
+    assert submission.invitation_token != old_token
+    _accept(client, co_speaker, old_link)
+    assert not _is_speaker(event, submission, co_speaker)
+
+
+@pytest.mark.django_db
+def test_pending_accept_from_stale_copy_uses_current_slot_count(event, user):
+    """Marking a pending acceptance creates talk slots from the slot count. If
+    the count was changed after the page loaded the proposal, use the new one."""
+
+    with scope(event=event):
+        stype = SubmissionType.objects.create(event=event, name='Talk')
+        submission = Submission.objects.create(
+            title='Multi slot',
+            event=event,
+            submission_type=stype,
+            state=SubmissionStates.SUBMITTED,
+            content_locale='en',
+        )
+        submission.speakers.add(user)
+        stale = Submission.all_objects.get(pk=submission.pk)
+        Submission.all_objects.filter(pk=submission.pk).update(slot_count=2)
+        view = SubmissionStateChange()
+        view.object = stale
+        view.__dict__['_target'] = SubmissionStates.ACCEPTED
+        view.do(pending=True)
+        submission.refresh_from_db()
+        slots = TalkSlot.objects.filter(submission=submission, schedule=event.wip_schedule).count()
+
+    assert submission.pending_state == SubmissionStates.ACCEPTED
+    assert submission.slot_count == 2
+    assert slots == 2
+
+
 # End-to-end: the same flows driven only through the real organiser and speaker views.
 
 INVALID_LINK = 'This invitation link is invalid or has expired.'
@@ -201,7 +301,6 @@ INVALID_LINK = 'This invitation link is invalid or has expired.'
 
 @pytest.fixture
 def orga_user(db, organizer):
-    from eventyay.base.models import Team
 
     orga = User.objects.create_user(email='orga@example.org', password='orga-pass-123')
     team = Team.objects.create(organizer=organizer, name='Programme', all_events=True, can_change_submissions=True)
@@ -255,7 +354,6 @@ def test_bulk_pending_decision_on_review_page_keeps_new_link(event, user, orga_u
 
 
 def _client_for(person):
-    from django.test import Client
 
     client = Client()
     client.force_login(person)

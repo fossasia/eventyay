@@ -526,9 +526,35 @@ class Submission(GenerateCode, PretalxModel):
 
     update_duration.alters_data = True
 
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        instance.loaded_invitation_token = instance.__dict__.get('invitation_token')
+        return instance
+
+    def refresh_from_db(self, *args, **kwargs):
+        super().refresh_from_db(*args, **kwargs)
+        self.loaded_invitation_token = self.__dict__.get('invitation_token')
+
     def save(self, *args, **kwargs):
         is_creating = not self.pk
+        token = self.__dict__.get('invitation_token')
+        if (
+            not self._state.adding
+            and kwargs.get('update_fields') is None
+            and token is not None
+            and token == getattr(self, 'loaded_invitation_token', None)
+        ):
+            # remove_speaker() replaces the invite link with a direct update.
+            # Don't let a copy loaded before that write the old link back.
+            deferred = self.get_deferred_fields()
+            kwargs['update_fields'] = [
+                field.name
+                for field in self._meta.concrete_fields
+                if not field.primary_key and field.name != 'invitation_token' and field.attname not in deferred
+            ]
         super().save(*args, **kwargs)
+        self.loaded_invitation_token = self.__dict__.get('invitation_token')
         if is_creating and not self.state == SubmissionStates.DRAFT:
             submission_state_change.send_robust(
                 self.event,
