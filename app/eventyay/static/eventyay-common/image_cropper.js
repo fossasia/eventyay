@@ -3,8 +3,14 @@ $(function() {
     var currentInput = null;
 
     var $modal = $('#cropperModal');
+    var modalEl = document.getElementById('cropperModal');
     var image = document.getElementById('cropperImage');
     var $saveBtn = $('#cropperSaveBtn');
+
+    // Move modal to body so ancestor stacking contexts cannot place it behind the sidebar/navbar
+    if (modalEl && modalEl.parentNode !== document.body) {
+        document.body.appendChild(modalEl);
+    }
 
     var cropApplied = false;
 
@@ -74,7 +80,7 @@ $(function() {
                     if ($modal.is(':visible')) {
                         setupCropper();
                     } else {
-                        $modal.one('shown.bs.modal', setupCropper);
+                        $modal.off('shown.bs.modal.cropper').one('shown.bs.modal.cropper', setupCropper);
                         $modal.modal({ backdrop: 'static', keyboard: false }).modal('show');
                     }
                 };
@@ -85,11 +91,18 @@ $(function() {
 
     Object.keys(config).forEach(initCropperForInput);
 
+    $modal.on('show.bs.modal', function() {
+        document.body.classList.add('cropper-modal-open');
+    });
+
     $modal.on('hidden.bs.modal', function() {
+        $modal.off('shown.bs.modal.cropper');
+        document.body.classList.remove('cropper-modal-open');
         if (cropper) {
             cropper.destroy();
             cropper = null;
         }
+        image.removeAttribute('src');
         if (!cropApplied && currentInput) {
             // If the user cancelled, clear the file input so the uncropped image isn't saved.
             $('#' + currentInput).val('');

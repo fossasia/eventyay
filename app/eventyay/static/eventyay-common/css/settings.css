@@ -365,19 +365,52 @@
 }
 
 #cropperModal {
-    z-index: 1060;
+    z-index: 1300;
+}
+body.cropper-modal-open .modal-backdrop {
+    z-index: 1290;
 }
 #cropperModal .modal-dialog {
-    margin-top: 80px;
+    margin: 16px auto;
+    width: calc(100% - 32px);
+    max-width: 900px;
+    max-height: calc(100vh - 32px);
+    max-height: calc(100dvh - 32px);
+    display: flex;
+    flex-direction: column;
+}
+#cropperModal .modal-content {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 32px);
+    max-height: calc(100dvh - 32px);
+    overflow: hidden;
+}
+#cropperModal .modal-header,
+#cropperModal .modal-footer {
+    flex-shrink: 0;
+}
+#cropperModal .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
 }
 #cropperModal .img-container {
-    max-height: 500px;
+    width: 100%;
+    max-height: clamp(160px, calc(100vh - 220px), 500px);
+    max-height: clamp(160px, calc(100dvh - 220px), 500px);
     overflow: hidden;
     display: flex;
+    align-items: center;
     justify-content: center;
 }
 #cropperImage {
+    display: block;
+    width: auto;
+    height: auto;
     max-width: 100%;
+    max-height: clamp(160px, calc(100vh - 220px), 500px);
+    max-height: clamp(160px, calc(100dvh - 220px), 500px);
 }
 
 .thumbnailed-file-initial-hidden {
