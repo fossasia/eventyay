@@ -17,23 +17,61 @@ CROPPER_TEMPLATES = (
 )
 
 CSS_COMMENT_RE = re.compile(r'/\*.*?\*/', re.DOTALL)
-CSS_BLOCK_RE = re.compile(r'([^{}@]+?)\{([^{}]*)\}')
+
+
+def parse_declarations(body: str) -> list[tuple[str, str]]:
+    """Parse semicolon-delimited CSS declarations into (property, normalized value) pairs."""
+    declarations: list[tuple[str, str]] = []
+    for declaration in body.split(';'):
+        if ':' not in declaration:
+            continue
+        prop, value = declaration.split(':', 1)
+        declarations.append((prop.strip(), ' '.join(value.split())))
+    return declarations
+
+
+def iter_css_blocks(css_text: str) -> list[tuple[str, str]]:
+    """Return top-level (prelude, body) blocks from a stylesheet with comments stripped."""
+    stripped = CSS_COMMENT_RE.sub('', css_text)
+    blocks: list[tuple[str, str]] = []
+    idx = 0
+    length = len(stripped)
+    while idx < length:
+        open_brace = stripped.find('{', idx)
+        if open_brace == -1:
+            break
+        prelude = ' '.join(stripped[idx:open_brace].split())
+        depth = 1
+        cursor = open_brace + 1
+        while cursor < length and depth > 0:
+            if stripped[cursor] == '{':
+                depth += 1
+            elif stripped[cursor] == '}':
+                depth -= 1
+            cursor += 1
+        body = stripped[open_brace + 1 : cursor - 1]
+        if prelude:
+            blocks.append((prelude, body))
+        idx = cursor
+    return blocks
 
 
 def parse_css_rule_blocks(css_text: str) -> dict[str, list[tuple[str, str]]]:
-    """Parse top-level CSS rules into normalized selector -> [(property, value)] pairs."""
-    stripped = CSS_COMMENT_RE.sub('', css_text)
+    """Parse top-level CSS rules (excluding @-rule blocks) into selector -> declarations."""
     blocks: dict[str, list[tuple[str, str]]] = {}
-    for selector_raw, body in CSS_BLOCK_RE.findall(stripped):
-        selector = ' '.join(selector_raw.split())
-        declarations: list[tuple[str, str]] = []
-        for declaration in body.split(';'):
-            if ':' not in declaration:
-                continue
-            prop, value = declaration.split(':', 1)
-            declarations.append((prop.strip(), ' '.join(value.split())))
-        blocks.setdefault(selector, []).extend(declarations)
+    for prelude, body in iter_css_blocks(css_text):
+        if not prelude.startswith('@'):
+            blocks.setdefault(prelude, []).extend(parse_declarations(body))
     return blocks
+
+
+def parse_css_media_blocks(css_text: str) -> dict[str, dict[str, list[tuple[str, str]]]]:
+    """Parse @media blocks into media prelude -> {selector -> declarations}."""
+    media_blocks: dict[str, dict[str, list[tuple[str, str]]]] = {}
+    for prelude, body in iter_css_blocks(css_text):
+        if prelude.startswith('@media'):
+            media_blocks[prelude] = parse_css_rule_blocks(body)
+    return media_blocks
 
 
 def test_cropper_templates_avoid_inline_layout_overrides():
@@ -104,6 +142,10 @@ def test_cropper_modal_css_is_viewport_responsive_and_above_sidebar():
     assert ('max-width', '100%') in image_rules
     assert ('max-height', 'clamp(160px, calc(100vh - 220px), 500px)') in image_rules
     assert ('max-height', 'clamp(160px, calc(100dvh - 220px), 500px)') in image_rules
+
+    short_viewport_rules = parse_css_media_blocks(css)['@media (max-height: 260px)']
+    assert ('max-height', 'none') in short_viewport_rules['#cropperModal .modal-dialog, #cropperModal .modal-content']
+    assert ('overflow-y', 'visible') in short_viewport_rules['#cropperModal .modal-body']
 
 
 def test_cropper_script_reparents_modal_to_body_and_tracks_open_state():

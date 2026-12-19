@@ -412,6 +412,15 @@ body.cropper-modal-open .modal-backdrop {
     max-height: clamp(160px, calc(100vh - 220px), 500px);
     max-height: clamp(160px, calc(100dvh - 220px), 500px);
 }
+@media (max-height: 260px) {
+    #cropperModal .modal-dialog,
+    #cropperModal .modal-content {
+        max-height: none;
+    }
+    #cropperModal .modal-body {
+        overflow-y: visible;
+    }
+}
 
 .thumbnailed-file-initial-hidden {
     display: none;
