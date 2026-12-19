@@ -692,6 +692,19 @@ def test_orga_can_export_reviews(review, orga_client):
     )
     assert response.status_code == 200
     assert review.text in response.text
+    assert not response.content.startswith(b'\xef\xbb\xbf')
+
+    response = orga_client.post(
+        review.event.orga_urls.reviews + "export/",
+        {
+            "target": "all",
+            "text": "on",
+            "export_format": "csv",
+        },
+    )
+    assert response.status_code == 200
+    assert response.content.startswith(b'\xef\xbb\xbf')
+    assert review.text in response.content.decode('utf-8-sig')
 
 
 @pytest.mark.django_db

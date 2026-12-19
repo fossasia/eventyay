@@ -179,12 +179,43 @@ def test_schedule_export_roundtrip_keeps_quoted_abstract_columns(event, speaker)
         assert form.is_valid(), form.errors
         response = form.export_data()
 
-    rows = parse_rows(response.content.decode('utf-8'))
+    rows = parse_rows(response.content.decode('utf-8-sig'))
     assert len(rows) == 1
     exported = rows[0]
     assert exported['Abstract'] == DEEPAK_ABSTRACT
     assert exported['Speaker names'] == 'Deepak Koul'
     assert str(exported['Duration']) == '1'
+
+
+@pytest.mark.django_db
+def test_schedule_csv_export_adds_utf8_bom_and_preserves_unicode(event):
+    with scope(event=event):
+        form = ScheduleExportForm(event=event)
+        form.cleaned_data = {'data_delimiter': 'comma'}
+        response = form.csv_export(
+            [
+                {
+                    'Title': 'Don’t record this session.',
+                    'Speaker': 'José',
+                    'Reviewer': 'François',
+                    'City': '東京',
+                }
+            ]
+        )
+
+    assert response.content.startswith(b'\xef\xbb\xbf')
+    assert response.content.count(b'\xef\xbb\xbf') == 1
+    content = response.content.decode('utf-8-sig')
+    rows = list(csv.DictReader(StringIO(content)))
+    assert list(rows[0]) == ['Title', 'Speaker', 'Reviewer', 'City']
+    assert rows == [
+        {
+            'Title': 'Don’t record this session.',
+            'Speaker': 'José',
+            'Reviewer': 'François',
+            'City': '東京',
+        }
+    ]
 
 
 @pytest.mark.django_db
