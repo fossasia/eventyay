@@ -49,6 +49,8 @@ class SpeakerVoucherSettingsForm(forms.Form):
 
 
 class SpeakerExportForm(ExportForm):
+    rich_text_fields = ('biography',)
+
     target = forms.ChoiceField(
         required=True,
         label=_('Target group'),
