@@ -1,0 +1,446 @@
+from datetime import timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils.timezone import now
+from django_scopes import scopes_disabled
+
+from eventyay.base.models import Event, Order, OrderPosition, Product, User
+from eventyay.base.services.user import (
+    latest_paid_ticket_rows_by_email,
+    list_users,
+    list_users_table,
+    update_user,
+)
+from eventyay.core.permissions import Permission
+from eventyay.eventyay_common.utils import encode_email
+from eventyay.features.live.exceptions import ConsumerException
+from eventyay.features.live.modules.auth import AuthModule
+
+
+fetch_table = getattr(list_users_table, 'func', list_users_table)
+search_users = getattr(list_users, 'func', list_users)
+
+
+@pytest.fixture(autouse=True)
+def no_scopes():
+    cache.clear()
+    with scopes_disabled():
+        yield
+
+
+def make_video_user(event, name=None, *, company=None, email=None, **kwargs):
+    profile = {'fields': {}}
+    if name is not None:
+        profile['display_name'] = name
+    if company is not None:
+        profile['fields']['company'] = company
+    if email is not None:
+        profile['contact_email'] = email
+    return User.objects.create(event=event, profile=profile, **kwargs)
+
+
+def make_paid_ticket(event, email, code):
+    product = Product.objects.create(event=event, name='Ticket', default_price=Decimal('0.00'))
+    order = Order.objects.create(
+        code=code,
+        event=event,
+        email=email,
+        status=Order.STATUS_PAID,
+        datetime=now(),
+        expires=now() + timedelta(days=5),
+        total=Decimal('0.00'),
+    )
+    return OrderPosition.objects.create(order=order, product=product, price=Decimal('0.00'))
+
+
+def table(event, **kwargs):
+    return fetch_table(event.id, **{'include_banned': True, 'include_private': True, **kwargs})
+
+
+def ids(result):
+    return [int(row['id']) for row in result['results']]
+
+
+@pytest.fixture
+def three_users(event):
+    """Users whose order differs per column, the last one without any sortable value."""
+    alice = make_video_user(
+        event,
+        'alice',
+        company='Zeta',
+        email='m@example.invalid',
+        last_login=now() - timedelta(days=2),
+        moderation_state='silenced',
+    )
+    bob = make_video_user(
+        event, 'Bob', company='acme', email='B@example.invalid', last_login=now(), moderation_state='banned'
+    )
+    blank = make_video_user(event, '', company='', email='')
+    return SimpleNamespace(alice=alice.pk, bob=bob.pk, blank=blank.pk)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('order_by', 'ascending'),
+    [
+        ('name', ['alice', 'bob']),
+        ('organization', ['bob', 'alice']),
+        ('email', ['bob', 'alice']),
+        ('last_active', ['alice', 'bob']),
+    ],
+)
+def test_sort_ignores_case_and_keeps_blank_values_last(event, three_users, order_by, ascending):
+    expected = [getattr(three_users, name) for name in ascending]
+    assert ids(table(event, order_by=order_by, order='asc')) == [*expected, three_users.blank]
+    assert ids(table(event, order_by=order_by, order='desc')) == [*reversed(expected), three_users.blank]
+
+
+@pytest.mark.django_db
+def test_sort_by_id_and_moderation_state(event, three_users):
+    u = three_users
+    assert ids(table(event, order_by='id', order='asc')) == [u.alice, u.bob, u.blank]
+    assert ids(table(event, order_by='id', order='desc')) == [u.blank, u.bob, u.alice]
+    assert ids(table(event, order_by='moderation_state', order='asc')) == [u.blank, u.bob, u.alice]
+    assert ids(table(event, order_by='moderation_state', order='desc')) == [u.alice, u.bob, u.blank]
+
+
+@pytest.mark.django_db
+def test_defaults_to_most_recently_active_first(event, three_users):
+    expected = [three_users.bob, three_users.alice, three_users.blank]
+    assert ids(table(event)) == expected
+    for invalid in ('password', None, ['name'], {'name': 'asc'}):
+        assert ids(table(event, order_by=invalid)) == expected
+
+
+@pytest.mark.django_db
+def test_pages_do_not_overlap_when_sort_values_are_equal(event):
+    users = [make_video_user(event, 'same name').pk for _ in range(60)]
+    pages = [table(event, page=n, order_by='name', order='asc') for n in (1, 2, 3)]
+
+    assert [len(p['results']) for p in pages] == [25, 25, 10]
+    assert [pk for p in pages for pk in ids(p)] == users
+    assert {(p['total'], p['total_pages'], p['page_size']) for p in pages} == {(60, 3, 25)}
+
+
+@pytest.mark.django_db
+def test_page_and_page_size_are_limited(event):
+    for _ in range(30):
+        make_video_user(event, 'user')
+
+    beyond = table(event, page=99)
+    assert (beyond['page'], len(beyond['results'])) == (2, 5)
+    assert table(event, page='nonsense')['page'] == 1
+    assert len(table(event, page_size=50)['results']) == 30
+    assert table(event, page_size=5000)['page_size'] == 25
+    assert table(event, page_size=None)['page_size'] == 25
+
+
+@pytest.mark.django_db
+def test_empty_event_has_one_empty_page(event):
+    assert table(event) == {'results': [], 'total': 0, 'page': 1, 'total_pages': 1, 'page_size': 25}
+
+
+@pytest.mark.django_db
+def test_search_matches_every_supported_field(event):
+    target = make_video_user(
+        event,
+        'Grace Hopper',
+        company='Navy Labs',
+        email='grace@example.invalid',
+        token_id=encode_email('grace@example.invalid'),
+    )
+    make_video_user(event, 'Someone Else', company='Other', email='else@example.invalid')
+    position = make_paid_ticket(event, 'Grace@example.invalid', 'GRACE1')
+
+    for term in ('hopper', 'navy', 'GRACE@example', str(target.pk), 'grace1', position.secret):
+        result = table(event, search=term)
+        assert ids(result) == [target.pk], term
+        assert result['total'] == 1
+    assert table(event, search='no such user')['total'] == 0
+
+
+@pytest.mark.django_db
+def test_search_finds_ticket_of_user_without_stored_email(event):
+    """Older video users only have the hash of their order email as token."""
+    target = make_video_user(event, 'Grace', token_id=encode_email('grace@example.invalid'))
+    position = make_paid_ticket(event, 'grace@example.invalid', 'GRACE1')
+
+    for term in ('GRACE1', position.secret):
+        (row,) = table(event, search=term)['results']
+        assert (int(row['id']), row['order_code']) == (target.pk, 'GRACE1')
+
+
+@pytest.mark.django_db
+def test_search_finds_legacy_user_by_the_email_the_row_shows(event):
+    target = make_video_user(event, 'Grace', token_id=encode_email('grace@example.invalid'))
+    make_paid_ticket(event, 'grace@example.invalid', 'GRACE1')
+    make_video_user(event, 'Other')
+
+    result = table(event, search='GRACE@example')
+    assert ids(result) == [target.pk]
+    assert result['results'][0]['email'] == 'grace@example.invalid'
+
+
+@pytest.mark.django_db
+def test_email_lookup_is_case_insensitive_and_keeps_every_buyer(event):
+    make_paid_ticket(event, 'Ann@Example.invalid', 'ANN1')
+    make_paid_ticket(event, 'bob@example.invalid', 'BOB1')
+
+    rows = latest_paid_ticket_rows_by_email(event.id, ['ann@example.invalid', 'BOB@example.invalid', ' '])
+    assert {key: row['order_code'] for key, row in rows.items()} == {
+        'ann@example.invalid': 'ANN1',
+        'bob@example.invalid': 'BOB1',
+    }
+
+
+@pytest.mark.django_db
+def test_row_with_malformed_profile_fields_does_not_break_the_table(event):
+    broken = User.objects.create(event=event, profile={'display_name': 'Broken', 'fields': 1})
+    fine = make_video_user(event, 'Fine', company='Acme')
+
+    result = table(event)
+    assert sorted(ids(result)) == sorted([broken.pk, fine.pk])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('profile', [['x'], 'x', 1])
+def test_row_with_a_profile_that_is_not_an_object_does_not_break_the_table(event, profile):
+    broken = User.objects.create(event=event, profile=profile)
+    fine = make_video_user(event, 'Fine')
+
+    result = table(event, order_by='id', order='asc')
+    assert ids(result) == [broken.pk, fine.pk]
+    assert result['results'][0]['profile'] == {}
+
+
+@pytest.mark.django_db
+def test_row_with_a_contact_email_that_is_not_text_uses_the_next_email(event):
+    without_email = User.objects.create(event=event, profile={'contact_email': 5})
+    with_email = User.objects.create(event=event, profile={'contact_email': ['x']}, email='grace@example.invalid')
+
+    rows = {int(row['id']): row['email'] for row in table(event)['results']}
+    assert rows == {without_email.pk: '', with_email.pk: 'grace@example.invalid'}
+
+
+@pytest.mark.django_db
+def test_invalid_stored_profile_fields_do_not_block_other_changes(event):
+    user = User.objects.create(event=event, profile={'display_name': 'Old', 'fields': None})
+
+    update_user(event.id, user.pk, data={'profile': {'display_name': 'New', 'fields': None}}, serialize=False)
+    user.refresh_from_db()
+    assert user.profile == {'display_name': 'New', 'fields': None}
+
+    with pytest.raises(ConsumerException):
+        update_user(event.id, user.pk, data={'profile': {'display_name': 'New', 'fields': 1}}, serialize=False)
+
+
+@pytest.mark.django_db
+def test_ticket_search_finds_user_created_from_another_spelling_of_the_email(event):
+    older = make_paid_ticket(event, 'Buyer@example.invalid', 'OLDER')
+    Order.objects.filter(pk=older.order_id).update(datetime=now() - timedelta(days=2))
+    newer = make_paid_ticket(event, 'buyer@example.invalid', 'NEWER')
+    holder = make_video_user(event, 'Legacy', token_id=encode_email('Buyer@example.invalid'))
+
+    for term in ('NEWER', newer.secret):
+        (row,) = table(event, search=term)['results']
+        assert (int(row['id']), row['order_code']) == (holder.pk, 'NEWER')
+    assert table(event, search=older.secret)['total'] == 0
+
+
+@pytest.mark.django_db
+def test_ticket_search_ignores_the_case_of_the_stored_token(event):
+    # The hash of this address contains letters, so lowercasing changes the token.
+    token = encode_email('grace@example.invalid').lower()
+    assert token != token.upper()
+    target = make_video_user(event, 'Grace', token_id=token)
+    position = make_paid_ticket(event, 'grace@example.invalid', 'GRACE1')
+
+    (row,) = table(event, search=position.secret)['results']
+    assert (int(row['id']), row['ticket_code']) == (target.pk, position.secret)
+
+
+@pytest.mark.django_db
+def test_search_finds_legacy_user_by_the_account_email_the_row_shows(event):
+    User.objects.create_user(email='grace@example.invalid', password='x')
+    User.objects.create_user(email='other@example.invalid', password='x')
+    target = make_video_user(event, 'G', token_id=encode_email('grace@example.invalid'))
+    # This row shows its stored email, so the account email must not match it.
+    make_video_user(event, 'H', email='new@example.invalid', token_id=encode_email('other@example.invalid'))
+
+    result = table(event, search='GRACE@example')
+    assert ids(result) == [target.pk]
+    assert result['results'][0]['email'] == 'grace@example.invalid'
+    assert table(event, search='other@example')['total'] == 0
+
+
+@pytest.mark.django_db
+def test_ticket_search_separates_holders_with_the_same_buyer_email(event):
+    buyer = 'buyer@example.invalid'
+    first, second = (make_paid_ticket(event, buyer, code) for code in ('FIRST', 'SECOND'))
+    holder = make_video_user(event, 'First', email=buyer, token_id=first.pseudonymization_id)
+    make_video_user(event, 'Second', email=buyer, token_id=second.pseudonymization_id)
+
+    assert ids(table(event, search=first.secret)) == [holder.pk]
+
+
+@pytest.mark.django_db
+def test_email_hash_user_is_found_only_by_the_ticket_the_row_shows(event):
+    buyer = 'buyer@example.invalid'
+    older = make_paid_ticket(event, buyer, 'OLDER')
+    newer = make_paid_ticket(event, buyer, 'NEWER')
+    Order.objects.filter(pk=older.order_id).update(datetime=now() - timedelta(days=2))
+    holder = make_video_user(event, 'Legacy', token_id=encode_email(buyer))
+
+    assert ids(table(event, search=newer.secret)) == [holder.pk]
+    assert table(event, search='NEWER')['results'][0]['order_code'] == 'NEWER'
+    assert table(event, search=older.secret)['total'] == 0
+    assert table(event, search='OLDER')['total'] == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('ineligible', ['order canceled', 'order pending', 'position canceled', 'add-on'])
+def test_search_ignores_tickets_the_table_does_not_show(event, ineligible):
+    position = make_paid_ticket(event, 'grace@example.invalid', 'GONE1')
+    make_video_user(event, 'By email', email='grace@example.invalid', token_id=encode_email('grace@example.invalid'))
+    make_video_user(event, 'By ticket', token_id=position.pseudonymization_id)
+    assert table(event, search=position.secret)['total'] == 2
+
+    if ineligible == 'order canceled':
+        Order.objects.filter(pk=position.order_id).update(status=Order.STATUS_CANCELED)
+    elif ineligible == 'order pending':
+        Order.objects.filter(pk=position.order_id).update(status=Order.STATUS_PENDING)
+    elif ineligible == 'position canceled':
+        OrderPosition.objects.filter(pk=position.pk).update(canceled=True)
+    else:
+        parent = make_paid_ticket(event, 'parent@example.invalid', 'PARENT')
+        OrderPosition.objects.filter(pk=position.pk).update(addon_to=parent)
+
+    assert table(event, search=position.secret)['total'] == 0
+
+
+@pytest.mark.django_db
+def test_row_contains_admin_fields_but_no_private_profile_keys(event):
+    last_login = now() - timedelta(hours=3)
+    make_video_user(
+        event,
+        'Grace',
+        company='Navy Labs',
+        email='grace@example.invalid',
+        token_id=encode_email('grace@example.invalid'),
+        last_login=last_login,
+        traits=['vip'],
+    )
+    position = make_paid_ticket(event, 'grace@example.invalid', 'GRACE1')
+
+    (row,) = table(event, trait_badges_map={'vip': 'VIP'})['results']
+    assert row['email'] == 'grace@example.invalid'
+    assert row['organization'] == 'Navy Labs'
+    assert (row['order_code'], row['ticket_code']) == ('GRACE1', position.secret)
+    assert row['badges'] == ['VIP']
+    assert row['last_login'] == last_login.isoformat()
+    assert 'contact_email' not in row['profile']
+
+
+@pytest.mark.django_db
+def test_row_contains_the_name_of_the_linked_account(event):
+    User.objects.create_user(email='grace@example.invalid', password='x', fullname='Grace Hopper')
+    make_video_user(event, 'Amazing Grace', token_id=encode_email('grace@example.invalid'))
+
+    (row,) = table(event)['results']
+    assert (row['profile']['display_name'], row['account_name']) == ('Amazing Grace', 'Grace Hopper')
+
+
+@pytest.mark.django_db
+def test_only_visible_users_of_this_event_are_listed(event, organizer):
+    other_event = Event.objects.create(organizer=organizer, name='Other', slug='other', date_from=now())
+    make_video_user(other_event, 'other event', show_publicly=True)
+    make_video_user(event, 'deleted', deleted=True, show_publicly=True)
+    make_video_user(event, 'kiosk', type=User.UserType.KIOSK, show_publicly=True)
+    public = make_video_user(event, 'public', show_publicly=True).pk
+    private = make_video_user(event, 'private').pk
+    banned = make_video_user(event, 'banned', show_publicly=True, moderation_state='banned').pk
+
+    assert set(ids(table(event))) == {public, private, banned}
+    assert set(ids(table(event, include_private=False))) == {public, banned}
+    assert set(ids(table(event, include_banned=False))) == {public, private}
+
+
+@pytest.mark.django_db
+def test_nameless_users_stay_hidden_in_the_shared_user_search(event):
+    """Attendee pickers use list_users, which must keep skipping users without a name."""
+    named = make_video_user(event, 'named', show_publicly=True).pk
+    nameless = make_video_user(event, show_publicly=True).pk
+
+    assert set(ids(table(event))) == {named, nameless}
+    assert ids(search_users(event_id=event.id, page=1, page_size=20, search_term='')) == [named]
+
+
+@pytest.mark.django_db
+def test_query_count_does_not_grow_with_page_size(event):
+    """Accounts without a ticket used to cost one extra order query each."""
+    expected_emails = {}
+    for i in range(100):
+        email = f'user{i}@example.invalid'
+        User.objects.create_user(email=email, password='x')
+        user = make_video_user(event, f'user {i}', token_id=encode_email(email))
+        expected_emails[str(user.pk)] = email
+
+    counts = []
+    for page_size in (25, 100):
+        cache.clear()
+        with CaptureQueriesContext(connection) as queries:
+            result = table(event, page_size=page_size)
+        assert len(result['results']) == page_size
+        assert all(row['email'] == expected_emails[row['id']] for row in result['results'])
+        counts.append(len(queries))
+    assert counts[0] == counts[1]
+
+
+def make_module(*permissions, organizer_role=True):
+    async def has_permission(*, user, permission):
+        return permission in permissions
+
+    consumer = SimpleNamespace(
+        user=SimpleNamespace(id=1),
+        event=SimpleNamespace(
+            id=1,
+            config={},
+            has_permission_async=has_permission,
+            has_organizer_role_async=AsyncMock(return_value=organizer_role),
+        ),
+        send_success=AsyncMock(),
+    )
+    return AuthModule(consumer)
+
+
+@pytest.mark.asyncio
+async def test_command_requires_user_list_permission():
+    module = make_module(Permission.EVENT_VIEW)
+    with patch('eventyay.features.live.modules.auth.list_users_table', new=AsyncMock()) as fetch:
+        with pytest.raises(ConsumerException):
+            await module.user_table({})
+    fetch.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('can_manage', [True, False])
+async def test_command_shows_banned_users_only_to_moderators(can_manage):
+    permissions = [Permission.EVENT_USERS_LIST]
+    if can_manage:
+        permissions.append(Permission.EVENT_USERS_MANAGE)
+    module = make_module(*permissions, organizer_role=False)
+
+    with patch('eventyay.features.live.modules.auth.list_users_table', new=AsyncMock(return_value={})) as fetch:
+        await module.user_table({'search': ' ann ', 'page_size': 50, 'include_banned': True})
+
+    kwargs = fetch.await_args.kwargs
+    assert kwargs['include_banned'] is can_manage
+    assert kwargs['include_private'] is False
+    assert (kwargs['search'], kwargs['page_size']) == ('ann', 50)
+    module.consumer.send_success.assert_awaited_once_with({})
