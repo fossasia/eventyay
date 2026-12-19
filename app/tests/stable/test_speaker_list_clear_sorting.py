@@ -75,8 +75,12 @@ def _header(response):
     return BeautifulSoup(response.content, 'html.parser').select_one('table.speaker-list-table thead')
 
 
+def _order_bar(response):
+    return BeautifulSoup(response.content, 'html.parser').select_one('.speaker-order-bar')
+
+
 def _clear_link(response):
-    return _header(response).select_one('a.speaker-clear-sorting')
+    return _order_bar(response).select_one('a.speaker-clear-sorting')
 
 
 def _query(href: str) -> dict[str, list[str]]:
@@ -92,7 +96,7 @@ def test_custom_order_is_default_with_info_icon_and_no_clear_button(orga_client,
     assert f'dragsort-url="{event.orga_urls.speakers}"' in response.content.decode()
     assert _clear_link(response) is None
 
-    info = _header(response).select_one('button.speaker-order-help')
+    info = _order_bar(response).select_one('button.speaker-order-help')
     assert info is not None
     assert info['type'] == 'button'
     assert info['title'] == ORDER_HELP
@@ -113,9 +117,9 @@ def test_clear_sorting_button_shows_while_column_sorting_is_active(orga_client, 
 
     link = _clear_link(response)
     assert link is not None
-    assert link['aria-label'] == 'Clear sorting'
+    assert link.get_text(strip=True) == 'Clear sorting'
     assert 'dragsort-url' not in response.content.decode()
-    assert _header(response).select_one('button.speaker-order-help') is not None
+    assert _order_bar(response).select_one('button.speaker-order-help') is not None
 
 
 @pytest.mark.django_db
@@ -198,23 +202,24 @@ def test_searched_list_reorder_preserves_relative_order_of_hidden_speakers(orga_
     assert _public_featured_names(event) == ['Dan', 'Ada']
 
 
-def _mobile_bar(response):
-    return BeautifulSoup(response.content, 'html.parser').select_one('.speaker-order-mobile')
-
-
 @pytest.mark.django_db
-def test_mobile_bar_shows_info_and_labelled_clear_sorting_outside_the_header(orga_client, event, speakers):
-    unsorted = _mobile_bar(orga_client.get(event.orga_urls.speakers))
-    assert unsorted.find_parent('table') is None
-    assert unsorted.select_one('button.speaker-order-help') is not None
-    assert unsorted.select_one('a.speaker-clear-sorting') is None
-
-    sorted_response = orga_client.get(event.orga_urls.speakers, {'sort': 'speaker_name', 'q': 'a'})
-    clear = _mobile_bar(sorted_response).select_one('a.speaker-clear-sorting')
-    assert clear.get_text(strip=True) == 'Clear sorting'
-    assert _query(clear['href']) == {'q': ['a']}
-    # Only one element carries the description id, shared by both info buttons.
-    assert len(BeautifulSoup(sorted_response.content, 'html.parser').select('#speaker-order-help-text')) == 1
+@pytest.mark.parametrize('sort', ['', 'speaker_name'])
+def test_order_controls_sit_outside_the_scrolling_table(orga_client, event, speakers, sort):
+    response = orga_client.get(event.orga_urls.speakers, {'sort': sort, 'q': 'a'} if sort else {})
+    bar = _order_bar(response)
+    # The table wrapper scrolls and would clip the tooltip; the controls sit above it.
+    assert bar.find_parent(class_='talk-list-table-scroll') is None
+    assert bar.find_parent('table') is None
+    assert bar.select_one('button.speaker-order-help') is not None
+    # One set of controls only, none inside the table header.
+    assert not _header(response).select('.speaker-order-button')
+    page = BeautifulSoup(response.content, 'html.parser')
+    assert len(page.select('button.speaker-order-help')) == 1
+    assert len(page.select('#speaker-order-help-text')) == 1
+    if sort:
+        assert _query(_clear_link(response)['href']) == {'q': ['a']}
+    else:
+        assert _clear_link(response) is None
 
 
 @pytest.mark.django_db
@@ -257,18 +262,14 @@ def test_order_save_locks_event_speakers_before_reading_positions(orga_client, e
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('sort', ['', 'speaker_name'])
-def test_view_only_organizers_get_the_order_help_next_to_the_name_header(viewer_client, event, speakers, sort):
+def test_view_only_organizers_get_the_order_help_and_clear_sorting(viewer_client, event, speakers, sort):
     response = viewer_client.get(event.orga_urls.speakers, {'sort': sort} if sort else {})
     assert response.status_code == 200
-    header = _header(response)
-    assert header.select_one('th.dragsort-handle-column') is None
+    assert _header(response).select_one('th.dragsort-handle-column') is None
 
-    name_header = header.select_one('th.speaker-list-name-cell')
-    info = name_header.select_one('button.speaker-order-help')
+    info = _order_bar(response).select_one('button.speaker-order-help')
     assert info is not None
     assert info['title'] == ORDER_HELP
     page = BeautifulSoup(response.content, 'html.parser')
     assert page.select_one(f'#{info["aria-describedby"]}').get_text(strip=True) == ORDER_HELP
-    assert (name_header.select_one('a.speaker-clear-sorting') is not None) == bool(sort)
-    # The mobile bar has the help too.
-    assert _mobile_bar(response).select_one('button.speaker-order-help') is not None
+    assert (_clear_link(response) is not None) == bool(sort)

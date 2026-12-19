@@ -4311,20 +4311,19 @@ button.btn-speaker-not-arrived {
   pointer-events: none;
 }
 
-/* The table header is hidden on small screens, so the controls move above the table. */
-.speaker-order-controls.speaker-order-mobile {
-  display: none;
+/* The controls sit above the scrolling table, at every width, so nothing clips the tooltip. */
+.speaker-order-controls.speaker-order-bar {
+  display: flex;
+  gap: 1rem;
+  margin: 0 0 0.75rem;
+}
+
+.speaker-order-bar .speaker-order-button {
+  gap: 0.35rem;
 }
 
 @media (max-width: 768px) {
-  .speaker-order-controls.speaker-order-mobile {
-    display: flex;
-    gap: 1rem;
-    margin: 0 0 0.75rem;
-  }
-
-  .speaker-order-mobile .speaker-order-button {
-    gap: 0.35rem;
+  .speaker-order-bar .speaker-order-button {
     min-height: 2.75rem;
     min-width: 2.75rem;
   }
