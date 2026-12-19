@@ -22,26 +22,26 @@
 {% block recipient_form %}
 
   {% if form.filter_question or form.filter_search %}
-    <div class="offset-md-3 col-md-9 pt-0">
+    <div class="offset-md-3 col-md-9 pt-0" data-url-filter-list>
       {% if form.filter_question %}
-        <p class="text-muted">
+        <p class="text-muted" data-url-filter>
           <span class="fa fa-filter"></span>
           {% blocktranslate trimmed with question=form.filter_question %}
             Recipients filtered by responses to the custom field “{{ question }}”.
           {% endblocktranslate %}
-          <a href="{% querystring question="" answer="" answer__options="" %}" class="text-muted">
+          <a href="{% querystring question="" answer="" answer__options="" unanswered="" %}" class="text-muted" data-remove-filter="question,answer,answer__options,unanswered">
             <span class="fa fa-times ml-2"></span>
             {% translate "Remove filter" %}
           </a>
         </p>
       {% endif %}
       {% if form.filter_search %}
-        <p class="text-muted">
+        <p class="text-muted" data-url-filter>
           <span class="fa fa-filter"></span>
           {% blocktranslate trimmed with search=form.filter_search %}
             Recipients filtered by search “{{ search }}”.
           {% endblocktranslate %}
-          <a href="{% querystring q="" %}" class="text-muted">
+          <a href="{% querystring q="" %}" class="text-muted" data-remove-filter="q">
             <span class="fa fa-times ml-2"></span>
             {% translate "Remove filter" %}
           </a>
