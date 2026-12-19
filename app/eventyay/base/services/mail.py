@@ -6,9 +6,10 @@ import re
 import smtplib
 import ssl
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from email.mime.image import MIMEImage
 from email.utils import formataddr
+from string import Formatter
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -807,15 +808,86 @@ def _html_mail_context(context: dict[str, str]) -> dict[str, str]:
     return result
 
 
+class _HtmlEmailPlaceholderValue:
+    """Wrap a placeholder value so escaping or Markdown compilation runs after ``format()``."""
+
+    __slots__ = ('key', 'value', 'is_safe_html', 'is_present')
+
+    def __init__(
+        self,
+        key: str,
+        value: object,
+        *,
+        is_safe_html: bool | None = None,
+        is_present: bool = True,
+    ):
+        self.key = key
+        self.is_present = is_present
+        if is_safe_html is None:
+            self.is_safe_html = isinstance(value, SafeString) and nh3.is_html(value)
+        else:
+            self.is_safe_html = is_safe_html
+        self.value = '' if value is None else value
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+    def __repr__(self) -> str:
+        return repr(self.value)
+
+
+class _HtmlEmailFormatter(Formatter):
+    """Format editor (Tiptap) HTML email placeholders, escaping values after format specs."""
+
+    def get_value(self, key, args, kwargs):
+        is_present = isinstance(key, str) and key in kwargs
+        value = super().get_value(key, args, kwargs)
+        return _HtmlEmailPlaceholderValue(str(key), value, is_present=is_present)
+
+    def convert_field(self, value, conversion):
+        if isinstance(value, _HtmlEmailPlaceholderValue):
+            if conversion is None:
+                return value
+            converted = super().convert_field(value.value, conversion)
+            return _HtmlEmailPlaceholderValue(
+                value.key,
+                converted,
+                is_safe_html=value.is_safe_html and conversion == 's',
+                is_present=value.is_present,
+            )
+        return super().convert_field(value, conversion)
+
+    def format_field(self, value, format_spec):
+        if not isinstance(value, _HtmlEmailPlaceholderValue):
+            return super().format_field(value, format_spec)
+        formatted = format(value.value, format_spec)
+        if value.is_present and value.key in MARKDOWN_PLACEHOLDERS:
+            return markdown_compile_email(formatted)
+        if value.is_safe_html:
+            return formatted
+        return linebreaksbr(escape(formatted))
+
+
+_HTML_EMAIL_FORMATTER = _HtmlEmailFormatter()
+
+
+def format_html_email_body(body: str, context: Mapping[str, object]) -> str:
+    """Format a Tiptap HTML email body, applying format specs before HTML escaping."""
+    return _HTML_EMAIL_FORMATTER.vformat(escape_stray_braces(body), (), context)
+
+
 def render_mail(template, context):
     if isinstance(template, LazyI18nString):
         body = str(template)
         if context:
             string_context = _stringify_mail_context(context)
             if is_tiptap_email_html(body):
-                string_context = _html_mail_context(string_context)
-            body = escape_stray_braces(body).format_map(TolerantDict(string_context))
-            body = expand_email_variable_chips(body, string_context)
+                body = format_html_email_body(body, TolerantDict(string_context))
+                html_context = _html_mail_context(string_context)
+                body = expand_email_variable_chips(body, html_context)
+            else:
+                body = escape_stray_braces(body).format_map(TolerantDict(string_context))
+                body = expand_email_variable_chips(body, string_context)
     else:
         tpl = get_template(template)
         body = tpl.render(context)

@@ -193,7 +193,7 @@ def is_tiptap_email_html(source: str) -> bool:
 # Placeholders whose values are Markdown (``{orders}`` is a bullet list of order
 # links). Legacy bodies compile them as part of the body; editor (Tiptap) HTML
 # bodies must compile the value itself before inserting it.
-MARKDOWN_PLACEHOLDERS = frozenset({'orders'})
+MARKDOWN_PLACEHOLDERS = frozenset({'orders', 'full_submission_content'})
 
 _PREVIEW_PLACEHOLDER_CONTEXT: tuple[str, ...] = (
     'event',
@@ -255,6 +255,7 @@ def expand_email_preview_placeholders(
     locale: str | None = None,
     preview_context: str | None = None,
     base_parameters: list[str] | None = None,
+    role: str | None = None,
 ) -> str:
     """Replace ``{placeholder}`` tokens / Tiptap chips with sample values for editor preview.
 
@@ -272,7 +273,7 @@ def expand_email_preview_placeholders(
     if base_parameters is None:
         base_parameters = _preview_parameters(html_body, preview_context)
     with language(resolved_locale, event.settings.region):
-        context_dict = build_email_preview_context(event, list(base_parameters))
+        context_dict = build_email_preview_context(event, list(base_parameters), role=role)
         expanded = escape_stray_braces(html_body).format_map(context_dict)
         return expand_email_variable_chips(expanded, dict(context_dict))
 
@@ -358,7 +359,25 @@ def is_placeholder_html_sample(sample) -> bool:
     return isinstance(sample, SafeString)
 
 
-def build_email_preview_context(event, base_parameters: list[str]):
+class _MarkdownPreviewSample(str):
+    """Compiled Markdown preview sample that applies format specs to the raw Markdown first.
+
+    Matches sent mail, where ``{full_submission_content:.9}`` truncates the source
+    before compiling instead of cutting into the generated HTML.
+    """
+
+    def __new__(cls, raw: str):
+        sample = super().__new__(cls, markdown_compile_email(raw))
+        sample.raw = raw
+        return sample
+
+    def __format__(self, format_spec: str) -> str:
+        if not format_spec:
+            return str(self)
+        return markdown_compile_email(format(self.raw, format_spec))
+
+
+def build_email_preview_context(event, base_parameters: list[str], *, role: str | None = None):
     """Build sendmail preview context, keeping HTML placeholder samples intact."""
     from django.utils.translation import gettext
 
@@ -376,13 +395,17 @@ def build_email_preview_context(event, base_parameters: list[str]):
     talk_placeholders = get_talk_placeholders(event, list(base_parameters))
         
     all_placeholders = {**base_placeholders, **talk_placeholders}
+    if role:
+        from eventyay.base.models.mail import get_role_placeholders
+
+        all_placeholders.update(get_role_placeholders(role))
 
     for key, placeholder in all_placeholders.items():
         sample = placeholder.render_sample(event)
         if is_placeholder_html_sample(sample):
             context_dict[key] = str(sample)
         elif key in MARKDOWN_PLACEHOLDERS:
-            context_dict[key] = markdown_compile_email(str(sample))
+            context_dict[key] = _MarkdownPreviewSample(str(sample))
         else:
             context_dict[key] = f'<span class="placeholder" title="{title}">{html.escape(str(sample))}</span>'
     return context_dict
