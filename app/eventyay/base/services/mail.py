@@ -27,7 +27,7 @@ from django.core.mail import (
 )
 from django.core.mail.message import SafeMIMEText
 from django.db import transaction
-from django.template import TemplateDoesNotExist
+from django.template import TemplateDoesNotExist, TemplateSyntaxError
 from django.template.defaultfilters import linebreaksbr
 from django.template.loader import get_template
 from django.utils.html import escape
@@ -209,7 +209,6 @@ def mail(
         if is_tiptap_email_html(content_plain):
             # Editor bodies are HTML; the text/plain part needs its own rendering.
             body_plain = email_html_to_plain_text(content_plain)
-        content_html = render_mail(html_template, context) if html_template else content_plain
         subject = escape_stray_braces(str(subject)).format_map(TolerantDict(_stringify_mail_context(context)))
         sender = sender or (event.settings.get('mail_from') if event else settings.DEFAULT_FROM_EMAIL) or settings.DEFAULT_FROM_EMAIL
         sender_email_raw = sender
@@ -315,6 +314,7 @@ def mail(
 
         with override(timezone):
             try:
+                content_html = render_mail(html_template, context) if html_template else content_plain
                 if 'position' in inspect.signature(renderer.render).parameters:
                     body_html = renderer.render(content_html, signature, raw_subject, order, position)
                 else:
@@ -324,7 +324,7 @@ def mail(
                         DeprecationWarning,
                     )
                     body_html = renderer.render(content_html, signature, raw_subject, order)
-            except (TemplateDoesNotExist, TypeError, ValueError):
+            except (TemplateDoesNotExist, TemplateSyntaxError, TypeError, ValueError):
                 # Fall back to plain-text email if the HTML body can't be rendered.
                 logger.exception('Could not render HTML body')
                 log_event('mail', 'mail.template.render', OUTCOME_FAILURE, error_code='html_render', event_id=event.id if event else None, order_id=order.pk if order else None)

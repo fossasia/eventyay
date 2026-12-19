@@ -10,6 +10,8 @@ import pytest
 from bs4 import BeautifulSoup
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail as djmail
+from django.template import TemplateDoesNotExist, TemplateSyntaxError
+from django.template.loader import get_template
 from django.test import RequestFactory, override_settings
 from django.urls import reverse
 
@@ -66,6 +68,22 @@ def test_password_reset_email_has_button_and_fallback_link(user):
     # The plain text part keeps the link and has no markup.
     assert reset_url in message.body
     assert '<' not in message.body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('error', [TemplateDoesNotExist('forgot'), TemplateSyntaxError('forgot')])
+def test_password_reset_email_is_sent_without_html_if_its_template_fails(user, error):
+    def get_template_without_html(name):
+        if name.endswith('.html.jinja'):
+            raise error
+        return get_template(name)
+
+    with mock.patch('eventyay.base.services.mail.get_template', get_template_without_html):
+        user.send_password_reset(RequestFactory().get('/'), sync_send=True)
+
+    message = djmail.outbox[0]
+    assert reverse('eventyay_common:auth.forgot.recover') in message.body
+    assert 'text/html' not in [part.get_content_type() for part in message.message().walk()]
 
 
 @pytest.mark.django_db
