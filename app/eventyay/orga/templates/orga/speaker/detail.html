@@ -59,9 +59,15 @@
             </a>
           {% endif %}
           {% if can_edit_speaker %}
-            <a href='{{ profile.orga_urls.edit }}' class='btn btn-info mb-2'>
+            <a href='{{ profile.orga_urls.edit }}' class='btn btn-info{% if can_remove_speaker_details %} mr-2{% endif %} mb-2'>
               <i class='fa fa-edit' aria-hidden='true'></i>
               {{ phrases.base.edit }}
+            </a>
+          {% endif %}
+          {% if can_remove_speaker_details %}
+            <a href='{{ profile.orga_urls.remove_details }}' class='btn btn-outline-danger mb-2'>
+              <i class='fa fa-trash' aria-hidden='true'></i>
+              {% translate 'Remove speaker' %}
             </a>
           {% endif %}
         </div>
