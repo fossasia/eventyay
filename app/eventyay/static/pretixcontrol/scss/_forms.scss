@@ -38,14 +38,6 @@ td > .form-group > .checkbox {
   width: 100%;
 }
 
-[data-formset] .form-group:not([data-formset-form-deleted]):last-of-type [data-formset-move-down-button],
-[data-formset] .form-group:not([data-formset-form-deleted]):first-of-type [data-formset-move-up-button] {
-  cursor: not-allowed;
-  pointer-events: none; // Future-proof disabling of clicks
-  @include opacity(.65);
-  @include box-shadow(none);
-}
-
 div[data-formset-body], div[data-formset-form], div[data-nested-formset-form], div[data-nested-formset-body] {
   width: 100%;
 }

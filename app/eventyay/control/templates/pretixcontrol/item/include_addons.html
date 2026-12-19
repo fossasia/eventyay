@@ -14,7 +14,7 @@
 <div class="formset" data-formset data-formset-prefix="{{ formset.prefix }}">
     {{ formset.management_form }}
     {% bootstrap_formset_errors formset %}
-    <div data-formset-body>
+    <div data-formset-body data-formset-sortable>
         {% for form in formset %}
             <div class="panel panel-default" data-formset-form>
                 <div class="sr-only">
@@ -25,13 +25,12 @@
                 <div class="panel-heading">
                     <div class="row">
                         <div class="col-sm-8">
-                            <h3 class="panel-title">{% trans "Add-On" %}</h3>
+                            <div class="dragsort-formset-title">
+                                {% include 'common/includes/drag_handle.html' %}
+                                <h3 class="panel-title dragsort-formset-title-content">{% trans "Add-On" %}</h3>
+                            </div>
                         </div>
                         <div class="col-sm-4 text-right flip">
-                            <button type="button" class="btn btn-xs btn-default" data-formset-move-up-button>
-                                <i class="fa fa-arrow-up"></i></button>
-                            <button type="button" class="btn btn-xs btn-default" data-formset-move-down-button>
-                                <i class="fa fa-arrow-down"></i></button>
                             <button type="button" class="btn btn-xs btn-delete btn-danger" data-formset-delete-button>
                                 <i class="fa fa-trash"></i></button>
                         </div>
@@ -59,13 +58,12 @@
                 <div class="panel-heading">
                     <div class="row">
                         <div class="col-sm-8">
-                            <h3 class="panel-title">{% trans "Add-On" %}</h3>
+                            <div class="dragsort-formset-title">
+                                {% include 'common/includes/drag_handle.html' %}
+                                <h3 class="panel-title dragsort-formset-title-content">{% trans "Add-On" %}</h3>
+                            </div>
                         </div>
                         <div class="col-sm-4 text-right flip">
-                            <button type="button" class="btn btn-xs btn-default" data-formset-move-up-button>
-                                <i class="fa fa-arrow-up"></i></button>
-                            <button type="button" class="btn btn-xs btn-default" data-formset-move-down-button>
-                                <i class="fa fa-arrow-down"></i></button>
                             <button type="button" class="btn btn-xs btn-delete btn-danger" data-formset-delete-button>
                                 <i class="fa fa-trash"></i></button>
                         </div>

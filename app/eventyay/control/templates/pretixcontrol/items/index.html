@@ -7,8 +7,8 @@
     <p>
         {% blocktrans trimmed %}
             Below, you find a list of all available products. You can click on a product name to inspect and change
-            product details. You can also use the buttons on the right to change the order of products within a
-            give category.
+            product details. You can also drag the handle on the left to change the order of products within a
+            given category.
         {% endblocktrans %}
     </p>
     {% if products|length == 0 %}
@@ -23,6 +23,7 @@
                     class="btn btn-primary btn-lg"><i class="fa fa-plus"></i> {% trans "Create a new product" %}</a>
         </div>
     {% else %}
+        {% csrf_token %}
         <p class="list-toolbar">
             <a href="{% url "control:event.products.add" organizer=request.event.organizer.slug event=request.event.slug %}"
                     class="btn btn-default"><i class="fa fa-plus"></i> {% trans "Create a new product" %}</a>
@@ -31,6 +32,7 @@
             <table class="table table-condensed table-hover table-flip tickets-table">
                 <thead>
                 <tr>
+                    <th class="dragsort-handle-column"></th>
                     <th>{% trans "Product name" %}</th>
                     <th></th>
                     <th class="iconcol"></th>
@@ -38,14 +40,21 @@
                     <th class="iconcol"></th>
                     <th>{% trans "Category" %}</th>
                     <th class="action-col-2"></th>
-                    <th class="action-col-2"></th>
                 </tr>
                 </thead>
-                <tbody>
+                {% trans 'At least two products in a category are needed to reorder.' as single_product_disabled_label %}
                 {% regroup products by category as cat_list %}
                 {% for c in cat_list %}
+                    <tbody data-dnd-url="{% url 'control:event.products.reorder' organizer=request.event.organizer.slug event=request.event.slug %}" data-dnd-category="{{ c.grouper.pk|default:'' }}">
                     {% for i in c.list %}
-                        <tr>
+                        <tr data-dnd-id="{{ i.id }}">
+                            <td class="dragsort-handle-column">
+                                {% if c.list|length < 2 %}
+                                    {% include 'common/includes/drag_handle.html' with disabled=True disabled_label=single_product_disabled_label %}
+                                {% else %}
+                                    {% include 'common/includes/drag_handle.html' %}
+                                {% endif %}
+                            </td>
                             <td class="list-name-cell">
                                 <strong>
                                 {% if not i.active %}<strike>{% endif %}
@@ -106,10 +115,6 @@
                             <td class="list-meta" data-label="{% trans 'Category' %}">
                                 {% if i.category %}<span class="category-pill">{{ i.category.name }}</span>{% endif %}
                             </td>
-                            <td class="list-reorder" data-label="{% trans 'Order' %}">
-                                <a href="{% url 'control:event.products.up' organizer=request.event.organizer.slug event=request.event.slug product=i.id %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" class="btn btn-default btn-sm {% if not i.can_move_up %}disabled{% endif %}"><i class="fa fa-arrow-up"></i></a>
-                                <a href="{% url 'control:event.products.down' organizer=request.event.organizer.slug event=request.event.slug product=i.id %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" class="btn btn-default btn-sm {% if not i.can_move_down %}disabled{% endif %}"><i class="fa fa-arrow-down"></i></a>
-                            </td>
                             <td class="list-actions text-right flip" data-label="{% trans 'Actions' %}">
                                 <a href="{% url "control:event.product" organizer=request.event.organizer.slug event=request.event.slug product=i.id %}" class="btn btn-default btn-sm"><i class="fa fa-edit"></i></a>
                                 <a href="{% url "control:event.products.add" organizer=request.event.organizer.slug event=request.event.slug %}?copy_from={{ i.id }}" class="btn btn-default btn-sm" title="{% trans "Clone" %}" data-toggle="tooltip"><i class="fa fa-copy"></i></a>
@@ -117,8 +122,8 @@
                             </td>
                         </tr>
                     {% endfor %}
+                    </tbody>
                 {% endfor %}
-                </tbody>
             </table>
         </div>
     {% endif %}

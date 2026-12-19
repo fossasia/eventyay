@@ -241,13 +241,11 @@
     margin-bottom: 0;
   }
 
-  #page-wrapper .tickets-table.table-flip tbody td.list-reorder,
   #page-wrapper .tickets-table.table-flip tbody td.list-actions {
     flex-wrap: wrap;
     justify-content: space-between;
   }
 
-  #page-wrapper .tickets-table.table-flip tbody td.list-reorder .btn,
   #page-wrapper .tickets-table.table-flip tbody td.list-actions .btn {
     flex: 0 0 auto;
     margin: 0;

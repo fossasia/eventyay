@@ -272,9 +272,8 @@ urlpatterns = [
                 url(r'^subevents/bulk_edit$', subevents.SubEventBulkEdit.as_view(), name='event.subevents.bulkedit'),
                 url(r'^products/$', product.ProductList.as_view(), name='event.products'),
                 url(r'^products/add$', product.ProductCreate.as_view(), name='event.products.add'),
+                url(r'^products/reorder$', product.reorder_products, name='event.products.reorder'),
                 url(r'^products/(?P<product>\d+)/$', product.ProductUpdateGeneral.as_view(), name='event.product'),
-                url(r'^products/(?P<product>\d+)/up$', product.product_move_up, name='event.products.up'),
-                url(r'^products/(?P<product>\d+)/down$', product.product_move_down, name='event.products.down'),
                 url(
                     r'^products/(?P<product>\d+)/delete$', product.ProductDelete.as_view(), name='event.products.delete'
                 ),
@@ -287,18 +286,11 @@ urlpatterns = [
                 ),
                 url(r'^categories/$', product.CategoryList.as_view(), name='event.products.categories'),
                 url(r'^categories/select2$', typeahead.category_select2, name='event.products.categories.select2'),
+                url(r'^categories/reorder$', product.reorder_categories, name='event.products.categories.reorder'),
                 url(
                     r'^categories/(?P<category>\d+)/delete$',
                     product.CategoryDelete.as_view(),
                     name='event.products.categories.delete',
-                ),
-                url(
-                    r'^categories/(?P<category>\d+)/up$', product.category_move_up, name='event.products.categories.up'
-                ),
-                url(
-                    r'^categories/(?P<category>\d+)/down$',
-                    product.category_move_down,
-                    name='event.products.categories.down',
                 ),
                 url(
                     r'^categories/(?P<category>\d+)/$',

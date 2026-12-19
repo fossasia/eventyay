@@ -57,7 +57,7 @@
                         <div class="formset" data-formset data-formset-prefix="{{ formset.prefix }}">
                             {{ formset.management_form }}
                             {% bootstrap_formset_errors formset %}
-                            <div data-formset-body>
+                            <div data-formset-body data-formset-sortable>
                                 {% for form in formset %}
                                     <div data-formset-form class="question-option-item">
                                         <div class="sr-only">
@@ -71,19 +71,12 @@
                                             {% endblocktrans %}
                                         </div>
                                         <div class="question-option-row">
+                                            {% include 'common/includes/drag_handle.html' %}
                                             <div class="question-option-field">
                                                 {% bootstrap_form_errors form %}
                                                 {% bootstrap_field form.answer layout='inline' form_group_class="" show_label=False %}
                                             </div>
                                             <div class="question-option-actions text-right flip">
-                                                <button type="button" class="btn btn-default" data-formset-move-up-button aria-label="{% trans 'Move option up' %}">
-                                                    <i class="fa fa-arrow-up" aria-hidden="true"></i>
-                                                    <span class="sr-only">{% trans "Move option up" %}</span>
-                                                </button>
-                                                <button type="button" class="btn btn-default" data-formset-move-down-button aria-label="{% trans 'Move option down' %}">
-                                                    <i class="fa fa-arrow-down" aria-hidden="true"></i>
-                                                    <span class="sr-only">{% trans "Move option down" %}</span>
-                                                </button>
                                                 <button type="button" class="btn btn-delete btn-danger" data-formset-delete-button aria-label="{% trans 'Delete option' %}">
                                                     <i class="fa fa-trash" aria-hidden="true"></i>
                                                     <span class="sr-only">{% trans "Delete option" %}</span>
@@ -105,18 +98,11 @@
                                             {% trans "New answer option" %}
                                         </div>
                                         <div class="question-option-row">
+                                            {% include 'common/includes/drag_handle.html' %}
                                             <div class="question-option-field">
                                                 {% bootstrap_field formset.empty_form.answer layout='inline' form_group_class="" show_label=False %}
                                             </div>
                                             <div class="question-option-actions text-right flip">
-                                                <button type="button" class="btn btn-default" data-formset-move-up-button aria-label="{% trans 'Move option up' %}">
-                                                    <i class="fa fa-arrow-up" aria-hidden="true"></i>
-                                                    <span class="sr-only">{% trans "Move option up" %}</span>
-                                                </button>
-                                                <button type="button" class="btn btn-default" data-formset-move-down-button aria-label="{% trans 'Move option down' %}">
-                                                    <i class="fa fa-arrow-down" aria-hidden="true"></i>
-                                                    <span class="sr-only">{% trans "Move option down" %}</span>
-                                                </button>
                                                 <button type="button" class="btn btn-delete btn-danger" data-formset-delete-button aria-label="{% trans 'Delete option' %}">
                                                     <i class="fa fa-trash" aria-hidden="true"></i>
                                                     <span class="sr-only">{% trans "Delete option" %}</span>
