@@ -1419,6 +1419,10 @@ def test_overview_pages_do_not_close_sold_out_quotas(organizer_client, organizer
 
         quota.size = 5
         quota.save(update_fields=['size'])
+        if settings.HAS_REDIS:
+            get_redis_connection('redis').hdel(
+                f'quotas:{event.pk}:availabilitycache', str(quota.pk)
+            )
 
     assert 'on_sale' in [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)]
 
