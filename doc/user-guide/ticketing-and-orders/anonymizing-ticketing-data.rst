@@ -7,15 +7,15 @@ Once an event is over you usually no longer need to know *who* bought a ticket, 
 Anonymizing ticketing data removes the names, email addresses, phone numbers and addresses of buyers and attendees
 from an event while keeping what you need for your statistics and bookkeeping.
 
-Records are not deleted. Orders, ticket counts, totals, payments, check-ins and the answers to your questions stay in
-place; the buyer and attendee identifiers on them are removed, and old invoice PDFs are regenerated
+Records are not deleted. Orders, ticket counts, totals, payments, check-ins and answers to yes/no and multiple-choice
+questions stay in place; the buyer and attendee identifiers on them are removed, and old invoice PDFs are regenerated
 with redacted buyer fields.
 
-.. warning::
+.. note::
 
-   **Free-text answers are kept exactly as they are.** If an attendee typed their name, email address or other
-   personal details into an answer, that text is still there afterwards and can identify them. Review your questions
-   and the answers you keep before you anonymize.
+   **Selected options may identify people.** Yes/no answers and selected options stay for reporting.
+   Avoid using names or contact details as option labels. Free-text, number, date, phone, URL and country answers are replaced by
+   ``█``, uploaded files are deleted, and text typed into an "Other" field is removed.
 
 What is anonymized and what stays
 ---------------------------------
@@ -31,23 +31,25 @@ What is anonymized and what stays
      - Email becomes a unique placeholder ending in ``@eventyay.invalid``, phone number is removed.
      - Order code, status, totals, dates, sales channel.
    * - Attendees
-     - Name, email, company and address are removed.
-     - Product, price, taxes, seat, check-ins, and job title (if populated).
+     - Name, email, company, address, job title and badge texts are removed.
+     - Product, price, taxes, seat, check-ins, and which badge fields were hidden.
    * - Invoice address
      - Name, company, address, VAT ID and internal reference are removed.
      - Nothing; the address is cleared.
    * - Invoices
      - Buyer details are replaced and the PDF is regenerated with redacted buyer fields. The old PDF file is deleted.
-     - Invoice number, date, line items, amounts and taxes. Line descriptions can still contain answers to
-       questions configured to print on invoices.
+     - Invoice number, date, line items, amounts and taxes. Line descriptions keep the product and the event date;
+       attendee names are replaced and answers printed on invoices are removed. Cancellation invoices are
+       handled the same way.
    * - Payments
      - Identifying data stored for the payment provider, such as account holder names, is removed. Bank transfer
        transactions lose the payer's details.
      - Amounts and payment state. Retained payment references depend on the provider. Export any references
        you need for reconciliation before anonymizing.
    * - Questions and answers
-     - Nothing. Free-text answers are kept as they are.
-     - Everything.
+     - Free-text and other open answers are replaced by ``█``, uploaded files are deleted, and "Other" text is
+       removed. Whole-event anonymization also does this for answers in expired carts.
+     - The questions, yes/no answers and the selected options of choice questions.
    * - Order links
      - The order secret and the ticket page secret are replaced, so old confirmation emails no longer open the order.
      - Nothing to keep.
@@ -59,10 +61,20 @@ What is anonymized and what stays
    * - Video platform accounts
      - Whole-event anonymization clears attendee profiles, names, email addresses, token IDs and client IDs.
      - Team and organizer accounts are preserved. Single-order anonymization leaves video accounts intact.
-   * - Logs
-     - Contact details in order history are masked. Whole-event anonymization also masks contact details in
-       waiting-list voucher logs.
-     - The history itself.
+   * - Exhibition lead scans
+     - With the exhibition plugin, the attendee's name, email, company, job title and address are removed from
+       the leads exhibitors scanned. Answers copied into a lead follow the same rules as answers to questions.
+     - The exhibitor's notes and tags, the scan time, and yes/no and multiple-choice answers.
+   * - Badges
+     - Generated badge and ticket files of the order are deleted. If two events share a slug, older badge
+       PDFs that cannot be matched to one event remain until the download cache expires.
+     - Badge layouts.
+   * - Logs and email history
+     - Contact details, comments, notes, job titles and answers in order history are masked. Entries made by the
+       buyer's own account no longer point to it, so their name disappears from the history and email history.
+       Mass-email recipients are replaced once every order they were sent for is anonymized. Whole-event
+       anonymization also masks contact details in waiting-list voucher logs.
+     - The history itself, and the names of your team members, including former ones.
 
 Anonymizing does not change who is linked to an order by email address. Because an anonymized order has a placeholder
 email, it no longer appears under a user's account.
@@ -120,3 +132,11 @@ If the platform offers encrypted trash, choose **Keep an encrypted copy in trash
 anonymization, or enable it under **Settings → Data retention** for a scheduled run. A platform administrator
 can restore the identity data captured by that run before the copy expires. The default is 30 days.
 Restoring a copy disables the event's automatic anonymization schedule.
+
+Ticketing data anonymized by an older version
+---------------------------------------------
+
+Earlier versions of Eventyay kept free-text answers, uploaded files, job titles, badge texts, answers printed on
+invoices and links to buyer accounts in order logs. A platform administrator can remove them from orders and events
+that were already anonymized with the ``reapply_ticketing_anonymization`` command. See
+:ref:`admin-ticketing-data-retention`.

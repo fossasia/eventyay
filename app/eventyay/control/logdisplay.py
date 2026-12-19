@@ -591,6 +591,12 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
             'An email with a link to the order detail page has been resent to the user.'
         ),
         'eventyay.event.order.anonymized': _('The order ticketing data has been anonymized.'),
+        'eventyay.event.order.anonymization.reapplied': _(
+            'The current anonymization rules have been applied to the order ticketing data.'
+        ),
+        'eventyay.event.ticketing_data.anonymization.reapplied': _(
+            'The current anonymization rules have been applied to the anonymized ticketing data.'
+        ),
         'eventyay.event.ticketing_data.anonymization.requested': _(
             'Anonymization of the ticketing data of this event has been requested.'
         ),
