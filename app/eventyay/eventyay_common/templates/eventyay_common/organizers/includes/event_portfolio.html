@@ -36,7 +36,7 @@
                   <a href="{{ event.dashboard_url }}">{{ event.name }}</a>
                 </td>
                 <td>
-                  <span class="od-badge od-badge-{{ event.status_class }}">{{ event.status_label }}</span>
+                  {% include "eventyay_common/includes/event_status_badges.html" with statuses=event.statuses badge_style="od" %}
                 </td>
                 <td>{{ event.start_date }}</td>
                 <td class="text-right">{{ event.orders }}</td>

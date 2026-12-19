@@ -1,4 +1,5 @@
 import pytest
+from bs4 import BeautifulSoup
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -136,3 +137,145 @@ def test_organizer_dashboard_revenue_currency_filter(organizer_client, organizer
     # Full list stays in the DOM for client-side filtering
     assert len(filtered.context['top_events']) >= 2
     assert {row['currency'] for row in filtered.context['top_events']} >= {'USD', 'INR'}
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL="https://testserver")
+def test_event_overview_statuses_consistent_across_all_four_views(
+    organizer_client, staff_user, organizer, event, team
+):
+    from datetime import timedelta
+    from decimal import Decimal
+
+    from django.test import Client
+
+    from eventyay.base.models import CfP, Product, Quota, Schedule
+    from eventyay.base.models.auth import StaffSession
+
+    with scopes_disabled():
+        event.live = True
+        event.tickets_published = False
+        event.date_from = timezone.now() + timedelta(days=5)
+        event.date_to = timezone.now() + timedelta(days=6)
+        event.save()
+        team.can_view_orders = True
+        team.save()
+
+    admin_client = Client()
+    admin_client.force_login(staff_user)
+    session = admin_client.session
+    session.save()
+    StaffSession.objects.create(user=staff_user, session_key=session.session_key, comment='test')
+
+    urls = [
+        reverse('eventyay_common:organizer.events', kwargs={'organizer': organizer.slug}),
+        reverse('eventyay_common:events'),
+        reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug}) + '?refresh=1',
+        reverse('eventyay_admin:admin.events'),
+    ]
+
+    # 1. Published event with no active components -> Published only, never On sale
+    def _event_row_text(html_bytes):
+        soup = BeautifulSoup(html_bytes, 'html.parser')
+        for tr in soup.select('tbody tr'):
+            text = tr.get_text(' ', strip=True)
+            if str(event.name) in text:
+                return text
+        raise AssertionError(f'Event row for {event.name!r} not found in tbody')
+
+    for idx, url in enumerate(urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        row_text = _event_row_text(response.content)
+        assert 'Published' in row_text
+        assert 'On sale' not in row_text
+        assert 'Tickets on sale' not in row_text
+
+    # 2. Enable active tickets + CFP + Schedule + Video + Test mode -> all appear together
+    with scopes_disabled():
+        event.tickets_published = True
+        event.talks_published = True
+        event.testmode = True
+        event.save()
+        event.settings.set('create_for', 'all')
+        event.settings.set('show_schedule', True)
+        event.settings.set('venueless_url', 'https://video.example.com/room')
+        event.settings.set('venueless_issuer', 'issuer')
+        event.settings.set('venueless_audience', 'audience')
+        event.settings.set('venueless_secret', 'secret')
+        event.settings.set('venueless_show_public_link', True)
+
+        product = Product.objects.create(event=event, name='Ticket', default_price=Decimal('10.00'))
+        quota = Quota.objects.create(event=event, name='Main', size=20)
+        quota.products.add(product)
+        CfP.objects.update_or_create(event=event, defaults={'deadline': timezone.now() + timedelta(days=2)})
+        Schedule.objects.create(event=event, version='1.0', published=timezone.now() - timedelta(minutes=1))
+
+    expected_labels = [
+        'Published',
+        'Test mode',
+        'Tickets on sale',
+        'Call for proposals open',
+        'Schedule published',
+        'Online event available',
+    ]
+    for idx, url in enumerate(urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        row_text = _event_row_text(response.content)
+        for label in expected_labels:
+            assert label in row_text, f'Missing {label!r} in {url}'
+
+    # 3. Presale not started and Presale over across all four views
+    with scopes_disabled():
+        event.talks_published = False
+        event.testmode = False
+        event.settings.set('venueless_show_public_link', False)
+        event.presale_start = timezone.now() + timedelta(days=1)
+        event.save()
+
+    for idx, url in enumerate(urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        tbody_text = ''.join(t.get_text() for t in BeautifulSoup(response.content, 'html.parser').select('tbody'))
+        assert 'Published' in tbody_text
+        assert 'Presale not started' in tbody_text
+        assert 'Tickets on sale' not in tbody_text
+
+    with scopes_disabled():
+        event.presale_start = None
+        event.presale_end = timezone.now() - timedelta(hours=1)
+        event.save()
+
+    for idx, url in enumerate(urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        tbody_text = ''.join(t.get_text() for t in BeautifulSoup(response.content, 'html.parser').select('tbody'))
+        assert 'Published' in tbody_text
+        assert 'Presale over' in tbody_text
+        assert 'Tickets on sale' not in tbody_text
+
+    # 4. Draft event across all four views (My Events defaults to Live tab, so request ?status=draft)
+    with scopes_disabled():
+        event.live = False
+        event.save()
+
+    draft_urls = [
+        reverse('eventyay_common:organizer.events', kwargs={'organizer': organizer.slug}) + '?status=draft',
+        reverse('eventyay_common:events') + '?status=draft',
+        reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug}) + '?refresh=1',
+        reverse('eventyay_admin:admin.events') + '?status=draft',
+    ]
+    for idx, url in enumerate(draft_urls):
+        active_client = admin_client if idx == 3 else organizer_client
+        response = active_client.get(url)
+        assert response.status_code == 200
+        tbody_text = ''.join(t.get_text() for t in BeautifulSoup(response.content, 'html.parser').select('tbody'))
+        assert str(event.name) in tbody_text
+        assert 'Draft' in tbody_text
+        assert 'Published' not in tbody_text
+        assert 'Tickets on sale' not in tbody_text

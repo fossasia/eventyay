@@ -72,7 +72,7 @@ class EventList(PaginationMixin, ListView):
             s.first_quotas = s.first_quotas[:4]
             quotas += list(s.first_quotas)
 
-        qa = QuotaAvailability(early_out=False)
+        qa = QuotaAvailability(early_out=False, read_only=True)
         for q in quotas:
             qa.queue(q)
         qa.compute()

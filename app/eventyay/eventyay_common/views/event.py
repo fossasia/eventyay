@@ -236,7 +236,7 @@ class EventList(PaginationMixin, ListView):
 
         if self.filter_form.is_valid():
             query_set = self.filter_form.filter_qs(query_set)
-        return query_set
+        return Event.with_overview_status_annotations(query_set)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -248,7 +248,7 @@ class EventList(PaginationMixin, ListView):
             s.first_quotas = s.first_quotas[:4]
             quotas += list(s.first_quotas)
 
-        qa = QuotaAvailability(early_out=False)
+        qa = QuotaAvailability(early_out=False, read_only=True)
         for q in quotas:
             qa.queue(q)
         qa.compute()
@@ -264,6 +264,7 @@ class EventList(PaginationMixin, ListView):
                 
         from eventyay.base.services.stats import attach_dashboard_stats
         ctx['events'] = attach_dashboard_stats(ctx['events'])
+        Event.attach_overview_ticket_availability(ctx['events'])
         ctx['cloneable_event_ids'] = get_cloneable_event_ids(self.request, ctx['events'])
         review_only_ids = review_only_event_ids(self.request.user, ctx['events'], self.request)
         for listed_event in ctx['events']:

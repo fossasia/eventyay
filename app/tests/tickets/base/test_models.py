@@ -3434,3 +3434,303 @@ def test_subevent_date_updates_order_date():
 
         assert order1.last_modified > o1lm
         assert order2.last_modified == o2lm
+
+
+@pytest.mark.django_db
+def test_event_overview_statuses_ticket_and_publication_states():
+    from eventyay.base.models import Quota
+
+    organizer = Organizer.objects.create(name='Status Org', slug='status-org')
+    with scope(organizer=organizer):
+        # Draft event -> only Draft (plus Test mode if enabled)
+        draft_event = Event.objects.create(
+            organizer=organizer,
+            name='Draft Event',
+            slug='draft-event',
+            date_from=now() + timedelta(days=5),
+            date_to=now() + timedelta(days=6),
+            live=False,
+        )
+        assert [s['key'] for s in draft_event.get_overview_statuses()] == ['draft']
+
+        draft_event.testmode = True
+        draft_event.save()
+        assert [s['key'] for s in draft_event.get_overview_statuses()] == ['draft', 'testmode']
+
+        # Published event with no active components -> only Published
+        pub_event = Event.objects.create(
+            organizer=organizer,
+            name='Published Only',
+            slug='published-only',
+            date_from=now() + timedelta(days=5),
+            date_to=now() + timedelta(days=6),
+            live=True,
+            tickets_published=False,
+        )
+        assert [s['key'] for s in pub_event.get_overview_statuses()] == ['published']
+
+        # Tickets published without products/quotas -> still only Published
+        pub_event.tickets_published = True
+        pub_event.save()
+        assert [s['key'] for s in pub_event.get_overview_statuses()] == ['published']
+
+        # Product without quota -> still only Published
+        item = Item.objects.create(event=pub_event, name='Ticket', default_price=Decimal('10.00'))
+        assert [s['key'] for s in pub_event.get_overview_statuses()] == ['published']
+
+        # Closed quota -> still only Published
+        quota = Quota.objects.create(event=pub_event, name='Main', size=50, closed=True)
+        quota.products.add(item)
+        assert [s['key'] for s in pub_event.get_overview_statuses()] == ['published']
+
+        # Unavailable product (inactive) -> still only Published
+        quota.closed = False
+        quota.save()
+        item.active = False
+        item.save()
+        assert [s['key'] for s in pub_event.get_overview_statuses()] == ['published']
+
+        # Addon-only product -> still only Published
+        addon_cat = ItemCategory.objects.create(event=pub_event, name='Addons', is_addon=True)
+        item.active = True
+        item.category = addon_cat
+        item.save()
+        assert [s['key'] for s in pub_event.get_overview_statuses()] == ['published']
+
+        # Open quota + available product -> Published + Tickets on sale
+        item.category = None
+        item.save()
+        assert [s['key'] for s in pub_event.get_overview_statuses()] == ['published', 'on_sale']
+
+        # Presale not started / ended (only shown when quota + available product exist)
+        pub_event.presale_start = now() + timedelta(days=1)
+        pub_event.save()
+        assert [s['key'] for s in pub_event.get_overview_statuses()] == ['published', 'presale_not_started']
+
+        pub_event.presale_start = None
+        pub_event.presale_end = now() - timedelta(hours=1)
+        pub_event.save()
+        assert [s['key'] for s in pub_event.get_overview_statuses()] == ['published', 'presale_over']
+
+        # tickets_published=False suppresses ticket status even with open quota & available product
+        pub_event.presale_end = None
+        pub_event.tickets_published = False
+        pub_event.save()
+        assert [s['key'] for s in pub_event.get_overview_statuses()] == ['published']
+
+
+@pytest.mark.django_db
+def test_event_overview_statuses_components_variations_series_and_annotations():
+    from eventyay.base.models import CfP, Quota, Schedule
+
+    organizer = Organizer.objects.create(name='Multi Org', slug='multi-org')
+    with scope(organizer=organizer):
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Full Event',
+            slug='full-event',
+            date_from=now() + timedelta(days=5),
+            date_to=now() + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+            talks_published=True,
+        )
+        event.settings.set('create_for', 'all')
+        event.settings.set('show_schedule', True)
+        event.settings.set('venueless_url', 'https://video.example.com/room')
+        event.settings.set('venueless_issuer', 'issuer')
+        event.settings.set('venueless_audience', 'audience')
+        event.settings.set('venueless_secret', 'secret')
+        event.settings.set('venueless_show_public_link', True)
+
+        # Product with variation attached to open quota
+        var_item = Item.objects.create(event=event, name='Tiered Ticket', default_price=Decimal('20.00'))
+        variation = ItemVariation.objects.create(product=var_item, value='Early Bird', active=True)
+        quota = Quota.objects.create(event=event, name='Var Quota', size=25)
+        quota.variations.add(variation)
+
+        with scope(event=event):
+            CfP.objects.update_or_create(event=event, defaults={'deadline': now() + timedelta(days=2)})
+            Schedule.objects.create(event=event, version='1.0', published=now() - timedelta(minutes=5))
+
+        expected_keys = ['published', 'on_sale', 'cfp_open', 'schedule_published', 'video_available']
+        assert [s['key'] for s in event.get_overview_statuses()] == expected_keys
+
+        # Annotated queryset matches unannotated output
+        annotated_event = Event.with_overview_status_annotations(Event.objects.filter(pk=event.pk)).get()
+        assert [s['key'] for s in annotated_event.overview_statuses] == expected_keys
+
+        # Disabled/unpublished Talks suppresses CFP & Schedule; disabling video link suppresses Video
+        event.talks_published = False
+        event.settings.set('venueless_show_public_link', False)
+        event.save()
+        annotated_event = Event.with_overview_status_annotations(Event.objects.filter(pk=event.pk)).get()
+        assert [s['key'] for s in annotated_event.overview_statuses] == ['published', 'on_sale']
+
+        # Public & private testmode
+        event.settings.set('talks_testmode', True)
+        assert 'testmode' in [s['key'] for s in event.get_overview_statuses()]
+        event.settings.set('talks_testmode', False)
+        event.private_testmode = True
+        event.save()
+        assert 'testmode' in [s['key'] for s in event.get_overview_statuses()]
+
+        # Event series with past subevents and presale_end=None
+        series = Event.objects.create(
+            organizer=organizer,
+            name='Series Event',
+            slug='series-event',
+            date_from=now() - timedelta(days=10),
+            date_to=now() - timedelta(days=9),
+            has_subevents=True,
+            live=True,
+            tickets_published=True,
+        )
+        s_item = Item.objects.create(event=series, name='Series Ticket', default_price=Decimal('10.00'))
+        s_se = series.subevents.create(
+            name='Past Date',
+            date_from=now() - timedelta(days=3),
+            date_to=now() - timedelta(days=2),
+            active=True,
+        )
+        s_quota = Quota.objects.create(event=series, subevent=s_se, name='Series Quota', size=10)
+        s_quota.products.add(s_item)
+        assert [s['key'] for s in series.get_overview_statuses()] == ['published', 'presale_over']
+
+        # Same-day event with date_to=None in event timezone remains on sale today
+        same_day = Event.objects.create(
+            organizer=organizer,
+            name='Same Day',
+            slug='same-day',
+            date_from=now() - timedelta(hours=1),
+            date_to=None,
+            live=True,
+            tickets_published=True,
+        )
+        same_day.settings.set('timezone', 'UTC')
+        sd_item = Item.objects.create(event=same_day, name='Day Ticket', default_price=Decimal('5.00'))
+        sd_quota = Quota.objects.create(event=same_day, name='Day Quota', size=10)
+        sd_quota.products.add(sd_item)
+        utc_midday = now().astimezone(ZoneInfo('UTC')).replace(hour=12, minute=0, second=0, microsecond=0)
+        same_day.date_from = utc_midday - timedelta(hours=1)
+        same_day.save()
+        assert [s['key'] for s in same_day.get_overview_statuses(utc_midday)] == ['published', 'on_sale']
+
+
+@pytest.mark.django_db
+def test_event_overview_statuses_quotas_product_constraints_missing_cfp_and_unannotated_series():
+    from eventyay.base.models import CfP, Quota, Schedule
+
+    organizer = Organizer.objects.create(name='Edge Org', slug='edge-org')
+    with scope(organizer=organizer):
+        # 1. Zero-capacity, sold-out, unlimited, and available quotas
+        ev = Event.objects.create(
+            organizer=organizer,
+            name='Quota Edge',
+            slug='quota-edge',
+            date_from=now() + timedelta(days=5),
+            date_to=now() + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+        prod = Item.objects.create(event=ev, name='Pass', default_price=Decimal('10.00'))
+
+        # size=0 -> not on sale
+        zero_quota = Quota.objects.create(event=ev, name='Zero', size=0)
+        zero_quota.products.add(prod)
+        assert [s['key'] for s in ev.get_overview_statuses()] == ['published']
+        annotated = Event.attach_overview_ticket_availability(
+            Event.with_overview_status_annotations(Event.objects.filter(pk=ev.pk))
+        )[0]
+        assert [s['key'] for s in annotated.overview_statuses] == ['published']
+
+        # size=1 with 1 paid order -> sold out -> not on sale
+        zero_quota.size = 1
+        zero_quota.save()
+        order = Order.objects.create(event=ev, status=Order.STATUS_PAID, expires=now() + timedelta(days=1), total=10)
+        OrderPosition.objects.create(order=order, product=prod, price=10)
+        assert [s['key'] for s in ev.get_overview_statuses()] == ['published']
+        annotated = Event.attach_overview_ticket_availability(
+            Event.with_overview_status_annotations(Event.objects.filter(pk=ev.pk))
+        )[0]
+        assert [s['key'] for s in annotated.overview_statuses] == ['published']
+
+        # size=2 (1 remaining) -> on sale
+        zero_quota.size = 2
+        zero_quota.save()
+        assert [s['key'] for s in ev.get_overview_statuses()] == ['published', 'on_sale']
+        annotated = Event.attach_overview_ticket_availability(
+            Event.with_overview_status_annotations(Event.objects.filter(pk=ev.pk))
+        )[0]
+        assert [s['key'] for s in annotated.overview_statuses] == ['published', 'on_sale']
+
+        # size=None (unlimited) -> on sale
+        zero_quota.size = None
+        zero_quota.save()
+        annotated = Event.attach_overview_ticket_availability(
+            Event.with_overview_status_annotations(Event.objects.filter(pk=ev.pk))
+        )[0]
+        assert [s['key'] for s in annotated.overview_statuses] == ['published', 'on_sale']
+
+        # 2. Product availability constraints
+        prod.available_from = now() + timedelta(days=1)
+        prod.save()
+        assert [s['key'] for s in ev.get_overview_statuses()] == ['published']
+
+        prod.available_from = None
+        prod.available_until = now() - timedelta(hours=1)
+        prod.save()
+        assert [s['key'] for s in ev.get_overview_statuses()] == ['published']
+
+        prod.available_until = None
+        prod.require_bundling = True
+        prod.save()
+        assert [s['key'] for s in ev.get_overview_statuses()] == ['published']
+
+        prod.require_bundling = False
+        prod.sales_channels = ['checkin']
+        prod.save()
+        assert [s['key'] for s in ev.get_overview_statuses()] == ['published']
+
+        # 3. Private testmode without tickets_published -> Published + Test mode only (no on_sale)
+        prod.sales_channels = ['web']
+        prod.save()
+        ev.tickets_published = False
+        ev.private_testmode = True
+        ev.save()
+        ev.settings.set('private_testmode_tickets', True)
+        assert [s['key'] for s in ev.get_overview_statuses()] == ['published', 'testmode']
+
+        # 4. Missing CfP and unpublished Schedule
+        ev.private_testmode = False
+        ev.talks_published = True
+        ev.save()
+        ev.settings.set('create_for', 'all')
+        ev.settings.set('show_schedule', True)
+        with scope(event=ev):
+            CfP.objects.filter(event=ev).delete()
+            Schedule.objects.create(event=ev, version=None, published=None)
+        ev = Event.objects.get(pk=ev.pk)
+        assert [s['key'] for s in ev.get_overview_statuses()] == ['published']
+
+        # 5. Unannotated event series outside scope(event=...)
+        series = Event.objects.create(
+            organizer=organizer,
+            name='Unannotated Series',
+            slug='unannotated-series',
+            date_from=now() - timedelta(days=5),
+            date_to=now() - timedelta(days=4),
+            has_subevents=True,
+            live=True,
+            tickets_published=True,
+        )
+        s_item = Item.objects.create(event=series, name='Series Pass', default_price=Decimal('10.00'))
+        s_se = series.subevents.create(
+            name='Ended Date',
+            date_from=now() - timedelta(days=2),
+            date_to=now() - timedelta(days=1),
+            active=True,
+        )
+        s_quota = Quota.objects.create(event=series, subevent=s_se, name='Series Unlimited', size=None)
+        s_quota.products.add(s_item)
+        assert [s['key'] for s in series.get_overview_statuses()] == ['published', 'presale_over']
