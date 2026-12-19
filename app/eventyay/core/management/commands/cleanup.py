@@ -4,13 +4,79 @@ from datetime import timedelta
 from django.core.management.base import BaseCommand
 from django.db.models import F
 from django.utils.timezone import now
+from django_scopes import scope, scopes_disabled
 
+from eventyay.base.models import (
+    DraftReminderBatch,
+    DraftReminderBatchStatus,
+    Event,
+)
 from eventyay.base.models.auth import ShortToken
 from eventyay.base.models.event import EventView
 from eventyay.base.models.room import AnonymousInvite, RoomView
 from eventyay.base.models.storage_model import StoredFile
+from eventyay.common import tasks as common_tasks
+
 
 logger = logging.getLogger(__name__)
+
+
+def cleanup_draft_reminder_batches():
+    """Module-level cleanup routine for draft reminder batch terminalization and retention."""
+    cutoff_retention = now() - timedelta(days=7)
+    cutoff_abandoned = now() - timedelta(hours=24)
+
+    # 1. Terminalize and reconcile abandoned batches older than 24 hours
+    with scopes_disabled():
+        abandoned_ids = list(
+            DraftReminderBatch.all_objects.filter(
+                reconciled=False,
+                created_at__lt=cutoff_abandoned,
+            ).values_list('pk', flat=True)
+        )
+
+    for batch_id in abandoned_ids:
+        try:
+            with scopes_disabled():
+                batch = DraftReminderBatch.all_objects.select_related('event').get(pk=batch_id)
+            with scope(event=batch.event):
+                if batch.status in (
+                    DraftReminderBatchStatus.PENDING,
+                    DraftReminderBatchStatus.SENDING,
+                ):
+                    common_tasks.finalize_draft_reminder_batch(
+                        batch_id,
+                        terminal_status_on_incomplete=DraftReminderBatchStatus.FAILED,
+                        mark_pending_failed=True,
+                    )
+                else:
+                    common_tasks.reconcile_draft_reminder_batch_allowance(batch)
+        except Exception:
+            logger.exception('Failed to reconcile draft reminder batch %s during cleanup', batch_id)
+
+    # 2. Per-event retention deletion (only reconciled terminal batches)
+    with scopes_disabled():
+        event_ids = list(
+            DraftReminderBatch.all_objects.filter(
+                status__in=[DraftReminderBatchStatus.COMPLETED, DraftReminderBatchStatus.FAILED],
+                reconciled=True,
+                created_at__lt=cutoff_retention,
+            ).order_by().values_list('event_id', flat=True).distinct()
+        )
+
+    for event_id in event_ids:
+        try:
+            with scopes_disabled():
+                event = Event.objects.get(pk=event_id)
+            with scope(event=event):
+                DraftReminderBatch.objects.filter(
+                    event=event,
+                    status__in=[DraftReminderBatchStatus.COMPLETED, DraftReminderBatchStatus.FAILED],
+                    reconciled=True,
+                    created_at__lt=cutoff_retention,
+                ).delete()
+        except Exception:
+            logger.exception('Failed to delete old draft reminder batches for event %s', event_id)
 
 
 class Command(BaseCommand):
@@ -20,6 +86,10 @@ class Command(BaseCommand):
         self._cleanup_views()
         self._cleanup_files()
         self._cleanup_tokens()
+        self._cleanup_draft_reminder_batches()
+
+    def _cleanup_draft_reminder_batches(self):
+        cleanup_draft_reminder_batches()
 
     def _cleanup_files(self):
         for f in StoredFile.objects.filter(expires__isnull=False, expires__lt=now()):
