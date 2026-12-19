@@ -68,6 +68,7 @@ from eventyay.mail.context import get_mail_context
 from eventyay.orga.forms.importers import SpeakerImportProcessForm, csv_sample_values
 from eventyay.orga.forms.speaker import SpeakerVoucherSettingsForm
 from eventyay.orga.forms.submission import SubmissionForm
+from eventyay.orga.utils.speakers import get_speaker_detail, viewer_is_reviewer_only
 from eventyay.person.forms import (
     SpeakerFilterForm,
     SpeakerInformationForm,
@@ -82,7 +83,7 @@ from eventyay.talk_rules.submission import (
     speaker_profiles_for_user,
     submissions_for_user,
 )
-from eventyay.talk_rules.tracks import get_allowed_tracks
+from eventyay.talk_rules.tracks import apply_track_limit, get_allowed_tracks
 
 
 # The name a speaker profile shows: its event name, else the account name.
@@ -692,12 +693,66 @@ class SpeakerCreate(
         )
 
 
+class SpeakerDetailView(SpeakerViewMixin, DetailView):
+    template_name = 'orga/speaker/detail.html'
+    model = User
+    http_method_names = ['get', 'head', 'options']
+    permission_required = 'base.orga_list_speakerprofile'
+
+    @context
+    @cached_property
+    def submissions(self):
+        qs = self.request.event.submissions.filter(speakers__in=[self.object])
+        if is_only_reviewer(self.request.user, self.request.event):
+            return limit_for_reviewers(qs, self.request.event, self.request.user)
+        if not is_admin_mode_active(self.request):
+            return apply_track_limit(qs, self.request.event, self.request.user)
+        return qs
+
+    @context
+    @cached_property
+    def accepted_submissions(self):
+        return self.submissions.filter(state__in=SubmissionStates.accepted_states)
+
+    @context
+    @cached_property
+    def can_view_mails(self):
+        return is_admin_mode_active(self.request) or self.request.user.has_perm(
+            'base.list_queuedmail', self.request.event
+        )
+
+    @context
+    @cached_property
+    def mails(self):
+        if not self.can_view_mails:
+            return self.object.mails.none()
+        return self.object.mails.filter(sent__isnull=False, event=self.request.event).order_by('-sent')
+
+    @context
+    @cached_property
+    def speaker_detail(self):
+        return get_speaker_detail(
+            self.profile,
+            for_reviewers=is_only_reviewer(self.request.user, self.request.event),
+            answers_for_reviewers=viewer_is_reviewer_only(self.request.user, self.request.event),
+            user=self.request.user,
+            submissions=self.submissions,
+        )
+
+
 class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMixin, ActionFromUrl, CreateOrUpdateView):
     template_name = 'orga/speaker/form.html'
     form_class = SpeakerProfileForm
     model = User
-    permission_required = 'base.orga_list_speakerprofile'
+    permission_required = 'base.update_speakerprofile'
     write_permission_required = 'base.update_speakerprofile'
+
+    def has_permission(self):
+        if is_admin_mode_active(self.request):
+            return True
+        return self.request.user.has_perms(
+            self.get_permission_required(), self.get_permission_object()
+        )
 
     def get_success_url(self) -> str:
         return self.profile.orga_urls.base
@@ -710,22 +765,13 @@ class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMix
 
     @context
     @cached_property
-    def submissions(self, **kwargs):
+    def submissions(self):
         qs = self.request.event.submissions.filter(speakers__in=[self.object])
         if is_only_reviewer(self.request.user, self.request.event):
             return limit_for_reviewers(qs, self.request.event, self.request.user)
+        if not is_admin_mode_active(self.request):
+            return apply_track_limit(qs, self.request.event, self.request.user)
         return qs
-
-    @context
-    @cached_property
-    def accepted_submissions(self, **kwargs):
-        qs = self.submissions.filter(state__in=SubmissionStates.accepted_states)
-        return qs
-
-    @context
-    @cached_property
-    def mails(self):
-        return self.object.mails.filter(sent__isnull=False, event=self.request.event).order_by('-sent')
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
