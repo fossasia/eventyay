@@ -18,8 +18,8 @@
 {% block scripts %}
     {% compress js %}
         <script defer src="{% static 'orga/js/dragsort.js' %}"></script>
-        <script defer src="{% static 'orga/js/speaker_list_order.js' %}"></script>
     {% endcompress %}
+    <script type="module" src="{% static 'orga/js/speaker_list_order.js' %}"></script>
 {% endblock scripts %}
 
 {% block content %}
@@ -73,6 +73,22 @@
         </form>
     {% endif %}
     <div data-ajax-results-region>
+    {% if can_update_speaker %}
+        {% translate 'Speakers can be arranged in a custom order to determine their display order in the Featured Speakers section. This custom order is displayed by default. To reorder only featured speakers, use the Featured filter above.' as order_help %}
+        {# Outside the table header, so it is not read as part of the column header. #}
+        <p id="speaker-order-help-text" class="sr-only">{{ order_help }}</p>
+    {% endif %}
+    {% if can_update_speaker or not is_manual_order %}
+        {# The table header is hidden on small screens; this bar shows the same controls there. #}
+        <div class="speaker-order-controls speaker-order-mobile">
+            {% if can_update_speaker %}
+                {% include 'orga/speaker/fragment_order_help.html' %}
+            {% endif %}
+            {% if not is_manual_order %}
+                {% include 'orga/speaker/fragment_clear_sorting.html' with show_label=True %}
+            {% endif %}
+        </div>
+    {% endif %}
     <div class="table-responsive-md talk-list-table-scroll">
         <table class="table table-sm table-flip table-sticky speaker-list-table{% if speaker_vouchers_enabled and can_update_speaker %} speaker-list-table--selectable{% endif %}">
             <thead>
@@ -81,17 +97,7 @@
                         <th class="dragsort-handle-column">
                             <span class="sr-only">{% translate 'Order' %}</span>
                             <span class="speaker-order-controls">
-                                {% translate 'Speakers can be arranged in a custom order to determine their display order in the Featured Speakers section. This custom order is displayed by default. To reorder only featured speakers, use the Featured filter above.' as order_help %}
-                                <button type="button"
-                                        class="speaker-order-button speaker-order-help"
-                                        data-toggle="tooltip"
-                                        data-placement="bottom"
-                                        title="{{ order_help }}"
-                                        aria-label="{% translate 'About the custom speaker order' %}"
-                                        aria-describedby="speaker-order-help-text">
-                                    <i class="fa fa-info-circle" aria-hidden="true"></i>
-                                </button>
-                                <span id="speaker-order-help-text" class="sr-only">{{ order_help }}</span>
+                                {% include 'orga/speaker/fragment_order_help.html' %}
                                 {% if not is_manual_order %}
                                     {% include 'orga/speaker/fragment_clear_sorting.html' %}
                                 {% endif %}

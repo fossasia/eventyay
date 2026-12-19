@@ -85,9 +85,13 @@ def test_custom_order_is_default_with_info_icon_and_no_clear_button(orga_client,
     assert info['type'] == 'button'
     assert info['title'] == ORDER_HELP
     assert info['data-toggle'] == 'tooltip'
-    # Keyboard and screen reader users get the same text through the description.
-    description = _header(response).select_one(f'#{info["aria-describedby"]}')
+    # Keyboard and screen reader users get the same text through the description,
+    # which sits outside the header so it is not read as part of the column header.
+    page = BeautifulSoup(response.content, 'html.parser')
+    description = page.select_one(f'#{info["aria-describedby"]}')
     assert description.get_text(strip=True) == ORDER_HELP
+    assert description.find_parent('thead') is None
+    assert description.find_parent('table') is None
 
 
 @pytest.mark.django_db
@@ -178,11 +182,31 @@ def test_searched_list_reorder_preserves_relative_order_of_hidden_speakers(orga_
     assert _public_featured_names(event) == ['Dan', 'Ada']
 
 
+def _mobile_bar(response):
+    return BeautifulSoup(response.content, 'html.parser').select_one('.speaker-order-mobile')
+
+
+@pytest.mark.django_db
+def test_mobile_bar_shows_info_and_labelled_clear_sorting_outside_the_header(orga_client, event, speakers):
+    unsorted = _mobile_bar(orga_client.get(event.orga_urls.speakers))
+    assert unsorted.find_parent('table') is None
+    assert unsorted.select_one('button.speaker-order-help') is not None
+    assert unsorted.select_one('a.speaker-clear-sorting') is None
+
+    sorted_response = orga_client.get(event.orga_urls.speakers, {'sort': 'speaker_name', 'q': 'a'})
+    clear = _mobile_bar(sorted_response).select_one('a.speaker-clear-sorting')
+    assert clear.get_text(strip=True) == 'Clear sorting'
+    assert _query(clear['href']) == {'q': ['a']}
+    # Only one element carries the description id, shared by both info buttons.
+    assert len(BeautifulSoup(sorted_response.content, 'html.parser').select('#speaker-order-help-text')) == 1
+
+
 @pytest.mark.django_db
 def test_new_speaker_order_texts_are_translatable():
     root = Path(eventyay.__file__).parent / 'orga' / 'templates' / 'orga' / 'speaker'
     list_template = (root / 'list.html').read_text(encoding='utf-8')
+    help_template = (root / 'fragment_order_help.html').read_text(encoding='utf-8')
     clear_template = (root / 'fragment_clear_sorting.html').read_text(encoding='utf-8')
     assert f"{{% translate '{ORDER_HELP}' as order_help %}}" in list_template
-    assert "{% translate 'About the custom speaker order' %}" in list_template
+    assert "{% translate 'About the custom speaker order' %}" in help_template
     assert "{% translate 'Clear sorting' as clear_label %}" in clear_template
