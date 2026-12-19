@@ -52,6 +52,7 @@ from eventyay.orga.speaker_names import (
     label_users_by_event_name,
     speaker_name_for_request,
 )
+from eventyay.orga.views.speaker import SpeakerToggleFeatured
 from eventyay.submission.forms import SubmissionFilterForm
 from eventyay.talk_rules.submission import get_reviewable_submissions
 
@@ -196,13 +197,68 @@ def test_review_count_is_not_multiplied_by_speaker_joins(event, user):
         assert order.index(one.pk) < order.index(two.pk)
 
 
-@pytest.fixture
-def orga_client(client: Client, user: User, team) -> Client:
+def _login_organizer(client: Client, user: User, team) -> Client:
     team.can_change_submissions = True
     team.is_reviewer = False
     team.save()
     client.force_login(user)
     return client
+
+
+@pytest.fixture
+def orga_client(client: Client, user: User, team) -> Client:
+    return _login_organizer(client, user, team)
+
+
+@pytest.mark.django_db
+def test_removed_speaker_search_and_sort_use_placeholder(orga_client, event):
+    removed = _user('former@example.com', 'Aaron Confidential')
+    active = _user('active@example.com', 'Beth Active')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=removed, removed_at=timezone.now())
+        other = SpeakerProfile.objects.create(event=event, user=active)
+
+    def speaker_ids(**params):
+        response = orga_client.get(event.orga_urls.speakers, params)
+        assert response.status_code == 200
+        return [speaker.pk for speaker in response.context['speakers']]
+
+    assert speaker_ids(q='Confidential') == []
+    assert speaker_ids(q='Removed speaker') == [profile.pk]
+    assert speaker_ids(sort='speaker_name') == [other.pk, profile.pk]
+
+
+@pytest.mark.django_db
+def test_removed_speaker_cannot_be_featured(orga_client, event):
+    speaker = _user('former@example.com', 'Former Speaker')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, removed_at=timezone.now())
+    response = orga_client.get(event.orga_urls.speakers)
+    assert response.status_code == 200
+    assert str(profile.orga_urls.base) in response.text
+    assert str(profile.orga_urls.toggle_featured) not in response.text
+    assert orga_client.post(profile.orga_urls.toggle_featured).status_code == 403
+    with scope(event=event):
+        profile.refresh_from_db()
+        assert not profile.is_featured
+
+
+@pytest.mark.django_db
+def test_feature_toggle_does_not_restore_concurrently_deleted_profile(orga_client, event, monkeypatch):
+    speaker = _user('gone@example.com', 'Gone Speaker')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker)
+    post = SpeakerToggleFeatured.post
+
+    def delete_after_permission_check(view, *args, **kwargs):
+        with scope(event=event):
+            SpeakerProfile.objects.filter(pk=profile.pk).delete()
+        return post(view, *args, **kwargs)
+
+    monkeypatch.setattr(SpeakerToggleFeatured, 'post', delete_after_permission_check)
+    assert orga_client.post(profile.orga_urls.toggle_featured).status_code == 404
+    with scope(event=event):
+        assert not SpeakerProfile.objects.filter(event=event, user=speaker).exists()
 
 
 @pytest.mark.django_db
@@ -1180,16 +1236,22 @@ def test_invitation_accept_locks_user_before_submission(client, event, monkeypat
         assert sub.speakers.filter(pk=invitee.pk).exists()
 
 
-@override_settings(
-    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'rebuild-fail'}}
-)
 @pytest.mark.django_db
 def test_remove_details_export_rebuild_survives_cache_clear_failure(
-    orga_client,
+    settings,
+    client,
+    user,
+    team,
     event,
     django_capture_on_commit_callbacks,
     monkeypatch,
 ):
+    settings.CACHES = {
+        **settings.CACHES,
+        'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'rebuild-fail'},
+    }
+    # Cache-backed sessions must be created after the cache override takes effect.
+    orga_client = _login_organizer(client, user, team)
     speaker = _user('rebuild-fail@example.com', 'Rebuild Speaker')
     with scope(event=event):
         profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Rebuild Speaker')
@@ -1211,6 +1273,10 @@ def test_remove_details_export_rebuild_survives_cache_clear_failure(
             data={'action': 'remove_details', 'profile_id': profile.pk},
         )
     assert response.status_code == 302
+    assert response['Location'] == str(event.orga_urls.speakers)
+    with scope(event=event):
+        profile.refresh_from_db()
+        assert profile.removed_at is not None
     # The request may have invalidated the pre-request event cache namespace.
     fresh_event = Event.objects.get(pk=event.pk)
     assert fresh_event.cache.get('rebuild_schedule_export') is True

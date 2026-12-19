@@ -26,6 +26,7 @@ from eventyay.base.models import Answer, SpeakerProfile, Submission, User, Vouch
 from eventyay.base.models.base import CachedFile
 from eventyay.base.models.information import SpeakerInformation
 from eventyay.base.models.mail import MailTemplateRoles
+from eventyay.base.models.profile import REMOVED_SPEAKER_NAME
 from eventyay.base.models.speaker_voucher import (
     SpeakerVoucher,
     SpeakerVoucherSettings,
@@ -88,8 +89,11 @@ from eventyay.talk_rules.submission import (
 from eventyay.talk_rules.tracks import apply_track_limit, get_allowed_tracks
 
 
-# The name a speaker profile shows: its event name, else the account name.
-SPEAKER_NAME = Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname'))
+def speaker_name_expression() -> Case:
+    return Case(
+        When(removed_at__isnull=False, then=Value(str(REMOVED_SPEAKER_NAME))),
+        default=Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname')),
+    )
 
 
 class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin, ListView):
@@ -184,7 +188,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 speaker_profiles_for_user(self.request.event, self.request.user)
                 .select_related('event', 'user')
                 .annotate(
-                    speaker_name=SPEAKER_NAME,
+                    speaker_name=speaker_name_expression(),
                     has_hidden_sessions=hidden_sessions,
                     has_any_sessions=Exists(
                         Submission.all_objects.filter(
@@ -336,7 +340,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 self._sort_queryset(
                     speaker_profiles_for_user(self.request.event, self.request.user)
                     .select_related('user')
-                    .annotate(speaker_name=SPEAKER_NAME),
+                    .annotate(speaker_name=speaker_name_expression()),
                     list(self._speaker_list_ordering()),
                 )
             )
@@ -1162,18 +1166,26 @@ class SpeakerToggleArrived(SpeakerViewMixin, View):
 class SpeakerToggleFeatured(SpeakerViewMixin, View):
     permission_required = 'base.update_speakerprofile'
 
-    def post(self, request, *args, **kwargs):
-        self.profile.is_featured = not self.profile.is_featured
-        self.profile.save(update_fields=['is_featured'])
-        action = 'eventyay.speaker.featured' if self.profile.is_featured else 'eventyay.speaker.unfeatured'
-        self.object.log_action(
-            action,
-            data={'event': self.request.event.slug},
-            user=self.request.user,
-        )
-        from eventyay.agenda.views.utils import clear_schedule_caches
+    @cached_property
+    def profile(self):
+        # User.event_profile would recreate a concurrently deleted profile.
+        with scope(event=self.request.event):
+            return get_object_or_404(SpeakerProfile, event=self.request.event, user=self.object)
 
-        clear_schedule_caches(self.request.event)
+    def post(self, request, *args, **kwargs):
+        with transaction.atomic(), scope(event=request.event):
+            get_object_or_404(User.objects.select_for_update(), pk=self.object.pk)
+            profile = get_object_or_404(
+                SpeakerProfile.objects.select_for_update(), pk=self.profile.pk, event=request.event, user=self.object
+            )
+            if profile.removed_at:
+                raise PermissionDenied
+            profile.is_featured = not profile.is_featured
+            profile.save(update_fields=['is_featured'])
+            action = 'eventyay.speaker.featured' if profile.is_featured else 'eventyay.speaker.unfeatured'
+            self.object.log_action(action, data={'event': request.event.slug}, user=request.user)
+
+        clear_schedule_caches(request.event)
         return HttpResponse()
 
 
