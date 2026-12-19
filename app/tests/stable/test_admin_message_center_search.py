@@ -145,6 +145,16 @@ def test_case_spellings_follow_case_folding():
     assert case_spellings('ǅ') == {'ǆ', 'ǅ', 'Ǆ'}
     assert case_spellings('ab') == {'ab', 'aB', 'Ab', 'AB'}
 
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(('stored', 'query'), [('ß', 'ss'), ('SS', 'ß'), ('ǅ', 'ǆ'), ('σ', 'ς')])
+def test_event_typeahead_short_query_matches_case_forms_of_plain_names(admin_session_client, stored, query):
+    event = make_event(make_organizer('Organiser', 'organiser'), stored, 'plain-name')
+
+    response = admin_session_client.get(reverse('control:events.typeahead'), {'query': query, 'exact_short': '1'})
+    assert select2_ids(response) == {event.pk}
+
+
 @pytest.mark.django_db
 def test_event_typeahead_short_query_does_not_match_language_codes(admin_session_client):
     organizer = make_organizer('Organiser', 'organiser')

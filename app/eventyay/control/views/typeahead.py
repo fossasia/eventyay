@@ -101,7 +101,7 @@ def i18n_exact_q(field, query):
     queries.
     """
     spellings = case_spellings(query)
-    match = Q(**{f'{field}__iexact': query})
+    match = Q(**{f'{field}__in': spellings})
     for spelling in spellings:
         match |= Q(**{f'{field}__icontains': f': "{i18ncomp(spelling)}"'})
     return match
