@@ -48,7 +48,8 @@ def _names_by_category(event):
         products = Product.objects.filter(event=event).order_by('category__position', 'category_id', 'position')
         grouped = {}
         for product in products:
-            grouped.setdefault(str(product.category.name), []).append(str(product.name))
+            category = str(product.category.name) if product.category else ''
+            grouped.setdefault(category, []).append(str(product.name))
         return grouped
 
 
@@ -274,3 +275,23 @@ def test_old_arrow_urls_are_gone(organizer_client, event, shop, old_path):
     response = organizer_client.get(f'/control/event/{event.organizer.slug}/{event.slug}/{path}')
 
     assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_products_without_a_category_can_be_reordered(organizer_client, event, shop):
+    with scope(organizer=event.organizer, event=event):
+        loose = [
+            Product.objects.create(event=event, name=name, position=position, default_price=Decimal('5.00'))
+            for position, name in enumerate(('Sticker', 'Poster', 'Badge'))
+        ]
+
+    response = _post_order(
+        organizer_client, event, 'control:event.products.reorder', [loose[2].pk, loose[0].pk, loose[1].pk]
+    )
+
+    assert response.status_code == 200
+    with scope(organizer=event.organizer, event=event):
+        names = [str(p.name) for p in Product.objects.filter(event=event, category__isnull=True).order_by('position')]
+        assert names == ['Badge', 'Sticker', 'Poster']
+        assert Product.objects.filter(pk__in=[p.pk for p in loose], category__isnull=False).count() == 0
+    assert _names_by_category(event)['Tickets'] == ['Day', 'Week', 'VIP']

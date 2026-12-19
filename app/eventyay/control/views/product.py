@@ -168,10 +168,12 @@ def products_reorder(request, organizer, event):
 
         changed = []
         for category_id in dict.fromkeys(category_by_id[pk] for pk in ids):
+            # Within one category the shop order is position, name, id. Sorting by the
+            # category would join it, and rows cannot be locked across a nullable join.
             siblings = list(
                 request.event.products.filter(category_id=category_id)
                 .select_for_update()
-                .order_by(*PRODUCT_DISPLAY_ORDER)
+                .order_by(*PRODUCT_DISPLAY_ORDER[2:])
             )
             changed += _apply_dragged_order(siblings, [pk for pk in ids if category_by_id[pk] == category_id])
 
