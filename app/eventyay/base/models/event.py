@@ -125,6 +125,7 @@ def default_feature_flags():
         'show_accepted_publicly': False,
         'show_featured': 'never',
         'show_featured_speakers': 'never',
+        'show_speakers_before_release': False,
         'show_widget_if_not_public': False,
         'session_popularity_enabled': False,
         'session_popularity_show_on_schedule': True,

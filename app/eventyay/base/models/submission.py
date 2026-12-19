@@ -1432,8 +1432,10 @@ def invalidate_schedule_cache_on_submission_change(sender, instance, **kwargs):
         ).exists()
         if on_released_schedule:
             should_bump = True
-        elif instance.event.get_feature_flag('show_accepted_publicly'):
-            # Public coming-soon pages read unscheduled accepted sessions.
+        elif instance.event.get_feature_flag('show_accepted_publicly') or instance.event.get_feature_flag(
+            'show_speakers_before_release'
+        ):
+            # Public coming-soon pages and the pre-release speakers list read unscheduled accepted sessions.
             # A state change also drops a session that just left an accepted state.
             update_fields = kwargs.get('update_fields')
             state_changed = update_fields is None or 'state' in update_fields

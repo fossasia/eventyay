@@ -144,12 +144,14 @@ def schedule_widget_featured_cache_key_part(event):
     popularity_enabled = bool(event.get_feature_flag('session_popularity_enabled'))
     show_schedule = bool(event.get_feature_flag('show_schedule'))
     show_accepted = bool(event.get_feature_flag('show_accepted_publicly'))
+    speakers_before_release = bool(event.get_feature_flag('show_speakers_before_release'))
     return (
         f'sess={_show_featured_setting(event)}|'
         f'spk={_show_featured_speakers_setting(event)}|'
         f'rel={int(_event_has_published_schedule(event))}|'
         f'pub={int(show_schedule)}|'
         f'acc={int(show_accepted)}|'
+        f'spkpre={int(speakers_before_release)}|'
         f'pop={int(popularity_enabled)}|'
         f'popshow={int(event.session_popularity_show_on_schedule())}'
     )
