@@ -1,5 +1,5 @@
 import rules
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import F, OuterRef, Q, Subquery
 from django.http import Http404
 from django_scopes import scope
 
@@ -328,6 +328,14 @@ def speakers_page_before_release_active(event) -> bool:
     return not is_agenda_visible(None, event_obj)
 
 
+def public_speaker_profile_order():
+    """How public pages pick one of a speaker's profiles in an event: active first, then the oldest.
+
+    The pre-release list picks the same profile, so every listed speaker's page opens.
+    """
+    return (F('removed_at').asc(nulls_first=True), 'pk')
+
+
 def pre_release_speaker_profiles(event):
     """Speaker profiles listed before release: each speaker with a confirmed session, once."""
     from eventyay.base.models import SpeakerProfile, User
@@ -337,9 +345,9 @@ def pre_release_speaker_profiles(event):
 
     speakers = User.objects.filter(submissions__event=event, submissions__state=SubmissionStates.CONFIRMED)
     active = SpeakerProfile.objects.filter(event=event, removed_at__isnull=True)
-    # A speaker can have several profiles in one event. Keep the first by pk, which is the
-    # one the public speaker page shows (it takes .first()), so each speaker is listed once.
-    first_profile = active.filter(user=OuterRef('user')).order_by('pk').values('pk')[:1]
+    # A speaker can have several profiles in one event. Keep the one the public speaker
+    # pages show, so each speaker is listed once and their page opens.
+    first_profile = active.filter(user=OuterRef('user')).order_by(*public_speaker_profile_order()).values('pk')[:1]
     return active.filter(user__in=speakers, pk=Subquery(first_profile))
 
 

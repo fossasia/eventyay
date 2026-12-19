@@ -53,6 +53,7 @@ from eventyay.talk_rules.agenda import (
     is_submission_visible_via_featured,
     pending_public_submission_codes_for_speaker,
     pre_release_speaker_profiles,
+    public_speaker_profile_order,
     public_speakers_list_available,
     require_wip_schedule_access,
     schedule_exposes_slot_times,
@@ -465,6 +466,7 @@ def get_speaker_profile_by_code(event, speaker_code):
     return (
         SpeakerProfile.objects.filter(event=event, user__code__iexact=speaker_code)
         .select_related('user', 'event', 'event__organizer')
+        .order_by(*public_speaker_profile_order())
         .first()
     )
 

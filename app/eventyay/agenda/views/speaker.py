@@ -57,6 +57,7 @@ from eventyay.talk_rules.agenda import (
     can_list_public_speakers,
     is_speaker_viewable,
     pre_release_speaker_profiles,
+    public_speaker_profile_order,
     should_hide_public_speaker_sessions,
     shows_pre_release_speakers_list,
     speaker_may_show_pending_sessions,
@@ -249,6 +250,7 @@ class SpeakerView(PermissionRequired, TemplateView):
         return (
             SpeakerProfile.objects.filter(event=self.request.event, user__code__iexact=self.kwargs['code'])
             .select_related('user', 'event', 'event__organizer')
+            .order_by(*public_speaker_profile_order())
             .first()
         )
 
@@ -313,7 +315,7 @@ class SpeakerRedirect(DetailView):
 
     def dispatch(self, request, **kwargs):
         speaker = self.get_object()
-        profile = speaker.profiles.filter(event=self.request.event).first()
+        profile = speaker.profiles.filter(event=self.request.event).order_by(*public_speaker_profile_order()).first()
         if profile and self.request.user.has_perm('base.view_speakerprofile', profile):
             return redirect(profile.urls.public.full())
         raise Http404()
@@ -328,7 +330,11 @@ class SpeakerTalksIcalView(PermissionRequired, DetailView):
         raise Http404()
 
     def get_object(self, queryset=None):
-        return SpeakerProfile.objects.filter(event=self.request.event, user__code__iexact=self.kwargs['code']).first()
+        return (
+            SpeakerProfile.objects.filter(event=self.request.event, user__code__iexact=self.kwargs['code'])
+            .order_by(*public_speaker_profile_order())
+            .first()
+        )
 
     def get(self, request, event, *args, **kwargs):
         speaker = self.get_object()
@@ -373,6 +379,7 @@ class SpeakerTalksExportView(EventPermissionRequired, View):
         speaker = (
             SpeakerProfile.objects.filter(event=request.event, user__code__iexact=self.kwargs['code'])
             .select_related('user')
+            .order_by(*public_speaker_profile_order())
             .first()
         )
         if not speaker:
@@ -481,6 +488,7 @@ class SpeakerTalksCalendarRedirectView(EventPermissionRequired, View):
         speaker = (
             SpeakerProfile.objects.filter(event=request.event, user__code__iexact=self.kwargs['code'])
             .select_related('user')
+            .order_by(*public_speaker_profile_order())
             .first()
         )
         if not speaker:

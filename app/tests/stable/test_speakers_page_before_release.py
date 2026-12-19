@@ -9,6 +9,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages import get_messages
 from django.core.cache import cache
 from django.urls import reverse
+from django.utils import timezone
 from django_scopes import scope
 
 from eventyay.agenda.views.utils import speaker_public_field_flags
@@ -147,6 +148,25 @@ def test_confirmed_speaker_with_two_active_profiles_is_listed_once(client, event
     assert response.json()['count'] == 3
     # The single profile still gets a working speaker page.
     assert client.get(_url(event, 'speaker', code=profile.user.code)).status_code == 200
+
+
+@pytest.mark.django_db
+def test_speaker_with_older_removed_profile_opens_the_listed_active_profile(client, event, line_up):
+    old_profile, _ = line_up['confirmed']
+    with scope(event=event):
+        _set_flags(event, show_speakers_before_release=True)
+        old_profile.removed_at = timezone.now()
+        old_profile.save(update_fields=['removed_at'])
+        active = SpeakerProfile.objects.create(event=event, user=old_profile.user, biography='Still loves compilers')
+        assert active.pk > old_profile.pk
+        assert [p.pk for p in pre_release_speaker_profiles(event) if p.user_id == active.user_id] == [active.pk]
+
+    assert 'Cy Confirmed' in _listed_names(client, event)
+    # The speaker page resolves the same active profile the list shows, not the older removed one.
+    response = client.get(_url(event, 'speaker', code=active.user.code))
+    assert response.status_code == 200
+    assert response.context['profile'] == active
+    assert 'Still loves compilers' in response.content.decode()
 
 
 @pytest.mark.django_db
