@@ -17,6 +17,7 @@ from django_scopes import scope
 from eventyay.base.models import (
     CfP,
     Event,
+    LogEntry,
     Order,
     OrderPosition,
     Organizer,
@@ -33,6 +34,7 @@ from eventyay.base.models.event import (
     _subevent_sales_window_state,
     evaluate_ticket_availability_for_events,
 )
+from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.control.forms.filter import EventFilterForm
 from eventyay.eventyay_common.utils import EventCreatedFor
 
@@ -1374,3 +1376,61 @@ def test_overview_statuses_meetup_never_shows_talks_statuses(organizer, user):
         form = EventFilterForm(data={'status': [status_key]}, request=req, organizer=organizer)
         assert form.is_valid(), form.errors
         assert not form.filter_qs(qs).exists()
+
+
+@pytest.mark.django_db
+@override_settings(DEBUG=True)
+def test_overview_pages_do_not_close_sold_out_quotas(organizer_client, organizer, event):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        event.live = True
+        event.tickets_published = True
+        event.date_from = now_dt + timedelta(days=5)
+        event.date_to = now_dt + timedelta(days=6)
+        event.save()
+
+    with scope(organizer=organizer, event=event):
+        prod = Product.objects.create(event=event, name='Sold Out Ticket', default_price=Decimal('10.00'))
+        quota = Quota.objects.create(
+            event=event,
+            name='Sold Out Main',
+            size=0,
+            close_when_sold_out=True,
+            closed=False,
+        )
+        quota.products.add(prod)
+
+    urls = [
+        reverse('eventyay_common:organizer.events', kwargs={'organizer': organizer.slug}),
+        reverse('eventyay_common:events'),
+        reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug}) + '?refresh=1',
+    ]
+    for url in urls:
+        response = organizer_client.get(url)
+        assert response.status_code == 200
+
+    with scope(organizer=organizer, event=event):
+        quota.refresh_from_db()
+        assert quota.closed is False
+        assert not LogEntry.objects.filter(
+            event=event,
+            action_type='eventyay.event.quota.closed',
+        ).exists()
+
+        quota.size = 5
+        quota.save(update_fields=['size'])
+
+    assert 'on_sale' in [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)]
+
+    with scope(organizer=organizer, event=event):
+        quota.size = 0
+        quota.save(update_fields=['size'])
+        qa = QuotaAvailability()
+        qa.queue(quota)
+        qa.compute(now_dt=now_dt)
+        quota.refresh_from_db()
+        assert quota.closed is True
+        assert LogEntry.objects.filter(
+            event=event,
+            action_type='eventyay.event.quota.closed',
+        ).exists()
