@@ -1,6 +1,8 @@
 from functools import partial
 
+from drf_spectacular.utils import extend_schema_field
 from i18nfield.rest_framework import I18nAwareModelSerializer
+from i18nfield.strings import LazyI18nString
 from rest_framework.serializers import (
     CharField,
     ModelSerializer,
@@ -24,12 +26,27 @@ from eventyay.base.models.schedule import Schedule
 from eventyay.base.models.slot import TalkSlot
 from eventyay.base.models.submission import Submission, SubmissionStates
 from eventyay.base.models.tag import Tag
-from eventyay.talk_rules.submission import get_request_team
+from eventyay.talk_rules.orga import (
+    can_view_speaker_emails,
+    can_view_speaker_names,
+    enforces_hide_speaker_emails,
+    enforces_hide_speaker_names,
+    is_reviewer_only_for_event,
+)
+from eventyay.talk_rules.submission import (
+    accepted_featured_submissions,
+    are_featured_speakers_visible,
+    are_featured_submissions_visible,
+    can_list_submissions,
+    can_see_stored_featured_speaker_flags,
+    get_request_team,
+)
 
 
 class LegacySubmitterSerializer(ModelSerializer):
-    name = CharField(source='fullname', read_only=True)
+    name = SerializerMethodField()
     biography = SerializerMethodField()
+    avatar = SerializerMethodField()
 
     def __init__(self, *args, **kwargs):
         self.event = kwargs.pop('event', None)
@@ -39,13 +56,59 @@ class LegacySubmitterSerializer(ModelSerializer):
         model = User
         fields = ('code', 'name', 'biography', 'avatar')
 
+    def submitter_is_organizer(self, request) -> bool:
+        return bool(self.event and request and request.user.has_perm('base.orga_list_submission', self.event))
+
+    def get_name(self, obj):
+        if not self.event:
+            return obj.fullname
+        profile = obj.profiles.filter(event=self.event).first()
+        if profile is None:
+            return obj.fullname
+        request = self.context.get('request')
+        # Organizers still need a name after a profile is removed. Public callers do not.
+        if self.submitter_is_organizer(request):
+            return profile.public_name or obj.fullname
+        return profile.public_name
+
     def get_biography(self, obj):
-        if self.event and self.event.cfp.public_biography:
-            return getattr(obj.profiles.filter(event=self.event).first(), 'biography', '')
-        return ''
+        request = self.context.get('request')
+        if not self.event:
+            return ''
+        profile = obj.profiles.filter(event=self.event).first()
+        if not self.submitter_is_organizer(request) and (
+            not self.event.cfp.public_biography or (profile is not None and profile.removed_at)
+        ):
+            return ''
+        return getattr(profile, 'biography', '')
+
+    def get_avatar(self, obj):
+        request = self.context.get('request')
+        if not self.event:
+            return None
+        if not self.submitter_is_organizer(request) and not (
+            self.event.cfp.request_avatar and self.event.cfp.public_avatar
+        ):
+            return None
+        profile = obj.profiles.filter(event=self.event).first()
+        if profile is not None:
+            return profile.avatar_url or None
+        return obj.avatar_url or None
 
 
 class LegacySubmitterOrgaSerializer(LegacySubmitterSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        event = self.event or getattr(instance, 'event', None)
+        if event and request and request.user.is_authenticated:
+            hide_emails = enforces_hide_speaker_emails(request.user, event) or (
+                is_reviewer_only_for_event(request.user, event) and not can_view_speaker_emails(request.user, event)
+            )
+            if hide_emails:
+                data.pop('email', None)
+        return data
+
     class Meta(LegacySubmitterSerializer.Meta):
         fields = LegacySubmitterSerializer.Meta.fields + ('email',)
 
@@ -56,23 +119,81 @@ class LegacySpeakerSerializer(ModelSerializer):
     avatar = SerializerMethodField()
     submissions = SerializerMethodField()
     answers = SerializerMethodField()
+    is_featured = SerializerMethodField()
+    featured_position = SerializerMethodField()
 
     def __init__(self, *args, **kwargs):
         questions = kwargs.pop('questions', [])
+        self.event = kwargs.pop('event', None)
         self.questions = (
             questions if questions in ('all', ['all']) else [question for question in questions if question.isnumeric()]
         )
         super().__init__(*args, **kwargs)
+        self._featured_speakers_visible: bool | None = None
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        event = self.event or getattr(instance, 'event', None)
+        if event:
+            is_public_view = bool(
+                not request
+                or not request.user.is_authenticated
+                or not request.user.has_perm('base.orga_list_speakerprofile', event)
+            )
+            if is_public_view and not event.cfp.public_biography:
+                data.pop('biography', None)
+            if self.reviewer_name_is_hidden(request, event):
+                data.pop('name', None)
+        return data
 
     @staticmethod
     def get_avatar(obj):
         if obj.event.cfp.request_avatar and obj.event.cfp.public_avatar:
             return obj.avatar_url
 
-    @staticmethod
-    def get_submissions(obj):
-        talks = obj.event.current_schedule.talks.all() if obj.event.current_schedule else []
-        return obj.user.submissions.filter(event=obj.event, slots__in=talks).values_list('code', flat=True)
+    def reviewer_name_is_hidden(self, request, event) -> bool:
+        """Reviewers who must not see names still hit this serializer when that permission is denied."""
+        user = getattr(request, 'user', None)
+        if not request or not user or not user.is_authenticated or not event:
+            return False
+        if user.has_perm('base.orga_list_speakerprofile', event):
+            return False
+        if not user.has_perm('base.orga_list_submission', event):
+            return False
+        return bool(
+            enforces_hide_speaker_names(user, event)
+            or (is_reviewer_only_for_event(user, event) and not can_view_speaker_names(user, event))
+        )
+
+    def public_submission_codes(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if obj.event.current_schedule and obj.event.get_feature_flag('show_schedule'):
+            talks = obj.event.current_schedule.talks.all()
+            return obj.user.submissions.filter(event=obj.event, slots__in=talks).values_list('code', flat=True)
+        if are_featured_submissions_visible(user, obj.event):
+            return accepted_featured_submissions(obj.event).filter(speakers=obj.user).values_list('code', flat=True)
+        return []
+
+    def get_submissions(self, obj):
+        request = self.context.get('request')
+        # The view context queryset includes review-only proposals. Do not attach those
+        # codes to a speaker when this caller is not allowed to see speaker names.
+        if self.reviewer_name_is_hidden(request, obj.event):
+            return self.public_submission_codes(obj)
+        submissions = self.context.get('submissions')
+        if submissions is not None:
+            return submissions.filter(speakers__in=[obj.user]).values_list('code', flat=True)
+        user = getattr(request, 'user', None)
+        if request and request.user.has_perm('base.orga_list_submission', obj.event):
+            return obj.user.submissions.filter(event=obj.event).values_list('code', flat=True)
+        if obj.event.current_schedule and obj.event.get_feature_flag('show_schedule'):
+            talks = obj.event.current_schedule.talks.all()
+            return obj.user.submissions.filter(event=obj.event, slots__in=talks).values_list('code', flat=True)
+        if are_featured_submissions_visible(user, obj.event):
+            return accepted_featured_submissions(obj.event).filter(speakers=obj.user).values_list('code', flat=True)
+        return []
 
     def answers_queryset(self, obj):
         return obj.answers.all().filter(question__is_public=True, question__active=True, question__target='speaker')
@@ -85,9 +206,43 @@ class LegacySpeakerSerializer(ModelSerializer):
             queryset = queryset.filter(question__in=self.questions)
         return AnswerSerializer(queryset, many=True).data
 
+    def public_featured_speakers_visible(self, event) -> bool:
+        if self._featured_speakers_visible is None:
+            request = self.context.get('request')
+            user = getattr(request, 'user', None)
+            self._featured_speakers_visible = are_featured_speakers_visible(user, event)
+        return self._featured_speakers_visible
+
+    @extend_schema_field(bool)
+    def get_is_featured(self, obj):
+        request = self.context.get('request')
+        if request and can_see_stored_featured_speaker_flags(request, obj.event):
+            return bool(obj.is_featured)
+        if not self.public_featured_speakers_visible(obj.event):
+            return False
+        return bool(obj.is_featured)
+
+    @extend_schema_field(int | None)
+    def get_featured_position(self, obj):
+        request = self.context.get('request')
+        if request and can_see_stored_featured_speaker_flags(request, obj.event):
+            return obj.position
+        if not self.public_featured_speakers_visible(obj.event):
+            return None
+        return obj.position if obj.is_featured else None
+
     class Meta:
         model = SpeakerProfile
-        fields = ('code', 'name', 'biography', 'submissions', 'avatar', 'answers')
+        fields = (
+            'code',
+            'name',
+            'biography',
+            'submissions',
+            'avatar',
+            'answers',
+            'is_featured',
+            'featured_position',
+        )
 
 
 class LegacySpeakerOrgaSerializer(LegacySpeakerSerializer):
@@ -108,12 +263,40 @@ class LegacySpeakerReviewerSerializer(LegacySpeakerOrgaSerializer):
     def answers_queryset(self, obj):
         return obj.reviewer_answers.all()
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        event = self.event or getattr(instance, 'event', None)
+        if event and request and request.user.is_authenticated:
+            hide_names = enforces_hide_speaker_names(request.user, event) or (
+                is_reviewer_only_for_event(request.user, event) and not can_view_speaker_names(request.user, event)
+            )
+            hide_emails = enforces_hide_speaker_emails(request.user, event) or (
+                is_reviewer_only_for_event(request.user, event) and not can_view_speaker_emails(request.user, event)
+            )
+            if hide_names:
+                data.pop('name', None)
+                data.pop('email', None)
+                data.pop('biography', None)
+                data.pop('avatar', None)
+            elif hide_emails:
+                data.pop('email', None)
+        return data
+
     class Meta(LegacySpeakerOrgaSerializer.Meta):
         pass
 
 
+class I18nSlugRelatedField(SlugRelatedField):
+    def to_representation(self, obj):
+        value = getattr(obj, self.slug_field)
+        if isinstance(value, LazyI18nString):
+            return str(value)
+        return value
+
+
 class LegacySlotSerializer(I18nAwareModelSerializer):
-    room = SlugRelatedField(slug_field='name', read_only=True)
+    room = I18nSlugRelatedField(slug_field='name', read_only=True)
     end = SerializerMethodField()
 
     @staticmethod
@@ -133,8 +316,8 @@ class LegacyBreakSerializer(LegacySlotSerializer):
 
 
 class LegacySubmissionSerializer(I18nAwareModelSerializer):
-    submission_type = SlugRelatedField(slug_field='name', read_only=True)
-    track = SlugRelatedField(slug_field='name', read_only=True)
+    submission_type = I18nSlugRelatedField(slug_field='name', read_only=True)
+    track = I18nSlugRelatedField(slug_field='name', read_only=True)
     slot = LegacySlotSerializer(TalkSlot.objects.none().filter(is_visible=True), read_only=True)
     duration = SerializerMethodField()
     speakers = SerializerMethodField()
@@ -143,6 +326,7 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
     abstract = SerializerMethodField()
     description = SerializerMethodField()
     answers = SerializerMethodField()
+    is_featured = SerializerMethodField()
 
     speaker_serializer_class = LegacySubmitterSerializer
 
@@ -152,6 +336,7 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
         questions = kwargs.pop('questions', [])
         self.questions = questions if questions == 'all' else [question for question in questions if question]
         super().__init__(*args, **kwargs)
+        self._featured_sessions_visible: bool | None = None
         for field in ('title', 'abstract', 'description'):
             partial_name = f'get_{field}'
             setattr(self, partial_name, partial(self.get_attribute, attribute=field))
@@ -167,8 +352,26 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
         # Team API tokens are anonymous users, so their team's privacy policy applies here.
         if team is not None and team.force_hide_speaker_names:
             return []
-        has_slots = obj.slots.filter(is_visible=True) and obj.state == SubmissionStates.CONFIRMED
-        if has_slots or self.can_view_speakers:
+        has_slots = bool(obj.slots.filter(is_visible=True)) and obj.state == SubmissionStates.CONFIRMED
+        is_anon = bool(request and request.query_params.get('anon'))
+        user = getattr(request, 'user', None)
+        event = self.event or obj.event
+        hide_speaker_names_for_reviewer = bool(
+            user
+            and user.is_authenticated
+            and event
+            and user.has_perm('base.orga_list_submission', event)
+            and (enforces_hide_speaker_names(user, event) or not can_view_speaker_names(user, event))
+        )
+        is_featured_visible = (
+            not is_anon
+            and not hide_speaker_names_for_reviewer
+            and event
+            and self.featured_sessions_public(user, event)
+            and obj.is_featured
+            and obj.state in SubmissionStates.accepted_states
+        )
+        if (has_slots and not hide_speaker_names_for_reviewer) or self.can_view_speakers or is_featured_visible:
             speakers = self.speaker_serializer_class(
                 obj.speakers.all(),
                 many=True,
@@ -179,6 +382,22 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
                 speakers = [{key: value for key, value in speaker.items() if key != 'email'} for speaker in speakers]
             return speakers
         return []
+
+    @extend_schema_field(bool)
+    def get_is_featured(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        event = self.event or obj.event
+        if event and request and can_list_submissions(request, event):
+            return bool(obj.is_featured)
+        if event and not self.featured_sessions_public(user, event):
+            return False
+        return bool(obj.is_featured)
+
+    def featured_sessions_public(self, user, event) -> bool:
+        if self._featured_sessions_visible is None:
+            self._featured_sessions_visible = bool(event) and are_featured_submissions_visible(user, event)
+        return self._featured_sessions_visible
 
     def get_attribute(self, obj, attribute=None):
         if attribute in {'abstract', 'description'} and not obj.event.cfp.is_field_public(attribute):
@@ -198,6 +417,8 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
                 resource.pk for resource in instance.resources.all() if instance.event.cfp.is_resource_public(resource)
             }
             data['resources'] = [resource for resource in resources if resource.get('id') in public_resource_ids]
+        if not instance.event.cfp.public_image:
+            data.pop('image', None)
         if not instance.event.cfp.public_content_locale:
             data.pop('content_locale', None)
         return data
