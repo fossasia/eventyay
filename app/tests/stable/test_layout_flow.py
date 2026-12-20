@@ -652,6 +652,120 @@ def test_single_promoted_textarea_avoids_locked_barcode_overlap():
     assert _flow_float(company['bottom']) == pytest.approx(50.0)
 
 
+def test_implicit_packing_keeps_wider_field_clear_of_adjacent_barcode():
+    layout = [
+        _textarea(
+            content='attendee_job_title',
+            flow_group='',
+            left='10',
+            bottom='85',
+            width='40',
+            fontsize='12.0',
+            downward=True,
+        ),
+        _textarea(
+            content='attendee_name',
+            flow_group='',
+            left='10',
+            bottom='70',
+            width='90',
+            fontsize='14.0',
+            downward=True,
+        ),
+        {
+            'type': 'barcodearea',
+            'left': '55',
+            'bottom': '78',
+            'size': '25',
+            'content': 'secret',
+        },
+    ]
+    packed_without_barcode = _pack(layout[:2], ['attendee_job_title'])
+    assert packed_without_barcode[0]['content'] == 'attendee_name'
+    assert packed_without_barcode[0]['bottom'] == '85'
+
+    packed = _pack(layout, ['attendee_job_title'])
+    name = next(obj for obj in packed if obj.get('content') == 'attendee_name')
+    barcode = next(obj for obj in packed if obj['type'] == 'barcodearea')
+    assert name['bottom'] == '70'
+    assert name['width'] == '90'
+    assert barcode['bottom'] == '78'
+    name_x0, name_x1, name_y0, name_y1 = (
+        float(name['left']),
+        float(name['left']) + float(name['width']),
+        float(name['bottom']) - float(name['fontsize']) * 25.4 / 72,
+        float(name['bottom']),
+    )
+    qr_x0, qr_x1 = float(barcode['left']), float(barcode['left']) + float(barcode['size'])
+    qr_y0, qr_y1 = float(barcode['bottom']), float(barcode['bottom']) + float(barcode['size'])
+    assert not (name_x0 < qr_x1 and qr_x0 < name_x1 and name_y0 < qr_y1 and qr_y0 < name_y1)
+
+
+def test_implicit_packing_keeps_wider_field_clear_of_adjacent_logo():
+    layout = [
+        _textarea(
+            content='attendee_job_title',
+            flow_group='',
+            left='10',
+            bottom='85',
+            width='40',
+            fontsize='12.0',
+            downward=True,
+        ),
+        _textarea(
+            content='attendee_name',
+            flow_group='',
+            left='10',
+            bottom='70',
+            width='90',
+            fontsize='14.0',
+            downward=True,
+        ),
+        {
+            'type': 'imagearea',
+            'left': '55',
+            'bottom': '78',
+            'width': '25',
+            'height': '25',
+            'content': 'logo',
+        },
+    ]
+    packed_without_logo = _pack(layout[:2], ['attendee_job_title'])
+    assert packed_without_logo[0]['bottom'] == '85'
+
+    packed = _pack(layout, ['attendee_job_title'])
+    name = next(obj for obj in packed if obj.get('content') == 'attendee_name')
+    assert name['bottom'] == '70'
+
+
+def test_textarea_not_promoted_when_destination_clips_page():
+    layout = [
+        _textarea(
+            content='empty_header',
+            flow_group='',
+            bottom='104',
+            fontsize='10.0',
+            downward=False,
+        ),
+        _textarea(
+            content='attendee_name',
+            flow_group='',
+            bottom='96',
+            fontsize='10.0',
+            downward=False,
+        ),
+    ]
+    packed = apply_layout_flow(
+        layout,
+        _empty_contents(['empty_header']),
+        implicit_groups=True,
+        page_size_mm=(148.0, 105.0),
+    )
+    assert len(packed) == 1
+    assert packed[0]['content'] == 'attendee_name'
+    assert packed[0]['bottom'] == '96'
+
+
 def test_ticket_renderer_preserves_multiline_placeholder():
     renderer = Renderer.__new__(Renderer)
     renderer.variables = {

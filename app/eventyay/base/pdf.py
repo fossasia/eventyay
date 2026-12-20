@@ -1088,10 +1088,17 @@ def _downward_slot_gaps(slots):
     return gaps
 
 
-def _tighten_downward_flow_spacing(packed, locked_members=None, slot_gaps=None):
+def _tighten_downward_flow_spacing(
+    packed,
+    locked_members=None,
+    slot_gaps=None,
+    obstacles=None,
+    page_size_mm=None,
+):
     """Place each downward-flow textarea below the previous textarea using designed slot gaps."""
     locked_members = locked_members or []
     slot_gaps = slot_gaps or []
+    obstacles = obstacles or []
     textareas = [item for item in packed if item.get('type') == 'textarea']
     if len(textareas) < 2:
         return [copy.deepcopy(item) for item in packed]
@@ -1118,10 +1125,20 @@ def _tighten_downward_flow_spacing(packed, locked_members=None, slot_gaps=None):
         else:
             target_bottom = desired_top - _textarea_extent_mm(drawn)
         new_span = _flow_textarea_collision_span(drawn, target_bottom)
+        blocked = False
         for lock in locked_members:
             if _vertical_spans_overlap(new_span, _flow_member_vertical_span(lock)):
-                target_bottom = slot_bottom
+                blocked = True
                 break
+        if not blocked:
+            probe = copy.deepcopy(drawn)
+            probe['bottom'] = str(target_bottom)
+            if not _fits_within_page(probe, page_size_mm) or _overlaps_any(
+                probe, obstacles + adjusted
+            ):
+                blocked = True
+        if blocked:
+            target_bottom = slot_bottom
         drawn['bottom'] = str(target_bottom)
         adjusted.append(drawn)
         last_text = drawn
@@ -1151,6 +1168,29 @@ def _fits_within_page(obj, page_size_mm):
     page_w, page_h = page_size_mm
     x0, x1, y0, y1 = _flow_object_bounds(obj)
     return x0 >= -0.01 and y0 >= -0.01 and x1 <= page_w + 0.01 and y1 <= page_h + 0.01
+
+
+def _bounds_overlap(obj_a, obj_b):
+    ax0, ax1, ay0, ay1 = _flow_object_bounds(obj_a)
+    bx0, bx1, by0, by1 = _flow_object_bounds(obj_b)
+    return ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1
+
+
+def _overlaps_any(obj, others):
+    return any(_bounds_overlap(obj, other) for other in others)
+
+
+def _flow_fixed_obstacles(copies, group_indices, is_empty):
+    """Return objects that stay put while this flow group is packed."""
+    group_index_set = set(group_indices)
+    obstacles = []
+    for index, obj in enumerate(copies):
+        if index in group_index_set:
+            continue
+        if obj.get('type') == 'textarea' and is_empty(obj):
+            continue
+        obstacles.append(obj)
+    return obstacles
 
 
 def _overlaps_locked_members(obj, locked_members):
@@ -1208,6 +1248,7 @@ def apply_layout_flow(layout, is_empty, implicit_groups=False, page_size_mm=None
         adopt = _flow_adopt_slot_style(members)
         ordered_indices = sorted(indices, key=lambda index: _flow_sort_key(copies[index], direction))
         locked_members = [copies[index] for index in indices if copies[index].get('flow_lock')]
+        obstacles = _flow_fixed_obstacles(copies, indices, is_empty)
         segments = _split_segments_by_locked_text(ordered_indices, copies, is_empty)
 
         for seg_indices in segments:
@@ -1232,9 +1273,11 @@ def apply_layout_flow(layout, is_empty, implicit_groups=False, page_size_mm=None
                     candidate['bottom'] = slot.get('bottom', candidate.get('bottom'))
                     if adopt:
                         _copy_slot_style(candidate, slot)
-                    if candidate.get('type') != 'textarea' and not _fits_within_page(candidate, page_size_mm):
+                    if not _fits_within_page(candidate, page_size_mm):
                         continue
                     if _overlaps_locked_members(candidate, locked_members):
+                        continue
+                    if _overlaps_any(candidate, obstacles + packed):
                         continue
                     chosen_pos = candidate_pos
                     chosen_drawn = candidate
@@ -1250,7 +1293,13 @@ def apply_layout_flow(layout, is_empty, implicit_groups=False, page_size_mm=None
 
             if direction == 'down' and skipped_slots:
                 slot_gaps = _downward_slot_gaps(unlocked)
-                packed = _tighten_downward_flow_spacing(packed, locked_members, slot_gaps)
+                packed = _tighten_downward_flow_spacing(
+                    packed,
+                    locked_members,
+                    slot_gaps,
+                    obstacles=obstacles,
+                    page_size_mm=page_size_mm,
+                )
 
             for slot_idx in seg_indices:
                 skip_indices.add(slot_idx)
