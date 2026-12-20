@@ -2770,6 +2770,10 @@ Your {event} team"""
             required=False,
         ),
     },
+    'platform_name_locales': {
+        'default': ['en'],
+        'type': list,
+    },
     'platform_name': {
         'default': '',
         'type': LazyI18nString,

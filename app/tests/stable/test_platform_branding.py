@@ -385,3 +385,56 @@ def test_global_settings_form_preserves_disabled_locale_translations():
     saved = GlobalSettingsObject().settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
     assert saved.data.get('en') == 'New English'
     assert saved.data.get('zz-disabled') == 'Kept Translation'
+
+
+@pytest.mark.django_db
+def test_platform_info_language_switcher_add_and_remove_locales():
+    gs = GlobalSettingsObject().settings
+    gs.delete(PLATFORM_NAME_SETTING)
+    gs.delete('platform_name_locales')
+
+    # By default only the default language pill is active; others are in "+ Add language".
+    initial_form = GlobalSettingsForm()
+    active_codes = [code for code, _name in initial_form.platform_locale_choices]
+    available_codes = [code for code, _name in initial_form.available_platform_locale_choices]
+    assert active_codes == ['en']
+    assert 'de' in available_codes
+
+    admin_client = create_admin_client()
+    page_resp = admin_client.get(reverse('eventyay_admin:admin.global.settings'))
+    assert page_resp.status_code == 200
+    body = page_resp.content.decode('utf-8')
+    assert 'data-page-language-switcher' in body
+    assert 'data-locales-field="platform_name_locales"' in body
+    assert 'admin-pages-language-switcher.js' in body
+
+    # Adding German via platform_name_locales persists both the active locale and translation.
+    add_form = GlobalSettingsForm(
+        data={
+            'anti_abuse_provider': 'disabled',
+            'email_vendor': 'smtp',
+            'platform_name_locales': ['en', 'de'],
+            f'{PLATFORM_NAME_SETTING}_0': 'OpenConf',
+            f'{PLATFORM_NAME_SETTING}_1': 'OffeneKonf',
+        },
+    )
+    assert add_form.is_valid(), add_form.errors
+    add_form.save()
+
+    saved_name = GlobalSettingsObject().settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+    assert saved_name.data.get('en') == 'OpenConf'
+    assert saved_name.data.get('de') == 'OffeneKonf'
+    assert 'de' in [code for code, _name in GlobalSettingsForm().platform_locale_choices]
+
+    # Removing German via PlatformBrandingLocaleRemoveView removes both the locale and its translation.
+    remove_url = reverse('eventyay_admin:admin.global.settings.platform_locale.remove')
+    remove_resp = admin_client.post(remove_url, data={'locale': 'de'})
+    assert remove_resp.status_code == 302
+    after_remove = GlobalSettingsObject().settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+    assert 'de' not in (after_remove.data if isinstance(after_remove.data, dict) else {})
+    assert [code for code, _name in GlobalSettingsForm().platform_locale_choices] == ['en']
+
+    # Refuses to remove the last remaining language.
+    last_resp = admin_client.post(remove_url, data={'locale': 'en'})
+    assert last_resp.status_code == 302
+    assert [code for code, _name in GlobalSettingsForm().platform_locale_choices] == ['en']

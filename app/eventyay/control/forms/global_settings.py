@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from collections import OrderedDict
@@ -31,6 +32,46 @@ from eventyay.helpers.image_optimize import optimize_uploaded_image
 
 
 logger = logging.getLogger(__name__)
+
+PLATFORM_NAME_LOCALES_SETTING = 'platform_name_locales'
+DEFAULT_PLATFORM_LOCALE = 'en'
+
+
+def get_platform_name_locales(global_settings) -> list[str]:
+    """Return active locale codes for the Platform info language switcher."""
+    valid = {code for code, _name in settings.LANGUAGES}
+    default_locale = settings.LANGUAGE_CODE if settings.LANGUAGE_CODE in valid else DEFAULT_PLATFORM_LOCALE
+    if default_locale not in valid and settings.LANGUAGES:
+        default_locale = settings.LANGUAGES[0][0]
+
+    raw = global_settings.get(PLATFORM_NAME_LOCALES_SETTING)
+    if isinstance(raw, str):
+        try:
+            locales = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            locales = [default_locale]
+    elif isinstance(raw, (list, tuple)):
+        locales = list(raw)
+    else:
+        locales = [default_locale]
+
+    locales = [code for code in locales if code in valid] or [default_locale]
+
+    existing_name = global_settings.get(PLATFORM_NAME_SETTING)
+    if isinstance(existing_name, LazyI18nString):
+        existing_data = existing_name.data
+    elif isinstance(existing_name, str):
+        try:
+            existing_data = json.loads(existing_name)
+        except (json.JSONDecodeError, TypeError):
+            existing_data = {}
+    else:
+        existing_data = existing_name
+    if isinstance(existing_data, dict):
+        for lang, text in existing_data.items():
+            if text and lang in valid and lang not in locales:
+                locales.append(lang)
+    return locales
 
 
 class GlobalSettingsForm(SettingsForm):
@@ -99,15 +140,51 @@ class GlobalSettingsForm(SettingsForm):
         if global_settings.get('email_vendor') is None or global_settings.get('email_vendor') == '':
             self.obj.settings.set('email_vendor', 'smtp')
 
+    @staticmethod
+    def _submitted_platform_locales(args, kwargs) -> list[str]:
+        data = kwargs.get('data')
+        if data is None and args:
+            data = args[0]
+        if data is None:
+            return []
+        if hasattr(data, 'getlist'):
+            return [str(v).strip() for v in data.getlist(PLATFORM_NAME_LOCALES_SETTING) if str(v).strip()]
+        value = data.get(PLATFORM_NAME_LOCALES_SETTING)
+        if isinstance(value, (list, tuple)):
+            return [str(v).strip() for v in value if str(v).strip()]
+        return [str(value).strip()] if value else []
+
+    def _resolve_platform_locales(self, args, kwargs) -> list[str]:
+        valid_by_lower = {code.lower(): code for code, _label in settings.LANGUAGES}
+        locales = get_platform_name_locales(self.obj.settings)
+        for lang in self._submitted_platform_locales(args, kwargs):
+            canonical = valid_by_lower.get(lang.lower())
+            if canonical and canonical not in locales:
+                locales.append(canonical)
+        return locales
+
+    @property
+    def platform_locale_choices(self) -> list[tuple[str, str]]:
+        names = dict(settings.LANGUAGES)
+        return [(code, str(names.get(code, code))) for code in self._platform_locales]
+
+    @property
+    def available_platform_locale_choices(self) -> list[tuple[str, str]]:
+        return [
+            (code, str(name))
+            for code, name in settings.LANGUAGES
+            if code not in self._platform_locales
+        ]
+
     def __init__(self, *args, **kwargs):
         self.obj = GlobalSettingsObject()
         self._setting_default()
+        self._platform_locales = self._resolve_platform_locales(args, kwargs)
 
         super().__init__(*args, obj=self.obj, **kwargs)
 
-        enabled_locales = [code for code, _label in settings.LANGUAGES]
         platform_name_field = I18nFormField(
-            locales=enabled_locales,
+            locales=self._platform_locales,
             required=False,
             label=_('Platform name'),
             help_text=_(
@@ -124,6 +201,12 @@ class GlobalSettingsForm(SettingsForm):
             },
         )
         self.fields[PLATFORM_NAME_SETTING] = platform_name_field
+        self.fields[PLATFORM_NAME_LOCALES_SETTING] = forms.MultipleChoiceField(
+            choices=settings.LANGUAGES,
+            required=False,
+            widget=forms.MultipleHiddenInput,
+        )
+        self.initial[PLATFORM_NAME_LOCALES_SETTING] = self._platform_locales
         if isinstance(self.fields[PLATFORM_ICON_SETTING].widget, forms.ClearableFileInput):
             self.fields[PLATFORM_ICON_SETTING].widget.clear_checkbox_label = _('Reset to default icon')
 
@@ -742,6 +825,11 @@ class GlobalSettingsForm(SettingsForm):
         self.failed_image_uploads = []
         files_to_delete = []
         newly_saved_files = []
+
+        # Persist active platform_name_locales (exact parity with Pages page_locales).
+        if PLATFORM_NAME_LOCALES_SETTING in self.cleaned_data:
+            submitted_locales = self.cleaned_data.get(PLATFORM_NAME_LOCALES_SETTING) or self._platform_locales
+            self.cleaned_data[PLATFORM_NAME_LOCALES_SETTING] = list(submitted_locales)
 
         # Preserve any stored platform_name translations for locales currently disabled in settings.LANGUAGES.
         if PLATFORM_NAME_SETTING in self.cleaned_data:

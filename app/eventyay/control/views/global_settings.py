@@ -12,9 +12,11 @@ from django.db import IntegrityError, OperationalError, ProgrammingError
 from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, reverse
 from django.urls import NoReverseMatch, reverse_lazy
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.generic import DeleteView, FormView, RedirectView, TemplateView
+from i18nfield.strings import LazyI18nString
 from python_http_client.exceptions import HTTPError
 
 from eventyay.api.models import OAuthApplication
@@ -29,13 +31,15 @@ from eventyay.base.services.turnstile import test_turnstile_connection
 from eventyay.base.services.update_check import check_result_table, update_check
 from eventyay.base.models.privacy import ThirdPartyService, enabled_consent_categories
 from eventyay.base.settings import GlobalSettingsObject
-from eventyay.common.branding import get_platform_branding
+from eventyay.common.branding import PLATFORM_NAME_SETTING, get_platform_branding
 from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.control.forms.global_settings import (
+    PLATFORM_NAME_LOCALES_SETTING,
     GlobalSettingsForm,
     GlobalTicketingSettingsForm,
     SSOConfigForm,
     PrivacySettingsForm,
+    get_platform_name_locales,
 )
 from eventyay.control.permissions import (
     AdministratorPermissionRequiredMixin,
@@ -126,6 +130,57 @@ class GlobalSettingsView(AdministratorPermissionRequiredMixin, FormView):
 
     def get_success_url(self):
         return reverse('eventyay_admin:admin.global.settings')
+
+
+class PlatformBrandingLocaleRemoveView(AdministratorPermissionRequiredMixin, View):
+    """Remove a language from platform_name and platform_name_locales (mirrors PagesLocaleRemoveView)."""
+
+    def post(self, request, *args, **kwargs):
+        locale = (request.POST.get('locale') or '').strip().lower()
+        valid_codes = {code.lower(): code for code, _name in settings.LANGUAGES}
+        fallback_url = reverse('eventyay_admin:admin.global.settings') + '#tab-platform-info'
+        if not locale or locale not in valid_codes:
+            messages.error(request, _('Invalid language code.'))
+            return redirect(fallback_url)
+
+        canonical_locale = valid_codes[locale]
+        gs = GlobalSettingsObject().settings
+        locales = get_platform_name_locales(gs)
+
+        if canonical_locale not in locales:
+            messages.warning(request, _('That language is not currently active.'))
+            return redirect(fallback_url)
+
+        if len(locales) <= 1:
+            messages.error(request, _('You must keep at least one language.'))
+            return redirect(fallback_url)
+
+        raw_val = gs.get(PLATFORM_NAME_SETTING)
+        if raw_val is not None:
+            if isinstance(raw_val, LazyI18nString):
+                data = dict(raw_val.data) if isinstance(raw_val.data, dict) else raw_val.data
+            elif isinstance(raw_val, str):
+                try:
+                    data = json.loads(raw_val)
+                except (json.JSONDecodeError, TypeError):
+                    data = raw_val
+            else:
+                data = dict(raw_val) if isinstance(raw_val, dict) else raw_val
+            if isinstance(data, dict) and canonical_locale in data:
+                del data[canonical_locale]
+                gs.set(PLATFORM_NAME_SETTING, LazyI18nString(data))
+
+        locales = [code for code in locales if code != canonical_locale]
+        gs.set(PLATFORM_NAME_LOCALES_SETTING, locales)
+
+        messages.success(request, _('Language removed from platform name.'))
+
+        referer = request.POST.get('next') or request.META.get('HTTP_REFERER') or ''
+        if referer and url_has_allowed_host_and_scheme(
+            referer, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+        ):
+            return redirect(referer)
+        return redirect(fallback_url)
 
 
 class GlobalTicketingSettingsView(AdministratorPermissionRequiredMixin, PaginationMixin, FormView):

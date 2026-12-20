@@ -6,6 +6,8 @@
 
 {% block custom_header %}
     <link rel="stylesheet" type="text/css" href="{% static 'orga/css/_flags.css' %}" />
+    <link rel="stylesheet" type="text/css" href="{% static 'control/css/admin-pages-language-switcher.css' %}" />
+    <script defer src="{% static 'control/js/admin-pages-language-switcher.js' %}"></script>
     <script type="text/javascript" src="{% static 'move-email-elements/moveEmailElements.js' %}"></script>
     <script type="text/javascript"
             src="{% static 'control/js/global-settings-pages.js' %}"
@@ -22,12 +24,38 @@
         {% bootstrap_form_errors form %}
         <div class="tabbed-form">
             {% for group_key, group_label, field_names in form.field_groups %}
-                <fieldset id="tab-{{ group_key }}">
+                <fieldset id="tab-{{ group_key }}"{% if group_key == "platform-info" %} data-language-switcher-scope{% endif %}>
                     <legend>{{ group_label }}</legend>
                     {% if group_key == "platform-info" %}
                         <p class="help-block">
                             {% translate "Customize the platform name and icon displayed in the navigation bar across all components." %}
                         </p>
+                        <div class="page-language-switcher"
+                             data-page-language-switcher
+                             data-locales-field="platform_name_locales"
+                             data-remove-url="{% url 'eventyay_admin:admin.global.settings.platform_locale.remove' %}"
+                             data-remove-confirm="{% translate 'Remove {name} from platform name? This cannot be undone.' %}">
+                            <span class="page-language-switcher-label">{% trans "Language" %}</span>
+                            <div class="btn-group page-language-pills" role="group" aria-label="{% trans 'Select language' %}">
+                                {% for code, name in form.platform_locale_choices %}
+                                    <button type="button"
+                                            class="btn btn-default btn-sm page-language-pill{% if forloop.first %} active{% endif %}"
+                                            data-locale="{{ code }}">
+                                        <span class="page-language-pill-name">{{ name }}</span>
+                                        <span class="page-language-pill-dot" aria-hidden="true" title="{% trans 'Has content' %}"></span>
+                                    </button>
+                                {% endfor %}
+                            </div>
+                            {% if form.available_platform_locale_choices %}
+                                <select class="form-control input-sm page-language-add" aria-label="{% trans 'Add language' %}">
+                                    <option value="">{% trans "+ Add language" %}</option>
+                                    {% for code, name in form.available_platform_locale_choices %}
+                                        <option value="{{ code }}">{{ name }}</option>
+                                    {% endfor %}
+                                </select>
+                            {% endif %}
+                            {{ form.platform_name_locales }}
+                        </div>
                         {% bootstrap_field form.platform_name layout='control' %}
                         <div class='form-group'>
                             <label class='col-md-3 control-label'>
