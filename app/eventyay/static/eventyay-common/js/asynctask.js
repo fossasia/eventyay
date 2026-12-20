@@ -13,6 +13,25 @@ let checkUrl = null
 let pollTimeout = null
 let isLong = false
 let isSubmitting = false
+let activeForm = null
+
+const redirectWithUnsavedGuard = (url, submittedForm) => {
+    const api = window.eventyayUnsavedChanges
+    if (
+        api &&
+        typeof api.hasOtherDirty === 'function' &&
+        typeof api.confirmLeave === 'function' &&
+        api.hasOtherDirty(submittedForm)
+    ) {
+        api.confirmLeave().then((leave) => {
+            if (leave) {
+                location.href = url
+            }
+        })
+        return
+    }
+    location.href = url
+}
 
 const modal = () => {
     let el = document.getElementById('import-loadingmodal')
@@ -126,9 +145,14 @@ const poll = () => {
                 sessionStorage.removeItem('eventyay_async_task_import')
 
                 setTimeout(() => {
+                    const submittedForm = activeForm
+                    if (submittedForm && (data.success || typeof data.success === 'undefined')) {
+                        window.eventyayUnsavedChanges?.markClean?.(submittedForm)
+                    }
+                    activeForm = null
                     hide()
                     if (data.redirect) {
-                        location.href = data.redirect
+                        redirectWithUnsavedGuard(data.redirect, submittedForm)
                     }
                 }, 2000)
                 return
@@ -153,6 +177,7 @@ const poll = () => {
 const submit = (form) => {
     if (isSubmitting) return
     isSubmitting = true
+    activeForm = form
 
     const headline = form.dataset.importTaskHeadline || gettext('We are processing your request …')
     isLong = form.hasAttribute('data-import-task-long')
@@ -180,6 +205,7 @@ const submit = (form) => {
                     document.documentElement.replaceWith(newDoc.documentElement)
                 }
                 hide()
+                activeForm = null
                 return null
             }
             if (!r.ok) {
@@ -190,8 +216,13 @@ const submit = (form) => {
         .then(data => {
             if (!data) return
             if (data.redirect) {
+                const submittedForm = activeForm
+                if (submittedForm && (data.success || typeof data.success === 'undefined')) {
+                    window.eventyayUnsavedChanges?.markClean?.(submittedForm)
+                }
+                activeForm = null
                 hide()
-                location.href = data.redirect
+                redirectWithUnsavedGuard(data.redirect, submittedForm)
                 return
             }
             if (!data.check_url) {
@@ -215,6 +246,7 @@ const submit = (form) => {
             pollTimeout = setTimeout(poll, 100)
         })
         .catch(() => {
+            activeForm = null
             hide()
             alert(gettext('An error occurred. Please try again.'))
         })

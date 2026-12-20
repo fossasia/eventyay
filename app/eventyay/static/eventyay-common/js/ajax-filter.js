@@ -477,6 +477,9 @@ const buildFormUrl = function(form) {
 };
 
 const handleSubmit = function(event) {
+    if (event.defaultPrevented) {
+        return;
+    }
     const form = event.target.closest('form');
     if (!form || !isFilterForm(form)) {
         return;
@@ -491,6 +494,9 @@ const handleSubmit = function(event) {
 };
 
 const handleClearFilter = function(event) {
+    if (event.defaultPrevented) {
+        return;
+    }
     const clearButton = event.target.closest('.btn-clear-filter');
     if (!clearButton) {
         return;
@@ -529,6 +535,9 @@ const handleClearFilter = function(event) {
 };
 
 const handlePaginationClick = function(event) {
+    if (event.defaultPrevented) {
+        return;
+    }
     const paginationLink = event.target.closest('.pagination-container a, .pagination a, .gc-pagination a');
     if (!paginationLink) {
         return;
@@ -554,6 +563,9 @@ const handlePaginationClick = function(event) {
  * @param {MouseEvent} event - The click event.
  */
 const handleSortClick = function(event) {
+    if (event.defaultPrevented) {
+        return;
+    }
     const sortLink = event.target.closest(
         'thead a[href], [data-ajax-results-region] th a[href], .table-sort a[href], .gc-sort-arrows a[href]'
     );
@@ -629,6 +641,9 @@ const setActiveTabUI = function(tabId) {
 };
 
 const handleTabClick = function(event) {
+    if (event.defaultPrevented) {
+        return;
+    }
     const tabLink = event.target.closest('.nav-tabs a');
     if (!tabLink) {
         return;

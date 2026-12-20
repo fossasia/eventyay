@@ -42,6 +42,25 @@ function _restore_async_old_url_once() {
     }
 }
 
+function _redirect_with_unsaved_guard(url, submittedForm) {
+    "use strict";
+    var api = window.eventyayUnsavedChanges;
+    if (
+        api &&
+        typeof api.hasOtherDirty === "function" &&
+        typeof api.confirmLeave === "function" &&
+        api.hasOtherDirty(submittedForm)
+    ) {
+        api.confirmLeave().then(function (leave) {
+            if (leave) {
+                location.href = url;
+            }
+        });
+        return;
+    }
+    location.href = url;
+}
+
 function async_task_check() {
     "use strict";
     $.ajax(
@@ -61,8 +80,9 @@ function async_task_check_callback(data, jqXHR, status) {
     if (data.ready && data.redirect) {
         waitingDialog.hide();
         ajaxErrDialog.hide();
+        var submittedForm = async_task_form;
         if (data.success !== false) {
-            _mark_async_form_clean(async_task_form);
+            _mark_async_form_clean(submittedForm);
         }
         async_task_form = null;
         if (async_task_is_download && data.success) {
@@ -85,7 +105,11 @@ function async_task_check_callback(data, jqXHR, status) {
             $iframe.attr("src", data.redirect);
             return;
         }
-        location.href = data.redirect;
+        if (async_task_is_download && data.success) {
+            location.href = data.redirect;
+        } else {
+            _redirect_with_unsaved_guard(data.redirect, submittedForm);
+        }
         return;
     } else if (typeof data.percentage === "number") {
         $("#loadingmodal .progress").show();
@@ -157,8 +181,9 @@ function async_task_callback(data, jqXHR, status) {
     ajaxErrDialog.hide();
     if (data.redirect) {
         waitingDialog.hide();
+        var submittedForm = async_task_form || this;
         if (data.success !== false) {
-            _mark_async_form_clean(async_task_form || this);
+            _mark_async_form_clean(submittedForm);
         }
         async_task_form = null;
         if (async_task_is_download && data.success) {
@@ -186,7 +211,11 @@ function async_task_callback(data, jqXHR, status) {
             $iframe.attr("src", data.redirect);
             return;
         }
-        location.href = data.redirect;
+        if (async_task_is_download && data.success) {
+            location.href = data.redirect;
+        } else {
+            _redirect_with_unsaved_guard(data.redirect, submittedForm);
+        }
         return;
     }
     async_task_id = data.async_id;

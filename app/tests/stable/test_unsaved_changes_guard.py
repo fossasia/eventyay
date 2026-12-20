@@ -275,7 +275,17 @@ permCheckbox.form = teamForm;
 teamForm.appendChild(teamNameInput);
 teamForm.appendChild(permCheckbox);
 
-const allForms = [confirmForm, downloadForm, teamForm];
+const bulkForm = new FakeEl('form', {
+    method: 'post',
+    id: 'voucher-bulk-form',
+    action: '/vouchers/bulk/',
+    'data-asynctask': '',
+});
+const bulkCodes = new FakeEl('textarea', { name: 'codes', value: '' });
+bulkCodes.form = bulkForm;
+bulkForm.appendChild(bulkCodes);
+
+const allForms = [confirmForm, downloadForm, teamForm, bulkForm];
 const modalCalls = [];
 let nextModalResult = true;
 
@@ -411,7 +421,10 @@ await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(confirmedClick.defaultPrevented, true);
 assert.deepEqual(navigations, ['http://testserver/control/event/org/evt/settings/']);
 
-// Validation-failed submit preserves dirty state; successful submit clears only that form.
+teamForm.requestSubmit = () => {
+    dispatch('submit', { target: teamForm });
+};
+// Validation-failed submit preserves dirty state; another dirty form guards submit until confirmed.
 dispatch('focusin', { target: confirmCheckbox });
 confirmCheckbox.checked = true;
 dispatch('change', { target: confirmCheckbox });
@@ -420,9 +433,50 @@ const invalidSubmit = dispatch('submit', { target: teamForm, defaultPrevented: t
 assert.equal(invalidSubmit.defaultPrevented, true);
 assert.equal(mod.isDirty(teamForm), true, 'prevented save preserves dirty state');
 
-dispatch('submit', { target: teamForm });
-assert.equal(mod.isDirty(teamForm), false, 'non-prevented save marks submitted form clean');
+nextModalResult = false;
+const guardedSubmit = dispatch('submit', { target: teamForm });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(guardedSubmit.defaultPrevented, true, 'dirty other form guards navigation submit');
+assert.equal(mod.isDirty(teamForm), true, 'cancelling guarded submit preserves teamForm dirty state');
+
+nextModalResult = true;
+const confirmedSubmit = dispatch('submit', { target: teamForm });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(confirmedSubmit.defaultPrevented, true);
+assert.equal(mod.isDirty(teamForm), false, 'confirming guarded submit clears submitted form');
 assert.equal(mod.isDirty(confirmForm), true, 'saving teamForm does not clear confirmForm');
+
+// Current-URL links are guarded when dirty; fragment-only links remain exempt.
+const currentUrlLink = new FakeEl('a', { href: 'http://testserver/control/event/org/evt/anonymize/' });
+nextModalResult = false;
+const currentUrlClick = dispatch('click', { button: 0, target: currentUrlLink });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(currentUrlClick.defaultPrevented, true, 'link to current URL must be guarded when dirty');
+
+const fragmentLink = new FakeEl('a', { href: '#danger-zone-tab' });
+const fragmentClick = dispatch('click', { button: 0, target: fragmentLink });
+assert.equal(fragmentClick.defaultPrevented, false, 'fragment-only link stays exempt');
+
+// Persistent form[data-asynctask] (non-download) is tracked, cleared on success,
+// and guards non-download async redirect when another form is dirty.
+dispatch('focusin', { target: bulkCodes });
+bulkCodes.value = 'CODE-1';
+dispatch('input', { target: bulkCodes });
+assert.equal(mod.isDirty(bulkForm), true, 'persistent async form is tracked');
+
+lastAjaxOpts = null;
+asyncSubmitHandler.fn.call(bulkForm, { preventDefault() {} });
+nextModalResult = false;
+const blockedRedirect = 'http://testserver/control/event/org/evt/vouchers/';
+lastAjaxOpts.success.call(bulkForm, { redirect: blockedRedirect, success: true });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(mod.isDirty(bulkForm), false, 'async success clears submitted async form');
+assert.notEqual(globalThis.window.location.href, blockedRedirect, 'async redirect blocked when confirmForm dirty');
+
+nextModalResult = true;
+lastAjaxOpts.success.call(bulkForm, { redirect: blockedRedirect, success: true });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(globalThis.window.location.href, blockedRedirect, 'confirming async redirect navigates');
 """
     result = subprocess.run(
         [
@@ -433,6 +487,188 @@ assert.equal(mod.isDirty(confirmForm), true, 'saving teamForm does not clear con
             str(REPO_APP_DIR / 'eventyay/static/common/js/unsavedChanges.js'),
             str(REPO_APP_DIR / 'eventyay/static/pretixbase/js/asynctask.js'),
             str(REPO_APP_DIR / 'eventyay/static/pretixcontrol/js/ui/main.js'),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, f'{result.stdout}\n{result.stderr}'
+
+
+def test_preview_target_and_ajax_filter_default_prevented_in_node():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to verify preview target and ajax-filter behavior.'
+
+    node_script = r"""
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+
+const [unsavedPath, ajaxFilterPath] = process.argv.slice(1);
+
+const docListeners = {};
+const iframeListeners = {};
+const modalResults = [];
+let nextModalResult = false;
+let fetchCalls = 0;
+
+class FakeEl {
+    constructor(tag, attrs = {}) {
+        this.tagName = tag.toUpperCase();
+        this.attrs = { ...attrs };
+        this.name = attrs.name || '';
+        this.id = attrs.id || '';
+        this.type = attrs.type || '';
+        this.value = attrs.value ?? '';
+        this.href = attrs.href || '';
+        this.parentElement = null;
+        this.elements = [];
+        this.classList = {
+            contains: (c) => (this.attrs.class || '').split(/\s+/).includes(c),
+            add() {},
+            remove() {},
+        };
+    }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    getAttribute(k) { return this.hasAttribute(k) ? String(this.attrs[k]) : null; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    addEventListener(t, fn) { (iframeListeners[t] = iframeListeners[t] || []).push(fn); }
+    querySelectorAll() { return []; }
+    querySelector() { return null; }
+    closest(sel) {
+        let cur = this;
+        while (cur) {
+            if (sel === 'form' && cur.tagName === 'FORM') return cur;
+            if (sel === '.filter-form' && cur.classList.contains('filter-form')) return cur;
+            if (sel === '[data-unsaved-ignore]' && cur.hasAttribute('data-unsaved-ignore')) return cur;
+            if (sel === 'a[href]' && cur.tagName === 'A' && cur.hasAttribute('href')) return cur;
+            if (sel === '.pagination-container a, .pagination a, .gc-pagination a' && cur._isPagination) return cur;
+            if (sel === '.btn-clear-filter' && cur.classList.contains('btn-clear-filter')) return cur;
+            cur = cur.parentElement;
+        }
+        return null;
+    }
+}
+
+const invoiceForm = new FakeEl('form', { method: 'post', id: 'invoicing-form' });
+const issuerInput = new FakeEl('input', { type: 'text', name: 'issuer', value: 'Org A' });
+issuerInput.form = invoiceForm;
+issuerInput.parentElement = invoiceForm;
+invoiceForm.elements.push(issuerInput);
+
+const previewBtn = new FakeEl('button', { type: 'submit', formtarget: 'preview-iframe' });
+previewBtn.form = invoiceForm;
+const blankSubmitter = new FakeEl('button', { type: 'submit', formtarget: '_blank' });
+blankSubmitter.form = invoiceForm;
+
+const filterForm = new FakeEl('form', { method: 'get', class: 'filter-form' });
+const filterInput = new FakeEl('input', { type: 'text', name: 'q', value: '' });
+filterInput.form = filterForm;
+filterInput.parentElement = filterForm;
+filterForm.elements.push(filterInput);
+
+const previewIframe = new FakeEl('iframe', { id: 'preview-iframe', name: 'preview-iframe' });
+previewIframe.contentDocument = { contentType: 'text/html', querySelector: () => ({}) };
+
+const resultsRegion = new FakeEl('div', { 'data-ajax-results-region': '' });
+const paginationLink = new FakeEl('a', { href: '?page=2' });
+paginationLink._isPagination = true;
+
+globalThis.window = {
+    location: { href: 'http://testserver/control/event/org/evt/invoicing/' },
+    addEventListener() {},
+    setTimeout,
+    clearTimeout,
+    showConfirmDialog(opts) {
+        modalResults.push(opts);
+        return Promise.resolve(nextModalResult);
+    },
+};
+globalThis.document = {
+    readyState: 'complete',
+    body: null,
+    addEventListener(t, fn, cap) {
+        docListeners[t] = docListeners[t] || [];
+        docListeners[t].push({ fn, cap: Boolean(cap) });
+    },
+    querySelectorAll(sel) {
+        if (sel === 'form') return [invoiceForm, filterForm];
+        if (sel === 'iframe[name]') return [previewIframe];
+        return [];
+    },
+    querySelector(sel) {
+        if (sel === '[data-ajax-results-region]') return resultsRegion;
+        return null;
+    },
+    getElementById: () => null,
+};
+globalThis.fetch = () => {
+    fetchCalls += 1;
+    return Promise.resolve({ ok: true, text: async () => '' });
+};
+globalThis.FormData = class { entries() { return [][Symbol.iterator](); } };
+
+const mod = await import(pathToFileURL(unsavedPath).href);
+vm.runInThisContext(fs.readFileSync(ajaxFilterPath, 'utf8'), { filename: ajaxFilterPath });
+
+const dispatch = (type, payload) => {
+    const evt = {
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        ...payload,
+    };
+    const handlers = (docListeners[type] || []).slice().sort((a, b) => Number(b.cap) - Number(a.cap));
+    handlers.forEach((entry) => entry.fn(evt));
+    return evt;
+};
+
+// Dirty invoiceForm.
+dispatch('focusin', { target: issuerInput });
+issuerInput.value = 'Org B';
+dispatch('input', { target: issuerInput });
+assert.equal(mod.isDirty(invoiceForm), true);
+
+// Non-current target (_blank) must NOT markClean on submit.
+dispatch('submit', { target: invoiceForm, submitter: blankSubmitter });
+assert.equal(mod.isDirty(invoiceForm), true, '_blank submit keeps form dirty');
+
+// Preview iframe submit: stays dirty before load and when preview HTML contains errors; resets baseline on success.
+dispatch('submit', { target: invoiceForm, submitter: previewBtn });
+assert.equal(mod.isDirty(invoiceForm), true, 'preview submit keeps form dirty until iframe loads');
+(iframeListeners.load || []).forEach((fn) => fn());
+assert.equal(mod.isDirty(invoiceForm), true, 'failed preview HTML preserves dirty state');
+
+dispatch('submit', { target: invoiceForm, submitter: previewBtn });
+previewIframe.contentDocument = { contentType: 'application/pdf', querySelector: () => null };
+(iframeListeners.load || []).forEach((fn) => fn());
+assert.equal(mod.isDirty(invoiceForm), false, 'successful preview resets baseline clean');
+
+// Dirty invoiceForm again and verify ajax-filter stops when unsavedChanges calls preventDefault().
+issuerInput.value = 'Org C';
+dispatch('input', { target: issuerInput });
+assert.equal(mod.isDirty(invoiceForm), true);
+
+nextModalResult = false;
+const blockedFilterSubmit = dispatch('submit', { target: filterForm });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(blockedFilterSubmit.defaultPrevented, true);
+assert.equal(fetchCalls, 0, 'ajax-filter submit handler stops when defaultPrevented');
+
+const blockedPaginationClick = dispatch('click', { button: 0, target: paginationLink });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(blockedPaginationClick.defaultPrevented, true);
+assert.equal(fetchCalls, 0, 'ajax-filter pagination handler stops when defaultPrevented');
+assert.equal(modalResults.length, 2);
+"""
+    result = subprocess.run(
+        [
+            node,
+            '--input-type=module',
+            '-e',
+            node_script,
+            str(REPO_APP_DIR / 'eventyay/static/common/js/unsavedChanges.js'),
+            str(REPO_APP_DIR / 'eventyay/static/eventyay-common/js/ajax-filter.js'),
         ],
         check=False,
         capture_output=True,

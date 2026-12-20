@@ -13,6 +13,9 @@ const IGNORED_INPUT_TYPES = new Set(['submit', 'button', 'reset', 'image'])
 
 const baselines = new WeakMap()
 const dirtyForms = new WeakSet()
+const pendingPreviewForms = new Map()
+const boundPreviewIframes = new WeakSet()
+const bypassedSubmitForms = new WeakSet()
 const customSources = new Map()
 let fallbackSourceSeq = 0
 let initialized = false
@@ -36,8 +39,8 @@ const isTrackableForm = (form) => {
     }
     if (
         form.hasAttribute('data-unsaved-ignore') ||
-        form.hasAttribute('data-asynctask') ||
         form.hasAttribute('data-asynctask-download') ||
+        form.hasAttribute('data-asynctask-print') ||
         form.hasAttribute('data-import-task') ||
         form.hasAttribute('data-confirm')
     ) {
@@ -277,22 +280,30 @@ const isDirty = (target) => {
     return isAnyDirty()
 }
 
-const isAnyDirty = () => {
+const hasOtherDirty = (excludedTarget = null) => {
     if (typeof document !== 'undefined') {
         const forms = document.querySelectorAll('form')
         for (let i = 0; i < forms.length; i += 1) {
+            if (forms[i] === excludedTarget) {
+                continue
+            }
             if (baselines.has(forms[i]) && evaluateForm(forms[i])) {
                 return true
             }
         }
     }
-    for (const source of customSources.values()) {
+    for (const [key, source] of customSources.entries()) {
+        if (source === excludedTarget || key === excludedTarget) {
+            continue
+        }
         if (typeof source.isDirty === 'function' && source.isDirty()) {
             return true
         }
     }
     return false
 }
+
+const isAnyDirty = () => hasOtherDirty(null)
 
 const shouldIgnoreLink = (link) => {
     if (link.hasAttribute('download') || link.hasAttribute('data-unsaved-allow')) {
@@ -319,15 +330,7 @@ const shouldIgnoreLink = (link) => {
     try {
         const baseHref = typeof window !== 'undefined' && window.location ? window.location.href : 'http://localhost/'
         const dest = new URL(link.href || rawHref, baseHref)
-        const current = new URL(baseHref)
         if (dest.protocol !== 'http:' && dest.protocol !== 'https:') {
-            return true
-        }
-        if (
-            dest.origin === current.origin &&
-            dest.pathname === current.pathname &&
-            dest.search === current.search
-        ) {
             return true
         }
     } catch (error) {
@@ -456,13 +459,131 @@ const onFormMutation = (event) => {
     }
 }
 
-const onFormSubmit = (event) => {
-    if (event.defaultPrevented) {
+const getSubmitTarget = (form, submitter) => {
+    const submitterTarget =
+        submitter && typeof submitter.getAttribute === 'function' ? submitter.getAttribute('formtarget') : ''
+    const formTarget = form && typeof form.getAttribute === 'function' ? form.getAttribute('target') : ''
+    return (submitterTarget || formTarget || '').trim()
+}
+
+const findTargetIframe = (target) => {
+    if (!target || typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+        return null
+    }
+    const iframes = document.querySelectorAll('iframe[name]')
+    for (let i = 0; i < iframes.length; i += 1) {
+        if (iframes[i].getAttribute('name') === target) {
+            return iframes[i]
+        }
+    }
+    return null
+}
+
+const isPreviewResponseFailure = (iframe) => {
+    try {
+        const doc = iframe.contentDocument
+        if (!doc) {
+            return false
+        }
+        const contentType = String(doc.contentType || '').toLowerCase()
+        if (contentType && !contentType.includes('html')) {
+            return false
+        }
+        return Boolean(doc.querySelector?.('.has-error, .alert-danger, .errorlist'))
+    } catch (error) {
+        console.debug('unsavedChanges: unable to inspect preview iframe document', { error })
+        return false
+    }
+}
+
+const bindPreviewIframeLoad = (iframe) => {
+    if (!iframe || boundPreviewIframes.has(iframe) || typeof iframe.addEventListener !== 'function') {
         return
     }
-    if (isFormElement(event.target)) {
-        markClean(event.target)
+    boundPreviewIframes.add(iframe)
+    iframe.addEventListener('load', () => {
+        const name = iframe.getAttribute('name')
+        const form = name ? pendingPreviewForms.get(name) : null
+        if (!form) {
+            return
+        }
+        pendingPreviewForms.delete(name)
+        if (!isPreviewResponseFailure(iframe)) {
+            resetBaseline(form)
+        }
+    })
+}
+
+const isNavigationFormSubmit = (form, submitter) => {
+    if (!isFormElement(form)) {
+        return false
     }
+    if (
+        form.hasAttribute('data-unsaved-allow') ||
+        form.hasAttribute('data-asynctask') ||
+        form.hasAttribute('data-asynctask-download') ||
+        form.hasAttribute('data-asynctask-print') ||
+        form.hasAttribute('data-import-task')
+    ) {
+        return false
+    }
+    const target = getSubmitTarget(form, submitter).toLowerCase()
+    return !target || target === '_self'
+}
+
+const resubmitForm = (form, submitter) => {
+    bypassedSubmitForms.add(form)
+    try {
+        if (typeof form.requestSubmit === 'function') {
+            if (submitter && submitter.form === form) {
+                form.requestSubmit(submitter)
+            } else {
+                form.requestSubmit()
+            }
+        } else if (typeof form.submit === 'function') {
+            markClean(form)
+            form.submit()
+        }
+    } finally {
+        bypassedSubmitForms.delete(form)
+    }
+}
+
+const onFormSubmitGuard = (event) => {
+    if (event.defaultPrevented || !isFormElement(event.target)) {
+        return
+    }
+    const form = event.target
+    if (bypassedSubmitForms.has(form)) {
+        return
+    }
+    const submitter = event.submitter || null
+    if (!isNavigationFormSubmit(form, submitter) || !hasOtherDirty(form)) {
+        return
+    }
+    event.preventDefault()
+    confirmLeave().then((leave) => {
+        if (leave) {
+            resubmitForm(form, submitter)
+        }
+    })
+}
+
+const onFormSubmit = (event) => {
+    if (event.defaultPrevented || !isFormElement(event.target)) {
+        return
+    }
+    const form = event.target
+    const target = getSubmitTarget(form, event.submitter)
+    if (target && target.toLowerCase() !== '_self') {
+        const iframe = findTargetIframe(target)
+        if (iframe) {
+            pendingPreviewForms.set(target, form)
+            bindPreviewIframeLoad(iframe)
+        }
+        return
+    }
+    markClean(form)
 }
 
 const onDocumentClick = (event) => {
@@ -517,6 +638,7 @@ const api = {
     markClean,
     resetBaseline,
     isDirty,
+    hasOtherDirty,
     isAnyDirty,
     confirmLeave,
 }
@@ -537,6 +659,7 @@ const initUnsavedChanges = () => {
     document.addEventListener('focusin', onInteractionStart, true)
     document.addEventListener('input', onFormMutation, true)
     document.addEventListener('change', onFormMutation, true)
+    document.addEventListener('submit', onFormSubmitGuard, true)
     document.addEventListener('submit', onFormSubmit)
     document.addEventListener('click', onDocumentClick)
 }
@@ -545,6 +668,7 @@ initUnsavedChanges()
 
 export {
     confirmLeave,
+    hasOtherDirty,
     initUnsavedChanges,
     isAnyDirty,
     isDirty,
