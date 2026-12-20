@@ -241,7 +241,7 @@ def test_speaker_photo_crop_on_organizer_forms(orga_client, event, speaker_profi
         profile.refresh_from_db()
         with Image.open(profile.photo) as photo:
             assert photo.size == (650, 650)
-            assert photo.getpixel((10, 10)) == (0, 0, 255)
+            assert photo.getextrema() == ((0, 0), (0, 0), (255, 255))
 
 
 @pytest.mark.django_db

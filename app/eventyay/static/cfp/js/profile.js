@@ -75,37 +75,53 @@ function initSpeakerPhoto(form) {
 
     function startCrop(files) {
         const {naturalWidth: width, naturalHeight: height} = image
-        const side = Math.min(width, height)
-        zoom.value = 1
-        zoom.max = side / minSide
-        zoom.disabled = side === minSide
+        stage.style.setProperty('--photo-ratio', width / height)
         apply.disabled = true
         dialog.showModal()
-        // Keep the entire square viewport covered. The maximum zoom leaves
-        // exactly 600 source pixels visible regardless of the screen size.
+
+        let correctingSize = false
+        const fitRatio = () => Math.min(stage.clientWidth / width, stage.clientHeight / height)
         cropper = new Cropper(image, {
             aspectRatio: 1,
-            viewMode: 3,
+            viewMode: 1,
             minContainerWidth: 0,
             minContainerHeight: 0,
             autoCropArea: 1,
             dragMode: 'move',
-            cropBoxMovable: false,
-            cropBoxResizable: false,
             toggleDragModeOnDblclick: false,
             checkOrientation: false, // Native image decoding already applies EXIF orientation.
             preview: dialog.querySelector('.speaker-crop-preview'),
             crop(event) {
                 const size = Math.round(event.detail.width)
-                dimensions.textContent = `${size} \u00d7 ${size}`
+                // Cropper reports the selection in original pixels, even after zoom or resize.
                 apply.disabled = size < minSide
+                if (apply.disabled && !correctingSize) {
+                    // setData emits another crop event synchronously.
+                    correctingSize = true
+                    cropper.setData({width: minSide, height: minSide})
+                    correctingSize = false
+                    return
+                }
+                dimensions.textContent = `${size} \u00d7 ${size} px`
+                const scale = cropper.getCropBoxData().width / fitRatio()
+                zoom.max = Math.max(1, scale / minSide)
+                zoom.value = scale / event.detail.width
+                zoom.disabled = Math.round(scale) <= minSide
             },
             zoom(event) {
-                const factor = event.detail.ratio * side / cropper.getCropBoxData().width
-                if (factor > side / minSide + 1e-6 || factor < 1 - 1e-6) event.preventDefault()
-                else zoom.value = factor
+                const max = cropper.getCropBoxData().width / minSide
+                if (event.detail.ratio > max + 1e-6 || event.detail.ratio < fitRatio() - 1e-6) {
+                    event.preventDefault()
+                }
             },
         })
+        zoom.oninput = () => {
+            const box = cropper.getCropBoxData()
+            cropper.zoomTo(zoom.valueAsNumber * fitRatio(), {
+                x: box.left + box.width / 2,
+                y: box.top + box.height / 2,
+            })
+        }
         apply.onclick = () => {
             const data = cropper.getData()
             const size = Math.round(data.width)
@@ -133,22 +149,28 @@ function initSpeakerPhoto(form) {
         }
     }
 
-    zoom.addEventListener('input', () => {
-        const side = Math.min(image.naturalWidth, image.naturalHeight)
-        cropper.zoomTo(zoom.valueAsNumber * cropper.getCropBoxData().width / side)
-    })
     stage.addEventListener('keydown', event => {
         const moves = {ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5]}
         if (moves[event.key]) {
             event.preventDefault()
-            cropper.move(...moves[event.key])
+            const box = cropper.getCropBoxData()
+            const [dx, dy] = moves[event.key]
+            cropper.setCropBoxData({left: box.left + dx, top: box.top + dy})
+            // Pan the zoomed image once the selection reaches the viewport edge.
+            const moved = cropper.getCropBoxData()
+            const panX = moved.left - box.left - dx
+            const panY = moved.top - box.top - dy
+            if (panX || panY) cropper.move(panX, panY)
         }
     })
-    dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close())
+    for (const cancel of dialog.querySelectorAll('[data-cancel]')) {
+        cancel.addEventListener('click', () => dialog.close())
+    }
     dialog.addEventListener('close', () => {
         cropper.destroy()
         cropper = null
         apply.onclick = null
+        zoom.oninput = null
         image.removeAttribute('src')
     })
 

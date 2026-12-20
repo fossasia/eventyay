@@ -686,7 +686,15 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     assert help_text == checkbox.parent.find_next_sibling('small')
     assert help_text.get_text(strip=True) == 'Copy your account photo to this event when you save.'
     controls = doc.select_one('[data-event-photo-controls]')
-    assert controls.select_one('dialog.speaker-crop [data-apply]')
+    dialog = controls.select_one('dialog.speaker-crop')
+    assert dialog.find(id=dialog['aria-labelledby']).get_text(strip=True) == 'Crop Image'
+    assert dialog.select_one('.modal-header button[data-cancel][aria-label="Close"]')
+    assert dialog.select_one('.modal-footer .btn-secondary[data-cancel]')
+    assert dialog.select_one('.modal-footer .btn-primary[data-apply]')
+    assert dialog.select_one('.speaker-crop-preview')
+    zoom = dialog.select_one('input[type="range"]')
+    assert dialog.find('label', attrs={'for': zoom['id']}).get_text(strip=True) == 'Zoom'
+    assert controls.select_one('label[for="id_avatar"]')
     assert controls.select_one('input[name="avatar_crop"]')
     assert controls.select_one('.eventyay-image-replace')
     assert controls.select_one('.eventyay-image-delete')
@@ -759,7 +767,7 @@ def test_cfp_wizard_keeps_selected_crop(authenticated_client, user_with_defaults
         profile = SpeakerProfile.objects.get(user=user_with_defaults, event=event)
         with Image.open(profile.photo) as photo:
             assert photo.size == (740, 740)
-            assert photo.getpixel((730, 730)) == (0, 0, 255)
+            assert photo.getextrema() == ((0, 0), (0, 0), (255, 255))
 
 
 @pytest.mark.django_db

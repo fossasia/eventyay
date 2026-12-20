@@ -5,7 +5,7 @@
 
 
 <div class="avatar-form form-group row">
-    <label class="col-md-3 col-form-label">
+    <label class="col-md-3 col-form-label" for="{{ form.avatar.id_for_label }}">
         <span>{{ form.avatar.label }}<span class="d-inline text-danger">{% if form.avatar.field.required or form.avatar.field.widget.is_required %} *{% endif %}</span></span>
         {% if not form.avatar.field.required and not form.avatar.field.widget.is_required %}<span class="optional">{% translate "Optional" %}</span>{% endif %}
     </label>
@@ -25,12 +25,8 @@
             {% endif %}
         {% endif %}
         <fieldset data-event-photo-controls>
-            <div class="d-flex align-items-start hide-label">
-                <div>
-                    <div class="avatar-upload hide-label">
-                        {{ form.avatar.as_field_group }}
-                    </div>
-                </div>
+            <div class='avatar-upload'>
+                {{ form.avatar }}
                 {% with preview_url=form.avatar_preview_url %}
                     <div class="form-image-preview {% if not preview_url %}d-none{% endif %}">
                         <a href="{{ preview_url }}" data-lightbox="{{ preview_url }}">
@@ -51,22 +47,40 @@
                  data-too-many-pixels='{{ form.photo_messages.too_many_pixels }}'
                  data-too-small='{{ form.photo_messages.too_small }}'
                  data-animated='{{ form.photo_messages.animated }}'></div>
+            {% for error in form.avatar.errors %}
+                <div class='invalid-feedback d-block'>{{ error }}</div>
+            {% endfor %}
+            {% if form.avatar.help_text %}
+                <small class='form-text text-muted' id='{{ form.avatar.auto_id }}_helptext'>{{ form.avatar.help_text }}</small>
+            {% endif %}
             <dialog class='speaker-crop' aria-labelledby='{{ form.avatar.auto_id }}-crop-title'>
-                <h4 id='{{ form.avatar.auto_id }}-crop-title'>{% translate 'Crop Image' %}</h4>
-                <p>{% translate 'Drag the photo or use the arrow keys to position it.' %}</p>
-                <div class='speaker-crop-stage' tabindex='0'>
-                    <img alt='{% translate "Speaker photo" %}'>
+                <div class='modal-header'>
+                    <h4 class='modal-title' id='{{ form.avatar.auto_id }}-crop-title'>{% translate 'Crop Image' %}</h4>
+                    <button type='button' class='close' data-cancel aria-label='{% translate "Close" %}'>
+                        <span aria-hidden='true'>&times;</span>
+                    </button>
                 </div>
-                <div class='speaker-crop-controls'>
-                    <label>
-                        {% translate 'Zoom' %}
-                        <span class='speaker-crop-size'></span>
-                        <input type='range' min='1' step='any' value='1'>
-                    </label>
-                    <div class='speaker-crop-preview'></div>
+                <div class='modal-body'>
+                    <div class='speaker-crop-stage' tabindex='0' role='group' aria-label='{% translate "Crop area" %}'
+                         aria-describedby='{{ form.avatar.auto_id }}-crop-help'>
+                        <img alt='{% translate "Speaker photo" %}'>
+                    </div>
+                    <p class='text-muted' id='{{ form.avatar.auto_id }}-crop-help'>
+                        {% translate 'Drag the square or use the arrow keys to move it. Drag a corner to resize it.' %}
+                    </p>
+                    <div class='speaker-crop-controls'>
+                        <div class='speaker-crop-preview' aria-hidden='true'></div>
+                        <div>
+                            {% translate 'Preview' %}
+                            <span class='speaker-crop-size text-muted'></span>
+                        </div>
+                        <label for='{{ form.avatar.auto_id }}-zoom'>{% translate 'Zoom' %}</label>
+                        <input id='{{ form.avatar.auto_id }}-zoom' type='range' min='1' step='any' value='1'>
+                    </div>
                 </div>
-                <div class='speaker-crop-actions'>
-                    <button type='button' class='btn btn-outline-info' data-cancel>{% translate 'Cancel' %}</button>
+                <div class='modal-footer'>
+                    <small class='text-muted'>{% translate 'Minimum crop size: 600 × 600 pixels.' %}</small>
+                    <button type='button' class='btn btn-secondary' data-cancel>{% translate 'Cancel' %}</button>
                     <button type='button' class='btn btn-primary' data-apply disabled>{% translate 'Apply Crop' %}</button>
                 </div>
             </dialog>
