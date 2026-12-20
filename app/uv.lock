@@ -1212,7 +1212,7 @@ wheels = [
 [[package]]
 name = "eventyay-business"
 version = "1.0.0"
-source = { git = "https://github.com/fossasia/eventyay-business.git?branch=main#24a519a435f9d3e18d08761fd876fe8225db6655" }
+source = { git = "https://github.com/fossasia/eventyay-business.git?branch=main#acd4c98886aaaaf59f5cf2964d806680f2f7e0db" }
 dependencies = [
     { name = "unilimit" },
 ]
@@ -1229,7 +1229,7 @@ dependencies = [
 [[package]]
 name = "eventyay-interpretation"
 version = "0.1.0"
-source = { git = "https://github.com/fossasia/eventyay-interpretation.git?branch=main#9714389e75910d27c2405d75932f1b7ab52dde0b" }
+source = { git = "https://github.com/fossasia/eventyay-interpretation.git?branch=main#23164ed98dc836df73fa5fe5b2e4f1fdf3a651ba" }
 dependencies = [
     { name = "cryptography" },
     { name = "requests" },
@@ -1248,7 +1248,7 @@ dependencies = [
 [[package]]
 name = "eventyay-stripe"
 version = "1.0.1"
-source = { git = "https://github.com/fossasia/eventyay-stripe.git?branch=main#b7af9921207a21f5c66f807d4a355f657361952c" }
+source = { git = "https://github.com/fossasia/eventyay-stripe.git?branch=main#fee7cc5436554a7b241c0208afcbb2567c7301f2" }
 dependencies = [
     { name = "pydantic" },
     { name = "stripe" },
@@ -1257,7 +1257,7 @@ dependencies = [
 [[package]]
 name = "eventyay-teamshifts"
 version = "0.1.0"
-source = { git = "https://github.com/fossasia/eventyay-teamshifts.git?branch=main#d53fea633f8417ab1e4a0bc9ed379e651d554a5c" }
+source = { git = "https://github.com/fossasia/eventyay-teamshifts.git?branch=main#5c28f133cd8a35bfb3607575b9b84172a3407b69" }
 
 [[package]]
 name = "eventyay-unified"
@@ -1744,7 +1744,7 @@ wheels = [
 [[package]]
 name = "exhibition"
 version = "0.1.0"
-source = { git = "https://github.com/fossasia/eventyay-exhibition.git?branch=main#742f44d463884c11d1375c57fd836c2f840ee636" }
+source = { git = "https://github.com/fossasia/eventyay-exhibition.git?branch=main#822d3ae547b5a8cea7cf5d5f6028f23d3a3e7be3" }
 
 [[package]]
 name = "faker"
