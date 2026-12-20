@@ -13,6 +13,12 @@
     {% if request.GET.missing_reviews == '1' %}
         <input type="hidden" name="missing_reviews" value="1">
     {% endif %}
+    {% if request.GET.pending_reviews == '1' %}
+        <input type="hidden" name="pending_reviews" value="1">
+    {% endif %}
+    {% if preserved_review_count and max_review_count < 2 %}
+        <input type="hidden" name="review-count" value="{{ preserved_review_count }}">
+    {% endif %}
 {% endblock extra_filter_fields %}
 
 {% block before_form %}

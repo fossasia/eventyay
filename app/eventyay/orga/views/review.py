@@ -98,9 +98,21 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
                 )
             )
             queryset = self.filter_range(queryset)
-            if self.request.GET.get('missing_reviews') == '1':
-                missing_ids = get_missing_reviews(event, user).values_list('pk', flat=True)
-                queryset = queryset.filter(pk__in=missing_ids)
+            pending_reviews = self.request.GET.get('pending_reviews') == '1'
+            missing_reviews = self.request.GET.get('missing_reviews') == '1'
+            if pending_reviews or missing_reviews:
+                pending_ids = set(get_missing_reviews(event, user).values_list('pk', flat=True))
+                if pending_reviews and (
+                    is_admin_mode_active(self.request)
+                    or user.has_perm('base.orga_update_submission', event)
+                ):
+                    pending_ids.update(
+                        queryset.filter(
+                            state=SubmissionStates.SUBMITTED,
+                            review_count=0,
+                        ).values_list('pk', flat=True)
+                    )
+                queryset = queryset.filter(pk__in=pending_ids)
             user_reviews = Review.objects.filter(user=user, submission_id=OuterRef('pk')).values('score')
             queryset = (
                 annotate_reviewer_access(queryset, event, user)
@@ -329,6 +341,7 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
         result['missing_reviews'] = missing_reviews.count()
         result['next_submission'] = missing_reviews[0] if missing_reviews else None
         result['pagination_sizes'] = [50, 100, 250, 100_000]
+        result['preserved_review_count'] = self.request.GET.get('review-count', '')
         return result
 
     def get_pending(self, request):

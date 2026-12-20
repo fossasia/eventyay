@@ -559,6 +559,23 @@ def test_transit_refunds_unslotted_sessions_and_submission_manager_with_active_r
                 submission_type=sub_type,
                 content_locale='en',
             )
+            reviewed = Submission.objects.create(
+                event=event,
+                title='Already Reviewed Submitted Proposal',
+                state=SubmissionStates.SUBMITTED,
+                submission_type=sub_type,
+                content_locale='en',
+            )
+            Review.objects.create(
+                submission=reviewed,
+                user=User.objects.create_user(
+                    email='phase-reviewer@example.com',
+                    password='pass',
+                    fullname='Phase Reviewer',
+                    locale='en',
+                ),
+                score=3,
+            )
             # Confirmed submission with NO TalkSlot row at all on wip_schedule.
             Submission.objects.create(
                 event=event,
@@ -612,13 +629,19 @@ def test_transit_refunds_unslotted_sessions_and_submission_manager_with_active_r
         == f'{event.orga_urls.reviews}?state=submitted&review-count=0,0'
     )
 
-    # Deactivate review phase -> fallback links directly to submissions workflow.
+    # Deactivate review phase -> fallback links to unreviewed submitted proposals.
     with scope(event=event):
         ReviewPhase.objects.filter(event=event).update(is_active=False)
     fallback_resp = organizer_client.get(f'{dashboard_url}?refresh=1')
     assert fallback_resp.status_code == 200
     fallback_cards = _cards_by_title(fallback_resp.content.decode())
-    assert fallback_cards['Proposals requiring review']['cta_url'] == f'{event.orga_urls.submissions}?state=submitted'
+    fallback_url = f'{event.orga_urls.submissions}?state=submitted&unreviewed=1'
+    assert fallback_cards['Proposals requiring review']['cta_url'] == fallback_url
+    fallback_list = organizer_client.get(fallback_url)
+    assert fallback_list.status_code == 200
+    fallback_html = fallback_list.content.decode()
+    assert 'Active Phase Submitted Proposal' in fallback_html
+    assert 'Already Reviewed Submitted Proposal' not in fallback_html
 
 
 @pytest.mark.django_db
@@ -872,6 +895,13 @@ def test_dual_role_manager_and_reviewer_combines_and_deduplicates_reviews(
     assert resp.status_code == 200
     cards = _cards_by_title(resp.content.decode())
     assert cards['Proposals requiring review']['count'] == 2
+    dual_url = cards['Proposals requiring review']['cta_url']
+    assert dual_url == f'{event.orga_urls.reviews}?state=submitted&pending_reviews=1'
+    dual_list = client.get(dual_url)
+    assert dual_list.status_code == 200
+    dual_html = dual_list.content.decode()
+    assert 'Track A Proposal' in dual_html
+    assert 'Track B Proposal' in dual_html
 
 
 @pytest.mark.django_db

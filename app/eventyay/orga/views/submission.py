@@ -1188,7 +1188,10 @@ class BaseSubmissionList(Sortable, ReviewerSubmissionFilter, PaginationMixin, Li
         qs = super().get_queryset(for_review=for_review, include_deleted=True).order_by('-id')
         if not self.filter_form.is_valid():
             return qs.exclude(state=SubmissionStates.DELETED)
-        return self.filter_form.filter_queryset(qs)
+        qs = self.filter_form.filter_queryset(qs)
+        if self.request.GET.get('unreviewed') == '1':
+            qs = qs.filter(reviews__isnull=True)
+        return qs
 
     def get_queryset(self):
         return self.sort_queryset(self._get_base_queryset()).distinct()

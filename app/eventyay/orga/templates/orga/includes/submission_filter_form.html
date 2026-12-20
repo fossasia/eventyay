@@ -19,6 +19,7 @@
         {% if request.GET.answer__options %} <input type="hidden" name="answer__options" value="{{ request.GET.answer__options }}"> {% endif %}
         {% if request.GET.answer %} <input type="hidden" name="answer" value="{{ request.GET.answer }}"> {% endif %}
         {% if request.GET.unanswered %} <input type="hidden" name="unanswered" value="{{ request.GET.unanswered }}"> {% endif %}
+        {% if request.GET.unreviewed == '1' %} <input type="hidden" name="unreviewed" value="1"> {% endif %}
 
         <button class="btn btn-success" type="submit">{% translate "Search" %}</button>
     </form>

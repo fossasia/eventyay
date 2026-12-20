@@ -482,15 +482,12 @@ def build_event_action_cards(
                 if eid in events_by_id
             }
 
-            can_list_reviews_by_event: dict[int, bool] = {}
             reviewer_review_pks: dict[int, set[int]] = {}
             rev_q = Q()
             for eid in talk_ids:
                 if eid not in active_phase_by_event:
-                    can_list_reviews_by_event[eid] = False
                     continue
                 can_list = admin_mode or (eid in reviewer_or_manager_event_ids)
-                can_list_reviews_by_event[eid] = can_list
                 can_review, visibility = active_phase_by_event[eid]
                 if eid in reviewer_id_set and can_review and can_list:
                     rev_tracks = (
@@ -534,12 +531,16 @@ def build_event_action_cards(
                     continue
                 event_obj = events_by_id[eid]
                 review_counts[eid] = len(combined_pks)
-                if rev_pks:
+                can_open_reviews = admin_mode or eid in reviewer_or_manager_event_ids
+                extra_manager_pks = mgr_pks - rev_pks
+                if rev_pks and extra_manager_pks:
+                    review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted&pending_reviews=1'
+                elif rev_pks:
                     review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted&missing_reviews=1'
-                elif can_list_reviews_by_event.get(eid) and eid in active_phase_by_event:
+                elif can_open_reviews and eid in active_phase_by_event:
                     review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted&review-count=0,0'
                 else:
-                    review_urls[eid] = f'{event_obj.orga_urls.submissions}?state=submitted'
+                    review_urls[eid] = f'{event_obj.orga_urls.submissions}?state=submitted&unreviewed=1'
 
             if proposal_ids:
                 acc_q = Q()
