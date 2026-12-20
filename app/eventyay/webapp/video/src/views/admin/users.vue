@@ -375,7 +375,12 @@ export default {
 		overflow-y: hidden
 		-webkit-overflow-scrolling: touch
 		> .header, .tbody
-			min-width: 940px
+			width: 100%
+			min-width: 0
+			+below('m')
+				min-width: 940px
+		.tbody
+			overflow-x: hidden
 		> .header > *, .tbody .table-row > *
 			flex: 1 1 0
 			min-width: 0
