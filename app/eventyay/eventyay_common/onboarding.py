@@ -26,6 +26,8 @@ from eventyay.eventyay_common.permissions import (
 from eventyay.eventyay_common.utils import EventCreatedFor
 from eventyay.helpers.daterange import daterange
 from eventyay.multidomain.urlreverse import eventreverse
+from eventyay.presale.views.event import get_grouped_products
+
 
 RECOMMENDED_EVENTS_LIMIT = 6
 MANAGED_EVENTS_LIMIT = 8
@@ -183,62 +185,33 @@ def _event_kind(event: Event) -> dict[str, str]:
     }
 
 
-def _quota_has_available_product(quota: Any) -> bool:
-    active_products = getattr(quota, 'active_products', None)
-    active_variations = getattr(quota, 'active_variations', None)
-    if active_products is not None or active_variations is not None:
-        return bool(active_products or active_variations)
-    items = getattr(quota, 'items', None)
-    if items is not None:
-        if hasattr(items, 'exists'):
-            return bool(items.exists())
-        return bool(items)
-    products = getattr(quota, 'products', None)
-    if products is not None and hasattr(products, 'filter'):
-        if products.filter(active=True).exists():
-            return True
-    variations = getattr(quota, 'variations', None)
-    if variations is not None and hasattr(variations, 'filter'):
-        if variations.filter(active=True, product__active=True).exists():
-            return True
-        return False
-    return True
-
-
 def _has_available_tickets(event: Event) -> bool:
-    if not event.presale_is_running:
-        return False
+    with scope(event=event, organizer=event.organizer):
+        if event.has_subevents:
+            subevents = event.subevents.filter(active=True).select_related('event')
+            return any(
+                get_grouped_products(event, subevent=subevent)[1]
+                for subevent in subevents
+                if subevent.presale_is_running
+            )
 
-    prefetched_quotas = getattr(event, 'active_quotas', None)
-    if isinstance(prefetched_quotas, list):
-        return any(_quota_has_available_product(q) for q in prefetched_quotas)
-
-    with scope(event=event):
-        if prefetched_quotas is not None and hasattr(prefetched_quotas, 'exists'):
-            quotas = list(prefetched_quotas.all())
-        else:
-            quotas_attr = getattr(event, 'quotas', None)
-            if quotas_attr is not None and hasattr(quotas_attr, 'filter'):
-                quotas = list(quotas_attr.all())
-            else:
-                return False
-
-    return any(_quota_has_available_product(q) for q in quotas)
+        if not event.presale_is_running:
+            return False
+        return get_grouped_products(event)[1]
 
 
-def _event_badges(event: Event) -> list[dict[str, str]]:
+def _event_badges(event: Event, has_tickets: bool) -> list[dict[str, str]]:
     badges: list[dict[str, str]] = []
-    if _has_available_tickets(event):
+    if has_tickets:
         badges.append({'label': str(_('Tickets on sale')), 'tone': 'success'})
     if _event_cfp_is_open(event):
         badges.append({'label': str(_('Call for proposals')), 'tone': 'accent'})
     return badges
 
 
-def _event_primary_action(event: Event) -> dict[str, str]:
+def _event_primary_action(event: Event, has_tickets: bool) -> dict[str, str]:
     url = eventreverse(event, 'presale:event.index')
     cfp_open = _event_cfp_is_open(event)
-    has_tickets = _has_available_tickets(event)
     if cfp_open and not has_tickets:
         return {'label': str(_('Submit proposal')), 'url': url}
     if has_tickets:
@@ -246,7 +219,7 @@ def _event_primary_action(event: Event) -> dict[str, str]:
     return {'label': str(_('View event')), 'url': url}
 
 
-def _base_event_card(event: Event) -> dict[str, Any]:
+def _base_event_card(event: Event, has_tickets: bool) -> dict[str, Any]:
     return {
         'name': str(event.name),
         'image_url': event.preview_image_url_with_fallback or '',
@@ -254,7 +227,7 @@ def _base_event_card(event: Event) -> dict[str, Any]:
         'time_label': _event_time_label(event),
         'location': _event_location_label(event),
         'kind': _event_kind(event),
-        'badges': _event_badges(event),
+        'badges': _event_badges(event, has_tickets),
         'organizer_name': str(event.organizer.name) if event.organizer_id else '',
     }
 
@@ -267,9 +240,10 @@ def build_recommended_event_cards(limit: int = RECOMMENDED_EVENTS_LIMIT) -> list
         if event.has_component_testmode:
             continue
         with scope(event=event):
-            card = _base_event_card(event)
+            has_tickets = _has_available_tickets(event)
+            card = _base_event_card(event, has_tickets)
             card['url'] = eventreverse(event, 'presale:event.index')
-            card['primary_action'] = _event_primary_action(event)
+            card['primary_action'] = _event_primary_action(event, has_tickets)
             cards.append(card)
     return cards
 
@@ -347,7 +321,8 @@ def _video_module_action(event: Event, request: HttpRequest) -> dict[str, Any]:
 
 def build_managed_event_card(event: Event, request: HttpRequest, *, review_only: bool) -> dict[str, Any]:
     with scope(event=event):
-        card = _base_event_card(event)
+        has_tickets = _has_available_tickets(event)
+        card = _base_event_card(event, has_tickets)
         card['url'] = managed_event_entry_url(event, review_only=review_only)
         card['module_actions'] = [
             _ticket_module_action(event, request),
