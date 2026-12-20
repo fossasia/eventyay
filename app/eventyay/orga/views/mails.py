@@ -26,6 +26,7 @@ from eventyay.base.models import (
     Organizer,
     User,
 )
+from eventyay.base.models.draft_reminder import get_reserved_draft_reminder_count
 from eventyay.base.models.mail import MailTemplate, MailTemplateRoles, QueuedMail, get_prefixed_subject
 from eventyay.base.models.submission import load_speaker_event_names
 from eventyay.base.signals import entitlement_usage_recorded
@@ -350,11 +351,12 @@ class DraftToOutbox(PermissionRequired, ActionConfirmMixin, TemplateView):
         """Move the draft and record usage under the shared organizer allowance lock."""
         Organizer.objects.select_for_update().get(pk=request.event.organizer_id)
         mail = self.object
+        reserved_count = get_reserved_draft_reminder_count(self.request.event.organizer_id)
         decision = check_entitlement(
             self.request.event.organizer,
             'email.bulk.monthly',
             event=self.request.event,
-            quantity=1,
+            quantity=1 + reserved_count,
         )
         if not decision.allowed:
             error_msg = decision.message or _(
@@ -805,11 +807,12 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
             if not is_draft:
                 Organizer.objects.select_for_update().get(pk=self.request.event.organizer_id)
                 recipients_count = len(form.get_recipients())
+                reserved_count = get_reserved_draft_reminder_count(self.request.event.organizer_id)
                 decision = check_entitlement(
                     self.request.event.organizer,
                     'email.bulk.monthly',
                     event=self.request.event,
-                    quantity=recipients_count
+                    quantity=recipients_count + reserved_count,
                 )
                 if not decision.allowed:
                     error_msg = decision.message or _(
@@ -994,15 +997,7 @@ class ComposeDraftReminders(EventPermissionRequired, FormView):
 
         with transaction.atomic():
             Organizer.objects.select_for_update().get(pk=event.organizer_id)
-            reserved_count = DraftReminderRecipient.all_objects.filter(
-                batch__event__organizer_id=event.organizer_id,
-                batch__reconciled=False,
-                status__in=[
-                    DraftReminderRecipientStatus.PENDING,
-                    DraftReminderRecipientStatus.SENDING,
-                    DraftReminderRecipientStatus.SENT,
-                ],
-            ).count()
+            reserved_count = get_reserved_draft_reminder_count(event.organizer_id)
             decision = check_entitlement(
                 event.organizer,
                 'email.bulk.monthly',

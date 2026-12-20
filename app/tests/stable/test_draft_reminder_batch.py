@@ -1,4 +1,5 @@
 from datetime import timedelta
+from smtplib import SMTPResponseException
 from unittest.mock import patch
 
 import pytest
@@ -1048,4 +1049,137 @@ def test_compose_draft_reminders_counts_in_flight_batches_against_allowance(
     assert response.status_code == 200
     assert mock_check.call_args.kwargs['quantity'] == 2
     mock_apply.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_standard_bulk_composer_and_draft_to_outbox_respect_reserved_draft_reminders(
+    organizer_client, event, team, speaker_user, other_speaker
+):
+    """Standard bulk mail composer and DraftToOutbox include unreconciled draft reminder reservations."""
+    with scope(organizer=event.organizer, event=event):
+        team.can_change_submissions = True
+        team.save(update_fields=['can_change_submissions'])
+        sub_type = SubmissionType.objects.filter(event=event).first() or SubmissionType.objects.create(
+            event=event, name='Talk'
+        )
+        submitted = Submission.objects.create(
+            event=event,
+            title='Submitted Talk',
+            state=SubmissionStates.SUBMITTED,
+            submission_type=sub_type,
+        )
+        submitted.speakers.add(speaker_user)
+        draft_mail = QueuedMail.objects.create(
+            event=event,
+            to=speaker_user.email,
+            subject='Saved draft',
+            text='Body',
+            is_draft=True,
+        )
+        in_flight_batch = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Pending Reminder',
+            text='Finish your draft.',
+            status=DraftReminderBatchStatus.SENDING,
+            total_count=1,
+            reconciled=False,
+        )
+        DraftReminderRecipient.objects.create(
+            batch=in_flight_batch,
+            user=other_speaker,
+            status=DraftReminderRecipientStatus.PENDING,
+        )
+
+    compose_url = reverse(
+        'orga:mails.compose.sessions',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    move_url = reverse(
+        'orga:mails.draft.to_outbox',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'pk': draft_mail.pk},
+    )
+
+    def check_limit(organizer, capability, *, event, quantity):
+        return EntitlementDecision(allowed=quantity <= 1, message='Quota exceeded')
+
+    with patch('eventyay.orga.views.mails.check_entitlement', side_effect=check_limit) as mock_check:
+        compose_response = organizer_client.post(
+            compose_url,
+            data={
+                'state': 'submitted',
+                'bcc': '',
+                'cc': '',
+                'reply_to': '',
+                'subject_0': 'Bulk update',
+                'text_0': 'Hello speakers',
+            },
+        )
+        assert compose_response.status_code == 200
+        assert 'Quota exceeded' in compose_response.context['form'].non_field_errors()
+        assert mock_check.call_args.kwargs['quantity'] == 2
+
+        move_response = organizer_client.post(move_url)
+        assert move_response.status_code == 302
+        assert mock_check.call_args.kwargs['quantity'] == 2
+
+    with scopes_disabled():
+        draft_mail.refresh_from_db()
+        assert draft_mail.is_draft is True
+        assert QueuedMail.objects.filter(event=event, subject='Bulk update').count() == 0
+
+
+@pytest.mark.django_db
+def test_recipient_specific_smtp_451_does_not_block_other_recipients(event, speaker_user, other_speaker):
+    """A recipient-specific SMTP 451 must not block later healthy recipients or mark them FAILED on retry exhaustion."""
+    with scope(organizer=event.organizer, event=event):
+        sub1 = make_draft_submission(event, speaker_user, title='Draft 1')
+        sub2 = make_draft_submission(event, other_speaker, title='Draft 2')
+        batch = DraftReminderBatch.objects.create(
+            event=event,
+            subject='Reminder',
+            text='Please submit {submission_title}.',
+            status=DraftReminderBatchStatus.PENDING,
+            total_count=2,
+        )
+        r1 = DraftReminderRecipient.objects.create(
+            batch=batch,
+            submission=sub1,
+            user=speaker_user,
+            status=DraftReminderRecipientStatus.PENDING,
+        )
+        r2 = DraftReminderRecipient.objects.create(
+            batch=batch,
+            submission=sub2,
+            user=other_speaker,
+            status=DraftReminderRecipientStatus.PENDING,
+        )
+
+    attempted_recipients = []
+
+    def fake_send(mail_self, *, synchronous=False, sensitive=False):
+        recipient_email = (mail_self.to or '').strip().lower()
+        attempted_recipients.append(recipient_email)
+        if recipient_email == speaker_user.email.lower():
+            raise SMTPResponseException(451, b'Temporary recipient rejection')
+
+    with (
+        patch.object(QueuedMail, 'send', autospec=True, side_effect=fake_send),
+        patch('eventyay.common.tasks.record_usage') as mock_record,
+    ):
+        send_draft_reminder_batch.apply(args=[batch.pk])
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        r1.refresh_from_db()
+        r2.refresh_from_db()
+        assert r2.status == DraftReminderRecipientStatus.SENT
+        assert r1.status == DraftReminderRecipientStatus.FAILED
+        assert batch.sent_count == 1
+        assert batch.failed_count == 1
+        assert batch.reconciled is True
+
+    assert attempted_recipients.count(other_speaker.email) == 1
+    assert attempted_recipients.count(speaker_user.email) >= 2
+    mock_record.assert_called_once()
+    assert mock_record.call_args.kwargs['quantity'] == 1
 

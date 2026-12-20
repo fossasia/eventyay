@@ -413,8 +413,8 @@ def send_draft_reminder_batch(self, batch_id: int):
                 .values_list('pk', flat=True)
             )
 
+            had_retryable_error = False
             for recipient_id in pending_recipient_ids:
-                should_retry = False
                 # 1. Claim recipient and commit SENDING state to DB before SMTP network call
                 with transaction.atomic():
                     b = DraftReminderBatch.objects.select_for_update().get(pk=batch_id)
@@ -498,7 +498,7 @@ def send_draft_reminder_batch(self, batch_id: int):
                                 batch_id,
                                 type(exc).__name__,
                             )
-                            should_retry = True
+                            had_retryable_error = True
                         else:
                             sanitized_err = f'{type(exc).__name__}: delivery failed'
                             updated = DraftReminderRecipient.objects.filter(
@@ -519,10 +519,6 @@ def send_draft_reminder_batch(self, batch_id: int):
                                 batch_id,
                                 sanitized_err,
                             )
-                    if should_retry:
-                        raise DraftReminderTransportError(
-                            f'Transient mail transport failure encountered for batch {batch_id}'
-                        ) from None
                     continue
 
                 # 3. Confirm SENT delivery status conditionally
@@ -539,6 +535,11 @@ def send_draft_reminder_batch(self, batch_id: int):
                         DraftReminderBatch.objects.filter(pk=batch_id).update(
                             sent_count=F('sent_count') + 1
                         )
+
+            if had_retryable_error:
+                raise DraftReminderTransportError(
+                    f'Transient mail transport failure encountered for batch {batch_id}'
+                )
 
             finalized_batch = finalize_draft_reminder_batch(batch_id)
             if not finalized_batch:

@@ -111,3 +111,16 @@ class DraftReminderRecipient(models.Model):
 
     def __str__(self):
         return f'DraftReminderRecipient({self.batch_id}, sub={self.submission_id}, user={self.user_id}, {self.status})'
+
+
+def get_reserved_draft_reminder_count(organizer_id: int) -> int:
+    """Return in-flight unreconciled draft reminder recipients reserving organizer bulk-email quota."""
+    return DraftReminderRecipient.all_objects.filter(
+        batch__event__organizer_id=organizer_id,
+        batch__reconciled=False,
+        status__in=[
+            DraftReminderRecipientStatus.PENDING,
+            DraftReminderRecipientStatus.SENDING,
+            DraftReminderRecipientStatus.SENT,
+        ],
+    ).count()
