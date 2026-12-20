@@ -51,4 +51,31 @@ the run are outside the copy.
 Encrypted copies expire after the configured number of days and are removed by periodic cleanup. Web and worker
 processes must share the private data directory so administrators can open the copies the worker creates.
 
+Updating data anonymized by an older version
+--------------------------------------------
+
+Earlier versions kept free-text answers, uploaded files, job titles, badge texts, answers printed on invoices and
+links to buyer accounts in order logs. Eventyay records which version anonymized each order and each completed run.
+To apply the current rules to everything an older version anonymized, run::
+
+    python manage.py reapply_ticketing_anonymization --dry-run
+    python manage.py reapply_ticketing_anonymization
+
+Use ``--organizer`` and ``--event`` to limit the command to one organizer or event. ``--dry-run`` lists the
+affected orders without changing anything. The command sends no email and changes no amounts, taxes or invoice
+numbers. It skips events whose anonymization run is still in progress, and can be repeated safely.
+
+If an event still has an unexpired encrypted copy, the data removed now is added to that copy first, and the
+original contents of the copy are kept. Expired cart uploads are permanently deleted, even when a copy exists.
+Run the command before copies expire if they should stay complete. If storage is unavailable, Eventyay retries
+queued deletions periodically. Running the command again also retries pending deletions.
+
+If an event-wide run failed while deleting files, restore storage access and resume the run. If the run
+keeps an encrypted copy, **resume it before the copy expires**. Once the copy expires, a run that already
+processed orders or has pending file deletions cannot finish. Retrying may clear the pending files, but
+the run stays failed and the remaining event records are not anonymized. The repair command only processes
+event-level records for completed runs.
+
+Pending file deletions block deletion of the event and its organizer until the files have been removed.
+
 See :ref:`user-anonymizing-ticketing-data` for the organizer flow.

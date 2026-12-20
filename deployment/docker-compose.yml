@@ -116,7 +116,7 @@ services:
     environment:
       WATCHTOWER_NOTIFICATIONS: 'shoutrrr'
       WATCHTOWER_NOTIFICATIONS_HOSTNAME: ${WATCHTOWER_NOTIFICATIONS_HOSTNAME}
-      WATCHTOWER_POLL_INTERVAL: 600
+      WATCHTOWER_POLL_INTERVAL: 300
       WATCHTOWER_NOTIFICATION_URL: ${WATCHTOWER_NOTIFICATION_URL}
     command: watchtower eventyay-next-watchtower eventyay-next-web eventyay-next-websocket eventyay-next-worker eventyay-next-worker-heavy eventyay-next-beat --cleanup
 

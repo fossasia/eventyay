@@ -254,7 +254,6 @@ test = [
     "freezegun>=1.5.5",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
-    "pytest-cache>=1.0",
     "pytest-cov>=7.1.0",
     "pytest-django>=4.14.0",
     "pytest-env>=1.7.0",

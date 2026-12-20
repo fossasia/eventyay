@@ -15,7 +15,6 @@
 			organiser-module-nav
 		.main-chat(v-if="chatModule")
 			chat(:room="currentRoom", :module="chatModule", mode="standalone", :key="roomId")
-	bunt-progress-circular(v-else, size="huge")
 	transition(name="prompt")
 		RoomEditPrompt(
 			v-if="showRoomEditPrompt",

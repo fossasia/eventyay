@@ -33,6 +33,11 @@
     text-decoration: underline;
 }
 
+/* "powered by eventyay" sits below the footer menu */
+.footer-attribution {
+    margin-top: 8px;
+}
+
 /* Multi-language Textarea Widget Styles */
 .i18n-textarea-wrapper {
     margin-bottom: 12px;
