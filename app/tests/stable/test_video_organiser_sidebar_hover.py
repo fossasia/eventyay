@@ -6,6 +6,7 @@ from pathlib import Path
 APP_DIR = Path(__file__).resolve().parents[2]
 ORGANISER_SIDEBAR_VUE = APP_DIR / 'eventyay' / 'webapp' / 'video' / 'src' / 'components' / 'OrganiserSidebar.vue'
 ALLOWED_HOVER_COLOR_RE = r'^color:\s*(?:var\(--color-primary-text-dark(?:,\s*#[0-9a-fA-F]+)?\)|#145a8c)\s*$'
+STATE_PSEUDO_RE = r':(?:hover|focus(?:-visible|-within)?)(?![\w-])'
 
 
 def _merge_multiline_selectors(lines: list[str]) -> list[str]:
@@ -65,39 +66,53 @@ def _direct_declarations(lines: list[str]) -> str:
     )
 
 
-def _has_hover_and_focus_selectors(selector: str, item_pattern: str) -> bool:
+def _has_hover_and_focus_selectors(selector: str, part_matcher: Callable[[str, str], bool]) -> bool:
     """Return True if selector is a comma-separated list covering both :hover and :focus."""
     parts = [part.strip() for part in selector.split(',')]
-    has_hover = any(re.search(item_pattern.format(pseudo='hover'), part) for part in parts)
-    has_focus = any(re.search(item_pattern.format(pseudo='focus'), part) for part in parts)
-    return has_hover and has_focus
+    return any(part_matcher(part, 'hover') for part in parts) and any(part_matcher(part, 'focus') for part in parts)
+
+
+def _is_unconditional_child(part: str, token: str) -> bool:
+    return ':' not in part and '&' not in part and bool(re.search(rf'(?:^|[\s>]){token}$', part))
+
+
+def _matches_flat_dropdown_child(part: str, pseudo: str, token: str) -> bool:
+    match = re.match(rf'^\.dropdown-toggle:{pseudo}(?![\w-])\s+(.+)$', part)
+    return bool(match and _is_unconditional_child(match.group(1).strip(), token))
 
 
 def _hover_child_lines(context_lines: list[str], hover_lines: list[str], child_selector: str) -> list[str]:
-    """Find hover/focus styling for a child selector, whether nested or written explicitly."""
+    """Find unconditional hover/focus styling for a child selector inside the combined hover/focus rule."""
     token = rf'{re.escape(child_selector)}(?![\w-])'
     return _extract_stylus_block(
         hover_lines,
-        lambda s: any(re.search(rf'^(?:.*\s+)?{token}$', part.strip()) for part in s.split(',')),
+        lambda s: any(_is_unconditional_child(part.strip(), token) for part in s.split(',')),
     ) or _extract_stylus_block(
         context_lines,
-        lambda s: _has_hover_and_focus_selectors(s, rf'^\.dropdown-toggle:{{pseudo}}(?![\w-])\s+(?:.*\s+)?{token}$'),
+        lambda s: _has_hover_and_focus_selectors(
+            s, lambda part, pseudo: _matches_flat_dropdown_child(part, pseudo, token)
+        ),
     )
 
 
-def _all_hover_blocks(
+def _all_state_blocks_for_child(
     context_lines: list[str],
-    hover_lines: list[str],
-    child_lines: list[str],
+    dropdown_state_blocks: list[list[str]],
     child_selector: str,
 ) -> list[list[str]]:
-    """Collect any hover/focus blocks targeting child_selector, locally or via dropdown/context rules."""
+    """Collect any hover/focus/focus-visible blocks targeting child_selector across local and dropdown rules."""
     token = rf'{re.escape(child_selector)}(?![\w-])'
-    return (
-        _extract_stylus_blocks(child_lines, r':(?:hover|focus)(?![\w-])')
-        + _extract_stylus_blocks(hover_lines, rf'(?:^|\s){token}')
-        + _extract_stylus_blocks(context_lines, rf'(?:^{token}.*:(?:hover|focus)|:(?:hover|focus).*{token})')
+    child_blocks = _extract_stylus_blocks(context_lines, rf'^{token}$')
+    blocks = [block for child in child_blocks for block in _extract_stylus_blocks(child, STATE_PSEUDO_RE)]
+    for state_block in dropdown_state_blocks:
+        blocks.extend(_extract_stylus_blocks(state_block, rf'(?:^|[\s>,]){token}'))
+    blocks.extend(
+        _extract_stylus_blocks(
+            context_lines,
+            rf'(?:(?:^|[\s>,]){token}.*{STATE_PSEUDO_RE}|{STATE_PSEUDO_RE}.*(?:^|[\s>,]){token})',
+        )
     )
+    return blocks
 
 
 def test_video_organiser_sidebar_event_entry_has_cohesive_hover_styles():
@@ -113,13 +128,24 @@ def test_video_organiser_sidebar_event_entry_has_cohesive_hover_styles():
     )
     assert context_lines
 
-    dropdown_lines = _extract_stylus_block(context_lines, r'^\.dropdown-toggle(?![\w-])$')
-    hover_lines = _extract_stylus_block(
-        dropdown_lines,
-        lambda s: _has_hover_and_focus_selectors(s, r'^&:{pseudo}(?![\w-])$'),
+    all_dropdown_blocks = _extract_stylus_blocks(context_lines, r'^\.dropdown-toggle(?![\w-])$')
+    hover_lines = next(
+        (
+            block
+            for dropdown in all_dropdown_blocks
+            for block in _extract_stylus_blocks(
+                dropdown,
+                lambda s: _has_hover_and_focus_selectors(
+                    s, lambda part, pseudo: bool(re.search(rf'^&:{pseudo}(?![\w-])$', part))
+                ),
+            )
+        ),
+        [],
     ) or _extract_stylus_block(
         context_lines,
-        lambda s: _has_hover_and_focus_selectors(s, r'^\.dropdown-toggle:{pseudo}(?![\w-])$'),
+        lambda s: _has_hover_and_focus_selectors(
+            s, lambda part, pseudo: bool(re.search(rf'^\.dropdown-toggle:{pseudo}(?![\w-])$', part))
+        ),
     )
     assert hover_lines
 
@@ -138,11 +164,14 @@ def test_video_organiser_sidebar_event_entry_has_cohesive_hover_styles():
         re.MULTILINE,
     )
 
+    dropdown_state_blocks = [
+        block for dropdown in all_dropdown_blocks for block in _extract_stylus_blocks(dropdown, STATE_PSEUDO_RE)
+    ] + _extract_stylus_blocks(context_lines, rf'\.dropdown-toggle{STATE_PSEUDO_RE}')
+
     # Allow either inheriting .dropdown-toggle's hover/focus color or an explicit hover/focus rule on .context-name.
-    name_lines = _extract_stylus_block(context_lines, r'^\.context-name(?![\w-])$')
-    name_decls = _direct_declarations(name_lines)
+    name_decls = _direct_declarations(_extract_stylus_block(context_lines, r'^\.context-name(?![\w-])$'))
     name_hover_lines = _hover_child_lines(context_lines, hover_lines, '.context-name')
-    for block in _all_hover_blocks(context_lines, hover_lines, name_lines, '.context-name'):
+    for block in _all_state_blocks_for_child(context_lines, dropdown_state_blocks, '.context-name'):
         block_decls = _direct_declarations(block)
         if re.search(r'^color\s*:', block_decls, re.MULTILINE):
             assert re.search(ALLOWED_HOVER_COLOR_RE, block_decls, re.MULTILINE)
@@ -153,8 +182,7 @@ def test_video_organiser_sidebar_event_entry_has_cohesive_hover_styles():
     )
     assert inherits_hover_color or has_explicit_hover_color
 
-    meta_lines = _extract_stylus_block(context_lines, r'^\.context-meta(?![\w-])$')
-    meta_decls = _direct_declarations(meta_lines)
+    meta_decls = _direct_declarations(_extract_stylus_block(context_lines, r'^\.context-meta(?![\w-])$'))
     assert re.search(r'^color:\s*var\(--color-text-lighter,\s*(?:#777777|#777)\)\s*$', meta_decls, re.MULTILINE)
-    meta_hover_blocks = _all_hover_blocks(context_lines, hover_lines, meta_lines, '.context-meta')
-    assert not any(re.search(r'^color\s*:', _direct_declarations(b), re.MULTILINE) for b in meta_hover_blocks)
+    meta_state_blocks = _all_state_blocks_for_child(context_lines, dropdown_state_blocks, '.context-meta')
+    assert not any(re.search(r'^color\s*:', _direct_declarations(b), re.MULTILINE) for b in meta_state_blocks)
