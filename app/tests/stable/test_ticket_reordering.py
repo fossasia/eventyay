@@ -295,7 +295,8 @@ def test_duplicate_tax_conditions_can_be_moved_twice(organizer_client, event):
     second = {'action': 'no', 'country': 'DE'}
     with scope(event=event, organizer=event.organizer):
         tax = event.tax_rules.create(name='VAT', rate=10, custom_rules=json.dumps([first, first, second]))
-    (group,) = lists(organizer_client, url(event, 'settings.tax.edit', rule=tax.pk))
+    editor = url(event, 'settings.tax.edit', rule=tax.pk)
+    (group,) = lists(organizer_client, editor)
     ids = row_ids(group)
     path = group['data-dnd-url']
     saved = move(organizer_client, path, ids, ids[::-1])
@@ -303,6 +304,8 @@ def test_duplicate_tax_conditions_can_be_moved_twice(organizer_client, event):
     canonical = saved.json()['ids']
     assert canonical == [ids[2], ids[0], ids[1]]
     assert move(organizer_client, path, canonical, canonical[::-1]).status_code == 200
+    (reloaded,) = lists(organizer_client, editor)
+    assert row_ids(reloaded) == ids
 
 
 def test_list_pages_issue_a_csrf_token_for_reordering(team, event, catalog, user):
