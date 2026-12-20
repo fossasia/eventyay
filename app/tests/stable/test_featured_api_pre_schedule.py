@@ -4,6 +4,7 @@ import json
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -1061,6 +1062,47 @@ def test_legacy_submission_list_prefetches_nested_speaker_profiles(client, featu
     second_results = json.loads(second_response.text)['results']
     featured = next(item for item in second_results if item['code'] == featured_setup['sub1'].code)
     erin = next(speaker for speaker in featured['speakers'] if speaker['code'] == extra.code)
+    assert erin['name'] == 'Erin On Stage'
+    assert profile_query_count(second.captured_queries) == first_profile_queries
+
+
+@pytest.mark.django_db
+def test_legacy_schedule_prefetches_nested_speaker_profiles(client, featured_setup):
+    """Published legacy schedules load nested speaker profiles in a constant number of queries."""
+    event = featured_setup['event']
+    release_featured_schedule(event, (featured_setup['sub1'], featured_setup['sub2'], featured_setup['sub3']))
+    schedule_url = event.api_urls.schedules + 'latest/?expand=slots.submission.speakers'
+
+    client.logout()
+    cache.clear()
+    with CaptureQueriesContext(connection) as first:
+        first_response = client.get(schedule_url, headers={'eventyay-version': LEGACY}, follow=True)
+    assert first_response.status_code == 200
+    nested_speakers = [
+        speaker for item in json.loads(first_response.text)['slots'] for speaker in item.get('speakers', [])
+    ]
+    assert len(nested_speakers) >= 3
+    first_profile_queries = profile_query_count(first.captured_queries)
+    assert first_profile_queries <= 2
+
+    with scope(event=event):
+        extra = User.objects.create_user(email='erin-schedule@example.com', password='pass', fullname='Erin Extra')
+        SpeakerProfile.objects.create(
+            event=event,
+            user=extra,
+            biography='Erin biography.',
+            display_name='Erin On Stage',
+        )
+        featured_setup['sub1'].speakers.add(extra)
+
+    cache.clear()
+    with CaptureQueriesContext(connection) as second:
+        second_response = client.get(schedule_url, headers={'eventyay-version': LEGACY}, follow=True)
+    assert second_response.status_code == 200
+    scheduled = next(
+        item for item in json.loads(second_response.text)['slots'] if item['code'] == featured_setup['sub1'].code
+    )
+    erin = next(speaker for speaker in scheduled['speakers'] if speaker['code'] == extra.code)
     assert erin['name'] == 'Erin On Stage'
     assert profile_query_count(second.captured_queries) == first_profile_queries
 

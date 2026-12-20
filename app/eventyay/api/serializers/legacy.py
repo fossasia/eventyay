@@ -10,7 +10,7 @@ from rest_framework.serializers import (
     SlugRelatedField,
 )
 
-from eventyay.api.mixins import PretalxSerializer
+from eventyay.api.mixins import PretalxSerializer, prefetch_legacy_submission_speakers
 from eventyay.api.serializers.question import AnswerSerializer
 from eventyay.api.serializers.room import AvailabilitySerializer
 from eventyay.api.serializers.submission import ResourceSerializer
@@ -537,8 +537,18 @@ class LegacySubmissionReviewerSerializer(LegacySubmissionOrgaSerializer):
 
 @register_serializer(versions=[LEGACY], class_name='ScheduleSerializer')
 class LegacyScheduleSerializer(ModelSerializer):
-    slots = LegacySubmissionSerializer(Submission.objects.none().filter(state=SubmissionStates.CONFIRMED), many=True)
+    slots = SerializerMethodField()
     breaks = SerializerMethodField()
+
+    @extend_schema_field(LegacySubmissionSerializer(many=True))
+    def get_slots(self, obj):
+        queryset = prefetch_legacy_submission_speakers(obj.slots, obj.event)
+        return LegacySubmissionSerializer(
+            queryset,
+            many=True,
+            context=self.context,
+            event=obj.event,
+        ).data
 
     @staticmethod
     def get_breaks(obj):
