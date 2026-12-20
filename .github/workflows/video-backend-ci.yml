@@ -180,6 +180,40 @@ jobs:
       - name: Check shard results
         run: test "${{ needs.pytest-integration.result }}" = "success"
 
+  slides-widget-browser:
+    name: Slides widget browser test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install system packages (gettext)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gettext
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: app/uv.lock
+
+      - name: Sync test dependencies
+        run: uv sync --directory app --group test
+
+      - name: Install Chromium
+        run: uv run --directory app playwright install --with-deps chromium
+
+      - name: Run Slides widget browser test
+        env:
+          EVY_SECRET_KEY: ci-test-secret-key
+          EVY_DEBUG: "true"
+          RUN_SLIDES_BROWSER_TEST: "1"
+        run: uv run --directory app pytest tests/stable/test_slides_input_widget.py -v
+
   backend-smoke:
     name: Backend smoke test (healthcheck)
     runs-on: ubuntu-latest
