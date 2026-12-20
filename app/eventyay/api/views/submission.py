@@ -66,6 +66,11 @@ from eventyay.common import exceptions
 from eventyay.common.auth import TokenAuthentication
 from eventyay.common.exceptions import SubmissionError
 from eventyay.common.text.rich_text import is_empty_rich_text
+from eventyay.talk_rules.orga import (
+    can_view_speaker_names,
+    enforces_hide_speaker_names,
+    is_reviewer_only_for_event,
+)
 from eventyay.talk_rules.submission import (
     accepted_featured_submissions,
     are_featured_submissions_visible,
@@ -330,12 +335,11 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
         can_view_speakers = self.request.user.has_perm(
             'schedule.list_schedule', self.event
         ) or self.request.user.has_perm('base.orga_list_speakerprofile', self.event)
-        from eventyay.talk_rules.orga import can_view_speaker_names, enforces_hide_speaker_names
-
-        if self.request.user.has_perm('base.orga_list_submission', self.event) and (
-            enforces_hide_speaker_names(self.request.user, self.event)
-            or not can_view_speaker_names(self.request.user, self.event)
-        ):
+        hide_speaker_names = enforces_hide_speaker_names(self.request.user, self.event) or (
+            is_reviewer_only_for_event(self.request.user, self.event)
+            and not can_view_speaker_names(self.request.user, self.event)
+        )
+        if self.request.user.has_perm('base.orga_list_submission', self.event) and hide_speaker_names:
             can_view_speakers = False
         elif get_request_team(self.request) is not None and can_list_submissions(self.request, self.event):
             # The serializer applies the team's force_hide_speaker_* policy.

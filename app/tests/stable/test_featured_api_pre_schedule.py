@@ -1098,3 +1098,83 @@ def test_legacy_nested_speaker_ignores_other_event_profile(client, featured_setu
     alice = next(item for item in featured['speakers'] if item['code'] == user1.code)
     assert alice['name'] == 'Alice On Stage'
     assert alice['biography'] == 'Alice biography.'
+
+
+def _release_featured_schedule(event, submissions):
+    with scope(event=event):
+        room = Room.objects.create(event=event, name='Main Hall', position=1)
+        for submission in submissions:
+            submission.state = SubmissionStates.CONFIRMED
+            submission.save()
+            TalkSlot.objects.update_or_create(
+                submission=submission,
+                schedule=event.wip_schedule,
+                defaults={'is_visible': True, 'room': room, 'start': now()},
+            )
+        event.feature_flags['show_schedule'] = True
+        event.talks_published = True
+        event.save()
+        event.release_schedule('v1')
+
+
+@pytest.mark.django_db
+def test_legacy_schedule_nested_speakers_use_event_profile(client, featured_setup):
+    """Legacy schedule speakers keep event names, biographies, and avatars."""
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    profile1 = featured_setup['profile1']
+    sub1 = featured_setup['sub1']
+    user1.profile = {'avatar': {'url': 'https://example.com/alice-schedule.png'}}
+    user1.save()
+    with scope(event=event):
+        profile1.display_name = 'Alice On Stage'
+        profile1.save()
+        event.cfp.fields['avatar']['public'] = True
+        event.cfp.fields['biography']['public'] = True
+        event.cfp.save()
+    _release_featured_schedule(event, (sub1, featured_setup['sub2'], featured_setup['sub3']))
+
+    schedule_url = event.api_urls.schedules + 'latest/?expand=slots.submission.speakers'
+    client.logout()
+    public = client.get(schedule_url, headers={'eventyay-version': LEGACY}, follow=True)
+    assert public.status_code == 200
+    scheduled = next(item for item in json.loads(public.text)['slots'] if item['code'] == sub1.code)
+    alice = next(speaker for speaker in scheduled['speakers'] if speaker['code'] == user1.code)
+    assert alice['name'] == 'Alice On Stage'
+    assert alice['biography'] == 'Alice biography.'
+    assert alice['avatar'] == 'https://example.com/alice-schedule.png'
+
+    with scope(event=event):
+        event.cfp.fields['avatar']['public'] = False
+        event.cfp.fields['biography']['public'] = False
+        event.cfp.save()
+    hidden = client.get(schedule_url, headers={'eventyay-version': LEGACY}, follow=True)
+    hidden_slot = next(item for item in json.loads(hidden.text)['slots'] if item['code'] == sub1.code)
+    hidden_alice = next(speaker for speaker in hidden_slot['speakers'] if speaker['code'] == user1.code)
+    assert not hidden_alice.get('biography')
+    assert hidden_alice.get('avatar') is None
+
+
+@pytest.mark.django_db
+def test_legacy_organizer_sees_speakers_without_active_review_phase(organizer_client, featured_setup, team):
+    """Full organizers still receive nested speakers when no review phase is active."""
+    team.can_change_submissions = True
+    team.save()
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    sub1 = featured_setup['sub1']
+    with scope(event=event):
+        ReviewPhase.objects.filter(event=event).update(is_active=False)
+        event.__dict__.pop('active_review_phase', None)
+
+    organizer_client.force_login(team.members.first())
+    submissions = organizer_client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
+    assert submissions.status_code == 200
+    featured = next(item for item in json.loads(submissions.text)['results'] if item['code'] == sub1.code)
+    assert any(speaker['code'] == user1.code for speaker in featured['speakers'])
+
+    _release_featured_schedule(event, (sub1, featured_setup['sub2'], featured_setup['sub3']))
+    scheduled = organizer_client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
+    slotted = next(item for item in json.loads(scheduled.text)['results'] if item['code'] == sub1.code)
+    assert any(speaker['code'] == user1.code for speaker in slotted['speakers'])
+    assert any(speaker.get('name') for speaker in slotted['speakers'])

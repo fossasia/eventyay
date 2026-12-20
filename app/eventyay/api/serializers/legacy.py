@@ -384,7 +384,10 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
             and user.is_authenticated
             and event
             and user.has_perm('base.orga_list_submission', event)
-            and (enforces_hide_speaker_names(user, event) or not can_view_speaker_names(user, event))
+            and (
+                enforces_hide_speaker_names(user, event)
+                or (is_reviewer_only_for_event(user, event) and not can_view_speaker_names(user, event))
+            )
         )
         is_featured_visible = (
             not is_anon
@@ -399,7 +402,7 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
                 obj.speakers.all(),
                 many=True,
                 context=self.context,
-                event=self.event,
+                event=event,
             ).data
             if team is not None and team.force_hide_speaker_emails:
                 speakers = [{key: value for key, value in speaker.items() if key != 'email'} for speaker in speakers]
