@@ -9,6 +9,7 @@ from eventyay.base.email import (
     SimpleFunctionalMailTextPlaceholder,
     download_tickets_button_label,
     get_combined_ticket_output_identifier,
+    generate_sample_video_url,
     render_download_tickets_pdf_button,
     render_order_qr_html,
     render_qr_code_img,
@@ -34,6 +35,23 @@ def test_render_qr_code_img_escapes_alt():
     html = render_qr_code_img('payload', alt='"><script>alert(1)</script>')
     assert '<script>' not in html
     assert '&lt;script&gt;' in html
+
+
+def test_generate_sample_video_url_matches_join_button(monkeypatch):
+    event = MagicMock()
+    build_url = 'https://events.example/org/event/video/'
+
+    with patch(
+        'eventyay.multidomain.urlreverse.build_absolute_uri',
+        return_value=build_url,
+    ) as build_absolute_uri:
+        sample = generate_sample_video_url(event)
+
+    build_absolute_uri.assert_called_once_with(event, 'video.spa')
+    assert is_placeholder_html_sample(sample)
+    assert sample.startswith(f'<a href="{build_url}#token=')
+    assert 'class="button"' in sample
+    assert sample.endswith('>Join online event</a>')
 
 
 def test_markdown_compile_email_preserves_qr_img():
