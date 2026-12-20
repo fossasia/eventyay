@@ -1632,7 +1632,7 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
             partial_refund_possible = payment.payment_provider.payment_partial_refund_supported(payment)
             available_amount = max(
                 Decimal('0.00'),
-                min(payment.amount - payment.refunded_amount, order.available_refund_balance),
+                min(payment.amount - payment.refunded_amount_including_external, order.available_refund_balance),
             )
 
             if amount <= 0:

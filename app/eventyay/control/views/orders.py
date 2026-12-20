@@ -1233,10 +1233,14 @@ class OrderRefundView(OrderView):
             },
         )
 
-    def _refund_revision(self) -> str:
-        entries = self.order.refunds.order_by('pk').values_list('pk', 'state', 'amount')
+    @staticmethod
+    def _compute_refund_revision(order) -> str:
+        entries = order.refunds.order_by('pk').values_list('pk', 'state', 'amount')
         payload = ';'.join(f'{pk}:{state}:{amount}' for pk, state, amount in entries)
         return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+    def _refund_revision(self) -> str:
+        return self._compute_refund_revision(self.order)
 
     def _record_aborted_refund_outcomes(self, refunds, executed_refunds, uncertain_refund, start_idx):
         """
@@ -1520,6 +1524,7 @@ class OrderRefundView(OrderView):
             any_success = False
             any_failed = False
             uncertain_refund_ids = set()
+            stale_revision = False
             refund_selected = round_decimal(refund_selected, self.request.event.currency)
             if refund_selected == full_refund and is_valid:
                 payment_ids = sorted(list({r.payment_id for r in refunds if r.payment_id}))
@@ -1628,10 +1633,23 @@ class OrderRefundView(OrderView):
                                     payment_available[r.payment_id] -= r.amount
                                     r.payment = lp
 
+                        if is_valid and self.request.POST.get('refund_revision') != self._compute_refund_revision(
+                            locked_order
+                        ):
+                            messages.error(
+                                self.request,
+                                _('The refund history changed. Review the current balance before continuing.'),
+                            )
+                            stale_revision = True
+                            is_valid = False
+
                         if is_valid:
                             for r in refunds:
                                 r.order = locked_order
                                 r.save()
+
+                if stale_revision:
+                    return self._redirect_back()
 
             if refund_selected == full_refund and is_valid:
                 executed_refunds = []

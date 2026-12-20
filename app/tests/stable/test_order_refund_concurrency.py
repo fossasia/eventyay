@@ -1113,3 +1113,100 @@ def test_refund_paid_order_split_refund_unhandled_error_records_outcomes_and_can
         assert order.all_logentries().filter(action_type='eventyay.event.order.refund.failed').exists()
         assert order.all_logentries().filter(action_type='eventyay.event.order.refund.canceled').exists()
         assert order.all_logentries().filter(action_type='eventyay.event.order.refund.note').exists()
+
+
+@pytest.mark.django_db
+def test_refund_order_revalidates_preview_revision_under_lock(
+    env, client, allow_all_entitlements, monkeypatch
+):
+    """
+    Revalidate refund_revision against locked_order before saving reservations so a concurrent
+    partial refund that still leaves enough balance cannot slip past the pre-lock check.
+    """
+    with scope(event=env[0], organizer=env[0].organizer):
+        order = env[2]
+        p = order.payments.create(
+            amount=Decimal('14.00'),
+            provider='manual',
+            state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+        )
+        p.confirm()
+    client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '5.00',
+        'start-mode': 'partial',
+        'start-action': 'do_nothing',
+        'refund-manual': '5.00',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
+
+    injected = {'done': False}
+    original_select_for_update = QuerySet.select_for_update
+
+    def inject_concurrent_partial_refund(self, *args, **kwargs):
+        qs = original_select_for_update(self, *args, **kwargs)
+        if self.model is Order and not injected['done']:
+            injected['done'] = True
+            order.refunds.create(
+                payment=p,
+                amount=Decimal('5.00'),
+                provider='manual',
+                state=OrderRefund.REFUND_STATE_DONE,
+                source=OrderRefund.REFUND_SOURCE_ADMIN,
+            )
+        return qs
+
+    monkeypatch.setattr(QuerySet, 'select_for_update', inject_concurrent_partial_refund)
+
+    resp = client.post(REFUND_URL, post_data, follow=True)
+    assert injected['done'] is True
+    assert b'The refund history changed. Review the current balance before continuing.' in resp.content
+
+    with scope(event=env[0], organizer=env[0].organizer):
+        assert list(order.refunds.values_list('amount', flat=True)) == [Decimal('5.00')]
+
+
+@pytest.mark.django_db
+def test_unacknowledged_external_refund_reduces_availability_without_marking_payment_refunded(env):
+    """
+    Unacknowledged EXTERNAL refunds reduce refundable availability without prematurely
+    transitioning OrderPayment.state to PAYMENT_STATE_REFUNDED in OrderRefund.done().
+    """
+    with scope(event=env[0], organizer=env[0].organizer):
+        order = env[2]
+        p = order.payments.create(
+            amount=Decimal('14.00'),
+            provider='manual',
+            state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+        )
+        p.confirm()
+        r_ext = order.refunds.create(
+            payment=p,
+            amount=Decimal('6.00'),
+            provider='manual',
+            state=OrderRefund.REFUND_STATE_EXTERNAL,
+            source=OrderRefund.REFUND_SOURCE_EXTERNAL,
+        )
+
+        assert p.refunded_amount == Decimal('0.00')
+        assert p.refunded_amount_including_external == Decimal('6.00')
+
+        r_normal = order.refunds.create(
+            payment=p,
+            amount=Decimal('8.00'),
+            provider='manual',
+            state=OrderRefund.REFUND_STATE_CREATED,
+            source=OrderRefund.REFUND_SOURCE_ADMIN,
+        )
+        r_normal.done()
+        p.refresh_from_db()
+        assert p.state == OrderPayment.PAYMENT_STATE_CONFIRMED
+        assert p.refunded_amount == Decimal('8.00')
+        assert p.refunded_amount_including_external == Decimal('14.00')
+
+        r_ext.done()
+        p.refresh_from_db()
+        assert p.state == OrderPayment.PAYMENT_STATE_REFUNDED
+        assert p.refunded_amount == Decimal('14.00')

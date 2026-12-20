@@ -923,7 +923,7 @@ class Order(LockModel, LoggedModel):
                 p.full_refund_possible = p.payment_provider.payment_refund_supported(p)
                 p.partial_refund_possible = p.payment_provider.payment_partial_refund_supported(p)
                 p.propose_refund = Decimal('0.00')
-                p.available_amount = p.amount - p.refunded_amount
+                p.available_amount = p.amount - p.refunded_amount_including_external
                 if currency_precision:
                     quantum = Decimal(1).scaleb(-settings.CURRENCY_PLACES.get(self.event.currency, 2))
                     p.available_amount = max(Decimal(0), p.available_amount.quantize(quantum, rounding=ROUND_DOWN))
@@ -2208,8 +2208,23 @@ class OrderPayment(models.Model):
     @property
     def refunded_amount(self):
         """
-        The sum of all refund amounts in ``done``, ``transit``, ``created``, or ``external`` states associated
-        with this payment.
+        The sum of all refund amounts in ``done``, ``transit``, or ``created`` states associated
+        with this payment. Excludes unacknowledged ``external`` refunds so ``OrderRefund.done()``
+        does not mark a payment fully refunded before an external refund is acknowledged.
+        """
+        return self.refunds.filter(
+            state__in=(
+                OrderRefund.REFUND_STATE_DONE,
+                OrderRefund.REFUND_STATE_TRANSIT,
+                OrderRefund.REFUND_STATE_CREATED,
+            )
+        ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
+
+    @property
+    def refunded_amount_including_external(self):
+        """
+        The sum of all refund amounts in ``done``, ``transit``, ``created``, or ``external`` states
+        associated with this payment, used to compute remaining refundable availability.
         """
         return self.refunds.filter(
             state__in=(
