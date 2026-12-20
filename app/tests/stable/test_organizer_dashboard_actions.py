@@ -299,7 +299,7 @@ def test_multiple_events_show_per_event_counts_and_update_on_resolution(
     assert approval_card['count'] == 3
     assert approval_card['cta_text'] == ''
     assert approval_card['cta_url'] == ''
-    assert approval_card['hint'] == 'Choose an event above'
+    assert approval_card['hint'] == ''
     assert [(item['name'], item['meta']) for item in approval_card['events']] == [
         ('WikiConference', '2 pending orders'),
         ('Wikimania 2027', '1 pending order'),
@@ -753,7 +753,7 @@ def test_draft_only_organizer_and_past_draft_cta_excludes_published_past_events(
     draft_card = mixed_cards['Draft events incomplete']
     assert draft_card['count'] == 2
     assert draft_card['cta_url'] == ''
-    assert draft_card['hint'] == 'Choose an event above'
+    assert draft_card['hint'] == ''
     for item in draft_card['events']:
         event_resp = organizer_client.get(item['url'])
         assert event_resp.status_code == 200
@@ -1155,5 +1155,5 @@ def test_duplicate_wip_schedule_and_uneditable_drafts_and_empty_team_track_acces
     assert draft_card['count'] == 2
     assert draft_card['cta_url'] == ''
     assert draft_card['cta_text'] == ''
-    assert draft_card['hint'] == 'Choose an event above'
+    assert draft_card['hint'] == ''
     assert {item['name'] for item in draft_card['events']} == {event.name, draft_2.name}

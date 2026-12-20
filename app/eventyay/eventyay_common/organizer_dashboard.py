@@ -173,7 +173,7 @@ def build_event_action_card(
         card['url'] = multi_url
         card['cta'] = multi_cta
     else:
-        # Per-event links are the actions; keep a hint so the subgrid still has four tracks.
+        # Per-event links are the actions; keep an empty fourth track for subgrid alignment.
         card['show_event_hint'] = True
     return card
 

@@ -56,7 +56,7 @@
           {% endif %}
         </div>
         {% if card.show_event_hint %}
-          <p class='od-action-hint'>{% trans "Choose an event above" %}</p>
+          <p class='od-action-hint' aria-hidden='true'></p>
         {% else %}
           <a class='od-action-btn' href='{{ card.url }}'>
             {{ card.cta }}
