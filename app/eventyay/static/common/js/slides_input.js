@@ -29,6 +29,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (input && label) {
       label.dataset.original = label.textContent.trim();
+      let fileReadGeneration = 0;
 
       const picker = input.closest('.eventyay-file-pick-wrapper');
       if (picker) {
@@ -41,8 +42,10 @@ document.addEventListener('DOMContentLoaded', () => {
       // fileInput.js blanks every file name on form reset in its own animation
       // frame, so restore ours only after those frames have run.
       if (input.form) {
-        input.form.addEventListener('reset', () => {
+        input.form.addEventListener('reset', (event) => {
           requestAnimationFrame(() => {
+            if (event.defaultPrevented) return;
+            fileReadGeneration++;
             setTimeout(() => {
               label.textContent = label.dataset.original;
               label.classList.add('text-muted');
@@ -85,6 +88,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       input.addEventListener('change', () => {
+        const readGeneration = ++fileReadGeneration;
         if (input.files && input.files.length > 0) {
           const maxSize = parseInt(input.getAttribute('data-maxsize'), 10);
           let exceedsMaxSize = false;
@@ -138,6 +142,7 @@ document.addEventListener('DOMContentLoaded', () => {
           Array.from(input.files).forEach(file => {
               const reader = new FileReader();
               reader.onload = e => {
+                  if (readGeneration !== fileReadGeneration) return;
                   const base64 = e.target.result.split(',')[1];
                   filesData.push({
                       name: file.name,

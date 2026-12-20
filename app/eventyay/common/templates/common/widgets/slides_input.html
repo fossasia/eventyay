@@ -53,7 +53,7 @@
         {% translate 'Note: This file is too large to be saved in the browser’s temporary storage. If the form has other errors, you will need to re-select it before submitting.' %}
       </div>
     </div>
-    <script src="{% static 'common/js/slides_input.js' %}" defer></script>
+    <script src="{% static 'common/js/slides_input.js' %}" type='module'></script>
     <small class='form-text text-muted mt-2'>
       {% if widget.max_items %}
         {% if widget.current_count %}

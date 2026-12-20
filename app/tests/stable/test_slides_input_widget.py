@@ -39,6 +39,9 @@ def test_slides_widget_keeps_its_picker_inside_the_shared_wrapper():
     assert wrapper.find('label', attrs={'for': 'id_slides_files'}) is not None
     assert wrapper.find('input', attrs={'name': 'slides_files', 'id': 'id_slides_files'}) is not None
     assert wrapper.select_one('span.eventyay-file-name') is not None
+    script = soup.select_one('script[src*="slides_input.js"]')
+    assert script is not None
+    assert script['type'] == 'module'
 
 
 def test_slides_widget_announces_the_picked_file_name():
@@ -79,7 +82,7 @@ def test_slides_widget_browser_click_and_reset_behavior():
         widget = render_slides_widget()
         widget.select_one('script').decompose()
         page.set_content(f'<form id="slides-form">{widget}</form>')
-        page.add_script_tag(content=js_source)
+        page.add_script_tag(content=js_source, type='module')
         page.evaluate(
             """() => {
                 const input = document.getElementById('id_slides_files');
@@ -89,6 +92,9 @@ def test_slides_widget_browser_click_and_reset_behavior():
             }"""
         )
         page.add_script_tag(content=file_input_js_source, type='module')
+        page.evaluate('() => window.eventyayInitFileInputWrappers()')
+        assert page.locator('.eventyay-file-pick-wrapper').count() == 1
+        assert page.locator('label[for="id_slides_files"]').count() == 1
 
         page.locator('.eventyay-file-pick-wrapper').evaluate('(element) => element.click()')
         assert page.evaluate('() => window.slidesInputClicks') == 1
@@ -102,11 +108,20 @@ def test_slides_widget_browser_click_and_reset_behavior():
         page.locator('#id_slides_files').evaluate('(element) => element.click()')
         assert page.evaluate('() => window.slidesInputClicks') == 4
 
+        page.evaluate(
+            """() => {
+                window.FileReader = class {
+                    readAsDataURL() {
+                        window.pendingFileReader = this;
+                    }
+                };
+            }"""
+        )
         page.locator('#id_slides_files').set_input_files(
             {'name': 'slides.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-1.4'}
         )
         assert page.locator('#id_slides_files_label').text_content() == 'slides.pdf'
-        page.wait_for_function("() => sessionStorage.getItem('file_upload_id_slides_files') !== null")
+        page.evaluate("() => sessionStorage.setItem('file_upload_id_slides_files', 'saved file')")
         page.locator('#id_slides_files_error').evaluate("(element) => element.style.display = 'block'")
         page.locator('#id_slides_files_storage_warning').evaluate("(element) => element.style.display = 'block'")
         page.locator('#slides-form').evaluate('(element) => element.reset()')
@@ -116,6 +131,11 @@ def test_slides_widget_browser_click_and_reset_behavior():
 
         assert page.locator('#id_slides_files_label').text_content() == 'No file chosen'
         assert page.locator('#id_slides_files').evaluate('(element) => element.files.length') == 0
+        page.evaluate(
+            """() => window.pendingFileReader.onload({
+                target: {result: 'data:application/pdf;base64,JVBERi0='}
+            })"""
+        )
         assert (
             page.locator('#id_slides_files_error').evaluate('(element) => getComputedStyle(element).display') == 'none'
         )
@@ -124,6 +144,35 @@ def test_slides_widget_browser_click_and_reset_behavior():
             == 'none'
         )
         assert page.evaluate("() => sessionStorage.getItem('file_upload_id_slides_files')") is None
+
+        page.locator('#id_slides_files').set_input_files(
+            {'name': 'slides.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-1.4'}
+        )
+        page.evaluate(
+            """() => {
+                sessionStorage.setItem('file_upload_id_slides_files', 'saved file');
+                document.getElementById('id_slides_files_error').style.display = 'block';
+                document.getElementById('id_slides_files_storage_warning').style.display = 'block';
+                document.getElementById('slides-form').addEventListener(
+                    'reset',
+                    event => event.preventDefault(),
+                    {once: true}
+                );
+            }"""
+        )
+        page.locator('#slides-form').evaluate('(element) => element.reset()')
+        page.wait_for_timeout(50)
+
+        assert page.locator('#id_slides_files_label').text_content() == 'slides.pdf'
+        assert page.locator('#id_slides_files').evaluate('(element) => element.files.length') == 1
+        assert (
+            page.locator('#id_slides_files_error').evaluate('(element) => getComputedStyle(element).display') == 'block'
+        )
+        assert (
+            page.locator('#id_slides_files_storage_warning').evaluate('(element) => getComputedStyle(element).display')
+            == 'block'
+        )
+        assert page.evaluate("() => sessionStorage.getItem('file_upload_id_slides_files')") == 'saved file'
     finally:
         browser.close()
         playwright.stop()
