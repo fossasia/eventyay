@@ -173,6 +173,15 @@ def _collect_css_declarations(css_text: str) -> dict[tuple[str | None, str], dic
     return declarations
 
 
+def _has_declaration(
+    rules: dict[tuple[str | None, str], dict[str, str]],
+    selector_substring: str,
+    property_name: str,
+) -> bool:
+    """Return whether any parsed CSS rule matching ``selector_substring`` defines ``property_name``."""
+    return any(selector_substring in selector and property_name in props for (_, selector), props in rules.items())
+
+
 def test_speaker_list_css_removes_desktop_horizontal_scroll_and_truncation():
     css = LAYOUT_CSS_PATH.read_text(encoding='utf-8')
     rules = _collect_css_declarations(css)
@@ -192,6 +201,8 @@ def test_speaker_list_css_removes_desktop_horizontal_scroll_and_truncation():
     assert desktop_table['width'] == '100%'
     assert desktop_table['max-width'] == '100%'
     assert 'min-width' not in desktop_table
+    assert 'min-width' not in rules.get((desktop_media, '.speaker-list-table--selectable'), {})
+    assert not _has_declaration(rules, '.speaker-list-table--selectable', 'min-width')
 
     assert rules[(desktop_media, '#page-content .speaker-list-filters .search-form.filter-form')]['display'] == 'flex'
     desktop_count_th = rules[(desktop_media, '.speaker-list-table th.speaker-list-count-col')]
