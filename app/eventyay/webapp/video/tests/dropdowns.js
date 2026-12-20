@@ -1,3 +1,4 @@
+import '../src/components/AppBar.vue?vue&type=style&index=0&lang.stylus'
 import { createApp, h, nextTick, ref } from 'vue'
 import AudioTranslationDropdown from '../src/components/AudioTranslationDropdown.vue'
 import MenuDropdown from '../src/components/MenuDropdown.vue'
@@ -40,5 +41,29 @@ const rect = menu.getBoundingClientRect()
 menu.scrollTop = menu.scrollHeight
 if (rect.right > innerWidth || rect.left < 0 || rect.bottom > innerHeight || rect.top < 0 || !menu.scrollTop) {
 	throw new Error('Video menu is outside the viewport or cannot scroll')
+}
+// Exercise the AppBar styles without loading the authenticated video store.
+const bar = document.createElement('div')
+bar.className = 'c-app-bar'
+bar.innerHTML = `
+	<div class="nav-actions">
+		<div class="language-menu">
+			<div class="language-dropdown"><button class="language-option"></button></div>
+		</div>
+		<div class="user-section">
+			<div class="user-menu">
+				<div class="profile-dropdown"><a class="menu-item"><span class="menu-item-label"></span></a></div>
+			</div>
+		</div>
+	</div>`
+document.body.append(bar)
+for (const label of bar.querySelectorAll('.language-option, .menu-item-label')) {
+	label.textContent = 'Long translated menu item '.repeat(5)
+	const box = label.getBoundingClientRect()
+	const text = document.createRange()
+	text.selectNodeContents(label)
+	if (box.left < 0 || box.right > innerWidth || label.scrollWidth > label.clientWidth || text.getClientRects().length < 2) {
+		throw new Error(label.className + ' did not wrap inside the viewport')
+	}
 }
 document.body.textContent = 'Video dropdowns passed'

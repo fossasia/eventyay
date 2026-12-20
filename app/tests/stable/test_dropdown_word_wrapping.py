@@ -73,7 +73,9 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
         <template id="select2">
           <span class="select2-container select2-container--bootstrap" style="position:absolute;right:12px">
             <span class="select2-dropdown" style="width: 110px">
-              <ul class="select2-results__options"><li class="select2-results__option">{LABELS[4]}</li></ul>
+              <ul class="select2-results__options" id="demo-results">
+                <li class="select2-results__option">{LABELS[4]}</li>
+              </ul>
             </span>
           </span>
         </template>
@@ -209,6 +211,24 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
                 assertPanel(menu, 110, '.select2-results__option', [labels[4]]);
                 menu.querySelector('li').textContent = 'All';
                 assert(menu.offsetWidth >= 110, 'Select2 menu shrank below the field width');
+
+                if (innerWidth > 800) {
+                    const field = document.createElement('span');
+                    field.className = 'select2-container';
+                    field.style.cssText = 'position: absolute; top: 500px; left: 12px; width: 110px';
+                    field.innerHTML = '<span class="select2-selection" aria-owns="demo-results">All</span>';
+                    document.body.append(field);
+                    menu.classList.add('select2-dropdown--above');
+                    menu.querySelector('li').textContent = labels[4].repeat(3);
+                    const originalHeight = menu.offsetHeight;
+                    container.style.top = (field.offsetTop - originalHeight) + 'px';
+                    window.frameElement.width = '320';
+                    window.dispatchEvent(new Event('resize'));
+                    await nextFrame();
+                    assert(menu.offsetHeight > originalHeight, 'Expected results to wrap on resize');
+                    const gap = field.getBoundingClientRect().top - menu.getBoundingClientRect().bottom;
+                    assert(Math.abs(gap) < 1, 'Above-field menu not aligned after resize');
+                }
 
                 window.parent.postMessage('Dropdown layout checks passed', '*');
             } catch (error) {

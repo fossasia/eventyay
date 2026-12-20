@@ -31,6 +31,17 @@ const fitOpenDropdowns = function() {
         }
         const rect = menu.getBoundingClientRect();
         if (!rect.width) return;
+        // Select2 positioned the wrapper before wrapping changed the results height.
+        if (menu.classList.contains('select2-dropdown--above')) {
+            const id = menu.querySelector('.select2-results__options[id]')?.id;
+            const field = id && document.querySelector(`.select2-selection[aria-owns="${CSS.escape(id)}"]`)
+                ?.closest('.select2-container');
+            if (field) {
+                const wrapper = menu.parentElement;
+                const delta = field.getBoundingClientRect().top - rect.bottom;
+                wrapper.style.top = `${wrapper.offsetTop + delta}px`;
+            }
+        }
         const rightLimit = viewportLeft + viewportWidth - padding;
         const left = Math.max(viewportLeft + padding, Math.min(rect.left, rightLimit - rect.width));
         if (left !== rect.left) {
