@@ -12,7 +12,8 @@ from eventyay.base.models import Event, LogEntry, Organizer
 
 
 @pytest.mark.django_db
-def test_webhooks_check_entitlement_at_enqueue_and_delivery(monkeypatch):
+def test_webhooks_check_entitlement_at_enqueue_and_delivery(monkeypatch, settings):
+    settings.DEBUG = True  # skip DNS lookups for mocked requests.post delivery
     organizer = Organizer.objects.create(name='Webhook plan', slug='webhook-plan')
     event = Event.objects.create(organizer=organizer, name='Event', slug='event', date_from=now())
     signal = Signal()

@@ -21,9 +21,64 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, 
 from eventyay.base.services.tasks import ProfiledTask, TransactionAwareTask
 from eventyay.celery_app import app
 from eventyay.consts import SizeKey
+from eventyay.storage.external import normalize_url, resolve_public_addresses, send_pinned
 
 logger = logging.getLogger(__name__)
 _ALL_EVENTS = None
+WEBHOOK_TIMEOUT = 15
+
+
+def resolve_webhook_target(url: str) -> tuple[str | None, tuple[str, ...]]:
+    """Normalize an http(s) webhook target URL and resolve its public IP addresses."""
+    normalized_url = normalize_url(url)
+    if not normalized_url:
+        return None, ()
+    return normalized_url, resolve_public_addresses(normalized_url)
+
+
+def validate_webhook_target_url(url: str, validation_error: type[Exception]) -> str:
+    """Reject non-public webhook target URLs when DEBUG is disabled."""
+    if not settings.DEBUG:
+        normalized_url, addresses = resolve_webhook_target(url)
+        if not normalized_url or not addresses:
+            raise validation_error(
+                _('Webhook target URL must use http or https and resolve to a public address.')
+            )
+    return url
+
+
+def read_response_text(response: requests.Response, limit: int) -> str:
+    """Read and decode up to ``limit`` bytes from a streamed response."""
+    if limit <= 0:
+        return ''
+    content = bytearray()
+    for chunk in response.iter_content(chunk_size=64 * 1024):
+        if not chunk:
+            continue
+        remaining = limit - len(content)
+        content += chunk[:remaining]
+        if len(content) >= limit:
+            break
+    encoding = response.encoding or 'utf-8'
+    return bytes(content).decode(encoding, errors='replace')[:limit]
+
+
+def post_pinned_webhook(
+    url: str,
+    payload: dict,
+    addresses: tuple[str, ...],
+    limit: int,
+) -> tuple[int, str]:
+    """POST ``payload`` to ``url`` using pre-validated IP addresses without proxy bypass."""
+    with requests.Session() as session:
+        # Environment proxies would connect by hostname and bypass the pinned address.
+        session.trust_env = False
+        request = session.prepare_request(requests.Request('POST', url, json=payload))
+        resp = send_pinned(session, request, addresses, WEBHOOK_TIMEOUT)
+        try:
+            return resp.status_code, read_response_text(resp, limit)
+        finally:
+            resp.close()
 
 
 class WebhookEvent:
@@ -325,25 +380,74 @@ def send_webhook(self, logentry_id: int, action_type: str, webhook_id: int):
 
         try:
             try:
-                resp = requests.post(webhook.target_url, json=payload, allow_redirects=False)
+                response_limit = settings.MAX_SIZE_CONFIG[SizeKey.RESPONSE_SIZE_WEBHOOK]
+                if settings.DEBUG:
+                    resp = requests.post(
+                        webhook.target_url,
+                        json=payload,
+                        timeout=WEBHOOK_TIMEOUT,
+                        allow_redirects=False,
+                    )
+                    status_code = resp.status_code
+                    response_body = resp.text[:response_limit]
+                else:
+                    normalized_url, addresses = resolve_webhook_target(webhook.target_url)
+                    if not normalized_url or not addresses:
+                        WebHookCall.objects.create(
+                            webhook=webhook,
+                            action_type=logentry.action_type,
+                            target_url=webhook.target_url,
+                            is_retry=self.request.retries > 0,
+                            execution_time=time.time() - t,
+                            return_code=0,
+                            payload=json.dumps(payload),
+                            response_body='Target URL blocked: must resolve to a public address.',
+                        )
+                        log_event(
+                            'plugins',
+                            'webhook.outbound',
+                            OUTCOME_FAILURE,
+                            error_code='blocked_url',
+                            webhook_id=webhook.pk,
+                            duration_ms=int((time.time() - t) * 1000),
+                            retry_count=self.request.retries,
+                        )
+                        logger.warning(
+                            'Blocked outbound webhook %s: target URL does not resolve to a public address',
+                            webhook.pk,
+                        )
+                        return
+                    status_code, response_body = post_pinned_webhook(
+                        normalized_url, payload, addresses, response_limit
+                    )
+
+                success = 200 <= status_code <= 299
                 WebHookCall.objects.create(
                     webhook=webhook,
                     action_type=logentry.action_type,
                     target_url=webhook.target_url,
                     is_retry=self.request.retries > 0,
                     execution_time=time.time() - t,
-                    return_code=resp.status_code,
+                    return_code=status_code,
                     payload=json.dumps(payload),
-                    response_body=resp.text[: settings.MAX_SIZE_CONFIG[SizeKey.RESPONSE_SIZE_WEBHOOK]],
-                    success=200 <= resp.status_code <= 299,
+                    response_body=response_body,
+                    success=success,
                 )
-                success = 200 <= resp.status_code <= 299
-                log_event('plugins', 'webhook.outbound', OUTCOME_SUCCESS if success else OUTCOME_FAILURE, error_code=None if success else 'http_error', webhook_id=webhook.pk, status=resp.status_code, duration_ms=int((time.time() - t) * 1000), retry_count=self.request.retries)
-                if resp.status_code == 410:
+                log_event(
+                    'plugins',
+                    'webhook.outbound',
+                    OUTCOME_SUCCESS if success else OUTCOME_FAILURE,
+                    error_code=None if success else 'http_error',
+                    webhook_id=webhook.pk,
+                    status=status_code,
+                    duration_ms=int((time.time() - t) * 1000),
+                    retry_count=self.request.retries,
+                )
+                if status_code == 410:
                     webhook.enabled = False
                     webhook.save()
-                elif resp.status_code > 299:
-                    logger.warning('Outbound webhook %s returned HTTP %s', webhook.pk, resp.status_code)
+                elif status_code > 299:
+                    logger.warning('Outbound webhook %s returned HTTP %s', webhook.pk, status_code)
                     raise self.retry(
                         countdown=2 ** (self.request.retries * 2)
                     )  # max is 2 ** (8*2) = 65536 seconds = ~18 hours

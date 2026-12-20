@@ -3,7 +3,7 @@ from rest_framework import serializers
 
 from eventyay.api.models import WebHook
 from eventyay.api.serializers.i18n import I18nAwareModelSerializer
-from eventyay.api.webhooks import get_all_webhook_events
+from eventyay.api.webhooks import get_all_webhook_events, validate_webhook_target_url
 from eventyay.base.models import Event
 
 
@@ -38,6 +38,10 @@ class WebHookSerializer(I18nAwareModelSerializer):
             'limit_events',
             'action_types',
         )
+
+    def validate_target_url(self, value: str) -> str:
+        """Reject non-public webhook targets when DEBUG is disabled."""
+        return validate_webhook_target_url(value, serializers.ValidationError)
 
     def validate(self, data):
         data = super().validate(data)
