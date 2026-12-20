@@ -35,7 +35,6 @@ from eventyay.api.serializers.product import (
     ProductBundleSerializer,
     ProductVariationSerializer,
 )
-from eventyay.base.forms import I18nFormSet
 from eventyay.base.models import (
     CartPosition,
     Order,
@@ -76,6 +75,7 @@ from eventyay.control.forms.product import (
     ProductVariationsFormSet,
     QuestionForm,
     QuestionOptionForm,
+    ReorderableModelFormSet,
     QuotaForm,
 )
 from eventyay.control.permissions import (
@@ -93,108 +93,32 @@ from . import ChartContainingView, CreateView, PaginationMixin, UpdateView
 logger = logging.getLogger(__name__)
 
 
-class ProductList(EventPermissionRequiredMixin, PaginationMixin, ListView):
+class ReorderableList(EventPermissionRequiredMixin, PaginationMixin, ListView):
+    permission = 'can_change_items'
+
+    def get_paginate_by(self, queryset):
+        if self.request.GET.get('reorder') == 'all':
+            return None
+        return super().get_paginate_by(queryset)
+
+
+class ProductList(ReorderableList):
     model = Product
     context_object_name = 'products'
     template_name = 'pretixcontrol/items/index.html'
-    permission = 'can_change_items'
 
     def get_queryset(self):
         return (
             Product.objects.filter(event=self.request.event)
             .annotate(var_count=Count('variations'))
-            .prefetch_related('category')
-            .order_by('category__position', 'category', 'position')
+            .select_related('category')
+            .order_by('category__position', 'category_id', 'position', 'name', 'pk')
         )
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        products = list(ctx['products'])
-        category_ids = {product.category_id for product in products}
-        category_filter = Q()
-        non_empty_category_ids = {category_id for category_id in category_ids if category_id is not None}
-        if non_empty_category_ids:
-            category_filter |= Q(category_id__in=non_empty_category_ids)
-        if None in category_ids:
-            category_filter |= Q(category__isnull=True)
-
-        products_by_category = {}
-        if category_filter:
-            for product_id, category_id in (
-                self.request.event.products.filter(category_filter)
-                .order_by('category_id', 'position')
-                .values_list('id', 'category_id')
-            ):
-                products_by_category.setdefault(category_id, []).append(product_id)
-
-        move_states = {}
-        for category_products in products_by_category.values():
-            last_index = len(category_products) - 1
-            for index, product_id in enumerate(category_products):
-                move_states[product_id] = {
-                    'can_move_up': index > 0,
-                    'can_move_down': index < last_index,
-                }
-
-        for product in products:
-            state = move_states.get(product.pk, {})
-            product.can_move_up = state.get('can_move_up', False)
-            product.can_move_down = state.get('can_move_down', False)
-
-        ctx['products'] = products
         ctx['sales_channels'] = get_all_sales_channels()
         return ctx
-
-
-def product_move(request, product, up=True):
-    """
-    This is a helper function to avoid duplicating code in product_move_up and
-    product_move_down. It takes an product and a direction and then tries to bring
-    all products for this category in a new order.
-    """
-    try:
-        product = request.event.products.get(id=product)
-    except Product.DoesNotExist:
-        raise Http404(_('The requested product does not exist.'))
-    products = list(request.event.products.filter(category=product.category).order_by('position'))
-
-    index = products.index(product)
-    if index != 0 and up:
-        products[index - 1], products[index] = products[index], products[index - 1]
-    elif index != len(products) - 1 and not up:
-        products[index + 1], products[index] = products[index], products[index + 1]
-
-    for i, product in enumerate(products):
-        if product.position != i:
-            product.position = i
-            product.save()
-    messages.success(request, _('The order of products has been updated.'))
-
-
-def product_list_redirect(request):
-    url = reverse(
-        'control:event.products',
-        kwargs={
-            'organizer': request.event.organizer.slug,
-            'event': request.event.slug,
-        },
-    )
-    query = request.GET.urlencode()
-    if query:
-        url = f'{url}?{query}'
-    return HttpResponseRedirect(url)
-
-
-@event_permission_required('can_change_items')
-def product_move_up(request, organizer, event, product):
-    product_move(request, product, up=True)
-    return product_list_redirect(request)
-
-
-@event_permission_required('can_change_items')
-def product_move_down(request, organizer, event, product):
-    product_move(request, product, up=False)
-    return product_list_redirect(request)
 
 
 class CategoryDelete(EventPermissionRequiredMixin, DeleteView):
@@ -322,65 +246,13 @@ class CategoryCreate(EventPermissionRequiredMixin, CreateView):
         return super().form_invalid(form)
 
 
-class CategoryList(EventPermissionRequiredMixin, PaginationMixin, ListView):
+class CategoryList(ReorderableList):
     model = ProductCategory
     context_object_name = 'categories'
     template_name = 'pretixcontrol/items/categories.html'
-    permission = 'can_change_items'
 
     def get_queryset(self):
         return self.request.event.categories.all()
-
-
-def category_move(request, category, up=True):
-    """
-    This is a helper function to avoid duplicating code in category_move_up and
-    category_move_down. It takes a category and a direction and then tries to bring
-    all categories for this event in a new order.
-    """
-    try:
-        category = request.event.categories.get(id=category)
-    except ProductCategory.DoesNotExist:
-        raise Http404(_('The requested product category does not exist.'))
-    categories = list(request.event.categories.order_by('position'))
-
-    index = categories.index(category)
-    if index != 0 and up:
-        categories[index - 1], categories[index] = (
-            categories[index],
-            categories[index - 1],
-        )
-    elif index != len(categories) - 1 and not up:
-        categories[index + 1], categories[index] = (
-            categories[index],
-            categories[index + 1],
-        )
-
-    for i, cat in enumerate(categories):
-        if cat.position != i:
-            cat.position = i
-            cat.save()
-    messages.success(request, _('The order of categories has been updated.'))
-
-
-@event_permission_required('can_change_items')
-def category_move_up(request, organizer, event, category):
-    category_move(request, category, up=True)
-    return redirect(
-        'control:event.products.categories',
-        organizer=request.event.organizer.slug,
-        event=request.event.slug,
-    )
-
-
-@event_permission_required('can_change_items')
-def category_move_down(request, organizer, event, category):
-    category_move(request, category, up=False)
-    return redirect(
-        'control:event.products.categories',
-        organizer=request.event.organizer.slug,
-        event=request.event.slug,
-    )
 
 
 class QuestionList(EventPermissionRequiredMixin, View):
@@ -569,7 +441,7 @@ class QuestionMixin:
             Question,
             QuestionOption,
             form=QuestionOptionForm,
-            formset=I18nFormSet,
+            formset=ReorderableModelFormSet,
             can_order=True,
             can_delete=True,
             extra=0,
@@ -596,12 +468,7 @@ class QuestionMixin:
                     form.instance.delete()
                     form.instance.pk = None
 
-            forms = self.formset.ordered_forms + [
-                ef
-                for ef in self.formset.extra_forms
-                if ef not in self.formset.ordered_forms and ef not in self.formset.deleted_forms
-            ]
-            for i, form in enumerate(forms):
+            for i, form in enumerate(self.formset.ordered_forms):
                 form.instance.position = i
                 form.instance.question = obj
                 created = not form.instance.pk
@@ -1494,11 +1361,7 @@ class ProductUpdateGeneral(ProductDetailMixin, EventPermissionRequiredMixin, Met
             form.instance.pk = None
 
         if order:
-            forms = self.formsets[key].ordered_forms + [
-                ef
-                for ef in self.formsets[key].extra_forms
-                if ef not in self.formsets[key].ordered_forms and ef not in self.formsets[key].deleted_forms
-            ]
+            forms = self.formsets[key].ordered_forms
         else:
             forms = [ef for ef in self.formsets[key].forms if ef not in self.formsets[key].deleted_forms]
         for i, form in enumerate(forms):

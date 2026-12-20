@@ -109,6 +109,7 @@ from eventyay.control.forms.event import (
     can_change_run_keep_trash,
 )
 from eventyay.control.permissions import EventPermissionRequiredMixin
+from eventyay.control.views.reordering import tax_lines
 from eventyay.control.views.user import RecentAuthenticationRequiredMixin
 from eventyay.helpers.database import rolledback_transaction
 from eventyay.multidomain.urlreverse import get_event_domain
@@ -1800,6 +1801,9 @@ class TaxUpdate(EventSettingsViewMixin, EventPermissionRequiredMixin, UpdateView
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        if not self.formset.is_bound:
+            for form, key in zip(self.formset, tax_lines(self.object.custom_rules), strict=True):
+                form.reorder_id = key
         ctx['formset'] = self.formset
         return ctx
 
