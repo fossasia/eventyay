@@ -294,9 +294,11 @@ function moveAcrossPage(activeList, allLists, moveId, direction) {
     const myEpoch = queue.epoch
 
     clearOrderError(queue)
+    setScopeRecovering(queue, true)
 
     queue.pending = queue.pending.then(async () => {
         if (myEpoch !== queue.epoch) {
+            setScopeRecovering(queue, false)
             return
         }
 
@@ -313,40 +315,57 @@ function moveAcrossPage(activeList, allLists, moveId, direction) {
             payload.category = activeList.dataset.dndCategory === '' ? null : activeList.dataset.dndCategory
         }
 
-        let response
+        let reloading = false
         try {
-            response = await fetch(url, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': getCsrfToken(),
-                },
-                body: JSON.stringify(payload),
-                signal: AbortSignal.timeout(30000),
-                redirect: 'error',
-            })
-        } catch (error) {
-            console.error('Could not move item across pages due to a network error', { url, error })
-            queue.epoch += 1
-            showOrderError(
-                queue,
-                activeList,
-                gettextSafe(
-                    'The new order could not be confirmed due to a network error. Please reload the page to verify the current order.'
+            let response
+            try {
+                response = await fetch(url, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': getCsrfToken(),
+                    },
+                    body: JSON.stringify(payload),
+                    signal: AbortSignal.timeout(30000),
+                    redirect: 'error',
+                })
+            } catch (error) {
+                console.error('Could not move item across pages due to a network error', { url, error })
+                queue.epoch += 1
+                restoreOrder(targetLists)
+                showOrderError(
+                    queue,
+                    activeList,
+                    gettextSafe(
+                        'The new order could not be confirmed due to a network error. Please reload the page to verify the current order.'
+                    )
                 )
-            )
-            return
-        }
+                return
+            }
 
-        if (!response.ok) {
-            const serverMessage = await extractServerError(response)
-            queue.epoch += 1
-            const fallback = gettextSafe('The new order could not be saved. Please reload and try again.')
-            showOrderError(queue, activeList, serverMessage || fallback)
-            return
-        }
+            if (!response.ok) {
+                const serverMessage = await extractServerError(response)
+                queue.epoch += 1
+                if (response.status === 409) {
+                    const synced = await syncOrderFromServer(targetLists)
+                    if (!synced) {
+                        restoreOrder(targetLists)
+                    }
+                } else {
+                    restoreOrder(targetLists)
+                }
+                const fallback = gettextSafe('The new order could not be saved. Please reload and try again.')
+                showOrderError(queue, activeList, serverMessage || fallback)
+                return
+            }
 
-        window.location.reload()
+            reloading = true
+            window.location.reload()
+        } finally {
+            if (!reloading) {
+                setScopeRecovering(queue, false)
+            }
+        }
     })
 }
 
@@ -455,6 +474,42 @@ function getControlValue(el) {
     return el.value
 }
 
+const emptyRowDefaultsCache = new WeakMap()
+
+function getFieldSuffix(name) {
+    if (!name) return ''
+    const match = name.match(/-(?:\d+|__prefix__)-(.+)$/)
+    return match ? match[1] : name
+}
+
+function getEmptyRowDefaults(body) {
+    if (emptyRowDefaultsCache.has(body)) {
+        return emptyRowDefaultsCache.get(body)
+    }
+    const defaults = new Map()
+    const container = body.closest('[data-formset]')
+    const emptyTemplate = container
+        ? container.querySelector('script[type="form-template"][data-formset-empty-form]')
+        : null
+    if (emptyTemplate && emptyTemplate.textContent) {
+        const html = emptyTemplate.textContent.replace(/<\\\/script>/g, '</script>')
+        const parsed =
+            typeof DOMParser === 'function'
+                ? new DOMParser().parseFromString(html, 'text/html').body
+                : null
+        if (parsed) {
+            for (const control of getEditableControls(parsed)) {
+                const suffix = getFieldSuffix(control.name)
+                if (suffix) {
+                    defaults.set(suffix, getControlValue(control))
+                }
+            }
+        }
+    }
+    emptyRowDefaultsCache.set(body, defaults)
+    return defaults
+}
+
 function isInitialFormRow(formRow, initialFormsCount) {
     const idInput = formRow.querySelector('input[name$="-id"]')
     if (idInput && idInput.value.trim() !== '') {
@@ -479,12 +534,16 @@ function snapshotExtraRow(formRow, initialFormsCount) {
     extraRowSnapshots.set(formRow, snapshot)
 }
 
-function shouldAssignOrder(formRow, initialFormsCount) {
-    if (isInitialFormRow(formRow, initialFormsCount)) {
-        return true
-    }
+function hasExtraRowUserData(formRow, emptyDefaults) {
     const snapshot = extraRowSnapshots.get(formRow)
     for (const control of getEditableControls(formRow)) {
+        const suffix = getFieldSuffix(control.name)
+        if (emptyDefaults && emptyDefaults.has(suffix)) {
+            if (getControlValue(control) !== emptyDefaults.get(suffix)) {
+                return true
+            }
+            continue
+        }
         if (snapshot && snapshot.has(control)) {
             if (getControlValue(control) !== snapshot.get(control)) {
                 return true
@@ -503,14 +562,21 @@ function shouldAssignOrder(formRow, initialFormsCount) {
     return false
 }
 
-function restoreBoundOrderInputs(body, initialFormsCount) {
+function shouldAssignOrder(formRow, initialFormsCount, emptyDefaults) {
+    if (isInitialFormRow(formRow, initialFormsCount)) {
+        return true
+    }
+    return hasExtraRowUserData(formRow, emptyDefaults)
+}
+
+function restoreBoundOrderInputs(body, initialFormsCount, emptyDefaults) {
     for (const row of body.querySelectorAll(':scope > [data-formset-form]')) {
         const orderInput = row.querySelector('input[name$="-ORDER"]')
         if (!orderInput) continue
         if (orderInput.defaultValue.trim() !== '') {
             // Undo jquery.formset.js prefillOrder() overwrite of server-submitted ORDER values.
             orderInput.value = orderInput.defaultValue
-        } else if (!isInitialFormRow(row, initialFormsCount)) {
+        } else if (!isInitialFormRow(row, initialFormsCount) && !hasExtraRowUserData(row, emptyDefaults)) {
             orderInput.value = ''
         }
     }
@@ -538,12 +604,13 @@ function restoreFormsetDomOrder(body) {
 
 function syncFormsetOrder(body) {
     const initialFormsCount = getInitialFormsCount(body)
+    const emptyDefaults = getEmptyRowDefaults(body)
     const activeForms = [...body.querySelectorAll(':scope > [data-formset-form]:not([data-formset-form-deleted])')]
     let orderPosition = 1
     for (const formRow of activeForms) {
         const orderInput = formRow.querySelector('input[name$="-ORDER"]')
         if (!orderInput) continue
-        if (shouldAssignOrder(formRow, initialFormsCount)) {
+        if (shouldAssignOrder(formRow, initialFormsCount, emptyDefaults)) {
             orderInput.value = String(orderPosition)
             orderPosition += 1
         } else {
@@ -561,10 +628,11 @@ function initSortableFormsets() {
     const bodies = [...document.querySelectorAll('[data-formset-body][data-formset-sortable]')]
     for (const body of bodies) {
         const initialFormsCount = getInitialFormsCount(body)
+        const emptyDefaults = getEmptyRowDefaults(body)
         disableNativeHandleDrag(body)
         // Runs after jquery.formset.js binds each row to its original prefix so delete buttons
         // stay bound to the right prefix when DOM rows are restored to their submitted ORDER.
-        restoreBoundOrderInputs(body, initialFormsCount)
+        restoreBoundOrderInputs(body, initialFormsCount, emptyDefaults)
         restoreFormsetDomOrder(body)
         for (const row of body.querySelectorAll(':scope > [data-formset-form]')) {
             snapshotExtraRow(row, initialFormsCount)

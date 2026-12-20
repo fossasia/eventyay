@@ -1,5 +1,8 @@
+import shutil
+import subprocess
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from bs4 import BeautifulSoup
@@ -815,3 +818,236 @@ def test_product_formset_validation_error_retry_preserves_order_and_deletion(dra
     assert retry_resp.status_code == 302
     assert list(product.addons.order_by('position', 'id').values_list('pk', flat=True)) == [addon_b.pk]
     assert not ProductAddOn.objects.filter(pk=addon_a.pk).exists()
+
+
+def test_dragndroplist_client_initializer_filled_extra_retry_and_cross_page_lock():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to test dragndroplist.js client behavior.'
+
+    js_path = Path(__file__).resolve().parents[2] / 'eventyay/static/pretixcontrol/js/ui/dragndroplist.js'
+    node_script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const code = fs.readFileSync(process.argv[1], 'utf8');
+
+function makeControl({ tagName = 'INPUT', type = 'text', name = '', value = '', defaultValue = value, checked = false, defaultChecked = checked }) {
+    return {
+        tagName,
+        type,
+        name,
+        value,
+        defaultValue,
+        checked,
+        defaultChecked,
+        disabled: false,
+        multiple: false,
+        options: [],
+        selectedOptions: [],
+    };
+}
+
+function makeFormRow({ prefix, idVal = '', orderVal = '', orderDefault = orderVal, addonCat = '', minCount = '0', maxCount = '1' }) {
+    const idInput = makeControl({ type: 'hidden', name: `${prefix}-id`, value: idVal, defaultValue: idVal });
+    const orderInput = makeControl({ type: 'number', name: `${prefix}-ORDER`, value: orderVal, defaultValue: orderDefault });
+    const catSelect = makeControl({ tagName: 'SELECT', type: 'select-one', name: `${prefix}-addon_category`, value: addonCat, defaultValue: addonCat });
+    const minInput = makeControl({ type: 'number', name: `${prefix}-min_count`, value: minCount, defaultValue: minCount });
+    const maxInput = makeControl({ type: 'number', name: `${prefix}-max_count`, value: maxCount, defaultValue: maxCount });
+    const controls = [idInput, orderInput, catSelect, minInput, maxInput];
+    const row = {
+        prefix,
+        parentElement: null,
+        dataset: {},
+        querySelector(sel) {
+            if (sel === 'input[name$="-id"]') return idInput;
+            if (sel === 'input[name$="-ORDER"]') return orderInput;
+            return null;
+        },
+        querySelectorAll(sel) {
+            if (sel === 'input, select, textarea') return controls;
+            return [];
+        },
+        orderInput,
+    };
+    return row;
+}
+
+// 1. Test bound validation-error retry with initial row + filled extra row + blank extra row
+const row0 = makeFormRow({ prefix: 'addons-0', idVal: '10', orderVal: '1', orderDefault: '', addonCat: '1' });
+const row1 = makeFormRow({ prefix: 'addons-1', idVal: '', orderVal: '2', orderDefault: '', addonCat: '2' });
+const row2 = makeFormRow({ prefix: 'addons-2', idVal: '', orderVal: '3', orderDefault: '', addonCat: '' });
+const formsetRows = [row0, row1, row2];
+
+const emptyTemplateScript = {
+    textContent: '<select name="addons-__prefix__-addon_category"></select><input type="number" name="addons-__prefix__-min_count" value="0"><input type="number" name="addons-__prefix__-max_count" value="1">',
+};
+const initialFormsInput = { value: '1' };
+const formsetContainer = {
+    querySelector(sel) {
+        if (sel === 'input[name$="-INITIAL_FORMS"]') return initialFormsInput;
+        if (sel === 'script[type="form-template"][data-formset-empty-form]') return emptyTemplateScript;
+        return null;
+    },
+};
+const formListeners = {};
+const parentForm = {
+    addEventListener(type, fn) { formListeners[type] = fn; },
+};
+const formsetBody = {
+    dataset: {},
+    closest(sel) {
+        if (sel === '[data-formset]') return formsetContainer;
+        if (sel === 'form') return parentForm;
+        return null;
+    },
+    querySelectorAll(sel) {
+        if (sel.includes('[data-formset-form]')) return formsetRows;
+        return [];
+    },
+    appendChild(row) {
+        const idx = formsetRows.indexOf(row);
+        if (idx >= 0) formsetRows.splice(idx, 1);
+        formsetRows.push(row);
+    },
+    addEventListener() {},
+};
+formsetRows.forEach(r => { r.parentElement = formsetBody; });
+
+// 2. Test cross-page move scope locking on an AJAX list [C, D]
+const makeDndRow = (id) => {
+    const handle = {
+        draggable: true,
+        disabled: false,
+        classList: { contains: () => false },
+        focus() {},
+        closest(sel) {
+            if (sel === '.dragsort-handle') return handle;
+            if (sel === '[data-dnd-id]') return row;
+            return null;
+        },
+    };
+    const row = {
+        dataset: { dndId: id },
+        parentElement: null,
+        handle,
+        matches: (sel) => sel === '[data-dnd-id]',
+        insertAdjacentElement() {},
+    };
+    return row;
+};
+const dndC = makeDndRow('C');
+const dndD = makeDndRow('D');
+const dndRows = [dndC, dndD];
+let dndKeydownHandler = null;
+const dndList = {
+    dataset: { dndUrl: '/reorder/', dndHasPrev: 'true', dndPrevId: 'B' },
+    closest: () => dndList,
+    insertAdjacentElement() {},
+    querySelectorAll(sel) {
+        if (sel === '.dragsort-handle') return dndRows.map(r => r.handle);
+        if (sel === ':scope > [data-dnd-id]') return dndRows;
+        return [];
+    },
+    appendChild(row) {
+        const idx = dndRows.indexOf(row);
+        if (idx >= 0) dndRows.splice(idx, 1);
+        dndRows.push(row);
+    },
+    addEventListener(type, fn) {
+        if (type === 'keydown') dndKeydownHandler = fn;
+    },
+};
+dndRows.forEach(r => { r.parentElement = dndList; });
+
+const sortableInstances = new Map();
+global.Sortable = {
+    create(el, opts) {
+        const inst = { el, opts, disabledHistory: [], disabled: false, option(k, v) { if (k === 'disabled') { this.disabled = v; this.disabledHistory.push(v); } } };
+        sortableInstances.set(el, inst);
+        return inst;
+    },
+};
+global.DOMParser = class {
+    parseFromString() {
+        return {
+            body: {
+                querySelectorAll: () => [
+                    makeControl({ tagName: 'SELECT', type: 'select-one', name: 'addons-__prefix__-addon_category', value: '' }),
+                    makeControl({ type: 'number', name: 'addons-__prefix__-min_count', value: '0' }),
+                    makeControl({ type: 'number', name: 'addons-__prefix__-max_count', value: '1' }),
+                ],
+            },
+        };
+    }
+};
+global.MutationObserver = class { observe() {} };
+global.AbortSignal = { timeout: () => undefined };
+
+let resolveCrossPageFetch;
+let fetchCalls = 0;
+global.fetch = () => {
+    fetchCalls += 1;
+    return new Promise((resolve) => {
+        resolveCrossPageFetch = resolve;
+    });
+};
+global.window = {
+    location: { href: 'http://testserver/products/?page=2', reload() {} },
+    jQuery: undefined,
+};
+global.document = {
+    readyState: 'complete',
+    cookie: '',
+    documentElement: { dataset: { formsetsInitialized: 'true' } },
+    querySelector: () => null,
+    querySelectorAll(sel) {
+        if (sel === '[data-dnd-url]') return [dndList];
+        if (sel === '[data-formset-body][data-formset-sortable]') return [formsetBody];
+        return [];
+    },
+    createElement() {
+        return { className: '', textContent: '', isConnected: true, setAttribute() {}, remove() {} };
+    },
+    addEventListener() {},
+};
+
+vm.runInThisContext(code, { filename: process.argv[1] });
+
+// Untouched blank extra row2 had prefillOrder cleared, while filled extra row1 remains eligible
+assert.strictEqual(row2.orderInput.value, '');
+
+// Drag filled extra row1 above initial row0 without editing any fields again
+formsetRows.splice(0, formsetRows.length, row1, row0, row2);
+sortableInstances.get(formsetBody).opts.onUpdate();
+assert.strictEqual(row1.orderInput.value, '1', 'filled bound extra row must get ORDER=1 after drag');
+assert.strictEqual(row0.orderInput.value, '2', 'initial row must get ORDER=2 after drag');
+assert.strictEqual(row2.orderInput.value, '', 'untouched blank extra row must keep empty ORDER');
+
+// Trigger cross-page ArrowUp on C and verify scope locks immediately while POST is pending
+dndKeydownHandler({ key: 'ArrowUp', target: dndC.handle, preventDefault() {} });
+const dndSortable = sortableInstances.get(dndList);
+assert.strictEqual(dndSortable.disabled, true, 'scope must lock immediately while cross-page POST is pending');
+
+(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.strictEqual(fetchCalls, 1, 'cross-page POST should start on microtask');
+
+    // Attempt another keyboard move while pending — must be ignored
+    dndKeydownHandler({ key: 'ArrowDown', target: dndC.handle, preventDefault() {} });
+    await Promise.resolve();
+    assert.strictEqual(fetchCalls, 1, 'moves during pending cross-page POST must be blocked');
+
+    // Reject cross-page POST with HTTP 500 and verify scope unlocks and restores confirmed order
+    resolveCrossPageFetch({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(dndSortable.disabled, false, 'scope must unlock after cross-page failure');
+    assert.deepStrictEqual(dndRows.map(r => r.dataset.dndId), ['C', 'D']);
+})().catch((err) => {
+    console.error(err);
+    process.exit(1);
+});
+"""
+    subprocess.run([node, '-e', node_script, str(js_path)], check=True)
