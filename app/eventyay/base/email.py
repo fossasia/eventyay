@@ -12,7 +12,7 @@ from email.parser import BytesParser
 from itertools import groupby
 from pathlib import Path
 from smtplib import SMTPResponseException
-from urllib.parse import quote
+from urllib.parse import quote, urlparse, urlunparse
 from zoneinfo import ZoneInfo
 
 import qrcode
@@ -548,13 +548,27 @@ def get_best_name(position_or_address, parts=False):
 
 
 def generate_sample_video_url(event: Event) -> str:
-    """Return the trusted HTML sample for the online-event join placeholder."""
-    from eventyay.multidomain.urlreverse import build_absolute_uri
+    """Return a trusted HTML sample matching the configured online-event join URL."""
+    from eventyay.multidomain.urlreverse import mainreverse
 
     sample_token = secrets.token_urlsafe(16)
-    video_url = build_absolute_uri(event, 'video.spa').rstrip('/')
+    baseurl = event.settings.venueless_url
+    if '{token}' in baseurl:
+        video_url = baseurl.format(token=sample_token)
+    else:
+        video_path = mainreverse(
+            'video.spa',
+            kwargs={
+                'organizer': event.organizer.slug,
+                'event': event.slug,
+            },
+        )
+        parsed = urlparse(baseurl)
+        baseurl = urlunparse((parsed.scheme, parsed.netloc, video_path, '', '', ''))
+        video_url = f'{baseurl}/#token={sample_token}'.replace('//#', '/#')
+
     return mark_safe(
-        f'<a href="{escape(video_url)}/#token={sample_token}" class="button">'
+        f'<a href="{escape(video_url)}" class="button">'
         f'{escape(_("Join online event"))}</a>'
     )
 
