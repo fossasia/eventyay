@@ -837,6 +837,9 @@ input.password_strength {
       border: 0;
       margin: 2px;
       padding-right: 5px;
+      /* Wrap selected values between words, like the dropdown options. */
+      word-break: normal;
+      overflow-wrap: break-word;
 
       &.choices__item--selectable {
         button {
@@ -904,6 +907,11 @@ input.password_strength {
     .choices__item {
       padding: 2px 5px 2px 2px;
       box-shadow: var(--shadow-checkbox);
+      /* The vendored Choices.js CSS sets word-break: break-all on chips. */
+      max-width: 100%;
+      white-space: normal;
+      word-break: normal;
+      overflow-wrap: break-word;
       &.choice-item-color:before {
         margin-left: 5px;
       }
@@ -917,10 +925,27 @@ input.password_strength {
     /* Make the corner radius look slightly less silly */
     margin-top: -2px;
     margin-bottom: -2px;
+    /* The vendored Choices.js CSS sets word-break: break-all here, which
+     * splits labels mid-word. Wrap between words; only break inside a word
+     * that is longer than the whole line. */
+    word-break: normal;
+    overflow-wrap: break-word;
+    /* Let the menu grow wider than its input for long labels, within limits.
+     * formTools.js keeps the open menu inside the viewport. */
+    width: max-content;
+    min-width: 100%;
+    max-width: min(28rem, calc(100vw - 2rem));
 
     .choices__item {
       font-size: 1rem;
       color: var(--color-text-input);
+      white-space: normal;
+
+      /* Choices.js reserves 100px on the right for its "Press to select"
+       * hint, which we turn off (itemSelectText: ""). Give that space back. */
+      &.choices__item--selectable[data-select-text] {
+        padding-right: 10px;
+      }
 
       &.choice-item-color:before {
         margin-right: 5px;

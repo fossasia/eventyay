@@ -54,9 +54,9 @@
 .searchable-select__value {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Wrap long selected values between words instead of cutting them off. */
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .searchable-select.has-placeholder .searchable-select__value,

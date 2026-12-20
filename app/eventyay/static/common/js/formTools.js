@@ -749,6 +749,72 @@ const initSelect = (element) => {
     }
 }
 
+/* The CSS lets an open Choices.js menu grow wider than its input so long
+ * labels stay readable. Keep it inside the viewport and inside any ancestor
+ * that clips or scrolls horizontally (cards, tables, dialogs), and fix its
+ * width while it is open so it does not jump as search results change. */
+const CHOICES_VIEWPORT_MARGIN = 8
+
+const getChoicesDropdown = (event) =>
+    event.target instanceof Element
+        ? event.target.closest(".choices")?.querySelector(":scope > .choices__list--dropdown")
+        : null
+
+const resetChoicesDropdown = (dropdown) => {
+    dropdown.style.removeProperty("width")
+    dropdown.style.removeProperty("translate")
+}
+
+const getHorizontalBounds = (element) => {
+    let left = CHOICES_VIEWPORT_MARGIN
+    let right = document.documentElement.clientWidth - CHOICES_VIEWPORT_MARGIN
+    for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+        if (getComputedStyle(node).overflowX !== "visible") {
+            const box = node.getBoundingClientRect()
+            left = Math.max(left, box.left + node.clientLeft)
+            right = Math.min(right, box.left + node.clientLeft + node.clientWidth)
+        }
+    }
+    return { left, right }
+}
+
+const fitChoicesDropdown = (dropdown) => {
+    resetChoicesDropdown(dropdown)
+    const container = dropdown.parentElement
+    const rect = dropdown.getBoundingClientRect()
+    if (!rect.width || !container) return
+    const { left: minLeft, right: maxRight } = getHorizontalBounds(container)
+    // Never narrower than the input (as before this change), never wider than
+    // the space available.
+    const containerWidth = container.getBoundingClientRect().width
+    const width = Math.min(rect.width, Math.max(containerWidth, maxRight - minLeft))
+    // With content-box sizing, style.width excludes the borders we measured.
+    const borders = getComputedStyle(dropdown).boxSizing === "border-box" ? 0 : rect.width - dropdown.clientWidth
+    dropdown.style.width = `${Math.max(0, width - borders)}px`
+    // Measure again: in right-to-left layouts narrowing moves the left edge.
+    const { left, right } = dropdown.getBoundingClientRect()
+    // Never move the menu past the opposite edge to make room.
+    let shift = 0
+    if (right > maxRight) {
+        shift = -Math.max(0, Math.min(right - maxRight, left - minLeft))
+    } else if (left < minLeft) {
+        shift = Math.max(0, Math.min(minLeft - left, maxRight - right))
+    }
+    if (shift !== 0) {
+        dropdown.style.translate = `${shift}px 0`
+    }
+}
+
+document.addEventListener("showDropdown", (event) => {
+    const dropdown = getChoicesDropdown(event)
+    if (dropdown) fitChoicesDropdown(dropdown)
+})
+
+document.addEventListener("hideDropdown", (event) => {
+    const dropdown = getChoicesDropdown(event)
+    if (dropdown) resetChoicesDropdown(dropdown)
+})
+
 const originalData = {}
 
 const handleUnload = (e) => {
