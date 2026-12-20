@@ -1,34 +1,130 @@
 // TODO handle mobile stuff
+import config from 'config'
 import theme from 'theme'
 import { renderUrl as renderIdenticonUrl } from 'lib/identicons'
 
-const loadSettings = function() {
+const DEFAULT_SETTINGS = () => ({
+	notify: true,
+	playSounds: false
+})
+
+const normalizeSettings = function(settings) {
+	if (!settings || typeof settings !== 'object') return null
+	return {
+		notify: typeof settings.notify === 'boolean' ? settings.notify : true,
+		playSounds: typeof settings.playSounds === 'boolean' ? settings.playSounds : false
+	}
+}
+
+const readStoredSettings = function() {
 	try {
-		return JSON.parse(localStorage.notificationSettings)
-	} catch (e) {}
+		const raw = localStorage.getItem('notificationSettings')
+		if (!raw) return null
+		return normalizeSettings(JSON.parse(raw))
+	} catch (error) {
+		console.error('Could not load desktop notification settings.', error)
+		return null
+	}
+}
+
+const writeStoredSettings = function(settings) {
+	try {
+		localStorage.setItem('notificationSettings', JSON.stringify(settings))
+	} catch (error) {
+		console.error('Could not save desktop notification settings.', error)
+	}
+}
+
+const accountSettings = function() {
+	return normalizeSettings(
+		(typeof window !== 'undefined' && window.eventyay?.notificationSettings) || null
+	)
+}
+
+const loadSettings = function() {
+	return accountSettings() || readStoredSettings()
+}
+
+const isPermissionPromptDismissed = function() {
+	try {
+		return !!localStorage.getItem('notificationPermissionPromptDismissed')
+	} catch (error) {
+		console.error('Could not read notification prompt state.', error)
+		return false
+	}
+}
+
+const resolveNotificationSoundUrl = function() {
+	const injectedBase = (typeof window !== 'undefined' && (window.eventyay?.basePath || window.venueless?.basePath)) || ''
+	if (!injectedBase) {
+		const fallback = (typeof config !== 'undefined' && config?.basePath) || ''
+		if (!fallback || fallback === '/' || fallback === '/video') return '/notify.wav'
+		return `${String(fallback).replace(/\/+$/, '')}/notify.wav`
+	}
+	if (injectedBase === '/') return '/notify.wav'
+	return `${String(injectedBase).replace(/\/+$/, '')}/notify.wav`
+}
+
+const iconFromIdenticon = function(user) {
+	return new Promise((resolve) => {
+		let settled = false
+		const done = (value) => {
+			if (settled) return
+			settled = true
+			resolve(value)
+		}
+		try {
+			const canvas = document.createElement('canvas')
+			canvas.height = 192
+			canvas.width = 192
+			const img = document.createElement('img')
+			const ctx = canvas.getContext('2d')
+			img.onload = () => {
+				try {
+					ctx.drawImage(img, 0, 0, 192, 192)
+					done(canvas.toDataURL())
+				} catch (error) {
+					console.error('Could not draw notification icon.', error)
+					done(undefined)
+				}
+			}
+			img.onerror = () => {
+				console.error('Could not load notification icon.')
+				done(undefined)
+			}
+			img.src = renderIdenticonUrl(user, theme.identicons.style)
+			if (img.complete) {
+				if (img.naturalWidth) img.onload()
+				else img.onerror()
+			}
+		} catch (error) {
+			console.error('Could not prepare notification icon.', error)
+			done(undefined)
+		}
+	})
 }
 
 const notificationsSupported = typeof Notification !== 'undefined' // false on mobile safari
 const NOTIFICATION_POLL_INTERVAL = 30000
 const NOTIFICATION_POLL_JITTER_MAX = 15000
 
+const initialSettings = loadSettings() || DEFAULT_SETTINGS()
+if (accountSettings()) writeStoredSettings(initialSettings)
+
 export default {
 	namespaced: true,
 	state: {
 		permission: notificationsSupported && Notification.permission,
-		permissionPromptDismissed: !!localStorage.notificationPermissionPromptDismissed,
+		permissionPromptDismissed: isPermissionPromptDismissed(),
 		askingPermission: false,
-		settings: loadSettings() || {
-			notify: true,
-			playSounds: false
-		},
+		settings: initialSettings,
 		desktopNotifications: [],
 		externalPollInterval: null,
 		externalPollTimeout: null,
 	},
 	getters: {
 		showNotificationPermissionPrompt(state) {
-			return notificationsSupported && !state.permissionPromptDismissed && state.permission === 'default'
+			return notificationsSupported && state.settings.notify && !state.permissionPromptDismissed && state.permission === 'default'
 		},
 		shouldNotify(state) {
 			return state.permission === 'granted' && !!state.settings.notify
@@ -71,14 +167,32 @@ export default {
 			}
 			dispatch('pollExternals')
 		},
+		applyAccountSettings({state}, settings) {
+			const normalized = normalizeSettings(settings)
+			if (!normalized) return
+			state.settings = normalized
+			writeStoredSettings(normalized)
+			if (typeof window !== 'undefined' && window.eventyay) {
+				window.eventyay.notificationSettings = normalized
+			}
+		},
 		// sets state from browser permission and localStorage
 		// TODO prevent switching of settings at app load
-		pollExternals({state}) {
-			state.permission = notificationsSupported && Notification.permission
-			state.permissionPromptDismissed = !!localStorage.notificationPermissionPromptDismissed
-			const settings = loadSettings()
-			if (settings) {
-				state.settings = settings
+		pollExternals({state, dispatch}) {
+			try {
+				state.permission = notificationsSupported && Notification.permission
+				state.permissionPromptDismissed = isPermissionPromptDismissed()
+				const settings = readStoredSettings()
+				if (settings) {
+					state.settings = settings
+					return
+				}
+				const fromAccount = accountSettings()
+				if (fromAccount) {
+					dispatch('applyAccountSettings', fromAccount)
+				}
+			} catch (error) {
+				console.error('Could not refresh desktop notification settings.', error)
 			}
 		},
 		async askForPermission({state, dispatch}) {
@@ -97,49 +211,63 @@ export default {
 		},
 		dismissPermissionPrompt({state}) {
 			state.permissionPromptDismissed = true
-			localStorage.notificationPermissionPromptDismissed = true
+			try {
+				localStorage.setItem('notificationPermissionPromptDismissed', 'true')
+			} catch (error) {
+				console.error('Could not persist notification prompt dismissal.', error)
+			}
 		},
 		updateSettings({state}, settings) {
 			state.settings = Object.assign({}, state.settings, settings)
-			localStorage.notificationSettings = JSON.stringify(state.settings)
+			writeStoredSettings(state.settings)
 		},
-		async createDesktopNotification({state, getters}, {title, body, tag, user, icon, onClose, onClick}) {
+		async createDesktopNotification({state, getters, dispatch}, {title, body, tag, user, icon, onClose, onClick}) {
+			const refreshPreferences = () => {
+				try {
+					dispatch('pollExternals')
+				} catch (error) {
+					console.error('Could not refresh desktop notification settings.', error)
+				}
+			}
+			refreshPreferences()
 			if (!getters.shouldNotify || document.hasFocus()) return // don't show desktop notification when we have focus
 			if (user) {
 				if (user.profile?.avatar?.url) {
 					icon = user.profile.avatar.url
 				} else {
-					const canvas = document.createElement('canvas')
-					canvas.height = 192
-					canvas.width = 192
-					const img = document.createElement('img')
-					img.src = renderIdenticonUrl(user, theme.identicons.style)
-					const ctx = canvas.getContext('2d')
-					await new Promise((resolve) => {
-						img.onload = () => {
-							ctx.drawImage(img, 0, 0, 192, 192)
-							resolve()
-						}
-					})
-					icon = canvas.toDataURL()
+					icon = await iconFromIdenticon(user)
 				}
+				refreshPreferences()
+				if (!getters.shouldNotify || document.hasFocus()) return
 			}
 			// TODO set tag to handle multiple tabs
-			const desktopNotification = new Notification(title ?? '', {body, icon, tag})
-			if (state.settings.playSounds) {
-				const audio = new Audio('/notify.wav')
-				audio.play()
+			let desktopNotification
+			try {
+				desktopNotification = new Notification(title ?? '', {body, icon, tag})
+			} catch (error) {
+				console.error('Could not show desktop notification.', error)
+				return
 			}
 			desktopNotification.onclose = () => {
 				onClose?.(desktopNotification)
 				const index = state.desktopNotifications.indexOf(desktopNotification)
-				if (index) state.desktopNotifications.splice(index, 1)
+				if (index >= 0) state.desktopNotifications.splice(index, 1)
 			}
 			desktopNotification.onclick = () => {
 				window.focus()
 				onClick?.(desktopNotification)
 			}
 			state.desktopNotifications.push(desktopNotification)
+			if (state.settings.playSounds) {
+				try {
+					const audio = new Audio(resolveNotificationSoundUrl())
+					audio.play()?.catch?.((error) => {
+						console.error('Could not play notification sound.', error)
+					})
+				} catch (error) {
+					console.error('Could not play notification sound.', error)
+				}
+			}
 			return desktopNotification
 		},
 		closeDesktopNotifications({state}, fn) {

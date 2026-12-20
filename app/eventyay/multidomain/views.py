@@ -258,6 +258,9 @@ class VideoSPAView(View):
                 'eventUrl': str(event.urls.base),
                 'dashboardUrl': safe_reverse('eventyay_common:dashboard') or '/common/',
                 'isAuthenticated': bool(request.user.is_authenticated),
+                'notificationSettings': (
+                    request.user.desktop_notification_settings() if request.user.is_authenticated else None
+                ),
                 'showPublicly': bool(request.user.is_authenticated and request.user.show_publicly),
                 'accountName': (request.user.fullname or '') if request.user.is_authenticated else '',
                 'accountLabel': short_user_label(request.user) if request.user.is_authenticated else '',

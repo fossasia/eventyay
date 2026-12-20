@@ -210,6 +210,28 @@ class GeneralSettingsView(LoginRequiredMixin, AccountMenuMixIn, UpdateView):
         return ctx
 
 
+class DesktopNotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateView):
+    template_name = 'eventyay_common/account/desktop-notifications.html'
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        saved = self.request.user.desktop_notification_settings()
+        settings_values = saved or {'notify': True, 'playSounds': False}
+        ctx['desktop_notifications_saved'] = saved is not None
+        ctx['desktop_notifications_enabled'] = settings_values['notify']
+        ctx['desktop_notification_sounds'] = settings_values['playSounds']
+        return ctx
+
+    def post(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        enabled = request.POST.get('notify') == 'on'
+        sounds = request.POST.get('playSounds') == 'on'
+        request.user.desktop_notifications_enabled = enabled
+        request.user.desktop_notification_sounds = sounds
+        request.user.save(update_fields=['desktop_notifications_enabled', 'desktop_notification_sounds'])
+        messages.success(request, _('Your notification settings have been saved.'))
+        return redirect('eventyay_common:account.desktop-notifications')
+
+
 class NotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateView):
     template_name = 'eventyay_common/account/notification-settings.html'
 

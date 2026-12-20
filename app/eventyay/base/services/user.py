@@ -822,6 +822,18 @@ def platform_user_for_video_user(video_user):
         return User.objects.filter(event__isnull=True, email__iexact=email).first()
 
 
+def account_desktop_notification_settings_for_video_user(video_user):
+    """Saved desktop notification settings for the linked platform account, if any."""
+    if video_user is None:
+        return None
+    if not video_user.event_id:
+        return video_user.desktop_notification_settings()
+    platform_user = platform_user_for_video_user(video_user)
+    if platform_user is None:
+        return None
+    return platform_user.desktop_notification_settings()
+
+
 def account_fullname_for_video_user(video_user):
     """Account full name for the nav and for moderation. Empty when there is no account."""
     if video_user is None:

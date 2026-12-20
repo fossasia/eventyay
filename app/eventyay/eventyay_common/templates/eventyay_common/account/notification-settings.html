@@ -1,7 +1,7 @@
 {% extends 'eventyay_common/base.html' %}
 {% load i18n %}
 {% load bootstrap3 %}
-{% block title %}{{ _('Notification settings') }}{% endblock %}
+{% block title %}{{ _('Email options') }}{% endblock %}
 
 {% block nav_top_header %}
     <a href='{% url "eventyay_common:account" %}' class='dropdown-toggle'>
@@ -16,7 +16,7 @@
 {% endblock nav_top_header %}
 
 {% block content %}
-    <h1>{{ _('Notification settings') }}</h1>
+    <h1>{{ _('Email options') }}</h1>
     <form method='post'>
         {% csrf_token %}
         <fieldset>
