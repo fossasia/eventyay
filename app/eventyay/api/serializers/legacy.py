@@ -163,6 +163,8 @@ class LegacySpeakerSerializer(ModelSerializer):
                 data.pop('biography', None)
             if self.reviewer_name_is_hidden(request, event):
                 data.pop('name', None)
+                data.pop('biography', None)
+                data.pop('avatar', None)
         return data
 
     @staticmethod
@@ -184,11 +186,14 @@ class LegacySpeakerSerializer(ModelSerializer):
             or (is_reviewer_only_for_event(user, event) and not can_view_speaker_names(user, event))
         )
 
+    def visible_schedule_talks(self, event):
+        return event.current_schedule.talks.filter(is_visible=True)
+
     def public_submission_codes(self, obj):
         request = self.context.get('request')
         user = getattr(request, 'user', None)
         if obj.event.current_schedule and obj.event.get_feature_flag('show_schedule'):
-            talks = obj.event.current_schedule.talks.all()
+            talks = self.visible_schedule_talks(obj.event)
             return obj.user.submissions.filter(event=obj.event, slots__in=talks).values_list('code', flat=True)
         if are_featured_submissions_visible(user, obj.event):
             return accepted_featured_submissions(obj.event).filter(speakers=obj.user).values_list('code', flat=True)
@@ -207,7 +212,7 @@ class LegacySpeakerSerializer(ModelSerializer):
         if request and request.user.has_perm('base.orga_list_submission', obj.event):
             return obj.user.submissions.filter(event=obj.event).values_list('code', flat=True)
         if obj.event.current_schedule and obj.event.get_feature_flag('show_schedule'):
-            talks = obj.event.current_schedule.talks.all()
+            talks = self.visible_schedule_talks(obj.event)
             return obj.user.submissions.filter(event=obj.event, slots__in=talks).values_list('code', flat=True)
         if are_featured_submissions_visible(user, obj.event):
             return accepted_featured_submissions(obj.event).filter(speakers=obj.user).values_list('code', flat=True)

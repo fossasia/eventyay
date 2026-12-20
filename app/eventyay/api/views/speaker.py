@@ -170,7 +170,7 @@ class SpeakerViewSet(
             return (
                 SpeakerProfile.objects.filter(
                     event=self.event,
-                    user__submissions__pk__in=self.event.current_schedule.talks.all().values_list(
+                    user__submissions__pk__in=self.event.current_schedule.talks.filter(is_visible=True).values_list(
                         'submission_id', flat=True
                     ),
                 )

@@ -851,6 +851,13 @@ def test_legacy_restricted_reviewer_cannot_link_names_to_private_proposals(clien
             is_featured=False,
         )
         private.speakers.add(user1)
+        featured_setup['profile1'].biography = 'Alice Speaker wrote this biography.'
+        featured_setup['profile1'].save()
+        user1.profile = {'avatar': {'url': 'https://example.com/alice-review.png'}}
+        user1.save()
+        event.cfp.fields['biography']['public'] = True
+        event.cfp.fields['avatar']['public'] = True
+        event.cfp.save()
         room = Room.objects.create(event=event, name='Hall', position=1)
         event.feature_flags['show_schedule'] = True
         event.talks_published = True
@@ -869,6 +876,8 @@ def test_legacy_restricted_reviewer_cannot_link_names_to_private_proposals(clien
     assert speakers.status_code == 200
     alice = next(item for item in json.loads(speakers.text)['results'] if item['code'] == user1.code)
     assert not alice.get('name')
+    assert not alice.get('biography')
+    assert alice.get('avatar') is None
     assert private.code not in alice['submissions']
 
     submissions = client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
@@ -879,6 +888,48 @@ def test_legacy_restricted_reviewer_cannot_link_names_to_private_proposals(clien
     public = client.get(event.api_urls.speakers, headers={'eventyay-version': LEGACY}, follow=True)
     public_alice = next(item for item in json.loads(public.text)['results'] if item['code'] == user1.code)
     assert public_alice['name'] == user1.fullname
+    assert public_alice['biography'] == 'Alice Speaker wrote this biography.'
+    assert public_alice['avatar'] == 'https://example.com/alice-review.png'
+
+
+@pytest.mark.django_db
+def test_legacy_speaker_submissions_omit_invisible_schedule_talks(client, featured_setup):
+    """Legacy speaker submission codes include only publicly visible scheduled talks."""
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    user3 = featured_setup['user3']
+    sub1 = featured_setup['sub1']
+    sub3 = featured_setup['sub3']
+    with scope(event=event):
+        room = Room.objects.create(event=event, name='Hall', position=1)
+        event.feature_flags['show_schedule'] = True
+        event.talks_published = True
+        event.save()
+        event.release_schedule('v1')
+        TalkSlot.objects.create(
+            submission=sub1,
+            schedule=event.current_schedule,
+            room=room,
+            start=now(),
+            is_visible=True,
+        )
+        TalkSlot.objects.create(
+            submission=sub3,
+            schedule=event.current_schedule,
+            room=room,
+            start=now(),
+            is_visible=False,
+        )
+
+    client.logout()
+    speakers = client.get(event.api_urls.speakers, headers={'eventyay-version': LEGACY}, follow=True)
+    assert speakers.status_code == 200
+    results = json.loads(speakers.text)['results']
+    alice = next(item for item in results if item['code'] == user1.code)
+    assert sub1.code in alice['submissions']
+    assert sub3.code not in alice['submissions']
+    assert all(item['code'] != user3.code for item in results)
+    assert all(sub3.code not in item['submissions'] for item in results)
 
 
 @pytest.mark.django_db
