@@ -16,6 +16,7 @@ from eventyay.celery_app import (
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+EXPECTED_QUEUES = {'default', 'longrunning', 'background', 'notifications'}
 
 
 def _extract_compose_queues(relative_path: str) -> set[str]:
@@ -33,6 +34,7 @@ def test_celery_entrypoints_export_same_app():
 
 def test_celery_task_routes_target_declared_queues():
     declared_queues = {q.name for q in settings.CELERY_TASK_QUEUES}
+    assert EXPECTED_QUEUES <= declared_queues
     assert settings.CELERY_TASK_DEFAULT_QUEUE in declared_queues
     for task_pattern, route in settings.CELERY_TASK_ROUTES.items():
         assert route['queue'] in declared_queues, f'Route {task_pattern!r} targets undeclared queue {route["queue"]!r}'
@@ -40,6 +42,7 @@ def test_celery_task_routes_target_declared_queues():
 
 def test_compose_workers_cover_all_declared_queues():
     declared_queues = {q.name for q in settings.CELERY_TASK_QUEUES}
+    assert EXPECTED_QUEUES <= declared_queues
     for compose_file in ('docker-compose.yml', 'deployment/docker-compose.yml'):
         worker_queues = _extract_compose_queues(compose_file)
         assert declared_queues <= worker_queues, (
@@ -52,7 +55,11 @@ def _resolve_receiver(receiver):
 
 
 def test_operational_job_logging_signals_are_connected():
-    assert after_task_publish.has_listeners(sender=None)
-    assert any(_resolve_receiver(r[1]) is log_operational_job_enqueue for r in after_task_publish.receivers)
-    assert any(_resolve_receiver(r[1]) is bind_operational_job_id for r in task_prerun.receivers)
-    assert any(_resolve_receiver(r[1]) is reset_operational_job_id for r in task_postrun.receivers)
+    no_sender_id = id(None)
+    for signal, handler in (
+        (after_task_publish, log_operational_job_enqueue),
+        (task_prerun, bind_operational_job_id),
+        (task_postrun, reset_operational_job_id),
+    ):
+        assert signal.has_listeners(sender=None)
+        assert any(r[0][1] == no_sender_id and _resolve_receiver(r[1]) is handler for r in signal.receivers)
