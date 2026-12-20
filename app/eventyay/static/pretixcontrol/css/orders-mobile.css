@@ -60,6 +60,11 @@
     overflow-wrap: anywhere;
   }
 
+  #page-wrapper .orders-table.table-flip tbody td.orders-user-cell::before,
+  #page-wrapper .orders-table.table-flip tbody td.orders-email-cell::before {
+    flex-shrink: 0;
+  }
+
   #page-wrapper .orders-table.table-flip tbody td.list-select {
     position: absolute;
     top: 0.85rem;
