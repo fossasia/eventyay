@@ -218,8 +218,8 @@ const initSearchableSelect = function(select) {
     const selected = visibleOptions().findIndex(function(option) {
       return option.dataset.value === select.value
     })
-    setActive(selected >= 0 ? selected : 0)
     root.dispatchEvent(new CustomEvent('eventyay:dropdown-open', { bubbles: true }))
+    setActive(selected >= 0 ? selected : 0)
     search.focus()
   }
 

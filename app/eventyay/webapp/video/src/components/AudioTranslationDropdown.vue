@@ -127,9 +127,9 @@ export default {
 				return
 			}
 			try {
-				this.scrollToHighlight()
 				this.popper = createPopper(this.$refs.shell, this.$refs.menu, {
 					placement: 'top-start',
+					onFirstUpdate: this.scrollToHighlight,
 					strategy: 'fixed',
 					modifiers: [
 						{ name: 'offset', options: { offset: [0, 4] } },

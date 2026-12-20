@@ -43,7 +43,7 @@ export default {
 				placement: this.placement,
 				strategy: this.strategy,
 				modifiers: [
-						{ name: 'preventOverflow', options: { padding: 8, altAxis: true } },
+					{ name: 'preventOverflow', options: { padding: 8, altAxis: true } },
 					{
 						name: 'offset',
 						options: {
@@ -68,6 +68,8 @@ export default {
 		flex-direction: column
 		min-width: unquote('min(240px, calc(100vw - 16px))')
 		max-width: calc(100vw - 16px)
+		max-height: calc(100dvh - 16px)
+		overflow-y: auto
 		box-sizing: border-box
 		padding: 4px 0
 		> *:not(.not-menu-item) // HACK

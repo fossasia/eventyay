@@ -47,6 +47,9 @@
     }
 
     .select2-dropdown {
+        // Select2 writes the field width inline. Keep it as a floor for short results.
+        width: max-content !important;
+        min-width: unquote("min(var(--select2-field-width, 0px), var(--dropdown-max-width, calc(100vw - 16px)))");
         max-width: var(--dropdown-max-width, calc(100vw - 16px));
     }
 }

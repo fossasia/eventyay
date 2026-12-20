@@ -3,6 +3,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import sass
 
 
 STATIC = Path(__file__).resolve().parents[2] / 'eventyay/static'
@@ -34,11 +35,15 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
     styles = ''.join(
         f'<link rel="stylesheet" href="{(STATIC / path).as_uri()}">' for path in stylesheet_paths
     )
+    (tmp_path / 'control.css').write_text(
+        sass.compile(filename=str(STATIC / 'pretixcontrol/scss/main.scss')), encoding='utf-8'
+    )
     fixture = tmp_path / 'dropdowns.html'
     fixture.write_text(
         f"""<!doctype html>
         <html dir="{direction}">
         <meta charset="utf-8">
+        <link rel="stylesheet" href="control.css" media="not all" id="control">
         {styles}
         <style>
           * {{ box-sizing: border-box; }}
@@ -61,6 +66,17 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
             </div>
           </details>
         </div>
+        <div class="fixture dropdown" id="bootstrap" hidden>
+          <button class="dropdown-toggle">Actions</button>
+          <ul class="dropdown-menu"><li><a href="#">{LABELS[4]}</a></li></ul>
+        </div>
+        <template id="select2">
+          <span class="select2-container select2-container--bootstrap" style="position:absolute;right:12px">
+            <span class="select2-dropdown" style="width: 110px">
+              <ul class="select2-results__options"><li class="select2-results__option">{LABELS[4]}</li></ul>
+            </span>
+          </span>
+        </template>
         <script src="{(STATIC / 'vendored/choices/choices.min.js').as_uri()}"></script>
         <script src="{(STATIC / 'common/js/searchable-select.js').as_uri()}" type="module"></script>
         <script src="{(STATIC / 'common/js/dropdown.js').as_uri()}" type="module"></script>
@@ -172,6 +188,27 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
                 await nextFrame();
                 assertPanel(details.querySelector('.dropdown-content'),
                     details.clientWidth, '.dropdown-item', [labels[2], labels[4]]);
+
+                details.open = false;
+                document.querySelector('#control').media = 'all';
+                const bootstrap = document.querySelector('#bootstrap');
+                bootstrap.hidden = false;
+                bootstrap.classList.add('open');
+                bootstrap.querySelector('button').click();
+                await nextFrame();
+                assertPanel(bootstrap.querySelector('.dropdown-menu'), bootstrap.clientWidth, 'a', [labels[4]]);
+                bootstrap.hidden = true;
+                bootstrap.classList.remove('open');
+
+                const container = document.querySelector('#select2').content.firstElementChild;
+                document.body.append(container);
+                container.classList.add('select2-container--open');
+                container.click();
+                await nextFrame();
+                const menu = container.querySelector('.select2-dropdown');
+                assertPanel(menu, 110, '.select2-results__option', [labels[4]]);
+                menu.querySelector('li').textContent = 'All';
+                assert(menu.offsetWidth >= 110, 'Select2 menu shrank below the field width');
 
                 window.parent.postMessage('Dropdown layout checks passed', '*');
             } catch (error) {

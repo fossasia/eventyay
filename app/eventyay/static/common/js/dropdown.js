@@ -25,6 +25,10 @@ const fitOpenDropdowns = function() {
         '.select2-container--open > .select2-dropdown',
     ].join(',')).forEach(function(menu) {
         menu.style.setProperty('--dropdown-max-width', `${viewportWidth - 2 * padding}px`);
+        if (menu.classList.contains('select2-dropdown')) {
+            menu.style.setProperty('--select2-field-width', menu.style.width || '0px');
+            select2ResizeObserver.observe(menu);
+        }
         const rect = menu.getBoundingClientRect();
         if (!rect.width) return;
         const rightLimit = viewportLeft + viewportWidth - padding;
@@ -46,6 +50,14 @@ const scheduleDropdownFit = function() {
         fitOpenDropdowns();
     });
 };
+
+// Remote Select2 results can change the menu width after the opening click.
+const select2ResizeObserver = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+        if (target.isConnected) scheduleDropdownFit();
+        else select2ResizeObserver.unobserve(target);
+    }
+});
 
 const getElementTopInContainer = function(element, container) {
     if (element.offsetParent === container) {
@@ -114,6 +126,9 @@ const ensureGlobalListeners = function() {
     document.addEventListener('addItem', scheduleDropdownFit);
     document.addEventListener('removeItem', scheduleDropdownFit);
     document.addEventListener('eventyay:dropdown-open', fitOpenDropdowns);
+    document.addEventListener('focusin', function(event) {
+        if (event.target.matches('.select2-search__field')) scheduleDropdownFit();
+    });
     document.addEventListener('click', function(event) {
         if (event.target instanceof Element && event.target.closest('.dropdown-toggle, .select2-container')) {
             scheduleDropdownFit();
