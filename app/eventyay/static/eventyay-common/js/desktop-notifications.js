@@ -79,17 +79,10 @@ form.addEventListener('change', () => {
   updatePermission();
 });
 
-form.addEventListener('submit', (event) => {
+form.addEventListener('submit', () => {
   saved.hidden = true;
   errorMessage.hidden = true;
   updatePermission();
-  try {
-    writeStoredSettings(currentSettings());
-  } catch (error) {
-    event.preventDefault();
-    console.error('Could not save desktop notification settings.', error);
-    errorMessage.hidden = false;
-  }
 });
 
 window.addEventListener('focus', updatePermission);

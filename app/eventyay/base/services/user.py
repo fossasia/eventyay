@@ -1109,6 +1109,17 @@ def _schedule_persona_refresh(user, account_name, revision=None):
     on_commit(send)
 
 
+def schedule_account_desktop_notification_refresh(platform_user):
+    """Push saved desktop notification settings to connected video personas."""
+    if platform_user is None or platform_user.event_id:
+        return
+    account_name = (platform_user.fullname or "").strip()
+    stored = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    revision = int(stored.get("video_profile_revision") or 0)
+    for user in account_video_users(platform_user):
+        _schedule_persona_refresh(user, account_name, revision=revision)
+
+
 def _fanout_public_identity(platform_user, identity, current=None, personas=None, notify_all=False):
     ordered = list(personas) if personas is not None else _account_personas(platform_user, current)
     changed = False

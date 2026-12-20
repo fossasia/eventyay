@@ -1043,7 +1043,7 @@ TEMPLATE_PREVIEW_CONTEXT = {
         'so the public schedule is up to date: https://eventyay.com/orga/event/fossasia/summit-2026/schedule/'
     ),
     'session_link': 'https://eventyay.com/orga/event/fossasia/summit-2026/submissions/ABC12/edit',
-    'settings_url': 'https://eventyay.com/common/account/notifications/',
+    'settings_url': 'https://eventyay.com/common/account/email-options',
     'speaker': 'Jane Doe',
     'speaker_schedule_new': 'Building Open Source Communities: Saturday, 10:00, Main Hall',
     'speakers': 'Jane Doe',

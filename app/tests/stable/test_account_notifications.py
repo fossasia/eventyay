@@ -1,29 +1,39 @@
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from bs4 import BeautifulSoup
 from django.contrib.auth.models import AnonymousUser
 from django.urls import resolve, reverse
+from django_scopes import scopes_disabled
 
+from eventyay.base.models.auth import User
 from eventyay.eventyay_common.navigation import get_account_navigation
+from eventyay.eventyay_common.utils import encode_email
+from eventyay.features.live.channels import GROUP_USER
 
 REPO_APP = Path(__file__).resolve().parents[2] / 'eventyay'
 
 
 def test_desktop_notifications_require_login(rf):
-    url = reverse('eventyay_common:account.desktop-notifications')
+    url = reverse('eventyay_common:account.notifications')
     request = rf.get(url)
     request.user = AnonymousUser()
     response = resolve(url).func(request)
 
+    assert url == '/common/account/notifications'
     assert response.status_code == 302
     location = urlsplit(response.url)
     assert location.path == reverse('auth.login')
     assert parse_qs(location.query)['next'] == [url]
 
 
-@pytest.mark.parametrize('page', ['account.desktop-notifications', 'account.notifications'])
+def test_email_options_use_the_email_options_url():
+    assert reverse('eventyay_common:account.email-options') == '/common/account/email-options'
+
+
+@pytest.mark.parametrize('page', ['account.notifications', 'account.email-options'])
 def test_notification_pages_have_separate_sidebar_items(rf, page):
     request = rf.get(reverse(f'eventyay_common:{page}'))
     request.resolver_match = resolve(request.path)
@@ -42,7 +52,7 @@ def test_notification_pages_have_separate_sidebar_items(rf, page):
 
 @pytest.mark.django_db
 def test_desktop_notification_page_has_browser_controls(authenticated_client):
-    response = authenticated_client.get(reverse('eventyay_common:account.desktop-notifications'))
+    response = authenticated_client.get(reverse('eventyay_common:account.notifications'))
     doc = BeautifulSoup(response.content, 'lxml')
 
     assert doc.h1.get_text(strip=True) == 'Notifications'
@@ -56,12 +66,16 @@ def test_desktop_notification_page_has_browser_controls(authenticated_client):
 
 @pytest.mark.django_db
 def test_email_options_keep_the_existing_notification_settings(authenticated_client):
-    response = authenticated_client.get(reverse('eventyay_common:account.notifications'))
+    response = authenticated_client.get(reverse('eventyay_common:account.email-options'))
     doc = BeautifulSoup(response.content, 'lxml')
 
     assert doc.h1.get_text(strip=True) == 'Email options'
     assert doc.select_one('[name=notifications_send]')
     assert not doc.select_one('#desktop-notifications-form')
+    page_text = doc.get_text(' ', strip=True)
+    assert 'Email notifications are turned on according to the settings below.' in page_text
+    assert 'Notifications are turned on according to the settings below.' not in page_text
+    assert 'Choose emails to get' in page_text
 
 
 @pytest.mark.django_db
@@ -69,7 +83,7 @@ def test_email_options_keep_the_existing_notification_settings(authenticated_cli
 def test_email_toggle_still_saves_and_logs(authenticated_client, user, enabled):
     user.notifications_send = not enabled
     user.save(update_fields=['notifications_send'])
-    url = reverse('eventyay_common:account.notifications')
+    url = reverse('eventyay_common:account.email-options')
 
     response = authenticated_client.post(url, {'notifications_send': 'on' if enabled else 'off'})
 
@@ -83,7 +97,7 @@ def test_email_toggle_still_saves_and_logs(authenticated_client, user, enabled):
 
 @pytest.mark.django_db
 def test_desktop_notification_settings_save_on_the_account(authenticated_client, user):
-    url = reverse('eventyay_common:account.desktop-notifications')
+    url = reverse('eventyay_common:account.notifications')
 
     response = authenticated_client.post(url, {'notify': 'on', 'playSounds': 'on'})
 
@@ -101,6 +115,51 @@ def test_desktop_notification_settings_save_on_the_account(authenticated_client,
 
 
 @pytest.mark.django_db
+def test_desktop_notification_save_notifies_connected_video_personas(
+    authenticated_client, user, event, django_capture_on_commit_callbacks
+):
+    token = encode_email(user.email)
+    with scopes_disabled():
+        persona = User.objects.create(
+            event=event,
+            token_id=token,
+            profile={'display_name': 'Test User', 'contact_email': user.email},
+        )
+    sent = []
+
+    class RecordingLayer:
+        async def group_send(self, group, message):
+            sent.append((group, message))
+
+    with patch(
+        'eventyay.base.services.user.get_channel_layer',
+        return_value=RecordingLayer(),
+    ):
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            response = authenticated_client.post(
+                reverse('eventyay_common:account.notifications'),
+                {'playSounds': 'on'},
+            )
+        for callback in callbacks:
+            if getattr(callback, 'persona_profile_refresh', False):
+                callback()
+
+    assert response.status_code == 302
+    persona_messages = [
+        message
+        for group, message in sent
+        if group == GROUP_USER.format(id=persona.pk)
+    ]
+    assert persona_messages
+    assert persona_messages[0]['event_type'] == 'user.updated'
+    assert persona_messages[0]['data']['desktop_notification_settings'] == {
+        'notify': False,
+        'playSounds': True,
+    }
+    assert 'desktop_notification_settings' not in persona.serialize_public()
+
+
+@pytest.mark.django_db
 def test_unsaved_account_settings_do_not_override_browser_defaults(user):
     assert user.desktop_notifications_enabled is None
     assert user.desktop_notification_settings() is None
@@ -111,11 +170,25 @@ def test_desktop_notifications_stay_wired_where_video_sends_them():
     janus = (REPO_APP / 'webapp/video/src/components/janus/JanusVideoroom.vue').read_text(encoding='utf-8')
     preferences = (REPO_APP / 'webapp/video/src/views/preferences/index.vue').read_text(encoding='utf-8')
     store = (REPO_APP / 'webapp/video/src/store/index.js').read_text(encoding='utf-8')
+    notifications = (REPO_APP / 'webapp/video/src/store/notifications.js').read_text(encoding='utf-8')
+    account_js = (REPO_APP / 'static/eventyay-common/js/desktop-notifications.js').read_text(encoding='utf-8')
+    email_html = (REPO_APP / 'base/templates/pretixbase/email/notification.html').read_text(encoding='utf-8')
+    email_txt = (REPO_APP / 'base/templates/pretixbase/email/notification.txt').read_text(encoding='utf-8')
     sound = REPO_APP / 'webapp/video/public/notify.wav'
 
     assert "dispatch('notifications/createDesktopNotification'" in chat
     assert 'const joinedChannel = state.joinedChannels.find(c => c.id === channelId)' in chat
+    assert 'const channel = joinedChannel || (getters.automaticallyJoinedChannels.includes(channelId) ? {id: channelId} : null)' in chat
+    assert 'tag: channel.id' in chat
     assert "dispatch('notifications/createDesktopNotification'" in janus
     assert 'notificationSettings' not in preferences
+    assert 'btn-enable-desktop-notifications' in preferences
     assert "dispatch('notifications/applyAccountSettings'" in store
+    assert 'accountSettingsOverrideCache' in notifications
+    assert 'event.preventDefault()' not in account_js
+    assert "form.addEventListener('submit', () => {" in account_js
     assert sound.is_file()
+    assert 'your email options' in email_html
+    assert 'your email options' in email_txt
+    assert 'notification settings' not in email_html
+    assert 'notification settings' not in email_txt

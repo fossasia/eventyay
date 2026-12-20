@@ -30,9 +30,15 @@ const readStoredSettings = function() {
 const writeStoredSettings = function(settings) {
 	try {
 		localStorage.setItem('notificationSettings', JSON.stringify(settings))
+		return true
 	} catch (error) {
 		console.error('Could not save desktop notification settings.', error)
+		return false
 	}
+}
+
+const storedSettingsMatch = function(left, right) {
+	return !!left && !!right && left.notify === right.notify && left.playSounds === right.playSounds
 }
 
 const accountSettings = function() {
@@ -109,7 +115,10 @@ const NOTIFICATION_POLL_INTERVAL = 30000
 const NOTIFICATION_POLL_JITTER_MAX = 15000
 
 const initialSettings = loadSettings() || DEFAULT_SETTINGS()
-if (accountSettings()) writeStoredSettings(initialSettings)
+let accountSettingsOverrideCache = false
+if (accountSettings()) {
+	accountSettingsOverrideCache = !writeStoredSettings(initialSettings)
+}
 
 export default {
 	namespaced: true,
@@ -171,7 +180,7 @@ export default {
 			const normalized = normalizeSettings(settings)
 			if (!normalized) return
 			state.settings = normalized
-			writeStoredSettings(normalized)
+			accountSettingsOverrideCache = !writeStoredSettings(normalized)
 			if (typeof window !== 'undefined' && window.eventyay) {
 				window.eventyay.notificationSettings = normalized
 			}
@@ -183,11 +192,21 @@ export default {
 				state.permission = notificationsSupported && Notification.permission
 				state.permissionPromptDismissed = isPermissionPromptDismissed()
 				const settings = readStoredSettings()
+				const fromAccount = accountSettings()
+				if (accountSettingsOverrideCache && fromAccount) {
+					if (storedSettingsMatch(settings, fromAccount)) {
+						accountSettingsOverrideCache = false
+						state.settings = settings
+						return
+					}
+					state.settings = fromAccount
+					accountSettingsOverrideCache = !writeStoredSettings(fromAccount)
+					return
+				}
 				if (settings) {
 					state.settings = settings
 					return
 				}
-				const fromAccount = accountSettings()
 				if (fromAccount) {
 					dispatch('applyAccountSettings', fromAccount)
 				}

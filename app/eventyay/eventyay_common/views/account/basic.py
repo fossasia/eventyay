@@ -25,6 +25,7 @@ from eventyay.base.forms.user import SPEAKER_DEFAULT_FIELDS, UserSettingsForm
 from eventyay.base.models import Event, LogEntry, NotificationSetting, User
 from eventyay.base.models.profile import preserve_profile_display_names
 from eventyay.base.notifications import get_all_notification_types
+from eventyay.base.services.user import schedule_account_desktop_notification_refresh
 from eventyay.common.utils.language import (
     get_event_enforce_ui_language,
     get_event_enforce_ui_language_cookie_name,
@@ -228,8 +229,9 @@ class DesktopNotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, Temp
         request.user.desktop_notifications_enabled = enabled
         request.user.desktop_notification_sounds = sounds
         request.user.save(update_fields=['desktop_notifications_enabled', 'desktop_notification_sounds'])
+        schedule_account_desktop_notification_refresh(request.user)
         messages.success(request, _('Your notification settings have been saved.'))
-        return redirect('eventyay_common:account.desktop-notifications')
+        return redirect('eventyay_common:account.notifications')
 
 
 class NotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateView):
@@ -271,12 +273,12 @@ class NotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateVie
             request.user.notifications_send = request.POST.get('notifications_send', '') == 'on'
             request.user.save(update_fields=['notifications_send'])
 
-            messages.success(request, _('Your notification settings have been saved.'))
+            messages.success(request, _('Your email options have been saved.'))
             if request.user.notifications_send:
                 self.request.user.log_action('eventyay.user.settings.notifications.enabled', user=self.request.user)
             else:
                 self.request.user.log_action('eventyay.user.settings.notifications.disabled', user=self.request.user)
-            dest = reverse('eventyay_common:account.notifications')
+            dest = reverse('eventyay_common:account.email-options')
             if self.event:
                 dest += f'?event={self.event.pk}'
             return redirect(dest)
@@ -314,9 +316,9 @@ class NotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateVie
                             event=self.event, action_type=at, method=method
                         ).update(enabled=True)
 
-            messages.success(request, _('Your notification settings have been saved.'))
+            messages.success(request, _('Your email options have been saved.'))
             self.request.user.log_action('eventyay.user.settings.notifications.changed', user=self.request.user)
-            dest = reverse('eventyay_common:account.notifications')
+            dest = reverse('eventyay_common:account.email-options')
             if self.event:
                 dest += f'?event={self.event.pk}'
             return redirect(dest)
@@ -349,9 +351,9 @@ class NotificationFlipOffView(TemplateView):
         user = get_object_or_404(User, notifications_token=kwargs.get('token'), pk=kwargs.get('id'))
         user.notifications_send = False
         user.save()
-        messages.success(request, _('Your notifications have been disabled.'))
+        messages.success(request, _('Your emails have been disabled.'))
         dest = (
-            reverse('eventyay_common:account.notifications')
+            reverse('eventyay_common:account.email-options')
             if request.user.is_authenticated
             else reverse('auth.login')
         )

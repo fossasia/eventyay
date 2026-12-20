@@ -1449,13 +1449,28 @@ the eventyay team"""
                 account_desktop_notification_settings_for_video_user,
                 account_fullname_for_video_user,
                 account_profile_revision_for_video_user,
+                platform_user_for_video_user,
             )
+
+            platform_user = platform_user_for_video_user(self) if self.event_id else None
+            if self.event_id and getattr(self, "_account_fullname", None) is None:
+                self._account_fullname = (platform_user.fullname or "").strip() if platform_user else ""
+            if (
+                platform_user is not None
+                and getattr(self, "_account_profile_revision", None) is None
+            ):
+                profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+                self._account_profile_revision = int(profile.get("video_profile_revision") or 0)
 
             d["account_name"] = account_fullname_for_video_user(self)
             revision = account_profile_revision_for_video_user(self)
             if revision is not None:
                 d["profile_revision"] = revision
-            desktop_settings = account_desktop_notification_settings_for_video_user(self)
+            desktop_settings = (
+                platform_user.desktop_notification_settings()
+                if platform_user is not None
+                else account_desktop_notification_settings_for_video_user(self)
+            )
             if desktop_settings is not None:
                 d["desktop_notification_settings"] = desktop_settings
         return d

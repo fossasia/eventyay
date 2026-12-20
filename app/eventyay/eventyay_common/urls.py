@@ -173,12 +173,12 @@ urlpatterns = [
     path('account/', RedirectView.as_view(pattern_name='eventyay_common:account.general'), name='account'),
     path('account/general', account.GeneralSettingsView.as_view(), name='account.general'),
     path('account/email', EmailAddressManagementView.as_view(), name='account.email'),
-    path('account/notifications', account.NotificationSettingsView.as_view(), name='account.notifications'),
     path(
-        'account/desktop-notifications',
+        'account/notifications',
         account.DesktopNotificationSettingsView.as_view(),
-        name='account.desktop-notifications',
+        name='account.notifications',
     ),
+    path('account/email-options', account.NotificationSettingsView.as_view(), name='account.email-options'),
     path(
         'account/notification/off/<int:id>/<str:token>',
         account.NotificationFlipOffView.as_view(),

@@ -399,7 +399,7 @@ export default {
 			dispatch('notifications/createDesktopNotification', {
 				title: getters.channelName(channel),
 				body: await contentToPlainText(body),
-				tag: getters.channelName(channel),
+				tag: channel.id,
 				user: data.sender,
 				// TODO onClose?
 				onClick: () => {

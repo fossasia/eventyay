@@ -564,19 +564,22 @@ def get_account_navigation(request: HttpRequest) -> List[MenuItem]:
         {
             'label': _('General'),
             'url': reverse('eventyay_common:account.general'),
-            'active': is_url_matched(visiting_url_name, ('account.general', 'account.email')),
+            'active': (
+                is_url_matched(visiting_url_name, ('account.general',))
+                or visiting_url_name == 'account.email'
+            ),
             'icon': 'user',
         },
         {
             'label': _('Notifications'),
-            'url': reverse('eventyay_common:account.desktop-notifications'),
-            'active': visiting_url_name == 'account.desktop-notifications',
+            'url': reverse('eventyay_common:account.notifications'),
+            'active': visiting_url_name == 'account.notifications',
             'icon': 'bell',
         },
         {
             'label': _('Email options'),
-            'url': reverse('eventyay_common:account.notifications'),
-            'active': is_url_matched(visiting_url_name, ('account.notifications',)),
+            'url': reverse('eventyay_common:account.email-options'),
+            'active': is_url_matched(visiting_url_name, ('account.email-options',)),
             'icon': 'envelope',
         },
         {
