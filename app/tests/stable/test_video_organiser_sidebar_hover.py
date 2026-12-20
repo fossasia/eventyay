@@ -6,59 +6,113 @@ APP_DIR = Path(__file__).resolve().parents[2]
 ORGANISER_SIDEBAR_VUE = APP_DIR / 'eventyay' / 'webapp' / 'video' / 'src' / 'components' / 'OrganiserSidebar.vue'
 
 
-def _extract_stylus_section(
-    lines: list[str], selector: str, start_index: int = 0, exact_indent: int | None = None
-) -> tuple[str, int]:
-    for idx in range(start_index, len(lines)):
+def _merge_multiline_selectors(lines: list[str]) -> list[str]:
+    merged: list[str] = []
+    idx = 0
+    while idx < len(lines):
         line = lines[idx]
-        if line.strip() == selector and (exact_indent is None or (len(line) - len(line.lstrip())) == exact_indent):
+        while line.rstrip().endswith(',') and idx + 1 < len(lines):
+            idx += 1
+            line = f'{line.rstrip()} {lines[idx].strip()}'
+        merged.append(line)
+        idx += 1
+    return merged
+
+
+def _extract_stylus_blocks(lines: list[str], selector_pattern: str) -> list[list[str]]:
+    """Return indented body line lists for every Stylus block matching selector_pattern."""
+    blocks: list[list[str]] = []
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or re.match(r'^[a-z-]+\s*:', stripped):
+            continue
+        if re.search(selector_pattern, stripped):
             base_indent = len(line) - len(line.lstrip())
-            collected = []
+            body: list[str] = []
             for next_line in lines[idx + 1 :]:
-                stripped = next_line.strip()
-                if not stripped:
+                if not next_line.strip():
                     continue
-                indent = len(next_line) - len(next_line.lstrip())
-                if indent <= base_indent:
+                if len(next_line) - len(next_line.lstrip()) <= base_indent:
                     break
-                collected.append(next_line)
-            return '\n'.join(collected), idx
-    raise AssertionError(f'Selector {selector!r} not found')
+                body.append(next_line)
+            if body:
+                blocks.append(body)
+    return blocks
+
+
+def _extract_stylus_block(lines: list[str], selector_pattern: str) -> list[str]:
+    blocks = _extract_stylus_blocks(lines, selector_pattern)
+    return blocks[0] if blocks else []
+
+
+def _direct_declarations(lines: list[str]) -> str:
+    """Return only top-level property declarations inside a Stylus block."""
+    non_empty = [line for line in lines if line.strip()]
+    if not non_empty:
+        return ''
+    min_indent = min(len(line) - len(line.lstrip()) for line in non_empty)
+    return '\n'.join(
+        line.strip()
+        for line in non_empty
+        if (len(line) - len(line.lstrip())) == min_indent and re.match(r'^[a-z-]+\s*:', line.strip())
+    )
+
+
+def _hover_child_lines(context_lines: list[str], hover_lines: list[str], child_selector: str) -> list[str]:
+    """Find hover/focus styling for a child selector, whether nested or written explicitly."""
+    escaped = re.escape(child_selector)
+    return _extract_stylus_block(hover_lines, escaped) or _extract_stylus_block(
+        context_lines, rf'\.dropdown-toggle:(?:hover|focus).*{escaped}'
+    )
 
 
 def test_video_organiser_sidebar_event_entry_has_cohesive_hover_styles():
     source = ORGANISER_SIDEBAR_VUE.read_text(encoding='utf-8')
     style_match = re.search(r'<style[^>]*>(.*?)</style>', source, re.DOTALL)
     assert style_match is not None
-    lines = style_match.group(1).splitlines()
+    style_lines = _merge_multiline_selectors(style_match.group(1).splitlines())
 
-    context_block, ctx_idx = _extract_stylus_section(lines, '.startpage-sidebar-context', exact_indent=1)
-    context_lines = context_block.splitlines()
+    context_blocks = _extract_stylus_blocks(style_lines, r'^\.startpage-sidebar-context$')
+    context_lines = next(
+        (block for block in context_blocks if _extract_stylus_block(block, r'^\.dropdown-toggle')),
+        [],
+    )
+    assert context_lines
 
-    hover_block, _ = _extract_stylus_section(context_lines, '&:hover, &:focus')
+    dropdown_lines = _extract_stylus_block(context_lines, r'^\.dropdown-toggle$')
+    hover_lines = _extract_stylus_block(dropdown_lines, r'&:hover.*&:focus|&:focus.*&:hover') or _extract_stylus_block(
+        context_lines, r'\.dropdown-toggle:(?:hover|focus).*\.dropdown-toggle:(?:hover|focus)'
+    )
+    assert hover_lines
+
+    hover_decls = _direct_declarations(hover_lines)
     assert re.search(
-        r'^\t{4}background-color:\s*var\(--color-grey-pale,\s*#eeeeee\)\s*$',
-        hover_block,
+        r'^background-color:\s*var\(--color-grey-pale,\s*(?:#eeeeee|#eee)\)\s*$',
+        hover_decls,
         re.MULTILINE,
     )
-    assert re.search(
-        r'^\t{4}color:\s*var\(--color-primary-text-dark,\s*#145a8c\)\s*$',
-        hover_block,
-        re.MULTILINE,
-    )
-    assert '.context-meta' not in hover_block
+    assert re.search(r'^color:\s*var\(--color-primary-text-dark,\s*#145a8c\)\s*$', hover_decls, re.MULTILINE)
 
-    badge_hover_block, _ = _extract_stylus_section(hover_block.splitlines(), '.context-icon-badge')
+    badge_hover_lines = _hover_child_lines(context_lines, hover_lines, '.context-icon-badge')
     assert re.search(
-        r'^\t{5}background-color:\s*var\(--color-primary-text-dark,\s*#145a8c\)\s*$',
-        badge_hover_block,
+        r'^background-color:\s*var\(--color-primary-text-dark,\s*#145a8c\)\s*$',
+        _direct_declarations(badge_hover_lines),
         re.MULTILINE,
     )
 
-    name_block, _ = _extract_stylus_section(lines, '.context-name', start_index=ctx_idx)
-    assert re.search(r'^\t+color:\s*inherit\s*$', name_block, re.MULTILINE)
-    assert ':hover' not in name_block and ':focus' not in name_block
+    # Allow either inheriting .dropdown-toggle's hover/focus color or an explicit hover/focus rule on .context-name.
+    name_decls = _direct_declarations(_extract_stylus_block(context_lines, r'^\.context-name$'))
+    name_hover_lines = _hover_child_lines(context_lines, hover_lines, '.context-name')
+    inherits_hover_color = bool(re.search(r'^color:\s*inherit\s*$', name_decls, re.MULTILINE)) and not name_hover_lines
+    has_explicit_hover_color = bool(
+        re.search(
+            r'^color:\s*(?:var\(--color-primary-text-dark(?:,\s*#[0-9a-fA-F]+)?\)|#145a8c)\s*$',
+            _direct_declarations(name_hover_lines),
+            re.MULTILINE,
+        )
+    )
+    assert inherits_hover_color or has_explicit_hover_color
 
-    meta_block, _ = _extract_stylus_section(lines, '.context-meta', start_index=ctx_idx)
-    assert re.search(r'^\t+color:\s*var\(--color-text-lighter,\s*#777777\)\s*$', meta_block, re.MULTILINE)
-    assert ':hover' not in meta_block and ':focus' not in meta_block
+    meta_decls = _direct_declarations(_extract_stylus_block(context_lines, r'^\.context-meta$'))
+    assert re.search(r'^color:\s*var\(--color-text-lighter,\s*(?:#777777|#777)\)\s*$', meta_decls, re.MULTILINE)
+    assert not _hover_child_lines(context_lines, hover_lines, '.context-meta')
