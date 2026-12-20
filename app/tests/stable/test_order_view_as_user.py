@@ -301,7 +301,7 @@ def test_staff_user_requires_active_staff_session_and_stays_view_only(organizer,
 @pytest.mark.django_db
 def test_buyer_and_organizer_buyer_retain_full_order_management_access(organizer, event):
     buyer = User.objects.create_user('buyer-owner@example.com', 'testpass123')
-    order, position = create_order_fixture(organizer, event, email=buyer.email)
+    order, position = create_order_fixture(organizer, event, email=buyer.email, attendee_email=buyer.email)
     client = client_for_user(buyer)
 
     kwargs = {'order': order.code, 'secret': order.secret}
@@ -337,7 +337,7 @@ def test_buyer_and_organizer_buyer_retain_full_order_management_access(organizer
 def test_non_owner_organizer_does_not_see_video_join_actions_and_cannot_join(organizer, event):
     buyer = User.objects.create_user('video-buyer@example.com', 'testpass123')
     orga_user = User.objects.create_user('video-orga@example.com', 'testpass123')
-    order, position = create_order_fixture(organizer, event, email=buyer.email)
+    order, position = create_order_fixture(organizer, event, email=buyer.email, attendee_email=buyer.email)
 
     with scope(organizer=organizer, event=event):
         order.status = Order.STATUS_PAID

@@ -456,7 +456,11 @@ class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPosit
         self.kwargs = kwargs
         if not self.position:
             raise Http404(_('Unknown order code or not authorized to access this order.'))
-        if request.user.is_authenticated and not position_belongs_to_user(self.position, request.user.email):
+        if (
+            request.user.is_authenticated
+            and not position_belongs_to_user(self.position, request.user.email)
+            and not is_order_organizer(request, self.order)
+        ):
             raise PermissionDenied(_('You are not authorized to access this ticket.'))
         return super().get(request, *args, **kwargs)
 
