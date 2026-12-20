@@ -145,7 +145,7 @@ def tax_rules(request, organizer, event, rule):
 
 def formset_order_snapshot(request, formset, saved_ids=None):
     if formset.is_bound:
-        return request.POST.get(f'{formset.prefix}-reorder-version', '')
+        return request.POST.get(f'{formset.prefix}-reorder-version')
     return formset_order_version(formset, saved_ids)
 
 

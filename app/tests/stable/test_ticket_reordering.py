@@ -226,7 +226,8 @@ def test_tax_reorder_only_moves_saved_values(organizer_client, event, team):
         assert tax.rate == 10
 
 
-def test_question_editor_ignores_blank_extras_and_keeps_bound_order(organizer_client, event, catalog):
+@pytest.mark.parametrize('versioned', [True, False])
+def test_question_editor_ignores_blank_extras_and_keeps_bound_order(organizer_client, event, catalog, versioned):
     with scope(event=event, organizer=event.organizer):
         question = event.questions.create(question='Color', type=Question.TYPE_CHOICE)
         question.products.add(catalog[0])
@@ -239,7 +240,6 @@ def test_question_editor_ignores_blank_extras_and_keeps_bound_order(organizer_cl
         'question_0': '',
         'type': Question.TYPE_CHOICE,
         'products': [catalog[0].pk],
-        f'{prefix}-reorder-version': f'{red.pk},{green.pk}',
         f'{prefix}-TOTAL_FORMS': 4,
         f'{prefix}-INITIAL_FORMS': 2,
         f'{prefix}-0-id': red.pk,
@@ -253,22 +253,31 @@ def test_question_editor_ignores_blank_extras_and_keeps_bound_order(organizer_cl
         f'{prefix}-3-ORDER': 4,
         f'{prefix}-3-answer_0': '',
     }
+    if versioned:
+        data[f'{prefix}-reorder-version'] = f'{red.pk},{green.pk}'
     invalid = organizer_client.post(path, data, secure=True)
     assert invalid.status_code == 200
-    body = BeautifulSoup(invalid.content, 'lxml').select_one('[data-dnd-bound]')
+    dom = BeautifulSoup(invalid.content, 'lxml')
+    hidden = dom.select_one('[data-dnd-version]')
+    if versioned:
+        assert hidden['value'] == data[f'{prefix}-reorder-version']
+    else:
+        assert hidden is None
+    body = dom.select_one('[data-dnd-bound]')
     assert [field['value'] for field in body.select('input[name$="-ORDER"]')] == ['3', '2', '1', '4']
 
     data['question_0'] = 'Color'
-    (group,) = lists(organizer_client, path)
-    ids = row_ids(group)
-    assert move(organizer_client, group['data-dnd-url'], ids, ids[::-1]).status_code == 204
-    stale = organizer_client.post(path, data, secure=True)
-    assert stale.status_code == 200
-    assert 'The order was changed in another tab.' in stale.content.decode()
-    with scope(event=event, organizer=event.organizer):
-        assert [str(option.answer) for option in question.options.order_by('position')] == ['Green', 'Red']
+    if versioned:
+        (group,) = lists(organizer_client, path)
+        ids = row_ids(group)
+        assert move(organizer_client, group['data-dnd-url'], ids, ids[::-1]).status_code == 204
+        stale = organizer_client.post(path, data, secure=True)
+        assert stale.status_code == 200
+        assert 'The order was changed in another tab.' in stale.content.decode()
+        with scope(event=event, organizer=event.organizer):
+            assert [str(option.answer) for option in question.options.order_by('position')] == ['Green', 'Red']
 
-    data[f'{prefix}-reorder-version'] = ','.join(ids[::-1])
+        data[f'{prefix}-reorder-version'] = ','.join(ids[::-1])
     data[f'{prefix}-0-ORDER'], data[f'{prefix}-1-ORDER'] = '1', '2'
     data[f'{prefix}-2-ORDER'] = ''  # Filled extras without an explicit order are appended.
     response = organizer_client.post(path, data, secure=True)

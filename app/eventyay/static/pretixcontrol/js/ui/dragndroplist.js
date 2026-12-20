@@ -109,11 +109,18 @@ function initGroup(lists) {
                 redirect: 'error',
             })
             if (!response.ok) throw new Error(`HTTP ${response.status}`)
-            previous = ids
+            let confirmedIds = ids
             if (version && response.status === 200) {
-                previous = (await response.json()).ids
-                savedRows().forEach((item, index) => { item.dataset.dndId = previous[index] })
+                const { ids: canonical } = await response.json()
+                if (!Array.isArray(canonical) || canonical.length !== ids.length
+                    || canonical.some(id => typeof id !== 'string' || !id)
+                    || new Set(canonical).size !== canonical.length) {
+                    throw new Error('Invalid canonical order in reorder response')
+                }
+                confirmedIds = canonical
+                savedRows().forEach((item, index) => { item.dataset.dndId = canonical[index] })
             }
+            previous = confirmedIds
             if (version) version.value = previous.join(',')
             status.textContent = position + ' ' + (visible.some(item => !item.dataset.dndId)
                 ? gettext('Save the form to keep this order.')
@@ -122,7 +129,7 @@ function initGroup(lists) {
             console.error('Could not save the order', url, error)
             list.insertBefore(row, next)
             syncFormOrder(list)
-            const uncertain = !response || response.status >= 500
+            const uncertain = !response || response.ok || response.status >= 500
             const confirmed = response?.status >= 500 && !form ? await readSavedOrder(list, url) : null
             if (confirmed) {
                 previous = confirmed

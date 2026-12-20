@@ -47,10 +47,13 @@ def test_pending_move_uses_submitted_order_and_failed_move_rolls_back():
             const a = render('A', '2')
             const b = render('B', '1')
             render('C', '3')
+            let version
             const list = {
                 dataset: {},
                 querySelectorAll() { return items.slice() },
-                closest() { return null },
+                closest(selector) {
+                    return selector === '[data-formset]' && version ? { querySelector: () => version } : null
+                },
                 before(...messages) { feedback.push(...messages) },
                 addEventListener(type, fn) { events[type] = fn },
                 hasAttribute(name) { return name === 'data-formset-body' },
@@ -137,6 +140,24 @@ def test_pending_move_uses_submitted_order_and_failed_move_rolls_back():
                 assert.equal(order(), 'ACB')
                 assert.equal(disabled, true)
                 assert.match(feedback[1].textContent, /Reload the page/)
+
+                version = { value: 'A,C,B' }
+                initDragAndDropLists()
+                press(b, 'Home')
+                assert.deepEqual(requests[5].sent, { previous: ['A', 'C', 'B'], ids: ['B', 'A', 'C'] })
+                requests[5].resolve({ ok: true, status: 200, json: async () => ({ ids: ['X', 'A', 'C'] }) })
+                await tick()
+                assert.equal(order(), 'XAC')
+                assert.equal(version.value, 'X,A,C')
+
+                press(b, 'End')
+                requests[6].resolve({ ok: true, status: 200, json: async () => { throw new Error('Body lost') } })
+                await tick()
+                assert.equal(order(), 'XAC')
+                assert.equal(version.value, 'X,A,C')
+                assert.equal(disabled, true)
+                assert.equal(requests.length, 7)
+                assert.match(feedback.at(-1).textContent, /Reload the page/)
             }
             test().catch(error => { console.error(error); process.exitCode = 1 })
             """,
