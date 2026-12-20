@@ -114,6 +114,7 @@ def test_desktop_notifications_stay_wired_where_video_sends_them():
     sound = REPO_APP / 'webapp/video/public/notify.wav'
 
     assert "dispatch('notifications/createDesktopNotification'" in chat
+    assert 'const joinedChannel = state.joinedChannels.find(c => c.id === channelId)' in chat
     assert "dispatch('notifications/createDesktopNotification'" in janus
     assert 'notificationSettings' not in preferences
     assert "dispatch('notifications/applyAccountSettings'" in store
