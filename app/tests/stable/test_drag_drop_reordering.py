@@ -3,6 +3,7 @@ import subprocess
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from bs4 import BeautifulSoup
@@ -10,6 +11,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
+from redis.exceptions import RedisError
 
 from eventyay.base.models import (
     Event,
@@ -261,6 +263,8 @@ def test_category_reorder_rejects_invalid_and_cross_event_payloads(drag_drop_env
         {'ids': [True]},
         {'ids': ['not-a-number']},
         {'ids': ['²']},
+        {'ids': [10**30]},
+        {'ids': ['99999999999999999999999']},
         {'ids': [cat_a.pk, foreign_cat.pk]},
         {'move_id': cat_a.pk, 'direction': 'sideways'},
         {},
@@ -370,6 +374,14 @@ def test_product_reorder_enforces_category_boundary_and_updates_public_shop(
         client.post(
             reorder_url,
             data={'ids': [p1.pk, p2.pk], 'category': '²'},
+            content_type='application/json',
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            reorder_url,
+            data={'ids': [p1.pk, p2.pk], 'category': 10**30},
             content_type='application/json',
         ).status_code
         == 400
@@ -818,6 +830,53 @@ def test_product_formset_validation_error_retry_preserves_order_and_deletion(dra
     assert retry_resp.status_code == 302
     assert list(product.addons.order_by('position', 'id').values_list('pk', flat=True)) == [addon_b.pk]
     assert not ProductAddOn.objects.filter(pk=addon_a.pk).exists()
+
+
+@pytest.mark.django_db
+def test_reorder_tolerates_cache_clear_failure_and_concurrent_edit_preserves_position(
+    drag_drop_env, django_capture_on_commit_callbacks
+):
+    client, _readonly, event = drag_drop_env
+    cat_a = ProductCategory.objects.create(event=event, name='First Cat', position=0)
+    cat_b = ProductCategory.objects.create(event=event, name='Second Cat', position=1)
+
+    reorder_url = control_url(event, 'control:event.products.categories.reorder')
+    with (
+        patch('eventyay.base.cache.ObjectRelatedCache.clear', side_effect=RedisError('redis down')),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        resp = client.post(
+            reorder_url,
+            data={'ids': [cat_b.pk, cat_a.pk]},
+            content_type='application/json',
+        )
+    assert resp.status_code == 200
+    assert resp.json() == {'ok': True}
+    assert list(event.categories.order_by('position', 'id').values_list('pk', flat=True)) == [
+        cat_b.pk,
+        cat_a.pk,
+    ]
+
+    # Editing a category while/after another editor reordered it preserves the new DB position
+    edit_url = control_url(event, 'control:event.products.categories.edit', category=cat_a.pk)
+    orig_get_object = ProductCategory.objects.get
+
+    def load_stale_category(*args, **kwargs):
+        obj = orig_get_object(*args, **kwargs)
+        # Simulate instance loaded before concurrent reorder set position=1
+        obj.position = 0
+        return obj
+
+    with patch.object(
+        event.categories.__class__,
+        'get',
+        side_effect=lambda *a, **kw: load_stale_category(event=event, *a, **kw),
+    ):
+        edit_resp = client.post(edit_url, data={'name_0': 'First Cat Renamed'})
+    assert edit_resp.status_code == 302
+    cat_a.refresh_from_db()
+    assert str(cat_a.name) == 'First Cat Renamed'
+    assert cat_a.position == 1
 
 
 def test_dragndroplist_client_initializer_filled_extra_retry_and_cross_page_lock():

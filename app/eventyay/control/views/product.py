@@ -4,6 +4,7 @@ from collections import OrderedDict, namedtuple
 from json.decoder import JSONDecodeError
 
 from django.contrib import messages
+from django.core.cache.backends.base import InvalidCacheBackendError
 from django.core.exceptions import PermissionDenied
 from django.core.files import File
 from django.db import transaction
@@ -31,6 +32,7 @@ from django.views.generic.detail import DetailView, SingleObjectMixin
 from django.views.generic.edit import CreateView, DeleteView, UpdateView
 from django_countries.fields import Country
 from django_scopes import scope
+from redis.exceptions import RedisError
 
 from eventyay.api.serializers.product import (
     ProductAddOnSerializer,
@@ -93,6 +95,14 @@ from . import ChartContainingView, CreateView, PaginationMixin, UpdateView
 
 
 logger = logging.getLogger(__name__)
+MAX_DB_INT = 2**63 - 1
+
+
+def clear_event_cache_safe(event) -> None:
+    try:
+        event.cache.clear()
+    except (RedisError, OSError, TimeoutError, InvalidCacheBackendError):
+        logger.exception('Failed to clear event cache after reordering for event %s', event.pk)
 
 
 class OrderConflictError(Exception):
@@ -103,12 +113,14 @@ def parse_int_id(raw_id) -> int:
     if isinstance(raw_id, bool):
         raise ValueError('boolean is not a valid id')
     if isinstance(raw_id, int):
-        if raw_id < 0:
-            raise ValueError('id must be non-negative')
-        return raw_id
-    if isinstance(raw_id, str) and raw_id.isascii() and raw_id.isdigit():
-        return int(raw_id)
-    raise ValueError('id must be an integer')
+        item_id = raw_id
+    elif isinstance(raw_id, str) and raw_id.isascii() and raw_id.isdigit():
+        item_id = int(raw_id)
+    else:
+        raise ValueError('id must be an integer')
+    if item_id < 0 or item_id > MAX_DB_INT:
+        raise ValueError('id out of range')
+    return item_id
 
 
 def parse_reorder_ids(raw_ids) -> list[int]:
@@ -213,26 +225,49 @@ class ProductList(EventPermissionRequiredMixin, PaginationMixin, ListView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['sales_channels'] = get_all_sales_channels()
+        products = list(ctx['products'])
+        ctx['products'] = products
+        if not products:
+            return ctx
+
+        visible_cat_ids = {p.category_id for p in products}
+        non_null_cat_ids = [cid for cid in visible_cat_ids if cid is not None]
+        cat_filter = Q()
+        if non_null_cat_ids:
+            cat_filter |= Q(category_id__in=non_null_cat_ids)
+        if None in visible_cat_ids:
+            cat_filter |= Q(category_id__isnull=True)
+
+        page_obj = ctx.get('page_obj')
+        prev_boundary = None
+        next_boundary = None
         with scope(organizer=self.request.organizer, event=self.request.event):
-            all_products = list(
+            counts = dict(
                 Product.objects.filter(event=self.request.event)
-                .order_by('category__position', 'category', 'position', 'id')
-                .values_list('id', 'category_id')
+                .filter(cat_filter)
+                .values('category_id')
+                .annotate(c=Count('id'))
+                .values_list('category_id', 'c')
             )
-        category_pks: dict[int | None, list[int]] = {}
-        for prod_id, cat_id in all_products:
-            category_pks.setdefault(cat_id, []).append(prod_id)
-        for product in ctx['products']:
-            pks = category_pks.get(product.category_id, [])
-            product.category_total_count = len(pks)
-            product.category_first_pk = pks[0] if pks else None
-            product.category_last_pk = pks[-1] if pks else None
-            try:
-                pos = pks.index(product.id)
-            except ValueError:
-                pos = -1
-            product.category_prev_pk = pks[pos - 1] if pos > 0 else None
-            product.category_next_pk = pks[pos + 1] if 0 <= pos < len(pks) - 1 else None
+            if page_obj and (page_obj.has_previous() or page_obj.has_next()):
+                qs = self.get_queryset().values_list('id', 'category_id')
+                if page_obj.has_previous():
+                    prev_idx = page_obj.start_index() - 2
+                    if prev_idx >= 0:
+                        prev_boundary = qs[prev_idx : prev_idx + 1].first()
+                if page_obj.has_next():
+                    next_idx = page_obj.end_index()
+                    next_boundary = qs[next_idx : next_idx + 1].first()
+
+        for product in products:
+            product.category_total_count = counts.get(product.category_id, 0)
+            product.category_prev_pk = None
+            product.category_next_pk = None
+
+        if prev_boundary and prev_boundary[1] == products[0].category_id:
+            products[0].category_prev_pk = prev_boundary[0]
+        if next_boundary and next_boundary[1] == products[-1].category_id:
+            products[-1].category_next_pk = next_boundary[0]
         return ctx
 
 
@@ -317,7 +352,8 @@ def reorder_products(request, organizer, event):
             return JsonResponse({'error': _('Some of the provided product IDs are invalid.')}, status=400)
         if changed:
             Product.objects.bulk_update(changed, ['position'])
-            transaction.on_commit(request.event.cache.clear)
+            event_obj = request.event
+            transaction.on_commit(lambda: clear_event_cache_safe(event_obj))
     return JsonResponse({'ok': True})
 
 
@@ -371,6 +407,16 @@ class CategoryUpdate(EventPermissionRequiredMixin, UpdateView):
 
     @transaction.atomic
     def form_valid(self, form):
+        with scope(organizer=self.request.organizer, event=self.request.event):
+            locked_position = (
+                self.request.event.categories.order_by()
+                .select_for_update(of=('self',))
+                .filter(pk=form.instance.pk)
+                .values_list('position', flat=True)
+                .first()
+            )
+        if locked_position is not None:
+            form.instance.position = locked_position
         messages.success(self.request, _('Your changes have been saved.'))
         if form.has_changed():
             self.object.log_action(
@@ -466,13 +512,14 @@ class CategoryList(EventPermissionRequiredMixin, PaginationMixin, ListView):
         ctx['next_category_pk'] = None
         if page_obj and (ctx['has_prev_categories'] or ctx['has_next_categories']):
             with scope(organizer=self.request.organizer, event=self.request.event):
-                all_cat_pks = list(self.get_queryset().values_list('id', flat=True))
-            start_idx = page_obj.start_index() - 1
-            end_idx = page_obj.end_index() - 1
-            if start_idx > 0 and start_idx <= len(all_cat_pks):
-                ctx['prev_category_pk'] = all_cat_pks[start_idx - 1]
-            if end_idx + 1 < len(all_cat_pks):
-                ctx['next_category_pk'] = all_cat_pks[end_idx + 1]
+                qs = self.get_queryset().values_list('id', flat=True)
+                if ctx['has_prev_categories']:
+                    prev_idx = page_obj.start_index() - 2
+                    if prev_idx >= 0:
+                        ctx['prev_category_pk'] = qs[prev_idx : prev_idx + 1].first()
+                if ctx['has_next_categories']:
+                    next_idx = page_obj.end_index()
+                    ctx['next_category_pk'] = qs[next_idx : next_idx + 1].first()
         return ctx
 
 
@@ -527,7 +574,8 @@ def reorder_categories(request, organizer, event):
             return JsonResponse({'error': _('Some of the provided category IDs are invalid.')}, status=400)
         if changed:
             ProductCategory.objects.bulk_update(changed, ['position'])
-            transaction.on_commit(request.event.cache.clear)
+            event_obj = request.event
+            transaction.on_commit(lambda: clear_event_cache_safe(event_obj))
     return JsonResponse({'ok': True})
 
 
@@ -1726,6 +1774,17 @@ class ProductUpdateGeneral(ProductDetailMixin, EventPermissionRequiredMixin, Met
                 )
             else:
                 v.save()
+
+        with scope(organizer=self.request.organizer, event=self.request.event):
+            locked_position = (
+                self.request.event.products.order_by()
+                .select_for_update(of=('self',))
+                .filter(pk=form.instance.pk)
+                .values_list('position', flat=True)
+                .first()
+            )
+        if locked_position is not None:
+            form.instance.position = locked_position
 
         return super().form_valid(form)
 
