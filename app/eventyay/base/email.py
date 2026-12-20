@@ -547,9 +547,16 @@ def get_best_name(position_or_address, parts=False):
     return {} if parts else ''
 
 
-def generate_sample_video_url():
+def generate_sample_video_url(event: Event) -> str:
+    """Return the trusted HTML sample for the online-event join placeholder."""
+    from eventyay.multidomain.urlreverse import build_absolute_uri
+
     sample_token = secrets.token_urlsafe(16)
-    return f'{settings.SITE_URL}/#token={sample_token}'
+    video_url = build_absolute_uri(event, 'video.spa').rstrip('/')
+    return mark_safe(
+        f'<a href="{escape(video_url)}/#token={sample_token}" class="button">'
+        f'{escape(_("Join online event"))}</a>'
+    )
 
 
 def render_qr_code_img(payload: str, *, alt: str, size: int = 160) -> str:
@@ -1032,7 +1039,7 @@ def base_placeholders(sender: Event, **kwargs):
                 'join_online_event',
                 ['order', 'event'],
                 lambda order, event: render_video_join_link(event, order),
-                generate_sample_video_url(),
+                generate_sample_video_url,
             ),
         )
     else:
