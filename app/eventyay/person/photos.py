@@ -9,6 +9,8 @@ from django.utils.translation import gettext_lazy as _
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 
+SPEAKER_PHOTO_VERSION = 1
+PROCESSED_PHOTO_HEADER = 'eventyay_processed_photo'
 MAX_BYTES = 10 * 1024 * 1024
 MAX_PIXELS = 40_000_000
 MIN_SIDE = 600

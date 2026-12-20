@@ -428,8 +428,11 @@ class SpeakerProfileForm(
         avatar = self.cleaned_data.get('avatar')
         if not avatar or self.add_prefix('avatar') not in self.files:
             return avatar
-        # The proposal wizard stores the validated square between steps.
-        if getattr(avatar, 'is_session_file', False):
+        # Older wizard sessions stored the original, even for files named speaker.webp.
+        if (
+            getattr(avatar, 'is_session_file', False)
+            and (avatar.content_type_extra or {}).get('speaker_photo_version') == photos.SPEAKER_PHOTO_VERSION
+        ):
             return avatar
         raw_crop = self.data.get(self.add_prefix('avatar_crop'))
         try:
@@ -438,7 +441,9 @@ class SpeakerProfileForm(
             raise forms.ValidationError(photos.INVALID_CROP) from exc
         if raw_crop and crop is None:
             raise forms.ValidationError(photos.INVALID_CROP)
-        return photos.prepare_speaker_photo(avatar, crop)
+        photo = photos.prepare_speaker_photo(avatar, crop)
+        photo.speaker_photo_version = photos.SPEAKER_PHOTO_VERSION
+        return photo
 
     def clean_avatar_source(self):
         return validate_avatar_license_text(self.cleaned_data.get('avatar_source'))
@@ -542,7 +547,7 @@ class SpeakerProfileForm(
             result = super().save(**kwargs)
 
         if commit and photo_changed and self.instance.has_own_photo:
-            self.instance.queue_photo_processing()
+            self.instance.queue_photo_processing(processed=not self.cleaned_data.get('use_default_profile_photo'))
         if commit and self.allow_save_as_default and self.cleaned_data.get('save_as_default'):
             self.save_default_profile()
         for key, value in self.cleaned_data.items():

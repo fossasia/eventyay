@@ -1,11 +1,14 @@
 import json
 from datetime import timedelta
 from io import BytesIO
+from unittest.mock import patch
 
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
+from django.core.files.storage import InMemoryStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import RequestFactory
 from django.utils import timezone
 from django_scopes import scope
 from PIL import Image
@@ -14,9 +17,10 @@ from rest_framework.test import APIRequestFactory
 
 from eventyay.api.serializers.speaker import SpeakerUpdateSerializer
 from eventyay.base.models import CachedFile, SpeakerProfile
+from eventyay.cfp.flow import ProfileStep
 from eventyay.person.forms.profile import SpeakerProfileForm
-from eventyay.person.photos import MAX_BYTES, prepare_speaker_photo
-from eventyay.person.tasks import process_speaker_photo
+from eventyay.person.photos import MAX_BYTES, PROCESSED_PHOTO_HEADER, SPEAKER_PHOTO_VERSION, prepare_speaker_photo
+from eventyay.person.tasks import process_user_profile_picture
 
 
 def upload(size=(600, 600), fmt='PNG', **kwargs):
@@ -158,14 +162,15 @@ def test_api_upload(event, user, settings, tmp_path, size, crop, valid):
 
 
 @pytest.mark.django_db
-def test_thumbnails_keep_crop_and_original(event, user, settings, tmp_path):
+def test_thumbnails_keep_crop_and_original(event, user, settings, tmp_path, django_capture_on_commit_callbacks):
     settings.MEDIA_ROOT = str(tmp_path)
     photo = prepare_speaker_photo(upload((1800, 900)), box(600))
     original = photo.read()
     with scope(event=event):
         profile, _ = SpeakerProfile.objects.get_or_create(event=event, user=user)
         profile.photo.save(photo.name, photo)
-        process_speaker_photo(event.pk, profile.pk)
+        with django_capture_on_commit_callbacks(execute=True):
+            profile.queue_photo_processing(processed=True)
         profile.refresh_from_db()
         assert profile.photo.read() == original
         for thumbnail, side in ((profile.photo_thumbnail, 460), (profile.photo_thumbnail_tiny, 64)):
@@ -189,3 +194,81 @@ def test_api_keeps_required_legacy_photo(event, user):
         serializer.save()
         profile.refresh_from_db()
         assert profile.photo.name == 'speaker_photos/legacy.gif'
+
+
+@pytest.mark.django_db
+def test_prefixed_wizard_keeps_last_valid_crop_on_back(event, user, monkeypatch):
+    step = ProfileStep(event)
+    step.file_storage = InMemoryStorage()
+    step.cfp_session = {'data': {}, 'files': {}}
+    monkeypatch.setattr(step, 'get_form_kwargs', lambda: {'event': event, 'user': user, 'prefix': 'speaker'})
+    monkeypatch.setattr(step, 'get_social_media_formset', lambda data: None)
+    factory = RequestFactory()
+    with scope(event=event):
+        step.post(factory.post('/profile/', {
+            'action': 'back',
+            'speaker-avatar': upload((1800, 700)),
+            'speaker-avatar_crop': json.dumps(box(600)),
+        }))
+        staged = step.get_files()['speaker-avatar']
+        with Image.open(staged) as photo:
+            assert photo.size == (600, 600)
+            assert photo.getpixel((300, 300)) == (0, 0, 255)
+
+        step.post(factory.post('/profile/', {
+            'action': 'back',
+            'speaker-avatar': upload((599, 900)),
+            'other': SimpleUploadedFile('other.txt', b'other'),
+        }))
+        assert step.get_files()['other'].read() == b'other'
+        with patch('eventyay.person.photos.prepare_speaker_photo') as prepare:
+            form = step.get_form(from_storage=True)
+            form.is_valid()
+            assert form.cleaned_data['avatar'].read() == step.get_files()['speaker-avatar'].read()
+            prepare.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_old_session_uploads_are_revalidated(event, user):
+    step = ProfileStep(event)
+    step.file_storage = InMemoryStorage()
+    step.cfp_session = {'files': {'profile': {}}}
+    with scope(event=event):
+        for width in (599, 900):
+            original = upload((width, 1200), 'WEBP')
+            original.name = 'speaker.webp'
+            # Client-supplied metadata must not become a trusted session marker.
+            original.content_type_extra = {'speaker_photo_version': SPEAKER_PHOTO_VERSION}
+            step.cfp_session['files']['profile']['avatar'] = step.store_upload(original)
+            form = SpeakerProfileForm(event=event, user=user, files=step.get_files(), data={})
+            form.is_valid()
+            if width == 599:
+                assert 'avatar' in form.errors
+            else:
+                with Image.open(form.cleaned_data['avatar']) as square:
+                    assert square.size == (900, 900)
+
+
+@pytest.mark.django_db
+def test_copied_photo_task_preserves_single_argument(user, django_capture_on_commit_callbacks):
+    with patch.object(process_user_profile_picture, 'apply_async') as enqueue:
+        with django_capture_on_commit_callbacks(execute=True):
+            user.queue_profile_picture_processing(processed_name='profile_pictures/copy.webp')
+        enqueue.assert_called_once_with(
+            args=[user.pk], headers={PROCESSED_PHOTO_HEADER: 'profile_pictures/copy.webp'}
+        )
+
+
+@pytest.mark.django_db
+def test_copied_legacy_webp_still_gets_processed(
+    event, user, settings, tmp_path, django_capture_on_commit_callbacks
+):
+    settings.MEDIA_ROOT = str(tmp_path)
+    with scope(event=event):
+        profile, _ = SpeakerProfile.objects.get_or_create(event=event, user=user)
+        profile.photo.save('legacy.webp', upload(fmt='WEBP'))
+        with patch('eventyay.person.tasks.process_image', return_value=True) as process:
+            with django_capture_on_commit_callbacks(execute=True):
+                profile.queue_photo_processing()
+        process.assert_called_once()
+        assert process.call_args.kwargs['image'].name == profile.photo.name

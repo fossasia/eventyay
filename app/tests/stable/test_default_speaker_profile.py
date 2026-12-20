@@ -672,7 +672,7 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     other_profile = profile_for(user_with_defaults, other_event)
     other_photo_name = other_profile.photo.name
     account_photo_name = user_with_defaults.profile_picture.name
-    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
+    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self, **kwargs: None)
 
     url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
     base_data = {'form': 'profile', 'fullname': 'Ana Speaker', 'biography': '<p>Speaker bio</p>'}
@@ -741,11 +741,15 @@ def test_cfp_wizard_keeps_selected_crop(authenticated_client, user_with_defaults
         url, {**data, 'avatar': SimpleUploadedFile('small.png', _png_bytes(side=599))}
     )
     assert '599 \xd7 599' in invalid.content.decode()
+    portrait = Image.new('RGB', (900, 1600), 'red')
+    portrait.paste('blue', (100, 20, 840, 760))
+    image = io.BytesIO()
+    portrait.save(image, 'PNG')
     response = authenticated_client.post(
         url,
         {
             **data,
-            'avatar': SimpleUploadedFile('portrait.png', _png_bytes(side=900)),
+            'avatar': SimpleUploadedFile('portrait.png', image.getvalue(), 'image/png'),
             'avatar_crop': '{"x":100,"y":20,"width":740,"height":740}',
         },
         follow=True,
@@ -755,6 +759,7 @@ def test_cfp_wizard_keeps_selected_crop(authenticated_client, user_with_defaults
         profile = SpeakerProfile.objects.get(user=user_with_defaults, event=event)
         with Image.open(profile.photo) as photo:
             assert photo.size == (740, 740)
+            assert photo.getpixel((730, 730)) == (0, 0, 255)
 
 
 @pytest.mark.django_db
@@ -770,7 +775,7 @@ def test_cfp_wizard_can_use_default_photo_for_a_required_speaker_photo(
     profile = profile_for(user_with_defaults, event)
     with scope(event=event):
         SpeakerProfile.objects.filter(pk=profile.pk).update(photo=None)
-    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
+    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self, **kwargs: None)
 
     url = start_wizard_submission(authenticated_client, event, submission_type, 'Talk with the default photo')
     doc = BeautifulSoup(authenticated_client.get(url).content, 'lxml')

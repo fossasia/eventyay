@@ -217,18 +217,18 @@ class SpeakerProfile(PretalxModel):
             self.photo.storage.delete(self.photo.name)
             self.photo = None
 
-    def queue_photo_processing(self):
-        """Compress a newly saved photo, then build its thumbnails, once this commits.
+    def queue_photo_processing(self, *, processed: bool = False):
+        """Build thumbnails after commit. Account copies still need the compression pass."""
+        # Celery task module imports this model.
+        from eventyay.person.tasks import ensure_speaker_photo_thumbnails, process_speaker_photo
 
-        One task does both steps in order. Thumbnails are written only to the
-        thumbnail fields, so the task never undoes a later edit of this profile.
-        """
-        # Celery task module; imported here because it imports this module.
-        from eventyay.person.tasks import process_speaker_photo
-
-        event_id, profile_id = self.event_id, self.pk
-        # The row is already saved, so a broker outage is logged and does not fail the request.
-        transaction.on_commit(lambda: process_speaker_photo.apply_async(args=[event_id, profile_id]), robust=True)
+        if processed:
+            task = ensure_speaker_photo_thumbnails
+            args = [self.event_id, [self.pk]]
+        else:
+            task = process_speaker_photo
+            args = [self.event_id, self.pk]
+        transaction.on_commit(lambda: task.apply_async(args=args), robust=True)
 
     def _delete_files(self):
         # Photo files are removed by delete_speaker_photo_files after the

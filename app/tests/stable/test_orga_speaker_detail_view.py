@@ -227,7 +227,9 @@ def test_speaker_photo_crop_on_organizer_forms(orga_client, event, speaker_profi
             assert soup.select_one('input[name="avatar_crop"]')
 
         image = BytesIO()
-        Image.new('RGB', (2000, 700)).save(image, 'PNG')
+        landscape = Image.new('RGB', (2000, 700), 'red')
+        landscape.paste('blue', (1250, 50, 1900, 700))
+        landscape.save(image, 'PNG')
         response = orga_client.post(edit_url, {
             'fullname': 'Alex Example',
             'email': 'alex@example.org',
@@ -239,6 +241,7 @@ def test_speaker_photo_crop_on_organizer_forms(orga_client, event, speaker_profi
         profile.refresh_from_db()
         with Image.open(profile.photo) as photo:
             assert photo.size == (650, 650)
+            assert photo.getpixel((10, 10)) == (0, 0, 255)
 
 
 @pytest.mark.django_db

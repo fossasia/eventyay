@@ -35,7 +35,7 @@ from eventyay.base.models import (
     Track,
     User,
 )
-from eventyay.base.models.profile import give_account_first_name
+from eventyay.base.models.profile import SPEAKER_PHOTO_FIELDS, give_account_first_name
 from eventyay.base.models.question import (
     TalkQuestion,
     TalkQuestionRequired,
@@ -1076,16 +1076,29 @@ def _set_external_avatar_url(profile: SpeakerProfile, avatar_url: str) -> list[s
         photo = prepare_speaker_photo(ContentFile(content))
     except ValidationError as exc:
         raise ImportExecutionError(exc.messages[0]) from exc
+    # Both callers save these fields inside the same transaction. Lock only
+    # after downloading, so a photo saved during the request takes precedence.
+    with scope(event=profile.event):
+        current = (
+            SpeakerProfile.objects.select_for_update()
+            .filter(pk=profile.pk, removed_at__isnull=True)
+            .only('photo')
+            .first()
+        )
+    if not current or current.has_own_photo:
+        return []
     profile.photo.save(photo.name, photo, save=False)
-    return ['photo']
+    profile.photo_thumbnail = None
+    profile.photo_thumbnail_tiny = None
+    return list(SPEAKER_PHOTO_FIELDS)
 
 
 def apply_imported_photo_if_missing(profile: SpeakerProfile, avatar_url: str) -> None:
     with scope(event=profile.event), transaction.atomic():
-        current = SpeakerProfile.objects.select_for_update().filter(pk=profile.pk, removed_at__isnull=True).first()
+        current = SpeakerProfile.objects.filter(pk=profile.pk, removed_at__isnull=True).first()
         if current and (fields := _set_external_avatar_url(current, avatar_url)):
             current.save(update_fields=fields)
-            current.queue_photo_processing()
+            current.queue_photo_processing(processed=True)
 
 
 def _parse_featured_position(value: str) -> int | None:
@@ -1361,7 +1374,7 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
             if profile_update_fields:
                 profile.save(update_fields=profile_update_fields)
             if 'photo' in profile_update_fields:
-                profile.queue_photo_processing()
+                profile.queue_photo_processing(processed=True)
             if social_links_val:
                 _sync_speaker_social_links(profile, social_links_val)
 

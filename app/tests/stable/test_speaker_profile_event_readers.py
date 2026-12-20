@@ -971,7 +971,7 @@ def test_speaker_import_uses_csv_photo_only_without_an_account_default(
     else:
         account.default_photo_cleared = True
         account.avatar.save('legacy.png', ContentFile(_png_bytes('red')), save=True)
-    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
+    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self, **kwargs: None)
     response = MagicMock(is_redirect=False)
     response.iter_content.return_value = iter([_png_bytes('green', side=600)])
     record = {
@@ -992,6 +992,44 @@ def test_speaker_import_uses_csv_photo_only_without_an_account_default(
     with profile.photo.open('rb') as photo:
         with Image.open(photo) as image:
             assert image.getpixel((0, 0)) == ((0, 0, 255) if default_photo == 'account-picture' else (0, 128, 0))
+
+
+@pytest.mark.django_db
+def test_import_keeps_photo_added_during_download(event, user, profile_for):
+    profile = profile_for(user, event)
+
+    def finish_download(**kwargs):
+        with scope(event=event):
+            SpeakerProfile.objects.filter(pk=profile.pk).update(photo='speaker_photos/newer.webp')
+        yield _png_bytes('green', side=600)
+
+    response = MagicMock(is_redirect=False)
+    response.iter_content.side_effect = finish_download
+    result = _import_with_photo_url(event, user, user.email, user.fullname, return_value=response)
+    assert result['errors'] == []
+    response.iter_content.assert_called_once()
+    profile.refresh_from_db()
+    assert profile.photo.name == 'speaker_photos/newer.webp'
+
+
+@pytest.mark.django_db
+def test_import_invalidates_stale_thumbnails(event, user, profile_for, django_capture_on_commit_callbacks):
+    profile = profile_for(user, event)
+    with scope(event=event):
+        SpeakerProfile.objects.filter(pk=profile.pk).update(
+            photo_thumbnail='speaker_photos/old.webp', photo_thumbnail_tiny='speaker_photos/old_tiny.webp'
+        )
+    response = MagicMock(is_redirect=False)
+    response.iter_content.return_value = iter([_png_bytes('green', side=600)])
+    with django_capture_on_commit_callbacks(execute=True):
+        result = _import_with_photo_url(event, user, user.email, user.fullname, return_value=response)
+        assert result['errors'] == []
+        profile.refresh_from_db()
+        assert profile.photo and not profile.photo_thumbnail and not profile.photo_thumbnail_tiny
+    profile.refresh_from_db()
+    for thumb in (profile.photo_thumbnail, profile.photo_thumbnail_tiny):
+        assert Path(thumb.name).stem.startswith(Path(profile.photo.name).stem)
+        assert thumb.storage.exists(thumb.name)
 
 
 @pytest.mark.django_db

@@ -710,6 +710,20 @@ class FormFlowStep(TemplateFlowStep):
         result['submission_title'] = '' if submission_title == AUTO_DRAFT_TITLE else submission_title
         return result
 
+    def store_upload(self, upload: UploadedFile) -> dict:
+        entry = {
+            'tmp_name': self.file_storage.save(upload.name, upload),
+            'name': upload.name,
+            'content_type': upload.content_type,
+            'size': upload.size,
+            'charset': upload.charset,
+        }
+        # Older web workers pass the entire entry to UploadedFile. Keep it
+        # compatible and only persist metadata set by our photo processor.
+        if version := getattr(upload, 'speaker_photo_version', None):
+            entry['content_type_extra'] = {'speaker_photo_version': version}
+        return entry
+
     def handle_invalid_form_files(self, form):
         """Preserve session files across validation failures and correctly populate form.initial."""
         existing = self.cfp_session.get('files', {}).get(self.identifier, {})
@@ -719,14 +733,7 @@ class FormFlowStep(TemplateFlowStep):
             for field_file in field_files:
                 if getattr(field_file, 'is_session_file', False):
                     continue
-                tmp_filename = self.file_storage.save(field_file.name, field_file)
-                new_entries.append({
-                    'tmp_name': tmp_filename,
-                    'name': field_file.name,
-                    'content_type': field_file.content_type,
-                    'size': field_file.size,
-                    'charset': field_file.charset,
-                })
+                new_entries.append(self.store_upload(field_file))
                 new_uploads.append(field_file)
 
             if new_entries:
@@ -839,12 +846,12 @@ class FormFlowStep(TemplateFlowStep):
 
         return files or None
 
-    def set_files(self, files):
+    def set_files(self, files, *, preserve=()):
         data = self.cfp_session['files'].get(self.identifier, {})
 
         # Remove fields that were fully cleared and are no longer in `files`
         for field in list(data.keys()):
-            if field not in files:
+            if field not in files and field not in preserve:
                 del data[field]
 
         for field, field_files in files.lists():
@@ -861,16 +868,7 @@ class FormFlowStep(TemplateFlowStep):
                             break
                     continue
 
-                tmp_filename = self.file_storage.save(field_file.name, field_file)
-                file_entries.append(
-                    {
-                        'tmp_name': tmp_filename,
-                        'name': field_file.name,
-                        'content_type': field_file.content_type,
-                        'size': field_file.size,
-                        'charset': field_file.charset,
-                    }
-                )
+                file_entries.append(self.store_upload(field_file))
 
             if file_entries:
                 data[field] = file_entries if len(file_entries) > 1 else file_entries[0]
@@ -1201,11 +1199,12 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         form_valid = form.is_valid()
         # Persist only the validated crop, including on back navigation or
         # unrelated validation errors. Never stage a rejected photo or its EXIF.
-        if 'avatar' in form.files:
+        avatar_key = form.add_prefix('avatar')
+        if avatar_key in form.files:
             if photo := form.cleaned_data.get('avatar'):
-                form.files['avatar'] = photo
+                form.files[avatar_key] = photo
             else:
-                del form.files['avatar']
+                del form.files[avatar_key]
 
         if action == 'back':
             if form_valid and self.social_media_formset_is_valid(formset):
@@ -1213,7 +1212,8 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
                 if formset is not None:
                     self.cfp_session['data'][self.social_links_session_key] = cleaned_social_links_from_formset(formset)
             if form.files:
-                self.set_files(form.files)
+                # Keep the last accepted crop when a replacement failed validation.
+                self.set_files(form.files, preserve=(avatar_key,) if 'avatar' in form.errors else ())
             prev_url = self.get_prev_url(request)
             return redirect(prev_url) if prev_url else redirect_to_local_url(request.path)
 
