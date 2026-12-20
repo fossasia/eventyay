@@ -175,7 +175,7 @@ export default {
 				{ key: 'id', label: this.$t('ID'), sortable: true },
 				{ key: 'name', label: this.$t('Name'), sortable: true },
 				{ key: 'organization', label: this.$t('Organization'), sortable: true },
-				{ key: 'email', label: this.$t('Email'), sortable: true },
+				{ key: 'email', label: this.$t('Email') },
 				{ key: 'last_active', label: this.$t('Last active'), sortable: true },
 				{ key: 'ticket', label: this.$t('Ticket code') },
 				{ key: 'moderation_state', label: this.$t('Moderation state'), sortable: true },

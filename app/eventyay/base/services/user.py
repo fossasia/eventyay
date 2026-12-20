@@ -2008,7 +2008,8 @@ USER_TABLE_ORDER_FIELDS = {
     "id": F("id"),
     "name": Lower("name_text"),
     "organization": Lower("organization"),
-    "email": F("contact_email"),
+    # No "email": rows can show a ticket or account email that is resolved
+    # only after paging, so sorting by the stored email would misplace them.
     "last_active": F("last_login"),
     "moderation_state": F("moderation_state"),
 }

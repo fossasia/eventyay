@@ -91,7 +91,6 @@ def three_users(event):
     [
         ('name', ['alice', 'bob']),
         ('organization', ['bob', 'alice']),
-        ('email', ['bob', 'alice']),
         ('last_active', ['alice', 'bob']),
     ],
 )
@@ -114,7 +113,7 @@ def test_sort_by_id_and_moderation_state(event, three_users):
 def test_defaults_to_most_recently_active_first(event, three_users):
     expected = [three_users.bob, three_users.alice, three_users.blank]
     assert ids(table(event)) == expected
-    for invalid in ('password', None, ['name'], {'name': 'asc'}):
+    for invalid in ('password', 'email', None, ['name'], {'name': 'asc'}):
         assert ids(table(event, order_by=invalid)) == expected
 
 
