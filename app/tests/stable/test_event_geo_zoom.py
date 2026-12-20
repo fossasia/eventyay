@@ -3,8 +3,10 @@ import time
 
 import pytest
 from bs4 import BeautifulSoup
+from django.contrib.postgres.operations import AddConstraintNotValid, ValidateConstraint
 from django.contrib.staticfiles import finders
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
 from django.urls import reverse
 from django_scopes import scope
@@ -194,3 +196,33 @@ def test_meetup_page_map_uses_shared_frame_and_saved_zoom(client, organizer, eve
     assert 'geo-map-frame' in map_group['class']
     assert map_group['data-zoom'] == '8'
     assert 'common/css/_geo_map.css' in str(doc.select_one('head'))
+
+
+@pytest.mark.django_db
+def test_geo_zoom_constraint_migration_uses_not_valid_and_separate_validation():
+    loader = MigrationLoader(connection, ignore_no_migrations=True)
+    add_migration = loader.get_migration('base', '0114_event_geo_zoom')
+    validate_migration = loader.get_migration('base', '0115_event_validate_event_geo_zoom_lte_max')
+
+    assert ('base', '0113_anonymization_version') in add_migration.dependencies
+    assert len(add_migration.operations) == 2
+    assert isinstance(add_migration.operations[1], AddConstraintNotValid)
+    assert add_migration.operations[1].constraint.name == 'event_geo_zoom_lte_max'
+
+    assert validate_migration.atomic is False
+    assert ('base', '0114_event_geo_zoom') in validate_migration.dependencies
+    assert len(validate_migration.operations) == 1
+    assert isinstance(validate_migration.operations[0], ValidateConstraint)
+    assert validate_migration.operations[0].name == 'event_geo_zoom_lte_max'
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT convalidated
+            FROM pg_constraint
+            WHERE conrelid = 'base_event'::regclass
+              AND conname = 'event_geo_zoom_lte_max'
+            """
+        )
+        row = cursor.fetchone()
+    assert row == (True,)

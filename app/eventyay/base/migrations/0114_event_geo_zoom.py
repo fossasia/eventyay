@@ -1,4 +1,5 @@
 import django.core.validators
+from django.contrib.postgres.operations import AddConstraintNotValid
 from django.db import migrations, models
 
 
@@ -22,7 +23,7 @@ class Migration(migrations.Migration):
                 verbose_name='Map zoom level',
             ),
         ),
-        migrations.AddConstraint(
+        AddConstraintNotValid(
             model_name='event',
             constraint=models.CheckConstraint(
                 condition=models.Q(('geo_zoom__isnull', True), ('geo_zoom__lte', 18), _connector='OR'),
