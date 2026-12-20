@@ -87,6 +87,9 @@ jobs:
       - name: Sync dependencies (including test group)
         run: uv sync --directory app --group test
 
+      - name: Install Chromium for browser tests
+        run: uv run --directory app playwright install --with-deps chromium
+
       - name: Keep the committed durations
         id: baseline
         run: |

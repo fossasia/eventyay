@@ -6,7 +6,7 @@ import pytest
 from django.test import override_settings
 from django.utils import timezone
 from django_scopes import scope
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from eventyay.base.models import SpeakerProfile, Submission, SubmissionType, User
 from eventyay.base.models.speaker_voucher import SpeakerVoucherSettings
@@ -74,6 +74,24 @@ def test_speaker_table_fits_and_wraps(client, event, team, user, vouchers):
                         ".toggle('sidebar-uncollapsed', expanded)",
                         expanded,
                     )
+                    expect(table.locator('tbody .speaker-actions-cell button')).to_be_visible()
+                    if width <= 768:
+                        expect(table.locator('tbody td.numeric').first).to_have_attribute(
+                            'data-label', 'Accepted Proposals'
+                        )
+                        expect(table.locator('tbody .submission_featured').first).to_have_attribute(
+                            'data-label', 'Featured'
+                        )
+                        expect(table.locator('tbody .speaker-sessions-cell').first).to_have_attribute(
+                            'data-label', 'Sessions'
+                        )
+                        expect(table.locator('tbody .speaker-actions-cell').first).to_have_attribute(
+                            'data-label', 'Arrival'
+                        )
+                        if vouchers:
+                            expect(table.locator('tbody .speaker-voucher-cell').first).to_have_attribute(
+                                'data-label', 'Voucher'
+                            )
                     metrics = table.evaluate("""table => {
                         const container = table.parentElement;
                         const rect = container.getBoundingClientRect();
