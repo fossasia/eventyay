@@ -5,6 +5,9 @@ on:
     branches: [dev]
     paths:
       - "app/eventyay/webapp/video/**"
+      - "app/eventyay/orga/templates/orga/speaker/list.html"
+      - "app/eventyay/static/orga/css/_layout.css"
+      - "app/eventyay/static/common/css/**"
       - "app/**.py"
       - "app/**/**.py"
       - "app/pyproject.toml"
@@ -151,6 +154,9 @@ jobs:
 
       - name: Sync dependencies (including test group)
         run: uv sync --directory app --group test
+
+      - name: Install Chromium for browser tests
+        run: uv run --directory app playwright install --with-deps chromium
 
       - name: Prepare migrated test database
         uses: ./.github/actions/migrated-test-db

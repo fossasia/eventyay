@@ -252,6 +252,7 @@ test = [
     "faker>=40.36.0",
     "fakeredis>=2.37.0",
     "freezegun>=1.5.5",
+    "playwright>=1.66.1",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
     "pytest-cov>=7.1.0",

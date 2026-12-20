@@ -3817,9 +3817,90 @@ table thead .sort-link.sort-active {
   color: var(--color-primary);
 }
 
-.speaker-list-table .speaker-sessions-cell {
-  max-width: 26rem;
-  min-width: 10rem;
+.speaker-list-container {
+  container-type: inline-size;
+}
+
+.speaker-list-table td.speaker-list-name-cell,
+.speaker-list-table td.speaker-sessions-cell {
+  overflow-wrap: anywhere;
+}
+
+.speaker-list-table thead th {
+  white-space: normal;
+  vertical-align: middle;
+}
+
+.speaker-list-table .speaker-featured-cell [data-toggle="tooltip"]::after {
+  width: 14rem;
+  white-space: normal;
+}
+
+@media (min-width: 769px) {
+  /* Keep controls compact and leave the remaining width for session titles. */
+  .speaker-list-table .checkbox-column,
+  .speaker-list-table th.numeric,
+  .speaker-list-table .speaker-featured-cell,
+  .speaker-list-table .speaker-actions-cell {
+    width: 1%;
+  }
+
+  .speaker-list-table .numeric {
+    text-align: center;
+  }
+
+  .speaker-list-table .speaker-list-name-cell {
+    width: 22%;
+  }
+
+  .speaker-list-table .speaker-voucher-cell {
+    width: 6rem;
+  }
+
+  /* Keep the column headers and row controls aligned in narrow content areas. */
+  @container (max-width: 46rem) {
+    .speaker-list-table,
+    .speaker-list-table thead,
+    .speaker-list-table tbody {
+      display: block;
+    }
+
+    .speaker-list-table tr {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      border-top: 1px solid var(--color-grey-light);
+    }
+
+    .speaker-list-table tr > * {
+      flex: 1 0 33.33%;
+      min-width: 0;
+      border: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .speaker-list-table .dragsort-handle-column,
+    .speaker-list-table .checkbox-column {
+      flex: 0 0 2.25rem;
+    }
+
+    .speaker-list-table .speaker-list-name-cell {
+      flex-basis: calc(100% - 4.5rem);
+    }
+
+    .speaker-list-table .speaker-sessions-cell {
+      flex-basis: 50%;
+    }
+
+    .speaker-list-table .speaker-voucher-cell,
+    .speaker-list-table .speaker-actions-cell {
+      flex-basis: 25%;
+    }
+
+    .speaker-list-table td[colspan] {
+      flex-basis: 100%;
+    }
+  }
 }
 
 .speaker-session-list {
@@ -3828,26 +3909,13 @@ table thead .sort-link.sort-active {
   list-style: none;
 }
 
-.speaker-session-list li {
-  display: flex;
-  align-items: baseline;
-  gap: 0.35rem;
-}
-
 .speaker-session-list li + li {
   margin-top: 0.2rem;
 }
 
-.speaker-session-list a {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .speaker-session-list .badge.submission-state {
-  flex: 0 0 auto;
+  max-width: 100%;
+  white-space: normal;
 }
 
 .speaker-list-toolbar:not([hidden]) {
@@ -3887,7 +3955,6 @@ table thead .sort-link.sort-active {
 }
 
 /* Match Featured column: large square form-check boxes from common checkbox styles. */
-.speaker-list-table .checkbox-column,
 .submission-bulk-form .checkbox-column {
   width: 3rem;
   min-width: 3rem;
@@ -3912,11 +3979,10 @@ table thead .sort-link.sort-active {
   flex-shrink: 0;
 }
 
-.speaker-voucher-cell {
-  min-width: 11rem;
-  max-width: 18rem;
-  vertical-align: middle;
-  overflow: visible;
+.speaker-voucher-cell,
+.speaker-voucher-action-form .btn {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .speaker-voucher-status {
@@ -3947,7 +4013,8 @@ table thead .sort-link.sort-active {
   font-weight: 700;
   line-height: 1.25;
   text-align: center;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
   vertical-align: baseline;
 }
 
@@ -4015,10 +4082,6 @@ table thead .sort-link.sort-active {
   margin: 0;
 }
 
-.speaker-actions-cell {
-  white-space: nowrap;
-}
-
 .speaker-actions-wrap {
   display: inline-flex;
   align-items: center;
@@ -4026,18 +4089,24 @@ table thead .sort-link.sort-active {
   gap: 0.35rem;
 }
 
-button.btn-speaker-arrived,
-button.btn-speaker-not-arrived {
+.speaker-list-table .speaker-actions-wrap {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.speaker-list-table .speaker-actions-wrap form {
+  min-width: 0;
+}
+
+.speaker-list-table .speaker-actions-cell .btn {
   white-space: nowrap;
 }
 
-/* Contained horizontal scroll so laptop widths can reach action columns
-   without #page-content { overflow-x: hidden } clipping them. */
-.talk-list-table-scroll {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
+@container (max-width: 46rem) {
+  .speaker-list-table .speaker-actions-cell .btn {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 .speaker-action-label--short {
@@ -4045,46 +4114,14 @@ button.btn-speaker-not-arrived {
 }
 
 @media (min-width: 769px) {
-  .talk-list-table-scroll {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
+  @container (max-width: 70rem) {
+    .speaker-action-label--long {
+      display: none;
+    }
 
-  .speaker-list-table {
-    width: 100%;
-    min-width: 56rem;
-  }
-
-  .speaker-list-table--selectable {
-    min-width: 58rem;
-  }
-
-  .speaker-list-table th.speaker-list-name-cell,
-  .speaker-list-table td.speaker-list-name-cell {
-    max-width: 16rem;
-    min-width: 10rem;
-  }
-
-  .speaker-list-table td.speaker-list-name-cell a {
-    display: block;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .speaker-list-table td.speaker-list-name-cell .user-name-display {
-    display: inline;
-  }
-}
-
-@media (min-width: 769px) and (max-width: 1280px) {
-  .speaker-action-label--long {
-    display: none;
-  }
-
-  .speaker-action-label--short {
-    display: inline;
+    .speaker-action-label--short {
+      display: inline;
+    }
   }
 }
 
