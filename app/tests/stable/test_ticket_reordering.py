@@ -80,9 +80,12 @@ def widget(event):
 def test_product_and_category_order_in_warm_shop(
     organizer_client, event, catalog, django_capture_on_commit_callbacks, settings
 ):
-    settings.CACHES = {
-        'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'ticket-order'}
-    }
+    # Enable caching in the legacy test settings, which use database sessions.
+    if settings.CACHES['default']['BACKEND'] == 'django.core.cache.backends.dummy.DummyCache':
+        settings.CACHES = {
+            **settings.CACHES,
+            'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'ticket-order'},
+        }
     path = url(event, 'products')
     passes, extras = lists(organizer_client, path)
     (categories,) = lists(organizer_client, url(event, 'products.categories'))
@@ -261,23 +264,24 @@ def test_question_editor_ignores_blank_extras_and_keeps_bound_order(organizer_cl
     hidden = dom.select_one('[data-dnd-version]')
     if versioned:
         assert hidden['value'] == data[f'{prefix}-reorder-version']
-    else:
-        assert hidden is None
+    data[hidden['name']] = hidden['value']
     body = dom.select_one('[data-dnd-bound]')
     assert [field['value'] for field in body.select('input[name$="-ORDER"]')] == ['3', '2', '1', '4']
 
     data['question_0'] = 'Color'
-    if versioned:
-        (group,) = lists(organizer_client, path)
-        ids = row_ids(group)
-        assert move(organizer_client, group['data-dnd-url'], ids, ids[::-1]).status_code == 204
-        stale = organizer_client.post(path, data, secure=True)
-        assert stale.status_code == 200
-        assert 'The order was changed in another tab.' in stale.content.decode()
-        with scope(event=event, organizer=event.organizer):
-            assert [str(option.answer) for option in question.options.order_by('position')] == ['Green', 'Red']
+    (group,) = lists(organizer_client, path)
+    ids = row_ids(group)
+    assert move(organizer_client, group['data-dnd-url'], ids, ids[::-1]).status_code == 204
+    stale = organizer_client.post(path, data, secure=True)
+    assert stale.status_code == 200
+    error = 'The order was changed in another tab.' if versioned else 'The saved order could not be verified.'
+    assert error in stale.content.decode()
+    with scope(event=event, organizer=event.organizer):
+        assert [str(option.answer) for option in question.options.order_by('position')] == ['Green', 'Red']
 
-        data[f'{prefix}-reorder-version'] = ','.join(ids[::-1])
+    reloaded = organizer_client.get(path, secure=True)
+    hidden = BeautifulSoup(reloaded.content, 'lxml').select_one('[data-dnd-version]')
+    data[hidden['name']] = hidden['value']
     data[f'{prefix}-0-ORDER'], data[f'{prefix}-1-ORDER'] = '1', '2'
     data[f'{prefix}-2-ORDER'] = ''  # Filled extras without an explicit order are appended.
     response = organizer_client.post(path, data, secure=True)

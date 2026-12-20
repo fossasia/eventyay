@@ -15,6 +15,9 @@ from pydantic import BaseModel, ValidationError
 from eventyay.control.permissions import event_permission_required
 
 
+UNVERIFIED_ORDER_VERSION = 'unverified'
+
+
 class OrderChange(BaseModel):
     previous: list[str]
     ids: list[str]
@@ -145,7 +148,8 @@ def tax_rules(request, organizer, event, rule):
 
 def formset_order_snapshot(request, formset, saved_ids=None):
     if formset.is_bound:
-        return request.POST.get(f'{formset.prefix}-reorder-version')
+        # A legacy submission has no snapshot to certify the order of its bound rows.
+        return request.POST.get(f'{formset.prefix}-reorder-version', UNVERIFIED_ORDER_VERSION)
     return formset_order_version(formset, saved_ids)
 
 
@@ -157,7 +161,11 @@ def formset_order_version(formset, saved_ids=None):
 
 def validate_formset_order(request, form, formset, saved_ids=None):
     previous = request.POST.get(f'{formset.prefix}-reorder-version')
-    if previous is None or previous == formset_order_version(formset, saved_ids):
+    # Accept an initial submission from a page rendered before order versions existed.
+    if previous == UNVERIFIED_ORDER_VERSION:
+        form.add_error(None, _('The saved order could not be verified. Reload the page before saving.'))
+    elif previous is None or previous == formset_order_version(formset, saved_ids):
         return True
-    form.add_error(None, _('The order was changed in another tab. Reload the page before saving.'))
+    else:
+        form.add_error(None, _('The order was changed in another tab. Reload the page before saving.'))
     return False
