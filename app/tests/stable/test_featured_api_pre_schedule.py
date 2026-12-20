@@ -1178,6 +1178,7 @@ def test_legacy_schedule_nested_speakers_use_event_profile(client, featured_setu
 
     schedule_url = event.api_urls.schedules + 'latest/?expand=slots.submission.speakers'
     client.logout()
+    cache.clear()
     public = client.get(schedule_url, headers={'eventyay-version': LEGACY}, follow=True)
     assert public.status_code == 200
     scheduled = next(item for item in json.loads(public.text)['slots'] if item['code'] == sub1.code)
@@ -1190,6 +1191,7 @@ def test_legacy_schedule_nested_speakers_use_event_profile(client, featured_setu
         event.cfp.fields['avatar']['public'] = False
         event.cfp.fields['biography']['public'] = False
         event.cfp.save()
+    cache.clear()
     hidden = client.get(schedule_url, headers={'eventyay-version': LEGACY}, follow=True)
     hidden_slot = next(item for item in json.loads(hidden.text)['slots'] if item['code'] == sub1.code)
     hidden_alice = next(speaker for speaker in hidden_slot['speakers'] if speaker['code'] == user1.code)
