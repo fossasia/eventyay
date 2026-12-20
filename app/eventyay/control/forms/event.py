@@ -2189,6 +2189,7 @@ class AnonymizationExportForm(forms.Form):
         choices=(
             ('contacts', _('Order and attendee contact details')),
             ('billing', _('Billing addresses')),
+            ('answers', _('Answers to questions and uploaded files')),
             ('invoice_pdfs', _('Invoice PDFs')),
             ('invoice_spreadsheet', _('Invoice spreadsheet')),
             ('waiting_list', _('Waiting list')),
