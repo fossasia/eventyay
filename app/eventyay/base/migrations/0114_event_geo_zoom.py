@@ -4,7 +4,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ('base', '0112_other_question_options'),
+        ('base', '0113_anonymization_version'),
     ]
 
     operations = [
