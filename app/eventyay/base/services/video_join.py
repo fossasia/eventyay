@@ -284,18 +284,18 @@ def authorize_ticket_video_join(
 ) -> str:
     """Revalidate ticket access against locked rows before signing the token."""
     with scope(organizer=event.organizer, event=event), transaction.atomic():
-        # Serialize Video list creation before taking any ticket locks.
+        # Match Event -> Order -> OrderPosition lock order used by anonymization and cancellation.
         Event.objects.select_for_update(no_key=True).only('pk').get(pk=event.pk)
+        order = Order.objects.select_for_update(of=('self',)).filter(pk=position.order_id, event=event).first()
+        if order is None:
+            raise PermissionDenied()
         position = (
             OrderPosition.objects.select_for_update(of=('self',))
-            .filter(pk=position.pk, order__event=event)
+            .filter(pk=position.pk, order_id=order.pk, order__event=event)
             .select_related('product', 'subevent')
             .first()
         )
         if position is None:
-            raise PermissionDenied()
-        order = Order.objects.select_for_update(of=('self',)).filter(pk=position.order_id, event=event).first()
-        if order is None:
             raise PermissionDenied()
         position.order = order
         if user.is_authenticated:
@@ -316,12 +316,12 @@ def record_video_join_checkin(event: Event, position: OrderPosition, include_pen
     list_name = gettext('Eventyay Video')
     try:
         with scope(organizer=event.organizer, event=event), transaction.atomic():
-            # Use the same lock order as token issuance for standalone check-ins.
+            # Match Event -> Order -> OrderPosition lock order used by token issuance and cancellation.
             Event.objects.select_for_update(no_key=True).only('pk').get(pk=event.pk)
+            Order.objects.select_for_update(of=('self',)).only('pk').get(pk=position.order_id, event=event)
             OrderPosition.all.select_for_update(of=('self',)).only('pk').get(
                 pk=position.pk, order_id=position.order_id, order__event=event
             )
-            Order.objects.select_for_update(of=('self',)).only('pk').get(pk=position.order_id, event=event)
             if Checkin.objects.filter(
                 position_id=position.pk,
                 list__event=event,
