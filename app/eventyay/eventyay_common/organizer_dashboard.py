@@ -41,11 +41,6 @@ from eventyay.multidomain.urlreverse import build_absolute_uri
 MAX_VISIBLE_ACTION_EVENTS = 4
 
 
-def _action_events_anchor(title: str) -> str:
-    slug = ''.join(ch.lower() if ch.isalnum() else '-' for ch in title)
-    return 'od-events-' + '-'.join(part for part in slug.split('-') if part)
-
-
 class ActionEventItem(TypedDict):
     name: str
     count: int
@@ -73,7 +68,7 @@ class ActionRequiredCard(TypedDict, total=False):
     visible_events: list[ActionEventItem]
     overflow_events: list[ActionEventItem]
     overflow_events_count: int
-    events_anchor: str
+    show_event_hint: bool
     action_links: list[ActionLink]
 
 
@@ -158,33 +153,29 @@ def build_event_action_card(
     total_count = sum(item['count'] for item in affected_events)
     visible_events = affected_events[:MAX_VISIBLE_ACTION_EVENTS]
     overflow_events = affected_events[MAX_VISIBLE_ACTION_EVENTS:]
-    events_anchor = _action_events_anchor(title)
 
-    if len(affected_events) == 1:
-        card_url = affected_events[0]['url']
-        card_cta = cta
-    elif multi_url and multi_cta:
-        card_url = multi_url
-        card_cta = multi_cta
-    else:
-        # Keep every affected event reachable from the card overview.
-        card_url = f'#{events_anchor}'
-        card_cta = _('Choose an event')
-
-    return {
+    card: ActionRequiredCard = {
         'title': title,
         'count': total_count,
         'description': description,
         'icon': icon,
         'tone': tone,
-        'url': card_url,
-        'cta': card_cta,
         'affected_events': affected_events,
         'visible_events': visible_events,
         'overflow_events': overflow_events,
         'overflow_events_count': len(overflow_events),
-        'events_anchor': events_anchor,
+        'show_event_hint': False,
     }
+    if len(affected_events) == 1:
+        card['url'] = affected_events[0]['url']
+        card['cta'] = cta
+    elif multi_url and multi_cta:
+        card['url'] = multi_url
+        card['cta'] = multi_cta
+    else:
+        # Per-event links are the actions; keep a hint so the subgrid still has four tracks.
+        card['show_event_hint'] = True
+    return card
 
 
 TeamLimitEntry = tuple[Team, set[int], list[Track]]

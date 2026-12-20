@@ -3321,6 +3321,17 @@ body:has(.od-dashboard) #page-content {
   text-decoration: none;
   color: var(--od-surface)
 }
+.od-action-hint {
+  margin: 0;
+  margin-top: auto;
+  min-height: 29px;
+  display: flex;
+  align-items: center;
+  font-family: var(--od-font-body);
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--od-muted)
+}
 .od-kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(max(170px, calc((100% - 5 * 12px) / 6)), 1fr));
@@ -3487,12 +3498,14 @@ body:has(.od-dashboard) #page-content {
   .td-action-grid .td-action-ok,
   .od-kpi-grid .od-kpi-link,
   .od-action-grid .od-action-btn,
+  .od-action-grid .od-action-hint,
   .od-card-grid--4 > .od-start-card > .od-card-link {
     align-self: end
   }
   .td-action-grid .td-action-btn,
   .td-action-grid .td-action-ok,
-  .od-action-grid .od-action-btn {
+  .od-action-grid .od-action-btn,
+  .od-action-grid .od-action-hint {
     justify-self: start
   }
 }

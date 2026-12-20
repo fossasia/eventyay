@@ -203,6 +203,7 @@ def test_dashboard_card_subgrid_row_alignment_rules():
         '.td-action-grid .td-action-ok',
         '.od-kpi-grid .od-kpi-link',
         '.od-action-grid .od-action-btn',
+        '.od-action-grid .od-action-hint',
         '.od-card-grid--4 > .od-start-card > .od-card-link',
     )
     assert re.search(r'align-self:\s*end', link_rules)
@@ -212,6 +213,7 @@ def test_dashboard_card_subgrid_row_alignment_rules():
         '.td-action-grid .td-action-btn',
         '.td-action-grid .td-action-ok',
         '.od-action-grid .od-action-btn',
+        '.od-action-grid .od-action-hint',
     )
     assert re.search(r'justify-self:\s*start', action_footer_rules)
 
@@ -293,7 +295,7 @@ def test_organizer_dashboard_cards_have_four_part_structure_for_subgrid(organize
             {'od-action-header'},
             {'od-action-count'},
             {'od-action-desc'},
-            {'od-action-btn'},
+            {'od-action-btn', 'od-action-hint'},
         ),
     )
     assert_card_slots(

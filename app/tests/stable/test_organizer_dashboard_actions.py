@@ -57,7 +57,8 @@ def _cards_by_title(html: str) -> dict[str, dict]:
         title_el = article.select_one('.od-action-title')
         count_el = article.select_one('.od-action-count')
         btn_el = article.select_one('.od-action-btn')
-        assert title_el and count_el and btn_el
+        hint_el = article.select_one('.od-action-hint')
+        assert title_el and count_el and (btn_el or hint_el)
         events = [
             {
                 'name': li.select_one('.od-action-event-link').get_text(strip=True),
@@ -73,8 +74,9 @@ def _cards_by_title(html: str) -> dict[str, dict]:
         ]
         cards[title_el.get_text(strip=True)] = {
             'count': int(count_el.get_text(strip=True)),
-            'cta_text': btn_el.get_text(strip=True),
-            'cta_url': btn_el['href'],
+            'cta_text': btn_el.get_text(strip=True) if btn_el else '',
+            'cta_url': btn_el['href'] if btn_el else '',
+            'hint': hint_el.get_text(strip=True) if hint_el else '',
             'events': events,
             'more': article.select_one('.od-action-more > summary'),
         }
@@ -295,8 +297,9 @@ def test_multiple_events_show_per_event_counts_and_update_on_resolution(
 
     approval_card = cards['Orders need approval']
     assert approval_card['count'] == 3
-    assert approval_card['cta_text'] == 'Choose an event>'
-    assert approval_card['cta_url'] == '#od-events-orders-need-approval'
+    assert approval_card['cta_text'] == ''
+    assert approval_card['cta_url'] == ''
+    assert approval_card['hint'] == 'Choose an event above'
     assert [(item['name'], item['meta']) for item in approval_card['events']] == [
         ('WikiConference', '2 pending orders'),
         ('Wikimania 2027', '1 pending order'),
@@ -749,8 +752,8 @@ def test_draft_only_organizer_and_past_draft_cta_excludes_published_past_events(
     mixed_cards = _cards_by_title(mixed_resp.content.decode())
     draft_card = mixed_cards['Draft events incomplete']
     assert draft_card['count'] == 2
-    assert 'status=past' not in draft_card['cta_url']
-    assert draft_card['cta_url'] == '#od-events-draft-events-incomplete'
+    assert draft_card['cta_url'] == ''
+    assert draft_card['hint'] == 'Choose an event above'
     for item in draft_card['events']:
         event_resp = organizer_client.get(item['url'])
         assert event_resp.status_code == 200
@@ -1150,7 +1153,7 @@ def test_duplicate_wip_schedule_and_uneditable_drafts_and_empty_team_track_acces
     # Uneditable third draft keeps CTA on the per-event overview instead of Review Drafts list.
     draft_card = cards['Draft events incomplete']
     assert draft_card['count'] == 2
-    assert 'status=draft' not in draft_card['cta_url']
-    assert draft_card['cta_url'] == '#od-events-draft-events-incomplete'
-    assert draft_card['cta_text'] == 'Choose an event>'
+    assert draft_card['cta_url'] == ''
+    assert draft_card['cta_text'] == ''
+    assert draft_card['hint'] == 'Choose an event above'
     assert {item['name'] for item in draft_card['events']} == {event.name, draft_2.name}
