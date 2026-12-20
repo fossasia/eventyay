@@ -263,6 +263,26 @@ def prefetch_submission_speakers(queryset, event):
     )
 
 
+def prefetch_legacy_submission_speakers(queryset, event):
+    """Load nested speakers and this event's profiles for the legacy submission API."""
+    return queryset.prefetch_related(
+        Prefetch(
+            'speakers',
+            queryset=User.objects.prefetch_related(
+                Prefetch(
+                    'profiles',
+                    queryset=SpeakerProfile.objects.filter(event=event).select_related(
+                        'user',
+                        'event',
+                        'event__cfp',
+                    ),
+                    to_attr='_event_profiles',
+                ),
+            ),
+        ),
+    )
+
+
 def prefetch_submission_relations(queryset, event, expanded_fields=()):
     queryset = queryset.select_related('event', 'track', 'submission_type')
     queryset = queryset.prefetch_related('speakers', 'slots')

@@ -3,10 +3,15 @@ import json
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
 from django.core.files.base import ContentFile
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now
 from django_scopes import scope
+from rest_framework.test import APIRequestFactory
 
+from eventyay.api.serializers.legacy import LegacySubmitterSerializer
 from eventyay.api.versions import LEGACY
 from eventyay.base.models import (
     Event,
@@ -927,3 +932,118 @@ def test_team_token_sees_stored_featured_flags_when_public_setting_is_off(client
         token_alice = next(item for item in json.loads(token_speakers.text)['results'] if item['code'] == user1.code)
         assert token_alice['is_featured'] is True
         assert token_alice['featured_position'] == 2
+
+
+def profile_query_count(captured_queries) -> int:
+    table = SpeakerProfile._meta.db_table
+    return sum(1 for query in captured_queries if table in query['sql'])
+
+
+def release_featured_schedule(event, submissions):
+    with scope(event=event):
+        room = Room.objects.create(event=event, name='Main Hall', position=1)
+        for submission in submissions:
+            submission.state = SubmissionStates.CONFIRMED
+            submission.save()
+            TalkSlot.objects.update_or_create(
+                submission=submission,
+                schedule=event.wip_schedule,
+                defaults={'is_visible': True, 'room': room, 'start': now()},
+            )
+        event.feature_flags['show_schedule'] = True
+        event.talks_published = True
+        event.save()
+        event.release_schedule('v1')
+        event.cfp.fields['avatar']['public'] = True
+        event.cfp.fields['biography']['public'] = True
+        event.cfp.save()
+
+
+@pytest.mark.django_db
+def test_legacy_submitter_serializer_reuses_one_event_profile(featured_setup):
+    """Name, biography, and avatar share one event-profile lookup per nested speaker."""
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    request = APIRequestFactory().get('/')
+    request.user = AnonymousUser()
+    with scope(event=event):
+        event.cfp.fields['avatar']['public'] = True
+        event.cfp.fields['biography']['public'] = True
+        event.cfp.save()
+        serializer = LegacySubmitterSerializer(user1, event=event, context={'request': request})
+        with CaptureQueriesContext(connection) as captured:
+            data = serializer.data
+    assert data['name'] == user1.fullname
+    assert data['biography'] == 'Alice biography.'
+    assert profile_query_count(captured.captured_queries) == 1
+
+
+@pytest.mark.django_db
+def test_legacy_submission_list_prefetches_nested_speaker_profiles(client, featured_setup):
+    """Published legacy submission lists load nested speaker profiles in a constant number of queries."""
+    event = featured_setup['event']
+    release_featured_schedule(event, (featured_setup['sub1'], featured_setup['sub2'], featured_setup['sub3']))
+
+    client.logout()
+    with CaptureQueriesContext(connection) as first:
+        first_response = client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
+    assert first_response.status_code == 200
+    first_results = json.loads(first_response.text)['results']
+    nested_speakers = [speaker for item in first_results for speaker in item.get('speakers', [])]
+    assert len(nested_speakers) >= 3
+    first_profile_queries = profile_query_count(first.captured_queries)
+    assert first_profile_queries <= 2
+
+    with scope(event=event):
+        extra = User.objects.create_user(email='erin@example.com', password='pass', fullname='Erin Extra')
+        SpeakerProfile.objects.create(
+            event=event,
+            user=extra,
+            biography='Erin biography.',
+            display_name='Erin On Stage',
+        )
+        featured_setup['sub1'].speakers.add(extra)
+
+    with CaptureQueriesContext(connection) as second:
+        second_response = client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
+    assert second_response.status_code == 200
+    second_results = json.loads(second_response.text)['results']
+    featured = next(item for item in second_results if item['code'] == featured_setup['sub1'].code)
+    erin = next(speaker for speaker in featured['speakers'] if speaker['code'] == extra.code)
+    assert erin['name'] == 'Erin On Stage'
+    assert profile_query_count(second.captured_queries) == first_profile_queries
+
+
+@pytest.mark.django_db
+def test_legacy_nested_speaker_ignores_other_event_profile(client, featured_setup):
+    """Nested legacy speakers use this event's profile, not a profile from another event."""
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    sub1 = featured_setup['sub1']
+    with scope(event=event):
+        other_org = Organizer.objects.create(name='Other Nested Org', slug='other-nested-org')
+        other_event = Event.objects.create(
+            organizer=other_org,
+            name='Other Nested Event',
+            slug='other-nested-event',
+            date_from=event.date_from,
+            date_to=event.date_to,
+        )
+        featured_setup['profile1'].display_name = 'Alice On Stage'
+        featured_setup['profile1'].save()
+        event.cfp.fields['biography']['public'] = True
+        event.cfp.save()
+    with scope(event=other_event):
+        SpeakerProfile.objects.create(
+            event=other_event,
+            user=user1,
+            display_name='Alice Elsewhere',
+            biography='Other event biography.',
+        )
+
+    client.logout()
+    submissions = client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
+    featured = next(item for item in json.loads(submissions.text)['results'] if item['code'] == sub1.code)
+    alice = next(item for item in featured['speakers'] if item['code'] == user1.code)
+    assert alice['name'] == 'Alice On Stage'
+    assert alice['biography'] == 'Alice biography.'

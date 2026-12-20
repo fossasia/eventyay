@@ -51,6 +51,7 @@ class LegacySubmitterSerializer(ModelSerializer):
     def __init__(self, *args, **kwargs):
         self.event = kwargs.pop('event', None)
         super().__init__(*args, **kwargs)
+        self.event_profiles_by_user_id: dict[int, SpeakerProfile | None] = {}
 
     class Meta:
         model = User
@@ -59,10 +60,25 @@ class LegacySubmitterSerializer(ModelSerializer):
     def submitter_is_organizer(self, request) -> bool:
         return bool(self.event and request and request.user.has_perm('base.orga_list_submission', self.event))
 
+    def load_event_profile(self, obj: User) -> SpeakerProfile | None:
+        if hasattr(obj, '_event_profiles'):
+            for profile in obj._event_profiles:
+                if profile.event_id == self.event.pk:
+                    return profile
+            return None
+        return obj.profiles.filter(event=self.event).select_related('user', 'event', 'event__cfp').first()
+
+    def get_event_profile(self, obj: User) -> SpeakerProfile | None:
+        if not self.event or not obj.pk:
+            return None
+        if obj.pk not in self.event_profiles_by_user_id:
+            self.event_profiles_by_user_id[obj.pk] = self.load_event_profile(obj)
+        return self.event_profiles_by_user_id[obj.pk]
+
     def get_name(self, obj):
         if not self.event:
             return obj.fullname
-        profile = obj.profiles.filter(event=self.event).first()
+        profile = self.get_event_profile(obj)
         if profile is None:
             return obj.fullname
         request = self.context.get('request')
@@ -75,12 +91,14 @@ class LegacySubmitterSerializer(ModelSerializer):
         request = self.context.get('request')
         if not self.event:
             return ''
-        profile = obj.profiles.filter(event=self.event).first()
+        profile = self.get_event_profile(obj)
         if not self.submitter_is_organizer(request) and (
             not self.event.cfp.public_biography or (profile is not None and profile.removed_at)
         ):
             return ''
-        return getattr(profile, 'biography', '')
+        if profile is None:
+            return ''
+        return profile.biography
 
     def get_avatar(self, obj):
         request = self.context.get('request')
@@ -90,7 +108,7 @@ class LegacySubmitterSerializer(ModelSerializer):
             self.event.cfp.request_avatar and self.event.cfp.public_avatar
         ):
             return None
-        profile = obj.profiles.filter(event=self.event).first()
+        profile = self.get_event_profile(obj)
         if profile is not None:
             return profile.avatar_url or None
         return obj.avatar_url or None

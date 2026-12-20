@@ -34,6 +34,7 @@ from eventyay.api.mixins import (
     CachedCatalogListMixin,
     PretalxViewSetMixin,
     WriteRulesMixin,
+    prefetch_legacy_submission_speakers,
     prefetch_submission_relations,
 )
 from eventyay.api.serializers.legacy import (
@@ -293,11 +294,17 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
     }
     endpoint = 'submissions'
 
+    def prefetch_legacy_queryset(self, queryset):
+        return prefetch_legacy_submission_speakers(
+            queryset.prefetch_related('resources'),
+            self.event,
+        ).order_by('code')
+
     def get_legacy_queryset(self):  # pragma: no cover
-        base_qs = self.event.submissions.all().prefetch_related('resources').order_by('code')
+        base_qs = self.prefetch_legacy_queryset(self.event.submissions.all())
         if get_request_team(self.request) is not None and can_list_submissions(self.request, self.event):
             # Team tokens are anonymous users, so go through the track-limit aware queryset.
-            return self._visible_submissions().prefetch_related('resources').order_by('code')
+            return self.prefetch_legacy_queryset(self._visible_submissions())
         if not self.request.user.has_perm('base.orga_list_submission', self.event):
             if self.request.user.has_perm('base.list_schedule', self.event) and self.event.current_schedule:
                 talk_submission_ids = self.event.current_schedule.talks.filter(is_visible=True).values_list(
