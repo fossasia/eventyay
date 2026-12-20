@@ -280,6 +280,17 @@ def test_search_finds_legacy_user_by_the_account_email_the_row_shows(event):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize('stored', ['   ', 5, ['x']])
+def test_search_finds_account_email_when_the_stored_contact_email_is_blank_or_not_text(event, stored):
+    User.objects.create_user(email='grace@example.invalid', password='x')
+    target = make_video_user(event, 'G', email=stored, token_id=encode_email('grace@example.invalid'))
+
+    result = table(event, search='grace@example')
+    assert ids(result) == [target.pk]
+    assert result['results'][0]['email'] == 'grace@example.invalid'
+
+
+@pytest.mark.django_db
 def test_ticket_search_separates_holders_with_the_same_buyer_email(event):
     buyer = 'buyer@example.invalid'
     first, second = (make_paid_ticket(event, buyer, code) for code in ('FIRST', 'SECOND'))

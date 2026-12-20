@@ -11,9 +11,10 @@ from channels.exceptions import ChannelFull
 from channels.layers import get_channel_layer
 from django.core.cache import cache
 from django.core.paginator import InvalidPage, Paginator
-from django.db.models import CharField, Exists, F, OuterRef, Q, TextField, Value
+from django.db.models import Case, CharField, Exists, F, Func, OuterRef, Q, TextField, Value, When
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
-from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Upper
+from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim, Upper
+from django.db.models.lookups import Exact
 from django.db.transaction import atomic, on_commit
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
@@ -2105,6 +2106,27 @@ def profile_text(*path):
     return NullIf(KeyTextTransform(key, source), Value("", output_field=TextField()))
 
 
+def stored_contact_email():
+    """The email a row shows before ticket and account fallbacks, or NULL.
+
+    Follows ``video_contact_email_from_profile``: the profile value counts only
+    when it is text, and blank values fall through to ``User.email``.
+    """
+    blank = Value("", output_field=TextField())
+    is_text = Exact(
+        Func(KeyTransform("contact_email", "profile"), function="jsonb_typeof", output_field=TextField()),
+        "string",
+    )
+    from_profile = Case(
+        When(is_text, then=Trim(KeyTextTransform("contact_email", "profile"))),
+        output_field=TextField(),
+    )
+    return Coalesce(
+        NullIf(from_profile, blank),
+        NullIf(Trim(Cast("email", TextField())), blank),
+    )
+
+
 @database_sync_to_async
 def list_users_table(
     event_id,
@@ -2130,12 +2152,7 @@ def list_users_table(
     ).annotate(
         name_text=profile_text("display_name"),
         organization=profile_text("fields", "company"),
-        contact_email=Lower(
-            Coalesce(
-                profile_text("contact_email"),
-                NullIf(Cast("email", TextField()), Value("", output_field=TextField())),
-            )
-        ),
+        contact_email=Lower(stored_contact_email()),
     )
     if not include_private:
         qs = qs.filter(show_publicly=True)
