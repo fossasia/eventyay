@@ -1272,6 +1272,7 @@ defineExpose({ isPlaying });
 	&.is-embedded
 		z-index: 2
 		pointer-events: none
+		.c-livestream:not(.size-tiny),
 		.c-video-call-frame,
 		.vimeo-chromeless-play-control,
 		.iframe-error,
