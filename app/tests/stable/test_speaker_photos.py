@@ -1,7 +1,7 @@
 import json
 from datetime import timedelta
 from io import BytesIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -193,8 +193,9 @@ def test_thumbnails_keep_crop_and_original(event, user, settings, tmp_path, djan
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize('source', ['legacy', 'external', 'missing'])
-def test_edit_profile_with_required_photo(event, user, source):
+@pytest.mark.parametrize('source', ['legacy', 'external', 'missing', 'deleted', 'unavailable'])
+def test_edit_profile_with_required_photo(event, user, source, settings, tmp_path, monkeypatch):
+    settings.MEDIA_ROOT = str(tmp_path)
     with scope(event=event):
         event.cfp.fields['avatar']['visibility'] = 'required'
         if source == 'external':
@@ -202,14 +203,18 @@ def test_edit_profile_with_required_photo(event, user, source):
             user.save(update_fields=['profile'])
         profile = user.event_profile(event)
         if source == 'legacy':
-            profile.photo = 'speaker_photos/legacy.gif'
+            profile.photo.save('legacy.gif', upload((200, 300), 'GIF'))
+        elif source in ('deleted', 'unavailable'):
+            profile.photo = 'speaker_photos/missing.gif'
             profile.save(update_fields=['photo'])
+            if source == 'unavailable':
+                monkeypatch.setattr(profile.photo.storage, 'exists', Mock(side_effect=OSError('Storage unavailable')))
         original_url = profile.get_photo_url()
         form = SpeakerProfileForm(
             event=event, user=user, with_email=False,
             data={'fullname': 'Edited Name', 'biography': 'Updated biography'},
         )
-        if source == 'missing':
+        if source in ('missing', 'deleted', 'unavailable'):
             assert 'avatar' in form.errors
             return
         assert form.is_valid(), form.errors

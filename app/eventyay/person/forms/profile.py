@@ -68,6 +68,14 @@ class RequiredSpeakerPhotoCopyError(ValidationError):
     pass
 
 
+def photo_file_available(photo) -> bool:
+    try:
+        return bool(photo) and photo.storage.exists(photo.name)
+    except (OSError, SuspiciousFileOperation):
+        logging.getLogger(__name__).exception('Could not check profile photo storage')
+        return False
+
+
 def get_email_address_error():
     return (
         _('There already exists an account for this email address.')
@@ -487,20 +495,18 @@ class SpeakerProfileForm(
         _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
         use_default_photo = data.get('use_default_profile_photo', False)
         if use_default_photo:
-            source = self.user.default_speaker_photo
-            try:
-                available = source and source.storage.exists(source.name)
-            except (OSError, SuspiciousFileOperation):
-                logging.getLogger(__name__).exception('Could not check the default profile photo')
-                available = False
-            if not available:
+            if not photo_file_available(self.user.default_speaker_photo):
                 self.add_error('use_default_profile_photo', _('Your account profile photo is unavailable.'))
-        if (
-            _cfp and _cfp.require_avatar and not self.not_strict and 'avatar' not in self.errors
-            and not (use_default_photo or data.get('avatar'))
-            and not (self.instance.has_photo and 'avatar' not in self.changed_data)
-        ):
-            self.add_error('avatar', forms.ValidationError(_('Please provide a speaker photo!')))
+        elif _cfp and _cfp.require_avatar and not self.not_strict and 'avatar' not in self.errors:
+            # Django returns the initial file in cleaned_data even without an upload.
+            if 'avatar' in self.changed_data:
+                available = bool(data.get('avatar'))
+            elif self.instance.has_own_photo:
+                available = not self.instance.removed_at and photo_file_available(self.instance.photo)
+            else:
+                available = bool(self.instance.external_photo_url)
+            if not available:
+                self.add_error('avatar', forms.ValidationError(_('Please provide a speaker photo!')))
         return data
 
     def save(self, **kwargs):
