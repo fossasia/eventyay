@@ -1,11 +1,13 @@
 import json
 from collections import Counter
 from hashlib import sha256
+from typing import TypedDict
 
 from django.db import transaction
 from django.db.models import QuerySet
-from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest
+from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils.translation import gettext_lazy as _
 from django.views.decorators.http import require_POST
 from django_scopes import scope
 from pydantic import BaseModel, ValidationError
@@ -40,8 +42,10 @@ def reorder_positions(
         return HttpResponseBadRequest('Invalid order.')
 
     # Lock by ID, then read positions after any earlier save holding those locks commits.
-    locked_ids = list(queryset.order_by('pk').select_for_update().values_list('pk', flat=True))
-    rows = list(queryset.filter(pk__in=locked_ids).only('pk', 'position').order_by(*order_by))
+    locked_ids = set(queryset.order_by('pk').select_for_update().values_list('pk', flat=True))
+    rows = list(queryset.only('pk', 'position').order_by(*order_by))
+    if {row.pk for row in rows} != locked_ids:
+        return HttpResponse(status=409)
     current = [str(row.pk) for row in rows]
     if change.previous[0] not in current:
         return HttpResponseBadRequest('Unknown item.')
@@ -88,7 +92,7 @@ def categories(request, organizer, event):
 @event_permission_required('can_change_items')
 def product_rows(request, organizer, event, product, kind):
     with scope(event=request.event, organizer=request.organizer), transaction.atomic():
-        parent = get_object_or_404(request.event.products, pk=product)
+        parent = get_object_or_404(request.event.products.select_for_update(), pk=product)
         rows = parent.variations if kind == 'variations' else parent.addons
         return reorder_positions(request, rows.all())
 
@@ -97,11 +101,19 @@ def product_rows(request, organizer, event, product, kind):
 @event_permission_required('can_change_items')
 def options(request, organizer, event, question):
     with scope(event=request.event, organizer=request.organizer), transaction.atomic():
-        parent = get_object_or_404(request.event.questions, pk=question)
+        parent = get_object_or_404(request.event.questions.select_for_update(), pk=question)
         return reorder_positions(request, parent.options.all())
 
 
-def tax_lines(custom_rules: str | None) -> dict[str, dict]:
+class TaxRuleLine(TypedDict, total=False):
+    action: str
+    address_type: str
+    country: str
+    invoice_text: str | dict[str, str] | None
+    rate: str | None
+
+
+def tax_lines(custom_rules: str | None) -> dict[str, TaxRuleLine]:
     # Conditions are JSON, with no primary keys. Identify saved values independently
     # of their position so stale editors cannot reorder someone else's new rules.
     lines = {}
@@ -128,4 +140,24 @@ def tax_rules(request, organizer, event, rule):
         tax.save(update_fields=['custom_rules'])
         tax.log_action('eventyay.event.taxrule.changed', user=request.user, data={'custom_rules': tax.custom_rules})
         transaction.on_commit(request.event.cache.clear)
-    return HttpResponse(status=204)
+    return JsonResponse({'ids': list(tax_lines(tax.custom_rules))})
+
+
+def formset_order_snapshot(request, formset, saved_ids=None):
+    if formset.is_bound:
+        return request.POST.get(f'{formset.prefix}-reorder-version', '')
+    return formset_order_version(formset, saved_ids)
+
+
+def formset_order_version(formset, saved_ids=None):
+    if saved_ids is None:
+        saved_ids = formset.get_queryset().values_list('pk', flat=True)
+    return ','.join(map(str, saved_ids))
+
+
+def validate_formset_order(request, form, formset, saved_ids=None):
+    previous = request.POST.get(f'{formset.prefix}-reorder-version')
+    if previous is None or previous == formset_order_version(formset, saved_ids):
+        return True
+    form.add_error(None, _('The order was changed in another tab. Reload the page before saving.'))
+    return False

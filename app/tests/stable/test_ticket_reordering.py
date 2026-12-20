@@ -214,7 +214,7 @@ def test_tax_reorder_only_moves_saved_values(organizer_client, event, team):
     (group,) = lists(organizer_client, path)
     ids = row_ids(group)
     target = group['data-dnd-url']
-    assert move(organizer_client, target, ids, ids[::-1]).status_code == 204
+    assert move(organizer_client, target, ids, ids[::-1]).json() == {'ids': ids[::-1]}
     assert row_ids(lists(organizer_client, path)[0]) == ids[::-1]
     assert move(organizer_client, target, ids, ids[::-1]).status_code == 409
     team.can_change_event_settings = False
@@ -239,6 +239,7 @@ def test_question_editor_ignores_blank_extras_and_keeps_bound_order(organizer_cl
         'question_0': '',
         'type': Question.TYPE_CHOICE,
         'products': [catalog[0].pk],
+        f'{prefix}-reorder-version': f'{red.pk},{green.pk}',
         f'{prefix}-TOTAL_FORMS': 4,
         f'{prefix}-INITIAL_FORMS': 2,
         f'{prefix}-0-id': red.pk,
@@ -258,7 +259,54 @@ def test_question_editor_ignores_blank_extras_and_keeps_bound_order(organizer_cl
     assert [field['value'] for field in body.select('input[name$="-ORDER"]')] == ['3', '2', '1', '4']
 
     data['question_0'] = 'Color'
+    (group,) = lists(organizer_client, path)
+    ids = row_ids(group)
+    assert move(organizer_client, group['data-dnd-url'], ids, ids[::-1]).status_code == 204
+    stale = organizer_client.post(path, data, secure=True)
+    assert stale.status_code == 200
+    assert 'The order was changed in another tab.' in stale.content.decode()
+    with scope(event=event, organizer=event.organizer):
+        assert [str(option.answer) for option in question.options.order_by('position')] == ['Green', 'Red']
+
+    data[f'{prefix}-reorder-version'] = ','.join(ids[::-1])
+    data[f'{prefix}-0-ORDER'], data[f'{prefix}-1-ORDER'] = '1', '2'
+    data[f'{prefix}-2-ORDER'] = ''  # Filled extras without an explicit order are appended.
     response = organizer_client.post(path, data, secure=True)
     assert response.status_code == 302
     with scope(event=event, organizer=event.organizer):
-        assert [str(option.answer) for option in question.options.order_by('position')] == ['Blue', 'Green', 'Red']
+        assert [str(option.answer) for option in question.options.order_by('position')] == ['Red', 'Green', 'Blue']
+
+
+def test_duplicate_tax_conditions_can_be_moved_twice(organizer_client, event):
+    first = {'action': 'vat', 'country': 'AT'}
+    second = {'action': 'no', 'country': 'DE'}
+    with scope(event=event, organizer=event.organizer):
+        tax = event.tax_rules.create(name='VAT', rate=10, custom_rules=json.dumps([first, first, second]))
+    (group,) = lists(organizer_client, url(event, 'settings.tax.edit', rule=tax.pk))
+    ids = row_ids(group)
+    path = group['data-dnd-url']
+    saved = move(organizer_client, path, ids, ids[::-1])
+    assert saved.status_code == 200
+    canonical = saved.json()['ids']
+    assert canonical == [ids[2], ids[0], ids[1]]
+    assert move(organizer_client, path, canonical, canonical[::-1]).status_code == 200
+
+
+def test_list_pages_issue_a_csrf_token_for_reordering(team, event, catalog, user):
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(user)
+    for name in ('products', 'products.categories'):
+        response = client.get(url(event, name), secure=True)
+        dom = BeautifulSoup(response.content, 'lxml')
+        token = dom.select_one('input[name=csrfmiddlewaretoken]')['value']
+        group = dom.select_one('[data-dnd-url]')
+        ids = row_ids(group)
+        saved = client.post(
+            group['data-dnd-url'],
+            {'previous': ids, 'ids': ids[::-1]},
+            content_type='application/json',
+            secure=True,
+            HTTP_X_CSRFTOKEN=token,
+            HTTP_REFERER='https://testserver/',
+        )
+        assert saved.status_code == 204

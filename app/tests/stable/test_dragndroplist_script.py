@@ -120,7 +120,7 @@ def test_pending_move_uses_submitted_order_and_failed_move_rolls_back():
                 assert.match(feedback[1].textContent, /previous order has been restored/)
 
                 press(b, 'End')
-                requests[2].reject(new Error('Response lost'))
+                requests[2].resolve({ ok: false, status: 500 })
                 await tick()
                 assert.equal(requests[3].url, '/products')
                 assert.equal(disabled, true)
@@ -129,6 +129,14 @@ def test_pending_move_uses_submitted_order_and_failed_move_rolls_back():
                 assert.equal(order(), 'ACB')
                 assert.equal(disabled, false)
                 assert.match(feedback[1].textContent, /saved order is shown/)
+
+                press(b, 'Home')
+                requests[4].reject(new Error('Response lost'))
+                await tick()
+                assert.equal(requests.length, 5)
+                assert.equal(order(), 'ACB')
+                assert.equal(disabled, true)
+                assert.match(feedback[1].textContent, /Reload the page/)
             }
             test().catch(error => { console.error(error); process.exitCode = 1 })
             """,

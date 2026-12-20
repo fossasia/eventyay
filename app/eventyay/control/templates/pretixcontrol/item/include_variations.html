@@ -14,6 +14,7 @@
         </div>
     {% endif %}
     {{ formset.management_form }}
+    {% include 'pretixcontrol/includes/reorder_version.html' %}
     {% bootstrap_formset_errors formset %}
     <div data-formset-body{% if formset.is_bound %} data-dnd-bound{% endif %} data-dnd-url="{% if product.pk and not formset.is_bound %}{% url 'control:event.products.variations.reorder' organizer=request.event.organizer.slug event=request.event.slug product=product.pk %}{% endif %}">
         {% for variation_form in formset %}

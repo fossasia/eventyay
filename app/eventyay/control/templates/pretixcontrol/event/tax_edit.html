@@ -53,6 +53,7 @@
 
                         <div class="formset tax-rules-formset" data-formset data-formset-prefix="{{ formset.prefix }}">
                             {{ formset.management_form }}
+                            {% include 'pretixcontrol/includes/reorder_version.html' %}
                             {% bootstrap_formset_errors formset %}
                             <script type="form-template" data-formset-empty-form>
                                 {% escapescript %}

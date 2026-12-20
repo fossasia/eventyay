@@ -55,7 +55,9 @@ async function readSavedOrder(list, url) {
 function initGroup(lists) {
     // Customer and attendee questions share one endpoint and one order.
     const url = lists[0].dataset.dndUrl
-    const savedIds = () => lists.flatMap(rows).map(row => row.dataset.dndId).filter(Boolean)
+    const savedRows = () => lists.flatMap(rows).filter(row => row.dataset.dndId)
+    const savedIds = () => savedRows().map(row => row.dataset.dndId)
+    const version = lists[0].closest('[data-formset]')?.querySelector('[data-dnd-version]')
     let previous = savedIds()
     let saving = false
     let needsReload = false
@@ -100,7 +102,7 @@ function initGroup(lists) {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value,
+                    'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]')?.value ?? '',
                 },
                 body: JSON.stringify({ ids, previous }),
                 signal: AbortSignal.timeout(30000),
@@ -108,13 +110,20 @@ function initGroup(lists) {
             })
             if (!response.ok) throw new Error(`HTTP ${response.status}`)
             previous = ids
-            status.textContent = position + ' ' + gettext('Order saved.')
+            if (version && response.status === 200) {
+                previous = (await response.json()).ids
+                savedRows().forEach((item, index) => { item.dataset.dndId = previous[index] })
+            }
+            if (version) version.value = previous.join(',')
+            status.textContent = position + ' ' + (visible.some(item => !item.dataset.dndId)
+                ? gettext('Save the form to keep this order.')
+                : gettext('Order saved.'))
         } catch (error) {
             console.error('Could not save the order', url, error)
             list.insertBefore(row, next)
             syncFormOrder(list)
             const uncertain = !response || response.status >= 500
-            const confirmed = uncertain && !form ? await readSavedOrder(list, url) : null
+            const confirmed = response?.status >= 500 && !form ? await readSavedOrder(list, url) : null
             if (confirmed) {
                 previous = confirmed
                 failure.textContent = gettext('The save response could not be confirmed. The saved order is shown below.')
