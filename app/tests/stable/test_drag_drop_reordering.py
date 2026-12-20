@@ -15,6 +15,7 @@ from redis.exceptions import RedisError
 
 from eventyay.base.models import (
     Event,
+    Event_SettingsStore,
     Organizer,
     Product,
     ProductCategory,
@@ -27,6 +28,10 @@ from eventyay.base.models import (
     User,
 )
 from eventyay.base.models.product import ProductAddOn
+from eventyay.base.services.tickets import (
+    PENDING_REORDER_CACHE_CLEAR_KEY,
+    retry_pending_reorder_cache_clears,
+)
 
 
 @pytest.fixture
@@ -841,6 +846,8 @@ def test_reorder_tolerates_cache_clear_failure_and_concurrent_edit_preserves_pos
     cat_b = ProductCategory.objects.create(event=event, name='Second Cat', position=1)
 
     reorder_url = control_url(event, 'control:event.products.categories.reorder')
+    event.cache.set('stale_order_sentinel', 'before-reorder', 60)
+    assert event.cache.get('stale_order_sentinel') == 'before-reorder'
     with (
         patch('eventyay.base.cache.ObjectRelatedCache.clear', side_effect=RedisError('redis down')),
         django_capture_on_commit_callbacks(execute=True),
@@ -856,6 +863,34 @@ def test_reorder_tolerates_cache_clear_failure_and_concurrent_edit_preserves_pos
         cat_b.pk,
         cat_a.pk,
     ]
+    # Failed invalidation is retained in Event_SettingsStore for retry
+    assert Event_SettingsStore.objects.filter(
+        object=event, key=PENDING_REORDER_CACHE_CLEAR_KEY
+    ).exists()
+
+    # Once cache recovers, resubmitting the same (no-op) order flushes the pending invalidation
+    with django_capture_on_commit_callbacks(execute=True):
+        noop_resp = client.post(
+            reorder_url,
+            data={'ids': [cat_b.pk, cat_a.pk]},
+            content_type='application/json',
+        )
+    assert noop_resp.status_code == 200
+    assert Event.objects.get(pk=event.pk).cache.get('stale_order_sentinel') is None
+    assert not Event_SettingsStore.objects.filter(
+        object=event, key=PENDING_REORDER_CACHE_CLEAR_KEY
+    ).exists()
+
+    # Periodic task also retries any pending invalidation markers automatically
+    Event.objects.get(pk=event.pk).cache.set('periodic_sentinel', 'stale', 60)
+    Event_SettingsStore.objects.update_or_create(
+        object=event, key=PENDING_REORDER_CACHE_CLEAR_KEY, defaults={'value': '1'}
+    )
+    retry_pending_reorder_cache_clears(sender=None)
+    assert Event.objects.get(pk=event.pk).cache.get('periodic_sentinel') is None
+    assert not Event_SettingsStore.objects.filter(
+        object=event, key=PENDING_REORDER_CACHE_CLEAR_KEY
+    ).exists()
 
     # Editing a category while/after another editor reordered it preserves the new DB position
     edit_url = control_url(event, 'control:event.products.categories.edit', category=cat_a.pk)

@@ -4,7 +4,6 @@ from collections import OrderedDict, namedtuple
 from json.decoder import JSONDecodeError
 
 from django.contrib import messages
-from django.core.cache.backends.base import InvalidCacheBackendError
 from django.core.exceptions import PermissionDenied
 from django.core.files import File
 from django.db import transaction
@@ -32,7 +31,6 @@ from django.views.generic.detail import DetailView, SingleObjectMixin
 from django.views.generic.edit import CreateView, DeleteView, UpdateView
 from django_countries.fields import Country
 from django_scopes import scope
-from redis.exceptions import RedisError
 
 from eventyay.api.serializers.product import (
     ProductAddOnSerializer,
@@ -62,7 +60,11 @@ from eventyay.base.services.system_questions import (
     get_system_question_base_states,
     get_system_question_product_overrides,
 )
-from eventyay.base.services.tickets import invalidate_cache
+from eventyay.base.services.tickets import (
+    clear_event_cache_safe,
+    flush_pending_event_cache_clear,
+    invalidate_cache,
+)
 from eventyay.base.services.waitinglist import assign_automatically
 from eventyay.base.signals import quota_availability
 from eventyay.control.forms.event import OrderFormDefaultFieldSettingsForm, OrderFormSettingsForm
@@ -96,13 +98,6 @@ from . import ChartContainingView, CreateView, PaginationMixin, UpdateView
 
 logger = logging.getLogger(__name__)
 MAX_DB_INT = 2**63 - 1
-
-
-def clear_event_cache_safe(event) -> None:
-    try:
-        event.cache.clear()
-    except (RedisError, OSError, TimeoutError, InvalidCacheBackendError):
-        logger.exception('Failed to clear event cache after reordering for event %s', event.pk)
 
 
 class OrderConflictError(Exception):
@@ -350,10 +345,12 @@ def reorder_products(request, organizer, event):
             )
         if changed is None:
             return JsonResponse({'error': _('Some of the provided product IDs are invalid.')}, status=400)
+        event_obj = request.event
         if changed:
             Product.objects.bulk_update(changed, ['position'])
-            event_obj = request.event
             transaction.on_commit(lambda: clear_event_cache_safe(event_obj))
+        else:
+            transaction.on_commit(lambda: flush_pending_event_cache_clear(event_obj))
     return JsonResponse({'ok': True})
 
 
@@ -572,10 +569,12 @@ def reorder_categories(request, organizer, event):
             )
         if changed is None:
             return JsonResponse({'error': _('Some of the provided category IDs are invalid.')}, status=400)
+        event_obj = request.event
         if changed:
             ProductCategory.objects.bulk_update(changed, ['position'])
-            event_obj = request.event
             transaction.on_commit(lambda: clear_event_cache_safe(event_obj))
+        else:
+            transaction.on_commit(lambda: flush_pending_event_cache_clear(event_obj))
     return JsonResponse({'ok': True})
 
 
