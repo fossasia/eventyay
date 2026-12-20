@@ -22,6 +22,10 @@
 			)
 			bunt-button#btn-enable-desktop-notifications(v-if="notificationPermission === 'default'", icon="bell", @click="$store.dispatch('notifications/askForPermission')") {{ $t('Enable desktop notifications') }}
 			.notification-permission-denied(v-else-if="notificationPermission === 'denied'") {{ $t('Desktop notifications are blocked for this site. Please change the setting in your browser.') }}
+			p.notification-account-hint(v-if="accountNotificationsOff")
+				| {{ $t('Desktop notifications are turned off for your account.') }}
+				|
+				a(:href="accountNotificationsUrl") {{ $t('Open notification settings') }}
 	.ui-form-actions
 		bunt-button#btn-save(:disabled="v$.$invalid && v$.$dirty", :loading="saving", @click="save") {{ $t('save') }}
 	transition(name="prompt")
@@ -72,6 +76,20 @@ export default {
 		}),
 		showPublicly() {
 			return !!this.$store.state.user?.show_publicly
+		},
+		accountNotificationsOff() {
+			return this.user?.profile_revision != null && this.$store.state.notifications.settings?.notify === false
+		},
+		accountNotificationsUrl() {
+			const dashboard = (typeof window !== 'undefined' && window.eventyay?.dashboardUrl) || '/common/'
+			try {
+				const url = new URL(dashboard, window.location.origin)
+				url.pathname = `${url.pathname.replace(/\/?$/, '/')}account/notifications`
+				return url.toString()
+			} catch (error) {
+				console.error('Could not build the account notification settings URL.', error)
+				return '/common/account/notifications'
+			}
 		},
 		languages() {
 			const options = resolveLanguageOptions(config.locales)
@@ -179,6 +197,10 @@ export default {
 		padding: 16px
 		font-weight: 500
 		margin-top: 16px
+	.notification-account-hint
+		margin-top: 16px
+		a
+			margin-left: 4px
 	#switch-show-publicly
 		margin-top: 4px
 	#btn-save

@@ -224,6 +224,8 @@ class DesktopNotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, Temp
         return ctx
 
     def post(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        if self._is_legacy_email_submission(request):
+            return NotificationSettingsView.as_view()(request, *args, **kwargs)
         enabled = request.POST.get('notify') == 'on'
         sounds = request.POST.get('playSounds') == 'on'
         request.user.desktop_notifications_enabled = enabled
@@ -232,6 +234,12 @@ class DesktopNotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, Temp
         schedule_account_desktop_notification_refresh(request.user)
         messages.success(request, _('Your notification settings have been saved.'))
         return redirect('eventyay_common:account.notifications')
+
+    @staticmethod
+    def _is_legacy_email_submission(request: HttpRequest) -> bool:
+        return 'notifications_send' in request.POST or any(
+            key.startswith('mail:') for key in request.POST
+        )
 
 
 class NotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, TemplateView):

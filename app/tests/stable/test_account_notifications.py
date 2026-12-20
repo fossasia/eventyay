@@ -9,6 +9,7 @@ from django.urls import resolve, reverse
 from django_scopes import scopes_disabled
 
 from eventyay.base.models.auth import User
+from eventyay.base.services.user import schedule_account_desktop_notification_refresh
 from eventyay.eventyay_common.navigation import get_account_navigation
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.features.live.channels import GROUP_USER
@@ -160,6 +161,86 @@ def test_desktop_notification_save_notifies_connected_video_personas(
 
 
 @pytest.mark.django_db
+def test_desktop_notification_refresh_uses_current_profile_revision(
+    user, event, django_capture_on_commit_callbacks
+):
+    user.profile = {'video_profile_revision': 2}
+    user.desktop_notifications_enabled = False
+    user.desktop_notification_sounds = True
+    user.save(update_fields=['profile', 'desktop_notifications_enabled', 'desktop_notification_sounds'])
+    token = encode_email(user.email)
+    with scopes_disabled():
+        persona = User.objects.create(
+            event=event,
+            token_id=token,
+            profile={'display_name': 'Test User', 'contact_email': user.email},
+        )
+    stale = User.objects.get(pk=user.pk)
+    stale.profile = {'video_profile_revision': 0}
+    sent = []
+
+    class RecordingLayer:
+        async def group_send(self, group, message):
+            sent.append((group, message))
+
+    with patch(
+        'eventyay.base.services.user.get_channel_layer',
+        return_value=RecordingLayer(),
+    ):
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            schedule_account_desktop_notification_refresh(stale)
+        for callback in callbacks:
+            if getattr(callback, 'persona_profile_refresh', False):
+                callback()
+
+    persona_messages = [
+        message
+        for group, message in sent
+        if group == GROUP_USER.format(id=persona.pk)
+    ]
+    assert persona_messages
+    assert persona_messages[0]['data']['profile_revision'] == 2
+    assert persona_messages[0]['data']['desktop_notification_settings'] == {
+        'notify': False,
+        'playSounds': True,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'payload',
+    [
+        {'notifications_send': 'off'},
+        {'mail:eventyay.event.order.placed': 'off'},
+    ],
+)
+def test_legacy_email_form_posted_to_notifications_url_still_saves_email_options(
+    authenticated_client, user, payload
+):
+    user.notifications_send = True
+    user.desktop_notifications_enabled = True
+    user.desktop_notification_sounds = True
+    user.save(
+        update_fields=[
+            'notifications_send',
+            'desktop_notifications_enabled',
+            'desktop_notification_sounds',
+        ]
+    )
+    url = reverse('eventyay_common:account.notifications')
+
+    response = authenticated_client.post(url, payload)
+
+    assert response.status_code == 302
+    assert response.url == reverse('eventyay_common:account.email-options')
+    user.refresh_from_db()
+    if 'notifications_send' in payload:
+        assert user.notifications_send is False
+    assert user.desktop_notifications_enabled is True
+    assert user.desktop_notification_sounds is True
+
+
+@pytest.mark.django_db
 def test_unsaved_account_settings_do_not_override_browser_defaults(user):
     assert user.desktop_notifications_enabled is None
     assert user.desktop_notification_settings() is None
@@ -182,6 +263,9 @@ def test_desktop_notifications_stay_wired_where_video_sends_them():
     assert 'tag: channel.id' in chat
     assert "dispatch('notifications/createDesktopNotification'" in janus
     assert 'notificationSettings' not in preferences
+    assert 'Desktop Notifications' not in preferences
+    assert 'accountNotificationsOff' in preferences
+    assert 'Open notification settings' in preferences
     assert 'btn-enable-desktop-notifications' in preferences
     assert "dispatch('notifications/applyAccountSettings'" in store
     assert 'accountSettingsOverrideCache' in notifications
