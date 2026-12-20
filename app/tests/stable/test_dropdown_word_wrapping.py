@@ -64,6 +64,9 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
           <select id="choices" multiple>{options}</select>
         </div>
         <div class="fixture">
+          <select id="single"><option value="de">Fehlende Angaben zur Person</option></select>
+        </div>
+        <div class="fixture">
           <select id="searchable" data-searchable-select>{options}</select>
         </div>
         <div class="fixture">
@@ -139,6 +142,13 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
             }
         }
 
+        function assertSelectedLabel(item, label) {
+            assert(item.textContent.includes(label), 'Missing selection: ' + label);
+            assertWrapping(item);
+            assertWordsStayTogether(item);
+            assert(item.scrollHeight <= item.clientHeight + 1, 'Clipped selection: ' + label);
+        }
+
         function assertPanel(panel, triggerWidth, optionSelector, labels) {
             const bounds = panel.getBoundingClientRect();
             const viewport = document.documentElement.clientWidth;
@@ -163,10 +173,15 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
                 const labels = Array.from(document.querySelectorAll('#searchable option'), option => option.text);
                 const choices = new Choices(document.querySelector('#choices'), {
                     itemSelectText: '', removeItemButton: true, allowHTML: false, shouldSort: false,
+                    removeItemButtonAlignLeft: true, removeItemIconText: '×',
                 });
                 const choicesField = document.querySelector('.choices');
-                const choice = choicesField.querySelector('.choices__list--multiple .choices__item');
-                assertWrapping(choice);
+                new Choices(document.querySelector('#single'), { allowHTML: false });
+                const single = document.querySelector('.choices__list--single .choices__item');
+                assertSelectedLabel(single, 'Fehlende Angaben zur Person');
+                const selectedText = document.createRange();
+                selectedText.selectNodeContents(single);
+                assert(selectedText.getClientRects().length > 1, 'Expected a multiline translated selection');
                 choices.showDropdown(true);
                 await nextFrame();
                 assertPanel(choicesField.querySelector('.choices__list--dropdown'),
@@ -183,12 +198,24 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
                 await nextFrame();
                 assertPanel(choicesField.querySelector('.choices__list--dropdown'),
                     choicesField.clientWidth, '.choices__item--choice', [labels[0], labels[3], labels[4]]);
+                const chips = choicesField.querySelectorAll('.choices__list--multiple .choices__item');
+                assert(chips.length === 2, 'Expected two selected values');
+                assertSelectedLabel(chips[0], labels[2]);
+                assertSelectedLabel(chips[1], labels[1]);
+                for (const chip of chips) {
+                    const button = chip.querySelector('button').getBoundingClientRect();
+                    const bounds = chip.getBoundingClientRect();
+                    assert(button.width > 0 && button.left >= bounds.left && button.right <= bounds.right,
+                        'Remove button outside chip');
+                }
+                chips[1].querySelector('button').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                assert(choices.getValue(true).join() === '2', 'Removing a chip changed the wrong selection');
                 choices.hideDropdown(true);
                 await nextFrame();
 
                 const searchable = document.querySelector('.searchable-select');
                 const toggle = searchable.querySelector('.searchable-select__toggle');
-                assertWrapping(searchable.querySelector('.searchable-select__value'));
+                assertSelectedLabel(searchable.querySelector('.searchable-select__value'), labels[2]);
                 searchable.style.marginTop = '500px';
                 toggle.scrollIntoView({ block: 'end' });
                 toggle.click();
