@@ -79,6 +79,14 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
           <button class="dropdown-toggle">Actions</button>
           <ul class="dropdown-menu"><li><a href="#">{LABELS[4]}</a></li></ul>
         </div>
+        <div class="fixture" id="typeahead" hidden>
+          <span class="twitter-typeahead" style="position:relative;display:inline-block">
+            <input class="tt-input" style="width:100%">
+            <div class="tt-menu" style="display:block">
+              <div class="tt-suggestion">{LABELS[4]}</div>
+            </div>
+          </span>
+        </div>
         <template id="select2">
           <span class="select2-container select2-container--bootstrap" style="position:absolute;right:12px">
             <span class="select2-dropdown" style="width: 110px">
@@ -212,6 +220,23 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
                 assertPanel(bootstrap.querySelector('.dropdown-menu'), bootstrap.clientWidth, 'a', [labels[4]]);
                 bootstrap.hidden = true;
                 bootstrap.classList.remove('open');
+
+                const typeahead = document.querySelector('#typeahead');
+                typeahead.hidden = false;
+                const query = typeahead.querySelector('input');
+                const suggestions = typeahead.querySelector('.tt-menu');
+                query.focus();
+                await nextFrame();
+                assertPanel(suggestions, query.offsetWidth, '.tt-suggestion', [labels[4]]);
+                const legacyMenu = suggestions.cloneNode(true);
+                legacyMenu.className = 'tt-dropdown-menu';
+                legacyMenu.removeAttribute('style');
+                legacyMenu.style.display = 'block';
+                suggestions.replaceWith(legacyMenu);
+                query.dispatchEvent(new Event('input', { bubbles: true }));
+                await nextFrame();
+                assertPanel(legacyMenu, query.offsetWidth, '.tt-suggestion', [labels[4]]);
+                typeahead.hidden = true;
 
                 const container = document.querySelector('#select2').content.firstElementChild;
                 document.body.append(container);

@@ -6,8 +6,10 @@ span.twitter-typeahead .tt-dropdown-menu {
   z-index: 1000;
   display: none;
   float: left;
-  min-width: unquote("min(160px, 100%)");
-  max-width: 100%;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: unquote("min(100%, var(--dropdown-max-width, calc(100vw - 16px)))");
+  max-width: var(--dropdown-max-width, calc(100vw - 16px));
   padding: 5px 0;
   margin: 2px 0 0;
   list-style: none;

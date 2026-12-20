@@ -23,11 +23,14 @@ const fitOpenDropdowns = function() {
         '.searchable-select.is-open > .searchable-select__panel',
         '.open > .dropdown-menu:has(> li > a)',
         '.select2-container--open > .select2-dropdown',
+        '.twitter-typeahead > :is(.tt-menu, .tt-dropdown-menu)',
     ].join(',')).forEach(function(menu) {
         menu.style.setProperty('--dropdown-max-width', `${viewportWidth - 2 * padding}px`);
         if (menu.classList.contains('select2-dropdown')) {
             menu.style.setProperty('--select2-field-width', menu.style.width || '0px');
-            select2ResizeObserver.observe(menu);
+        }
+        if (menu.matches('.select2-dropdown, .tt-menu, .tt-dropdown-menu')) {
+            menuResizeObserver.observe(menu);
         }
         const rect = menu.getBoundingClientRect();
         if (!rect.width) return;
@@ -62,11 +65,11 @@ const scheduleDropdownFit = function() {
     });
 };
 
-// Remote Select2 results can change the menu width after the opening click.
-const select2ResizeObserver = new ResizeObserver(entries => {
+// Remote Select2 and Typeahead results can change the menu width after it opens.
+const menuResizeObserver = new ResizeObserver(entries => {
     for (const { target } of entries) {
         if (target.isConnected) scheduleDropdownFit();
-        else select2ResizeObserver.unobserve(target);
+        else menuResizeObserver.unobserve(target);
     }
 });
 
@@ -138,7 +141,7 @@ const ensureGlobalListeners = function() {
     document.addEventListener('removeItem', scheduleDropdownFit);
     document.addEventListener('eventyay:dropdown-open', fitOpenDropdowns);
     document.addEventListener('focusin', function(event) {
-        if (event.target.matches('.select2-search__field')) scheduleDropdownFit();
+        if (event.target.matches('.select2-search__field, .tt-input')) scheduleDropdownFit();
     });
     document.addEventListener('click', function(event) {
         if (event.target instanceof Element && event.target.closest('.dropdown-toggle, .select2-container')) {
@@ -152,7 +155,7 @@ const ensureGlobalListeners = function() {
     }, true);
     document.addEventListener('input', function(event) {
         if (event.target instanceof Element
-            && event.target.matches('.choices__input, .searchable-select__search, .select2-search__field')) {
+            && event.target.matches('.choices__input, .searchable-select__search, .select2-search__field, .tt-input')) {
             scheduleDropdownFit();
         }
     });
