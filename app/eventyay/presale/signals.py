@@ -250,7 +250,7 @@ argument will contain the request object.
 
 order_info = EventPluginSignal()
 """
-Arguments: ``order``, ``request``
+Arguments: ``order``, ``request``, ``is_order_owner``
 
 This signal is sent out to display additional information on the order detail page
 
@@ -259,7 +259,7 @@ As with all plugin signals, the ``sender`` keyword argument will contain the eve
 
 position_info = EventPluginSignal()
 """
-Arguments: ``order``, ``position``, ``request``
+Arguments: ``order``, ``position``, ``request``, ``is_order_owner``
 
 This signal is sent out to display additional information on the position detail page
 
@@ -268,7 +268,7 @@ As with all plugin signals, the ``sender`` keyword argument will contain the eve
 
 order_info_top = EventPluginSignal()
 """
-Arguments: ``order``, ``request``
+Arguments: ``order``, ``request``, ``is_order_owner``
 
 This signal is sent out to display additional information on top of the order detail page
 
@@ -277,7 +277,7 @@ As with all plugin signals, the ``sender`` keyword argument will contain the eve
 
 position_info_top = EventPluginSignal()
 """
-Arguments: ``order``, ``position``, ``request``
+Arguments: ``order``, ``position``, ``request``, ``is_order_owner``
 
 This signal is sent out to display additional information on top of the position detail page
 
@@ -287,6 +287,8 @@ As with all plugin signals, the ``sender`` keyword argument will contain the eve
 
 @receiver(order_info_top, dispatch_uid='venueless_order_info')
 def w_order_info(sender: Event, request, order: Order, **kwargs):
+    if not kwargs.get('is_order_owner', True):
+        return
     if (
         (
             order.status != Order.STATUS_PAID
@@ -324,6 +326,8 @@ def w_order_info(sender: Event, request, order: Order, **kwargs):
 
 @receiver(position_info_top, dispatch_uid='venueless_position_info')
 def w_pos_info(sender: Event, request, order: Order, position, **kwargs):
+    if not kwargs.get('is_order_owner', True):
+        return
     if (
         (
             order.status != Order.STATUS_PAID
