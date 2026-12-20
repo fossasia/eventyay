@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import InMemoryStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.template.loader import render_to_string
 from django.test import RequestFactory
 from django.utils import timezone
 from django_scopes import scope
@@ -104,6 +105,18 @@ def test_reject_unsupported_or_corrupt_content():
 
 
 @pytest.mark.django_db
+def test_speaker_photo_help_preserves_configured_markdown(event, user):
+    with scope(event=event):
+        form = SpeakerProfileForm(
+            event=event, user=user,
+            field_configuration=[{'key': 'avatar', 'help_text': {'en': 'Use a **headshot**.'}}],
+        )
+        html = render_to_string('common/avatar.html', {'form': form})
+    assert '<strong>headshot</strong>' in html
+    assert html.count('Upload a photo of at least') == 1
+
+
+@pytest.mark.django_db
 def test_prefixed_speaker_upload_and_invalid_crop(user, event):
     with scope(event=event):
         form = SpeakerProfileForm(
@@ -177,6 +190,34 @@ def test_thumbnails_keep_crop_and_original(event, user, settings, tmp_path, djan
             with Image.open(thumbnail) as image:
                 assert image.size == (side, side)
                 assert image.getpixel((side - 1, side - 1))[2] > 240
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('source', ['legacy', 'external', 'missing'])
+def test_edit_profile_with_required_photo(event, user, source):
+    with scope(event=event):
+        event.cfp.fields['avatar']['visibility'] = 'required'
+        if source == 'external':
+            user.profile = {'avatar': {'url': 'https://example.org/photo.jpg'}}
+            user.save(update_fields=['profile'])
+        profile = user.event_profile(event)
+        if source == 'legacy':
+            profile.photo = 'speaker_photos/legacy.gif'
+            profile.save(update_fields=['photo'])
+        original_url = profile.get_photo_url()
+        form = SpeakerProfileForm(
+            event=event, user=user, with_email=False,
+            data={'fullname': 'Edited Name', 'biography': 'Updated biography'},
+        )
+        if source == 'missing':
+            assert 'avatar' in form.errors
+            return
+        assert form.is_valid(), form.errors
+        form.save()
+        profile.refresh_from_db()
+        assert profile.display_name == 'Edited Name'
+        assert profile.get_photo_url() == original_url
+        assert profile.has_photo
 
 
 @pytest.mark.django_db

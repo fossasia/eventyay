@@ -12,6 +12,7 @@ from django.forms import Textarea
 from django.forms.models import construct_instance
 from django.utils.crypto import get_random_string
 from django.utils.functional import cached_property
+from django.utils.html import format_html
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
@@ -277,7 +278,9 @@ class SpeakerProfileForm(
                 self.fields['avatar'].widget.is_required = _cfp.require_avatar and not self.not_strict
                 self.fields['avatar'].widget.attrs['accept'] = 'image/jpeg,image/png,image/webp'
                 if self.fields['avatar'].help_text != photos.PHOTO_HELP:
-                    self.fields['avatar'].help_text = f"{self.fields['avatar'].help_text} {photos.PHOTO_HELP}"
+                    self.fields['avatar'].help_text = format_html(
+                        '{} {}', self.fields['avatar'].help_text, photos.PHOTO_HELP
+                    )
 
         self.inject_questions_into_fields(
             target=TalkQuestionTarget.SPEAKER,
@@ -495,6 +498,7 @@ class SpeakerProfileForm(
         if (
             _cfp and _cfp.require_avatar and not self.not_strict and 'avatar' not in self.errors
             and not (use_default_photo or data.get('avatar'))
+            and not (self.instance.has_photo and 'avatar' not in self.changed_data)
         ):
             self.add_error('avatar', forms.ValidationError(_('Please provide a speaker photo!')))
         return data
