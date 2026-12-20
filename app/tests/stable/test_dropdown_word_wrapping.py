@@ -1,3 +1,5 @@
+import json
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -16,11 +18,20 @@ LABELS = (
 )
 
 
-@pytest.mark.parametrize(('width', 'direction'), [(320, 'ltr'), (1024, 'ltr'), (320, 'rtl')])
-def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direction: str) -> None:
+@pytest.mark.parametrize(
+    ('width', 'direction', 'zoom'),
+    [(320, 'ltr', 1), (1024, 'ltr', 1), (320, 'rtl', 1), (1024, 'ltr', 1.5), (640, 'rtl', 2)],
+)
+def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direction: str, zoom: float) -> None:
     browser = shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('chrome.exe')
     if browser is None:
         pytest.skip('Chrome or Chromium is required for the dropdown layout test')
+
+    # Chromium stores page zoom as powers of 1.2 in the default profile partition.
+    profile = tmp_path / 'chrome' / 'Default'
+    profile.mkdir(parents=True)
+    preferences = {'partition': {'default_zoom_level': {'x': math.log(zoom, 1.2)}}}
+    (profile / 'Preferences').write_text(json.dumps(preferences), encoding='utf-8')
 
     options = ''.join(
         f'<option value="{index}"{" selected" if index == 2 else ""}>{label}</option>'
@@ -32,16 +43,14 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
         'common/css/_dropdown.css',
         'common/css/searchable-select.css',
     )
-    styles = ''.join(
-        f'<link rel="stylesheet" href="{(STATIC / path).as_uri()}">' for path in stylesheet_paths
-    )
+    styles = ''.join(f'<link rel="stylesheet" href="{(STATIC / path).as_uri()}">' for path in stylesheet_paths)
     (tmp_path / 'control.css').write_text(
         sass.compile(filename=str(STATIC / 'pretixcontrol/scss/main.scss')), encoding='utf-8'
     )
     fixture = tmp_path / 'dropdowns.html'
     fixture.write_text(
         f"""<!doctype html>
-        <html dir="{direction}">
+        <html dir="{direction}" data-zoom="{zoom}">
         <meta charset="utf-8">
         <link rel="stylesheet" href="control.css" media="not all" id="control">
         {styles}
@@ -141,6 +150,8 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
 
         window.addEventListener('load', async () => {
             try {
+                const zoom = Number(document.documentElement.dataset.zoom);
+                assert(Math.abs(devicePixelRatio - zoom) < 0.01, 'Browser did not apply zoom: ' + zoom);
                 const labels = Array.from(document.querySelectorAll('#searchable option'), option => option.text);
                 const choices = new Choices(document.querySelector('#choices'), {
                     itemSelectText: '', removeItemButton: true, allowHTML: false, shouldSort: false,
@@ -251,13 +262,14 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
     )
     harness.write_text(
         '<script type="module" src="result.js"></script>'
-        f'<iframe src="dropdowns.html" width="{width}" height="640"></iframe>',
+        f'<iframe src="dropdowns.html" width="{round(width / zoom)}" height="{round(640 / zoom)}"></iframe>',
         encoding='utf-8',
     )
     result = subprocess.run(
         [
             browser,
             '--headless',
+            '--force-device-scale-factor=1',
             '--disable-dev-shm-usage',
             '--allow-file-access-from-files',
             '--virtual-time-budget=5000',
