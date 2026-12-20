@@ -1,4 +1,4 @@
-<a class='navbar-brand' href='{% url "presale:index" %}'>
-  <img class='navbar-brand-icon' src='{{ platform_icon_url }}' alt='{{ platform_name }}' />
+<a class='navbar-brand' href='{% url "presale:index" %}'{% if hide_text_xs %} aria-label='{{ platform_name }}'{% endif %}>
+  <img class='navbar-brand-icon' src='{{ platform_icon_url }}' alt='' />
   <span class='navbar-brand-text{% if hide_text_xs %} hidden-xs{% endif %}' dir='auto'>{{ platform_name }}</span>
 </a>

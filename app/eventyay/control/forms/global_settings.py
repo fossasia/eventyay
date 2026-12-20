@@ -9,7 +9,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
-from django.db import DatabaseError, transaction
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from i18nfield.forms import I18nFormField, I18nTextInput
 from i18nfield.strings import LazyI18nString
@@ -157,16 +157,15 @@ class GlobalSettingsForm(SettingsForm):
     def _resolve_platform_locales(self, args, kwargs) -> list[str]:
         valid_by_lower = {code.lower(): code for code, _label in settings.LANGUAGES}
         locales: list[str] = []
-        # Preserve submitted positional order first so I18nFormField.compress() maps
-        # platform_name_0, platform_name_1, ... to the exact locales rendered in the form.
+        # Use submitted locales when present so positional inputs (platform_name_0, ...)
+        # match the rendered form exactly; fall back to stored locales otherwise.
         for lang in self._submitted_platform_locales(args, kwargs):
             canonical = valid_by_lower.get(lang.lower())
             if canonical and canonical not in locales:
                 locales.append(canonical)
-        for lang in get_platform_name_locales(self.obj.settings):
-            if lang not in locales:
-                locales.append(lang)
-        return locales
+        if locales:
+            return locales
+        return get_platform_name_locales(self.obj.settings)
 
     @property
     def platform_locale_choices(self) -> list[tuple[str, str]]:
@@ -836,25 +835,26 @@ class GlobalSettingsForm(SettingsForm):
             submitted_locales = self.cleaned_data.get(PLATFORM_NAME_LOCALES_SETTING) or self._platform_locales
             self.cleaned_data[PLATFORM_NAME_LOCALES_SETTING] = list(submitted_locales)
 
-        # Preserve any stored platform_name translations for locales currently disabled in settings.LANGUAGES.
+        # Preserve any stored platform_name translations for locales omitted from this form
+        # (including locales disabled in settings.LANGUAGES or added concurrently in another tab).
         if PLATFORM_NAME_SETTING in self.cleaned_data:
             existing_name = self.obj.settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
             existing_data = existing_name.data if isinstance(existing_name, LazyI18nString) else existing_name
             if isinstance(existing_data, dict):
-                enabled_locales = {code for code, _label in settings.LANGUAGES}
-                disabled_entries = {
-                    k: v for k, v in existing_data.items() if k not in enabled_locales and v
+                rendered_locales = set(self._platform_locales)
+                preserved_entries = {
+                    k: v for k, v in existing_data.items() if k not in rendered_locales and v
                 }
-                if disabled_entries:
+                if preserved_entries:
                     new_name = self.cleaned_data[PLATFORM_NAME_SETTING]
                     if isinstance(new_name, LazyI18nString) and isinstance(new_name.data, dict):
-                        merged_data = {**disabled_entries, **new_name.data}
+                        merged_data = {**preserved_entries, **new_name.data}
                     elif isinstance(new_name, dict):
-                        merged_data = {**disabled_entries, **new_name}
+                        merged_data = {**preserved_entries, **new_name}
                     elif isinstance(new_name, str) and new_name:
-                        merged_data = {**disabled_entries, settings.LANGUAGE_CODE: new_name}
+                        merged_data = {**preserved_entries, settings.LANGUAGE_CODE: new_name}
                     else:
-                        merged_data = dict(disabled_entries)
+                        merged_data = dict(preserved_entries)
                     self.cleaned_data[PLATFORM_NAME_SETTING] = LazyI18nString(merged_data)
 
         for image_field in ('seo_social_image', PLATFORM_ICON_SETTING):
@@ -883,17 +883,19 @@ class GlobalSettingsForm(SettingsForm):
                     files_to_delete.append(current_file)
                 self.cleaned_data[image_field] = None if image_field == PLATFORM_ICON_SETTING else ''
 
+        saved = False
         try:
             with transaction.atomic():
                 result = super().save()
-        except (DatabaseError, ValidationError, OSError):
-            self.obj.settings.flush()
-            for stored_path in newly_saved_files:
-                try:
-                    default_storage.delete(stored_path)
-                except OSError:
-                    logger.exception('Could not clean up newly uploaded image %s', stored_path)
-            raise
+            saved = True
+        finally:
+            if not saved:
+                self.obj.settings.flush()
+                for stored_path in newly_saved_files:
+                    try:
+                        default_storage.delete(stored_path)
+                    except OSError:
+                        logger.exception('Could not clean up newly uploaded image %s', stored_path)
 
         for old_path in files_to_delete:
             try:

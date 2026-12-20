@@ -365,6 +365,9 @@ def test_platform_icon_rejects_oversized_dimensions_and_handles_storage_url_not_
     try:
         with patch('eventyay.common.branding.default_storage.url', side_effect=NotImplementedError):
             assert DEFAULT_PLATFORM_ICON_STATIC in get_platform_icon_url(global_settings=gs)
+            branding = get_platform_branding(global_settings=gs)
+            assert DEFAULT_PLATFORM_ICON_STATIC in branding['icon_url']
+            assert branding['is_custom_icon'] is False
     finally:
         gs.delete(PLATFORM_ICON_SETTING)
 
@@ -464,6 +467,23 @@ def test_platform_name_preserves_submitted_locale_order_after_concurrent_removal
     saved = GlobalSettingsObject().settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
     assert saved.data.get('en') == 'English Brand'
     assert saved.data.get('de') == 'Deutscher Name'
+
+    # Simulate Tab A submitting only ['en'] after Tab B concurrently added 'de'.
+    tab_a_form = GlobalSettingsForm(
+        data={
+            'anti_abuse_provider': 'disabled',
+            'email_vendor': 'smtp',
+            'platform_name_locales': ['en'],
+            f'{PLATFORM_NAME_SETTING}_0': 'Updated English',
+        },
+    )
+    assert tab_a_form.is_valid(), tab_a_form.errors
+    tab_a_form.save()
+
+    after_tab_a = GlobalSettingsObject().settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+    assert after_tab_a.data.get('en') == 'Updated English'
+    assert after_tab_a.data.get('de') == 'Deutscher Name'
+    assert 'de' in [code for code, _name in GlobalSettingsForm().platform_locale_choices]
 
 
 @pytest.mark.django_db

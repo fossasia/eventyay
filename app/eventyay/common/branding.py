@@ -191,12 +191,21 @@ def get_platform_branding(locale: str | None = None, global_settings=None) -> Pl
             'icon_url': static(DEFAULT_PLATFORM_ICON_STATIC),
             'is_custom_icon': False,
         }
+    default_icon_url = static(DEFAULT_PLATFORM_ICON_STATIC)
     icon_path = get_platform_icon_path(global_settings=gs)
+    icon_url = default_icon_url
+    is_custom_icon = False
+    if icon_path:
+        try:
+            icon_url = default_storage.url(icon_path)
+            is_custom_icon = True
+        except (OSError, ValueError, NotImplementedError):
+            pass
     return {
         'name': get_platform_name(locale=locale, global_settings=gs),
         'names': get_platform_name_map(global_settings=gs),
-        'icon_url': get_platform_icon_url(global_settings=gs),
-        'is_custom_icon': bool(icon_path),
+        'icon_url': icon_url,
+        'is_custom_icon': is_custom_icon,
     }
 
 
