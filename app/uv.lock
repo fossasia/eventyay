@@ -1055,14 +1055,14 @@ sdist = { url = "https://files.pythonhosted.org/packages/97/e8/25c9fa3a6c27da51d
 
 [[package]]
 name = "django-phonenumber-field"
-version = "9.0.0"
+version = "9.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "django" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/56/22/e4de820d243224a16fd6156583d2ee401f9ac98d4caa68db1a5b58f29c01/django_phonenumber_field-9.0.0.tar.gz", hash = "sha256:b4a641fc8ae3fdec7aeaf28e3af92bb8d36aefad085b955420807de7e8d37abe", size = 46891, upload-time = "2026-10-21T22:07:59.992Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7c/ad/abd4ca70724eb5f6f614f2812deb7f0fbca567a6c418efe77b31a1f100a1/django_phonenumber_field-9.1.0.tar.gz", hash = "sha256:a0e46b3893f1212f2eed50b6e026a2404643f262c7ce6ef96315e1ec549f5c47", size = 47231, upload-time = "2026-12-15T21:06:01.805Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4a/fd/f1b1c1ba78af197f12d430795e84b92732ab1aa220cd0f3e5fd2d1999102/django_phonenumber_field-9.0.0-py3-none-any.whl", hash = "sha256:53731bf139ba82004aff6087ccdd55f8ba5c4e11c623557cc1873eeed46eba2a", size = 69494, upload-time = "2026-10-21T22:07:58.694Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/c2/ab5353af8fec1366b9c7d58cbe702505811310597b1bc75d4f9c3e4a5dab/django_phonenumber_field-9.1.0-py3-none-any.whl", hash = "sha256:5da10b0cc0d27b522c3b57673c3e7c2c9e11533febc564cbea01d2dde49390de", size = 72387, upload-time = "2026-12-15T21:05:59.393Z" },
 ]
 
 [[package]]
