@@ -78,7 +78,7 @@ export default {
 			return !!this.$store.state.user?.show_publicly
 		},
 		accountNotificationsOff() {
-			return this.user?.profile_revision != null && this.$store.state.notifications.settings?.notify === false
+			return this.user?.desktop_notification_settings?.notify === false
 		},
 		accountNotificationsUrl() {
 			const dashboard = (typeof window !== 'undefined' && window.eventyay?.dashboardUrl) || '/common/'

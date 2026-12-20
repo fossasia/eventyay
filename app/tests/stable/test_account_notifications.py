@@ -176,6 +176,7 @@ def test_desktop_notification_refresh_uses_current_profile_revision(
             profile={'display_name': 'Test User', 'contact_email': user.email},
         )
     stale = User.objects.get(pk=user.pk)
+    stale.fullname = 'Old Name'
     stale.profile = {'video_profile_revision': 0}
     sent = []
 
@@ -200,6 +201,7 @@ def test_desktop_notification_refresh_uses_current_profile_revision(
     ]
     assert persona_messages
     assert persona_messages[0]['data']['profile_revision'] == 2
+    assert persona_messages[0]['data']['account_name'] == 'Test User'
     assert persona_messages[0]['data']['desktop_notification_settings'] == {
         'notify': False,
         'playSounds': True,
@@ -227,6 +229,14 @@ def test_legacy_email_form_posted_to_notifications_url_still_saves_email_options
             'desktop_notification_sounds',
         ]
     )
+    mail_setting = None
+    if 'mail:eventyay.event.order.placed' in payload:
+        mail_setting = user.notification_settings.create(
+            method='mail',
+            event=None,
+            action_type='eventyay.event.order.placed',
+            enabled=True,
+        )
     url = reverse('eventyay_common:account.notifications')
 
     response = authenticated_client.post(url, payload)
@@ -236,6 +246,9 @@ def test_legacy_email_form_posted_to_notifications_url_still_saves_email_options
     user.refresh_from_db()
     if 'notifications_send' in payload:
         assert user.notifications_send is False
+    if mail_setting is not None:
+        mail_setting.refresh_from_db()
+        assert mail_setting.enabled is False
     assert user.desktop_notifications_enabled is True
     assert user.desktop_notification_sounds is True
 
@@ -264,6 +277,8 @@ def test_desktop_notifications_stay_wired_where_video_sends_them():
     assert "dispatch('notifications/createDesktopNotification'" in janus
     assert 'notificationSettings' not in preferences
     assert 'Desktop Notifications' not in preferences
+    assert 'desktop_notification_settings?.notify === false' in preferences
+    assert 'profile_revision' not in preferences
     assert 'accountNotificationsOff' in preferences
     assert 'Open notification settings' in preferences
     assert 'btn-enable-desktop-notifications' in preferences

@@ -1064,7 +1064,7 @@ def _account_personas(platform_user, current=None):
 
 
 def _persona_update_payload(user, account_name):
-    if getattr(user, "_account_fullname", None) is None:
+    if account_name is not None and getattr(user, "_account_fullname", None) is None:
         user._account_fullname = account_name or ""
     config = user.event.config if user.event_id and user.event is not None else None
     trait_badges_map = config.get("trait_badges_map") if isinstance(config, dict) else None
@@ -1089,7 +1089,8 @@ def _schedule_persona_refresh(user, account_name, revision=None):
                 fresh_user = User.objects.filter(pk=user_pk).select_related("event").first()
             if fresh_user is None:
                 return
-            fresh_user._account_fullname = account_name or ""
+            if account_name is not None:
+                fresh_user._account_fullname = account_name or ""
             payload = _persona_update_payload(fresh_user, account_name)
             if revision is not None:
                 payload["profile_revision"] = revision
@@ -1113,9 +1114,8 @@ def schedule_account_desktop_notification_refresh(platform_user):
     """Push saved desktop notification settings to connected video personas."""
     if platform_user is None or platform_user.event_id:
         return
-    account_name = (platform_user.fullname or "").strip()
     for user in account_video_users(platform_user):
-        _schedule_persona_refresh(user, account_name)
+        _schedule_persona_refresh(user, None)
 
 
 def _fanout_public_identity(platform_user, identity, current=None, personas=None, notify_all=False):
