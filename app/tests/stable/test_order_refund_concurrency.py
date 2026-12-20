@@ -1116,8 +1116,9 @@ def test_refund_paid_order_split_refund_unhandled_error_records_outcomes_and_can
 
 
 @pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
 def test_refund_order_revalidates_preview_revision_under_lock(
-    env, client, allow_all_entitlements, monkeypatch
+    env, client, monkeypatch
 ):
     """
     Revalidate refund_revision against locked_order before saving reservations so a concurrent
@@ -1128,7 +1129,7 @@ def test_refund_order_revalidates_preview_revision_under_lock(
         p = order.payments.create(
             amount=Decimal('14.00'),
             provider='manual',
-            state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+            state=OrderPayment.PAYMENT_STATE_PENDING,
         )
         p.confirm()
     client.login(email='dummy@dummy.dummy', password='dummy')
@@ -1149,13 +1150,14 @@ def test_refund_order_revalidates_preview_revision_under_lock(
         qs = original_select_for_update(self, *args, **kwargs)
         if self.model is Order and not injected['done']:
             injected['done'] = True
-            order.refunds.create(
-                payment=p,
-                amount=Decimal('5.00'),
-                provider='manual',
-                state=OrderRefund.REFUND_STATE_DONE,
-                source=OrderRefund.REFUND_SOURCE_ADMIN,
-            )
+            with scope(event=env[0], organizer=env[0].organizer):
+                order.refunds.create(
+                    payment=p,
+                    amount=Decimal('5.00'),
+                    provider='manual',
+                    state=OrderRefund.REFUND_STATE_DONE,
+                    source=OrderRefund.REFUND_SOURCE_ADMIN,
+                )
         return qs
 
     monkeypatch.setattr(QuerySet, 'select_for_update', inject_concurrent_partial_refund)
