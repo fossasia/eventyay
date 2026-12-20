@@ -40,8 +40,6 @@
 
 {% block content %}
     {% has_event_perm "base.update_speakerprofile" request.user request form.instance as can_edit_speaker %}
-    {% has_event_perm "base.send_queuedmail" request.user request request.event as can_send_mails %}
-    {% has_event_perm "base.mark_arrived_speakerprofile" request.user request request.event as can_mark_speaker %}
     {% blocktranslate asvar proposal_title trimmed count count=submissions.count %}
         proposal
     {% plural %}
@@ -60,18 +58,6 @@
             {% include "orga/event/component_link.html" %}
         </div>
     </nav>
-    <div class="mb-3 speaker-header-actions d-flex justify-content-end">
-        {% if can_mark_speaker and accepted_submissions.exists %}
-            {% include "orga/includes/mark_speakers_arrived.html" with speaker=form.instance %}
-        {% endif %}
-        <a href="{{ form.instance.orga_urls.password_reset }}" class="btn btn-info flip">{{ phrases.base.password_reset_heading }}</a>
-        {% if can_send_mails %}
-            <a class="btn btn-outline-info ml-2" href="{{ request.event.orga_urls.compose_mails_sessions }}?speakers={{ form.instance.user.code }}">
-                <i class="fa fa-envelope"></i>
-                {% translate "Send email" %}
-            </a>
-        {% endif %}
-    </div>
     <div class="alert alert-info col-md-9 flip offset-md-3">
         <span>
             <h5>
@@ -108,17 +94,19 @@
         {% if can_edit_speaker and can_link_sessions %}
             {% include "orga/speaker/includes/session_options.html" %}
         {% endif %}
-        {% include "orga/includes/submit_row.html" %}
+        <div class="submit-group panel">
+            <span></span>
+            <span>
+                <a href="{{ form.instance.orga_urls.base }}" class="btn btn-outline-secondary btn-lg mr-2">
+                    {% translate "Cancel" %}
+                </a>
+                <button type="submit" class="btn btn-success btn-lg">
+                    <i class="fa fa-check"></i>
+                    {{ phrases.base.save }}
+                </button>
+            </span>
+        </div>
 
     </form>
-
-    <h3>{% translate "Emails" %}</h3>
-    {% if mails %}
-
-        {% include "common/mail_log.html" %}
-
-    {% else %}
-        {% translate "No mails were sent to this speaker yet." %}
-    {% endif %}
 
 {% endblock content %}
