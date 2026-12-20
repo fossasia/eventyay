@@ -181,6 +181,38 @@ def test_unanswered_follow_up_questions_are_left_out(authenticated_client, user,
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(('parent_answer', 'shown'), [('True', True), ('False', False)])
+def test_empty_follow_up_is_shown_when_its_parent_answer_applies(
+    authenticated_client, user, event, profile, parent_answer, shown
+):
+    parent = create_question(event, 'Need a visa?', TalkQuestionVariant.BOOLEAN)
+    follow_up = create_question(event, 'Which visa?', dependency_question=parent, dependency_values=['True'])
+    answer_question(parent, user, parent_answer)
+
+    fields = get_fields(get_page(authenticated_client, event.urls.user))
+
+    assert (f'question_{follow_up.pk}' in fields) is shown
+    if shown:
+        assert fields[f'question_{follow_up.pk}'][0].get_text(strip=True) == 'Not provided'
+
+
+@pytest.mark.django_db
+def test_follow_up_of_a_choice_question_applies_for_the_selected_option(authenticated_client, user, event, profile):
+    parent = create_question(event, 'Travel', TalkQuestionVariant.CHOICES)
+    with scope(event=event):
+        plane = AnswerOption.objects.create(question=parent, answer='Plane')
+        AnswerOption.objects.create(question=parent, answer='Train')
+    follow_up = create_question(event, 'Airport', dependency_question=parent, dependency_values=[str(plane.pk)])
+    answer = answer_question(parent, user, 'Plane')
+    with scope(event=event):
+        answer.options.add(plane)
+
+    fields = get_fields(get_page(authenticated_client, event.urls.user))
+
+    assert fields[f'question_{follow_up.pk}'][0].get_text(strip=True) == 'Not provided'
+
+
+@pytest.mark.django_db
 def test_edit_page_saves_and_cancels_back_to_the_overview(authenticated_client, event, profile):
     page = get_page(authenticated_client, event.urls.user_edit)
     assert 'Edit your speaker profile' in [heading.get_text(strip=True) for heading in page.select('h2')]
@@ -315,6 +347,21 @@ def test_choice_answers_load_their_options_in_one_query(user, event, profile):
 
     assert [field.value for field in fields if field.name.startswith('question_')] == ['Yes'] * 3
     assert len([query for query in queries if AnswerOption._meta.db_table in query['sql']]) == 1
+
+
+@pytest.mark.django_db
+def test_datetime_answers_reuse_the_loaded_event(user, event, profile):
+    for number in range(3):
+        question = create_question(event, f'Arrival {number}', TalkQuestionVariant.DATETIME)
+        answer_question(question, user, '2026-05-01T10:00:00+00:00')
+
+    with scope(event=event):
+        form = SpeakerProfileForm(user=user, event=event, read_only=True, with_email=False)
+        with CaptureQueriesContext(connection) as queries:
+            fields = get_profile_overview_fields(form, 'en')
+
+    assert len([field for field in fields if field.name.startswith('question_') and field.value]) == 3
+    assert not [query for query in queries if f'FROM "{event._meta.db_table}"' in query['sql']]
 
 
 @pytest.mark.django_db

@@ -78,6 +78,28 @@ def get_profile_field_configuration(event: Event) -> list | None:
         return None
 
 
+def follow_up_applies(question, questions: dict, answers: dict) -> bool:
+    """Whether a follow-up question applies, judged from the saved answers.
+
+    Same rule as the edit form: the parent must apply itself and its answer
+    must match one of the dependency values.
+    """
+    parent = questions.get(question.dependency_question_id)
+    if parent is None:
+        return False
+    if parent.dependency_question_id and not follow_up_applies(parent, questions, answers):
+        return False
+    answer = answers.get(parent.pk)
+    if not answer:
+        return False
+    values = question.dependency_values
+    if parent.variant == TalkQuestionVariant.BOOLEAN:
+        return str(answer.boolean_answer) in values
+    if parent.variant in CHOICE_VARIANTS:
+        return any(str(option.pk) in values for option in answer.options.all())
+    return answer.answer in values
+
+
 def get_profile_overview_fields(form: SpeakerProfileForm, locale: str) -> list[ProfileOverviewField]:
     """Collect the saved values behind the profile form.
 
@@ -93,17 +115,25 @@ def get_profile_overview_fields(form: SpeakerProfileForm, locale: str) -> list[P
     }
     question_fields = [field for name, field in form.fields.items() if name.startswith('question_')]
     prefetch_related_objects([field.answer for field in question_fields if field.answer], 'options')
+    questions = {field.question.pk: field.question for field in question_fields}
+    answers = {field.question.pk: field.answer for field in question_fields if field.answer}
     overview_fields = []
     for name, field in form.fields.items():
         label = field.label
         is_answer = name.startswith('question_')
         if is_answer:
+            # Reuse the loaded event, date and time answers read its timezone.
+            field.question.event = form.event
             value = field.answer
             if value:
                 # Reuse the loaded question instead of querying it again for every answer.
                 value.question = field.question
                 value = value if value.is_answered else None
-            if not value and field.question.dependency_question_id:
+            if (
+                not value
+                and field.question.dependency_question_id
+                and not follow_up_applies(field.question, questions, answers)
+            ):
                 # The edit page hides follow-up questions that do not apply to the speaker.
                 continue
             if value and field.question.variant in CHOICE_VARIANTS:
