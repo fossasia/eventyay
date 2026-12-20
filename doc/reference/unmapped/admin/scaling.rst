@@ -122,13 +122,13 @@ you from e.g. a slow email server lowering your ticket throughput.
 You can do so by specifying one or more queues on the ``celery`` command line of this process, such as ``celery -A eventyay worker -Q default,notifications``. Currently,
 the following queues exist:
 
-* ``default`` -- General background tasks that do not require a dedicated queue.
+* ``default`` -- General background tasks that do not require a dedicated queue, including re-generating CSS files.
 
 * ``notifications`` -- Outgoing notifications and webhook deliveries.
 
 * ``longrunning`` -- Heavy tasks such as exports, imports, ticket generation, bulk refunds, and anonymization.
 
-* ``background`` -- Low-priority background maintenance tasks processed alongside ``longrunning``, such as refreshing caches, re-generating CSS files, assigning tickets on the waiting list, or parsing bank data files.
+* ``background`` -- Low-priority background maintenance tasks processed alongside ``longrunning``, such as refreshing caches, assigning tickets on the waiting list, or parsing bank data files.
 
 Media files
 """""""""""

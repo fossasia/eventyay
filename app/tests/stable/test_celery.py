@@ -1,7 +1,8 @@
-import re
+import shlex
 import weakref
 from pathlib import Path
 
+import yaml
 from celery.app.utils import find_app
 from celery.signals import after_task_publish, task_postrun, task_prerun
 from django.conf import settings
@@ -20,10 +21,25 @@ EXPECTED_QUEUES = {'default', 'longrunning', 'background', 'notifications'}
 
 
 def _extract_compose_queues(relative_path: str) -> set[str]:
-    content = (REPO_ROOT / relative_path).read_text(encoding='utf-8')
+    data = yaml.safe_load((REPO_ROOT / relative_path).read_text(encoding='utf-8')) or {}
     queues: set[str] = set()
-    for match in re.finditer(r'\bworker\b[^\n]*-Q\s+([^\s\'"]+)', content):
-        queues.update(q.strip() for q in match.group(1).split(',') if q.strip())
+    for service in (data.get('services') or {}).values():
+        if not isinstance(service, dict):
+            continue
+        args: list[str] = []
+        for field in ('entrypoint', 'command'):
+            value = service.get(field)
+            if isinstance(value, str):
+                args.extend(shlex.split(value))
+            elif isinstance(value, list):
+                args.extend(str(item) for item in value)
+        if 'worker' not in args:
+            continue
+        for idx, arg in enumerate(args):
+            if arg in ('-Q', '--queues') and idx + 1 < len(args):
+                queues.update(q.strip() for q in args[idx + 1].split(',') if q.strip())
+            elif arg.startswith('--queues='):
+                queues.update(q.strip() for q in arg.split('=', 1)[1].split(',') if q.strip())
     return queues
 
 
@@ -36,6 +52,7 @@ def test_celery_task_routes_target_declared_queues():
     declared_queues = {q.name for q in settings.CELERY_TASK_QUEUES}
     assert EXPECTED_QUEUES <= declared_queues
     assert settings.CELERY_TASK_DEFAULT_QUEUE in declared_queues
+    assert settings.CELERY_TASK_ROUTES, 'CELERY_TASK_ROUTES must not be empty'
     for task_pattern, route in settings.CELERY_TASK_ROUTES.items():
         assert route['queue'] in declared_queues, f'Route {task_pattern!r} targets undeclared queue {route["queue"]!r}'
 
