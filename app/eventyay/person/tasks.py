@@ -122,7 +122,10 @@ def process_speaker_photo(event_id, profile_id):
                 logger.warning('Could not delete speaker photo %s', unused)
             return bool(updated)
 
-        if not process_image(image=profile.photo, generate_thumbnail=False, on_rename=store_new_name):
+        # Speaker uploads are already encoded at their final resolution and quality.
+        if not profile.photo.name.lower().endswith('.webp') and not process_image(
+            image=profile.photo, generate_thumbnail=False, on_rename=store_new_name
+        ):
             logger.error('Could not process speaker photo %s', profile.photo.name)
     ensure_speaker_photo_thumbnails(event_id, [profile_id])
 
@@ -180,7 +183,7 @@ def ensure_speaker_photo_thumbnails(event_id, profile_ids):
 
 
 @app.task(name='eventyay.person.process_user_profile_picture')
-def process_user_profile_picture(user_id):
+def process_user_profile_picture(user_id, processed_name=None):
     """Compress a user's profile picture and build its thumbnails safely.
 
     Writes only the relevant image column(s) conditionally on ``profile_picture``
@@ -210,7 +213,11 @@ def process_user_profile_picture(user_id):
                 logger.warning('Could not delete profile picture %s', unused)
             return bool(updated)
 
-        if not process_image(image=user.profile_picture, generate_thumbnail=False, on_rename=store_new_name):
+        # A speaker photo copied to the account is already processed. Match its
+        # name so a subsequent account upload still receives normal processing.
+        if user.profile_picture.name != processed_name and not process_image(
+            image=user.profile_picture, generate_thumbnail=False, on_rename=store_new_name
+        ):
             logger.error('Could not process profile picture %s', user.profile_picture.name)
             return
         if stale:

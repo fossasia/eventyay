@@ -25,9 +25,9 @@ from eventyay.person.forms.profile import SpeakerProfileForm
 from eventyay.person.tasks import process_user_profile_picture
 
 
-def _png_bytes(color='red'):
+def _png_bytes(color='red', side=16):
     buffer = io.BytesIO()
-    Image.new('RGB', (16, 16), color=color).save(buffer, format='PNG')
+    Image.new('RGB', (side, side), color=color).save(buffer, format='PNG')
     return buffer.getvalue()
 
 
@@ -396,7 +396,9 @@ def test_editing_one_event_without_checkbox_leaves_defaults_and_other_event_unch
                 'job_title': 'Keynote Speaker',
                 'organization': 'Event A Org',
             },
-            files={'avatar': SimpleUploadedFile('event_a.png', _png_bytes('purple'), content_type='image/png')},
+            files={
+                'avatar': SimpleUploadedFile('event_a.png', _png_bytes('purple', side=600), content_type='image/png'),
+            },
             event=event,
             user=user_with_defaults,
             with_email=False,
@@ -447,7 +449,9 @@ def test_editing_event_with_checkbox_updates_defaults_copies_photo_and_preserves
                 'organization': 'New Company',
                 'save_as_default': 'on',
             },
-            files={'avatar': SimpleUploadedFile('new_default.png', _png_bytes('orange'), content_type='image/png')},
+            files={
+                'avatar': SimpleUploadedFile('new_default.png', _png_bytes('orange', side=600), 'image/png'),
+            },
             event=event,
             user=user_with_defaults,
             with_email=False,
@@ -682,13 +686,16 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     assert help_text == checkbox.parent.find_next_sibling('small')
     assert help_text.get_text(strip=True) == 'Copy your account photo to this event when you save.'
     controls = doc.select_one('[data-event-photo-controls]')
+    assert controls.select_one('dialog.speaker-crop [data-apply]')
+    assert controls.select_one('input[name="avatar_crop"]')
     assert controls.select_one('.eventyay-image-replace')
     assert controls.select_one('.eventyay-image-delete')
     assert doc.select_one('[data-default-photo-preview] img')['src'] == user_with_defaults.default_speaker_photo_url
 
     # A custom upload replaces the event photo when the checkbox is off.
     response = authenticated_client.post(
-        url, {**base_data, 'avatar': SimpleUploadedFile('custom.png', _png_bytes('red'), content_type='image/png')}
+        url,
+        {**base_data, 'avatar': SimpleUploadedFile('custom.png', _png_bytes('red', side=600), 'image/png')},
     )
     assert response.status_code == 302
     profile.refresh_from_db()
@@ -723,6 +730,31 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     assert not profile.photo
     assert other_profile.photo.name == other_photo_name
     assert default_storage.exists(account_photo_name)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_cfp_wizard_keeps_selected_crop(authenticated_client, user_with_defaults, event):
+    url = start_wizard_submission(authenticated_client, event, open_cfp(event), 'Cropped photo')
+    data = {'fullname': 'Ana Speaker', 'biography': '<p>Bio</p>', 'action': 'submit'}
+    invalid = authenticated_client.post(
+        url, {**data, 'avatar': SimpleUploadedFile('small.png', _png_bytes(side=599))}
+    )
+    assert '599 \xd7 599' in invalid.content.decode()
+    response = authenticated_client.post(
+        url,
+        {
+            **data,
+            'avatar': SimpleUploadedFile('portrait.png', _png_bytes(side=900)),
+            'avatar_crop': '{"x":100,"y":20,"width":740,"height":740}',
+        },
+        follow=True,
+    )
+    assert response.status_code == 200
+    with scope(event=event):
+        profile = SpeakerProfile.objects.get(user=user_with_defaults, event=event)
+        with Image.open(profile.photo) as photo:
+            assert photo.size == (740, 740)
 
 
 @pytest.mark.django_db
@@ -836,7 +868,7 @@ def test_save_default_profile_cleans_up_copied_photo_on_database_error(
                 'biography': '<p>Bio</p>',
                 'save_as_default': 'on',
             },
-            files={'avatar': SimpleUploadedFile('fail.png', _png_bytes('cyan'), content_type='image/png')},
+            files={'avatar': SimpleUploadedFile('fail.png', _png_bytes('cyan', side=600), content_type='image/png')},
             event=event,
             user=user_with_defaults,
             with_email=False,
@@ -865,7 +897,7 @@ def test_rollback_keeps_default_photo_copy_used_by_committed_account(user_with_d
     with scope(event=event):
         form = SpeakerProfileForm(
             data={'fullname': 'Ana Speaker', 'biography': '<p>Bio</p>', 'save_as_default': 'on'},
-            files={'avatar': SimpleUploadedFile('kept.png', _png_bytes('olive'), content_type='image/png')},
+            files={'avatar': SimpleUploadedFile('kept.png', _png_bytes('olive', side=600), content_type='image/png')},
             event=event,
             user=user_with_defaults,
             with_email=False,
@@ -911,7 +943,7 @@ def test_wizard_rollback_after_profile_step_removes_copied_default_photo(
         {'use_default_profile_photo': 'on'}
         if use_account_photo
         else {
-            'avatar': SimpleUploadedFile('wizard.png', _png_bytes('navy'), content_type='image/png'),
+            'avatar': SimpleUploadedFile('wizard.png', _png_bytes('navy', side=600), content_type='image/png'),
             'save_as_default': 'on',
         }
     )
@@ -1063,7 +1095,7 @@ def test_profile_view_rollback_deletes_copied_default_photo_and_restores_previou
                 'form': 'profile',
                 'fullname': 'Rolled Back Name',
                 'biography': '<p>Rolled back bio</p>',
-                'avatar': SimpleUploadedFile('rollback.png', _png_bytes('magenta'), content_type='image/png'),
+                'avatar': SimpleUploadedFile('rollback.png', _png_bytes('magenta', side=600), content_type='image/png'),
                 'save_as_default': 'on',
             },
         )

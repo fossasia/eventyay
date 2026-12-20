@@ -1198,9 +1198,17 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
         form = self.get_form()
         formset = self.get_social_media_formset(data=request.POST)
         action = request.POST.get('action', 'submit')
+        form_valid = form.is_valid()
+        # Persist only the validated crop, including on back navigation or
+        # unrelated validation errors. Never stage a rejected photo or its EXIF.
+        if 'avatar' in form.files:
+            if photo := form.cleaned_data.get('avatar'):
+                form.files['avatar'] = photo
+            else:
+                del form.files['avatar']
 
         if action == 'back':
-            if form.is_valid() and self.social_media_formset_is_valid(formset):
+            if form_valid and self.social_media_formset_is_valid(formset):
                 self.set_data(form.cleaned_data)
                 if formset is not None:
                     self.cfp_session['data'][self.social_links_session_key] = cleaned_social_links_from_formset(formset)
@@ -1209,7 +1217,6 @@ class ProfileStep(GenericFlowStep, FormFlowStep):
             prev_url = self.get_prev_url(request)
             return redirect(prev_url) if prev_url else redirect_to_local_url(request.path)
 
-        form_valid = form.is_valid()
         formset_valid = self.social_media_formset_is_valid(formset)
 
         if not form_valid or not formset_valid:

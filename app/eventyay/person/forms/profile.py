@@ -1,13 +1,11 @@
 import datetime as dt
+import json
 import logging
-import os
 from functools import partial
 
 from django import forms
-from django.conf import settings
 from django.contrib.auth.hashers import check_password
 from django.core.exceptions import SuspiciousFileOperation, ValidationError
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError, transaction
 from django.db.models import Count, Q
 from django.forms import Textarea
@@ -32,7 +30,6 @@ from eventyay.base.models.profile import (
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.cfp.forms.cfp import CfPFormMixin
 from eventyay.common.forms.fields import (
-    ImageField,
     NewPasswordConfirmationField,
     NewPasswordField,
     SizeFileField,
@@ -54,11 +51,9 @@ from eventyay.common.forms.widgets import (
     RichTextWidget,
 )
 from eventyay.common.language import language
-from eventyay.common.templatetags.filesize import filesize
 from eventyay.common.text.phrases import phrases
 from eventyay.common.text.rich_text import is_empty_rich_text
-from eventyay.consts import SizeKey
-from eventyay.helpers.image_optimize import optimize_uploaded_image
+from eventyay.person import photos
 from eventyay.schedule.forms import AvailabilitiesFormMixin
 
 
@@ -127,6 +122,14 @@ class SpeakerProfileForm(
         required=False,
         widget=forms.EmailInput(attrs={'autocomplete': 'off'}),
     )
+    photo_messages = {
+        'unsupported': photos.UNSUPPORTED,
+        'invalid': photos.INVALID_PHOTO,
+        'too_large': photos.TOO_LARGE,
+        'too_many_pixels': photos.TOO_MANY_PIXELS,
+        'too_small': photos.TOO_SMALL,
+        'animated': photos.ANIMATED,
+    }
     USER_FIELDS = [
         'fullname',
         'email',
@@ -185,8 +188,6 @@ class SpeakerProfileForm(
             }
             if field in self.Meta.labels:
                 field_kwargs['label'] = model_field.verbose_name
-            if field == 'avatar':
-                field_kwargs['max_size'] = settings.MAX_SIZE_CONFIG[SizeKey.UPLOAD_SIZE_IMAGE]
             self.fields[field] = field_class(**field_kwargs)
             custom_widget_class = self.Meta.widgets.get(field)
             if custom_widget_class:
@@ -273,16 +274,10 @@ class SpeakerProfileForm(
         else:
             if 'avatar' in self.fields:
                 self.fields['avatar'].required = False
-                self.fields['avatar'].widget.is_required = _cfp.require_avatar and not getattr(self, 'not_strict', False)
-                svg_limit = filesize(getattr(settings, 'IMAGE_SVG_MAX_SIZE', 1024 * 1024))
-                self.fields['avatar'].help_text = ' '.join(
-                    part
-                    for part in (
-                        self.fields['avatar'].help_text,
-                        _('SVG files are limited to {size}.').format(size=svg_limit),
-                    )
-                    if part
-                )
+                self.fields['avatar'].widget.is_required = _cfp.require_avatar and not self.not_strict
+                self.fields['avatar'].widget.attrs['accept'] = 'image/jpeg,image/png,image/webp'
+                if self.fields['avatar'].help_text != photos.PHOTO_HELP:
+                    self.fields['avatar'].help_text = f"{self.fields['avatar'].help_text} {photos.PHOTO_HELP}"
 
         self.inject_questions_into_fields(
             target=TalkQuestionTarget.SPEAKER,
@@ -431,19 +426,19 @@ class SpeakerProfileForm(
 
     def clean_avatar(self):
         avatar = self.cleaned_data.get('avatar')
-        if avatar and 'avatar' in self.files:
-            try:
-                result = optimize_uploaded_image(avatar, 'avatar', None)
-                base_name = os.path.splitext(avatar.name)[0]
-                avatar = SimpleUploadedFile(
-                    f"{base_name}.{result.optimized_ext}",
-                    result.optimized.read(),
-                    content_type='image/svg+xml' if result.optimized_ext == 'svg' else f"image/{result.optimized_ext}",
-                )
-            except OSError:
-                logging.getLogger(__name__).exception("Failed to process avatar")
-                raise forms.ValidationError(_('Failed to process image.'))
-        return avatar
+        if not avatar or self.add_prefix('avatar') not in self.files:
+            return avatar
+        # The proposal wizard stores the validated square between steps.
+        if getattr(avatar, 'is_session_file', False):
+            return avatar
+        raw_crop = self.data.get(self.add_prefix('avatar_crop'))
+        try:
+            crop = json.loads(raw_crop) if raw_crop else None
+        except (ValueError, RecursionError) as exc:
+            raise forms.ValidationError(photos.INVALID_CROP) from exc
+        if raw_crop and crop is None:
+            raise forms.ValidationError(photos.INVALID_CROP)
+        return photos.prepare_speaker_photo(avatar, crop)
 
     def clean_avatar_source(self):
         return validate_avatar_license_text(self.cleaned_data.get('avatar_source'))
@@ -492,8 +487,9 @@ class SpeakerProfileForm(
                 available = False
             if not available:
                 self.add_error('use_default_profile_photo', _('Your account profile photo is unavailable.'))
-        if not getattr(self, 'not_strict', False) and _cfp and _cfp.require_avatar and not (
-            use_default_photo or data.get('avatar')
+        if (
+            _cfp and _cfp.require_avatar and not self.not_strict and 'avatar' not in self.errors
+            and not (use_default_photo or data.get('avatar'))
         ):
             self.add_error('avatar', forms.ValidationError(_('Please provide a speaker photo!')))
         return data
@@ -716,7 +712,9 @@ class SpeakerProfileForm(
                 self.rollback_default_photo()
         if copied_photo_name:
             transaction.on_commit(self._clear_default_photo_rollback, robust=True)
-            self.user.queue_profile_picture_processing()
+            self.user.queue_profile_picture_processing(
+                processed_name=copied_photo_name if 'avatar' in self.changed_data else None
+            )
 
     def get_update_fields(self, *, photo_changed):
         """The profile columns this form edits, for saving an existing profile."""
@@ -808,7 +806,7 @@ class SpeakerProfileForm(
             'avatar_source': _('Speaker photo source'),
             'avatar_license': _('Speaker photo license'),
         }
-        help_texts = {}
+        help_texts = {'avatar': photos.PHOTO_HELP}
         widgets = {
             'biography': RichTextWidget,
             'avatar': AvatarInput,
@@ -816,7 +814,7 @@ class SpeakerProfileForm(
             'avatar_license': Textarea,
         }
         field_classes = {
-            'avatar': ImageField,
+            'avatar': forms.FileField,
         }
         request_require = {'biography', 'job_title', 'organization', 'availabilities'}
 

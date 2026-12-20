@@ -43,6 +43,33 @@
                     </div>
                 {% endwith %}
             </div>
+            <input type='hidden' name='{{ form.avatar.html_name }}_crop' data-photo-crop>
+            <div class='text-danger' role='alert' data-photo-error
+                 data-unsupported='{{ form.photo_messages.unsupported }}'
+                 data-invalid='{{ form.photo_messages.invalid }}'
+                 data-too-large='{{ form.photo_messages.too_large }}'
+                 data-too-many-pixels='{{ form.photo_messages.too_many_pixels }}'
+                 data-too-small='{{ form.photo_messages.too_small }}'
+                 data-animated='{{ form.photo_messages.animated }}'></div>
+            <dialog class='speaker-crop' aria-labelledby='{{ form.avatar.auto_id }}-crop-title'>
+                <h4 id='{{ form.avatar.auto_id }}-crop-title'>{% translate 'Crop Image' %}</h4>
+                <p>{% translate 'Drag the photo or use the arrow keys to position it.' %}</p>
+                <div class='speaker-crop-stage' tabindex='0'>
+                    <img alt='{% translate "Speaker photo" %}'>
+                </div>
+                <div class='speaker-crop-controls'>
+                    <label>
+                        {% translate 'Zoom' %}
+                        <span class='speaker-crop-size'></span>
+                        <input type='range' min='1' step='any' value='1'>
+                    </label>
+                    <div class='speaker-crop-preview'></div>
+                </div>
+                <div class='speaker-crop-actions'>
+                    <button type='button' class='btn btn-outline-info' data-cancel>{% translate 'Cancel' %}</button>
+                    <button type='button' class='btn btn-primary' data-apply disabled>{% translate 'Apply Crop' %}</button>
+                </div>
+            </dialog>
         </fieldset>
         {% if form.use_default_profile_photo and form.user.default_speaker_photo %}
             {% with preview_url=form.user.default_speaker_photo_url %}
@@ -59,9 +86,9 @@
 {% compress css %}
     <link rel="stylesheet" href="{% static "common/css/avatar.css" %}">
 {% endcompress %}
-{% compress js %}
-    <script defer src="{% static "cfp/js/profile.js" %}"></script>
-{% endcompress %}
+<link rel='stylesheet' href='{% static "vendored/cropperjs/cropper.min.css" %}'>
+<script defer src='{% static "vendored/cropperjs/cropper.min.js" %}'></script>
+<script type='module' src='{% static "cfp/js/profile.js" %}'></script>
 {% if form.use_default_profile_photo %}
     <script type='module' src='{% static "cfp/js/default-profile-photo.js" %}'></script>
 {% endif %}

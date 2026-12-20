@@ -43,9 +43,9 @@ from eventyay.person.tasks import ensure_speaker_photo_thumbnails, process_speak
 from eventyay.schedule.exporters import FrabJsonExporter, FrabXmlExporter
 
 
-def _png_bytes(color='red'):
+def _png_bytes(color='red', side=8):
     buffer = io.BytesIO()
-    Image.new('RGB', (8, 8), color=color).save(buffer, format='PNG')
+    Image.new('RGB', (side, side), color=color).save(buffer, format='PNG')
     return buffer.getvalue()
 
 
@@ -129,7 +129,7 @@ def test_profile_form_saves_name_and_photo_to_this_event_only(
     with scope(event=event), django_capture_on_commit_callbacks(execute=True):
         form = SpeakerProfileForm(
             data={'fullname': 'Dr. Test', 'biography': 'Bio'},
-            files={'avatar': SimpleUploadedFile('new.png', _png_bytes('blue'), content_type='image/png')},
+            files={'avatar': SimpleUploadedFile('new.png', _png_bytes('blue', side=600), content_type='image/png')},
             event=event,
             user=speaker,
             with_email=False,
@@ -327,7 +327,7 @@ def test_api_reads_and_writes_event_name_and_photo(speaker, event, profile_for):
             type='image/png',
             session_key=f'api-upload-{type(speaker)}-{speaker.pk}',
         )
-        upload.file.save('api.png', ContentFile(_png_bytes('green')))
+        upload.file.save('api.png', ContentFile(_png_bytes('green', side=600)))
         serializer = SpeakerUpdateSerializer(
             profile,
             data={'fullname': 'API Name', 'avatar': f'file:{upload.pk}'},
@@ -938,7 +938,7 @@ def _import_with_photo_url(event, acting_user, email, name, **requests_get):
 @pytest.mark.django_db
 def test_import_keeps_account_name_and_photo_of_existing_speaker(speaker, event, user):
     response = MagicMock(is_redirect=False)
-    response.iter_content.return_value = iter([_png_bytes('green')])
+    response.iter_content.return_value = iter([_png_bytes('green', side=600)])
     account_photo = speaker.avatar.name
     with scopes_disabled():
         newcomer = User.objects.create_user(email='newcomer@example.com', password='x', fullname='Account Name')
@@ -973,7 +973,7 @@ def test_speaker_import_uses_csv_photo_only_without_an_account_default(
         account.avatar.save('legacy.png', ContentFile(_png_bytes('red')), save=True)
     monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
     response = MagicMock(is_redirect=False)
-    response.iter_content.return_value = iter([_png_bytes('green')])
+    response.iter_content.return_value = iter([_png_bytes('green', side=600)])
     record = {
         'email': account.email,
         'full_name': 'Event Name',

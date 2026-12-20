@@ -1283,14 +1283,14 @@ the eventyay team"""
             return ''
         return self.avatar_url
 
-    def queue_profile_picture_processing(self):
+    def queue_profile_picture_processing(self, *, processed_name: str | None = None):
         """Compress a newly saved profile picture and build its thumbnails on commit."""
         # Celery task module; imported here because it imports this module.
         from eventyay.person.tasks import process_user_profile_picture
 
-        user_id = self.pk
+        args = [self.pk, processed_name] if processed_name else [self.pk]
         transaction.on_commit(
-            lambda: process_user_profile_picture.apply_async(args=[user_id]),
+            lambda: process_user_profile_picture.apply_async(args=args),
             robust=True,
         )
 

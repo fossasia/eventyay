@@ -1,124 +1,194 @@
-function setImage(url) {
-    const image = document.querySelector('.avatar-form img');
-    const imageWrapper = document.querySelector('.avatar-form .form-image-preview');
-    const imageLink = imageWrapper.querySelector('a');
-    image.src = url;
-    imageLink.href = url;
-    imageLink.dataset.lightbox = url;
-    imageWrapper.classList.remove('d-none');
-}
+const minSide = 600
 
-const uncheckAvatarCheckbox = (element) => {
-    const checkbox = element.closest('.avatar-form').querySelector('.eventyay-image-clear');
-    if (checkbox) checkbox.checked = false;
-}
-
-const updateFileInput = (ev) => {
-    const imageSelected = ev.target.value !== '';
-
-    if (imageSelected) {
-        uncheckAvatarCheckbox(ev.target);
-        const files = ev.target.files;
-        if (files) {
-            const reader = new FileReader();
-            reader.onload = (e) => setImage(e.target.result);
-            reader.readAsDataURL(files[0]);
-            uncheckAvatarCheckbox(ev.target);
-        } else if (ev.target.closest('.avatar-form').querySelector('img').dataset.avatar) {
-            setImage(ev.target.closest('.avatar-form').querySelector('img').dataset.avatar);
-            uncheckAvatarCheckbox(ev.target);
-        } else {
-            ev.target.closest('.avatar-form').querySelector('.form-image-preview').classList.add('d-none');
-        }
-    } else if (ev.target.closest('.avatar-form').querySelector('img').dataset.avatar) {
-        setImage(ev.target.closest('.avatar-form').querySelector('img').dataset.avatar);
-        uncheckAvatarCheckbox(ev.target);
-    } else {
-        ev.target.closest('.avatar-form').querySelector('.form-image-preview').classList.add('d-none');
+// Read container headers, not the file extension or browser-supplied MIME type.
+function checkFormat(buffer, messages) {
+    const bytes = new Uint8Array(buffer)
+    const view = new DataView(buffer)
+    const tag = offset => String.fromCharCode(...bytes.subarray(offset, offset + 4))
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+        // Browsers can decode partial JPEGs even when the end marker is missing.
+        let end = bytes.lastIndexOf(0xd9)
+        while (end > 0 && bytes[end - 1] !== 0xff) end = bytes.lastIndexOf(0xd9, end - 1)
+        if (end < 1) return messages.invalid
+        return
     }
-}
-
-const updateCheckbox = (ev) => {
-    if (ev.target.checked) {
-        ev.target.closest('.avatar-form').querySelector('input[type=file]').value = '';
-        ev.target.closest('.avatar-form').querySelector('.form-image-preview').classList.add('d-none');
-    } else if (ev.target.closest('.avatar-form').querySelector('img').dataset.avatar) {
-        setImage(ev.target.closest('.avatar-form').querySelector('img').dataset.avatar);
-    } else {
-        ev.target.closest('.avatar-form').querySelector('.form-image-preview').classList.add('d-none');
-    }
-}
-
-const initFileInput = function () {
-    document.querySelectorAll(".avatar-form").forEach(form => {
-        const preview = form.querySelector(".form-image-preview");
-        // Don't remove the preview element - it needs to persist
-        if (preview) {
-            const img = preview.querySelector('img');
-            if (img && !img.src) {
-                preview.classList.add('d-none');
-            }
+    if (tag(0) === '\x89PNG') {
+        for (let i = 8; i + 12 <= bytes.length; i += view.getUint32(i) + 12) {
+            if (tag(i + 4) === 'acTL') return messages.animated
+            if (tag(i + 4) === 'IEND') return
         }
-        
-        document.querySelectorAll('.avatar-upload input[type=file]').forEach((element) => {
-            element.addEventListener('change', updateFileInput)
-        })
-        document.querySelectorAll('.avatar-upload input[type=checkbox]').forEach((element) => {
-            element.addEventListener('change', updateCheckbox)
-        })
+        return messages.invalid
+    }
+    if (tag(0) === 'RIFF' && tag(8) === 'WEBP') {
+        if (view.getUint32(4, true) + 8 > bytes.length) return messages.invalid
+        if (tag(12) === 'VP8X' && (bytes[20] & 2)) return messages.animated
+        return
+    }
+    return messages.unsupported
+}
+
+function readPhoto(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(file)
     })
 }
 
-const initImageInput = function () {
-    document.querySelectorAll('.eventyay-image-input').forEach((container) => {
-        const fileInput = container.querySelector('.eventyay-image-file')
-        const nameSpan = container.querySelector('.eventyay-file-name')
-        const picker = container.querySelector('.eventyay-image-picker')
-        const clearCheckbox = container.querySelector('.eventyay-image-clear')
-        const current = container.querySelector('.eventyay-image-current')
-        const currentName = container.querySelector('.eventyay-image-name')
-        const deleteButton = container.querySelector('.eventyay-image-delete')
-        const replaceButton = container.querySelector('.eventyay-image-replace')
+function initSpeakerPhoto(form) {
+    const input = form.querySelector('.eventyay-image-file')
+    const container = input.closest('.eventyay-image-input')
+    const current = container.querySelector('.eventyay-image-current')
+    const picker = container.querySelector('.eventyay-image-picker')
+    const clear = container.querySelector('.eventyay-image-clear')
+    const preview = form.querySelector('[data-event-photo-controls] .form-image-preview')
+    const coordinates = form.querySelector('[data-photo-crop]')
+    const error = form.querySelector('[data-photo-error]')
+    const dialog = form.querySelector('.speaker-crop')
+    const stage = dialog.querySelector('.speaker-crop-stage')
+    const image = stage.querySelector('img')
+    const zoom = dialog.querySelector('input')
+    const apply = dialog.querySelector('[data-apply]')
+    const dimensions = dialog.querySelector('.speaker-crop-size')
+    let cropper
+    let confirmed = input.files
+    let selection = 0
 
-        if (!fileInput) return
+    container.querySelector('.eventyay-image-replace')?.addEventListener('click', () => input.click())
+    picker.addEventListener('click', event => {
+        if (event.target.tagName !== 'LABEL') input.click()
+    })
+    container.querySelector('.eventyay-image-delete')?.addEventListener('click', () => {
+        selection++
+        clear.checked = true
+        input.value = ''
+        confirmed = input.files
+        coordinates.value = ''
+        error.textContent = ''
+        preview.classList.add('d-none')
+        current.hidden = true
+        picker.hidden = false
+        container.classList.remove('has-image')
+        picker.querySelector('.eventyay-file-name').textContent = ''
+    })
 
-        if (replaceButton) {
-            replaceButton.addEventListener('click', () => fileInput.click())
-        }
-
-        if (picker) {
-            picker.addEventListener('click', (event) => {
-                if (event.target.tagName !== 'LABEL') fileInput.click()
+    function startCrop(files) {
+        const {naturalWidth: width, naturalHeight: height} = image
+        const side = Math.min(width, height)
+        zoom.value = 1
+        zoom.max = side / minSide
+        zoom.disabled = side === minSide
+        apply.disabled = true
+        dialog.showModal()
+        // Keep the entire square viewport covered. The maximum zoom leaves
+        // exactly 600 source pixels visible regardless of the screen size.
+        cropper = new Cropper(image, {
+            aspectRatio: 1,
+            viewMode: 3,
+            minContainerWidth: 0,
+            minContainerHeight: 0,
+            autoCropArea: 1,
+            dragMode: 'move',
+            cropBoxMovable: false,
+            cropBoxResizable: false,
+            toggleDragModeOnDblclick: false,
+            checkOrientation: false, // Native image decoding already applies EXIF orientation.
+            preview: dialog.querySelector('.speaker-crop-preview'),
+            crop(event) {
+                const size = Math.round(event.detail.width)
+                dimensions.textContent = `${size} \u00d7 ${size}`
+                apply.disabled = size < minSide
+            },
+            zoom(event) {
+                const factor = event.detail.ratio * side / cropper.getCropBoxData().width
+                if (factor > side / minSide + 1e-6 || factor < 1 - 1e-6) event.preventDefault()
+                else zoom.value = factor
+            },
+        })
+        apply.onclick = () => {
+            const data = cropper.getData()
+            const size = Math.round(data.width)
+            if (size < minSide) return
+            coordinates.value = JSON.stringify({
+                x: Math.max(0, Math.min(Math.round(data.x), width - size)),
+                y: Math.max(0, Math.min(Math.round(data.y), height - size)),
+                width: size,
+                height: size,
             })
+            confirmed = files
+            input.files = files
+            if (clear) clear.checked = false
+            const name = current && !current.hidden
+                ? current.querySelector('.eventyay-image-name')
+                : picker.querySelector('.eventyay-file-name')
+            name.textContent = name.title = files[0].name
+            const url = cropper.getCroppedCanvas({width: 240, height: 240}).toDataURL()
+            const link = preview.querySelector('a')
+            link.href = url
+            link.dataset.lightbox = url
+            preview.querySelector('img').src = url
+            preview.classList.remove('d-none')
+            dialog.close()
         }
+    }
 
-        fileInput.addEventListener('change', () => {
-            const files = fileInput.files
-            const chosen = files && files.length ? files[0].name : ''
-            if (nameSpan) nameSpan.textContent = chosen
-            if (!chosen) return
-            // A new upload and a clear signal together make Django raise
-            // FILE_INPUT_CONTRADICTION, so picking a file always cancels the delete.
-            if (clearCheckbox) clearCheckbox.checked = false
-            if (currentName && current && !current.hidden) {
-                currentName.textContent = chosen
-                currentName.title = chosen
+    zoom.addEventListener('input', () => {
+        const side = Math.min(image.naturalWidth, image.naturalHeight)
+        cropper.zoomTo(zoom.valueAsNumber * cropper.getCropBoxData().width / side)
+    })
+    stage.addEventListener('keydown', event => {
+        const moves = {ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5]}
+        if (moves[event.key]) {
+            event.preventDefault()
+            cropper.move(...moves[event.key])
+        }
+    })
+    dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close())
+    dialog.addEventListener('close', () => {
+        cropper.destroy()
+        cropper = null
+        apply.onclick = null
+        image.removeAttribute('src')
+    })
+
+    input.addEventListener('change', async () => {
+        const files = input.files
+        // Only Apply Crop commits the selection. Cancel (including Escape),
+        // validation failures and submissions during decoding keep the previous file.
+        input.files = confirmed
+        const file = files[0]
+        if (!file) return
+        const id = ++selection
+        const messages = error.dataset
+        error.textContent = ''
+        if (file.size > 10 * 1024 * 1024) {
+            error.textContent = messages.tooLarge
+            return
+        }
+        try {
+            const problem = checkFormat(await file.arrayBuffer(), messages)
+            if (id !== selection) return
+            if (problem) {
+                error.textContent = problem
+                return
             }
-        })
-
-        if (!deleteButton || !clearCheckbox) return
-
-        deleteButton.addEventListener('click', () => {
-            clearCheckbox.checked = true
-            clearCheckbox.dispatchEvent(new Event('change', { bubbles: true }))
-            fileInput.value = ''
-            if (nameSpan) nameSpan.textContent = ''
-            if (current) current.hidden = true
-            if (picker) picker.hidden = false
-            container.classList.remove('has-image')
-        })
+            const src = await readPhoto(file)
+            if (id !== selection) return
+            image.src = src
+            await image.decode()
+            if (id !== selection) return
+            const {naturalWidth: width, naturalHeight: height} = image
+            if (width * height > 40000000) error.textContent = messages.tooManyPixels
+            else if (Math.min(width, height) < minSide) {
+                error.textContent = messages.tooSmall.replace('%(width)d', width).replace('%(height)d', height)
+            } else startCrop(files)
+        } catch (err) {
+            if (id !== selection) return
+            console.error('Could not load speaker photo', err)
+            error.textContent = messages.invalid
+        }
     })
 }
 
-onReady(initFileInput)
-onReady(initImageInput)
+document.querySelectorAll('.avatar-form').forEach(initSpeakerPhoto)

@@ -54,6 +54,7 @@ from eventyay.common.social_links import parse_social_links_from_csv
 from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.consts import SizeKey
 from eventyay.helpers.countries import CachedCountries
+from eventyay.person.photos import MAX_BYTES, TOO_LARGE, prepare_speaker_photo
 
 
 class AmbiguousTimeError(ValueError):
@@ -1025,12 +1026,6 @@ def _set_external_avatar_url(profile: SpeakerProfile, avatar_url: str) -> list[s
         return []
     user = profile.user
 
-    # Determine file extension from URL
-    url_path = urlparse(avatar_url).path
-    ext = Path(url_path).suffix.lower()
-    if ext not in {'.jpg', '.jpeg', '.png', '.gif', '.webp'}:
-        ext = '.jpg'
-
     try:
         # Disable redirects so we can validate the final destination URL before
         # following it; this prevents open-redirect-assisted SSRF.
@@ -1051,17 +1046,14 @@ def _set_external_avatar_url(profile: SpeakerProfile, avatar_url: str) -> list[s
         response.raise_for_status()
 
         # Guard against huge files (10 MB cap)
-        max_bytes = 10 * 1024 * 1024
         chunks = []
         total = 0
         for chunk in response.iter_content(chunk_size=65536):
             total += len(chunk)
-            if total > max_bytes:
-                raise ValueError('Avatar image exceeds 10 MB limit')
+            if total > MAX_BYTES:
+                raise ImportExecutionError(TOO_LARGE)
             chunks.append(chunk)
         content = b''.join(chunks)
-        if not content:
-            raise ValueError('Empty response body')
     except (requests.exceptions.RequestException, ValueError):
         log_event('talk', 'connection.get', OUTCOME_FAILURE, error_code='avatar_download', backend='talkimport')
         logger.warning('Could not download avatar for user %s', user.pk)
@@ -1080,9 +1072,11 @@ def _set_external_avatar_url(profile: SpeakerProfile, avatar_url: str) -> list[s
         user.save(update_fields=['profile'])
         return []
 
-    filename = f'avatar_{user.code or user.pk}{ext}'
-    # save=False: the caller saves the row first, then queues the photo processing.
-    profile.photo.save(filename, ContentFile(content), save=False)
+    try:
+        photo = prepare_speaker_photo(ContentFile(content))
+    except ValidationError as exc:
+        raise ImportExecutionError(exc.messages[0]) from exc
+    profile.photo.save(photo.name, photo, save=False)
     return ['photo']
 
 
