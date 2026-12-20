@@ -141,6 +141,8 @@ def test_platform_icon_validation_accepts_png_webp_and_safe_svg():
         ('file-href.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><a href="file:///etc/passwd"></a></svg>'),
         ('style-import.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><style>@import url(https://example.invalid/x.css);</style></svg>'),
         ('fill-url.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://example.invalid/x.svg#x)"/></svg>'),
+        ('fill-escaped-url.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(https://example.invalid/x.svg#g)"/></svg>'),
+        ('fill-comment-url.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(/*x*/https://example.invalid/x.svg#g)"/></svg>'),
         ('xml-stylesheet.svg', b'<?xml-stylesheet type="text/css" href="https://example.invalid/x.css"?><svg xmlns="http://www.w3.org/2000/svg"/>'),
         ('xxe.svg', b'<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg>&xxe;</svg>'),
         ('not-svg.svg', b'<html><body>not an svg</body></html>'),
@@ -438,3 +440,49 @@ def test_platform_info_language_switcher_add_and_remove_locales():
     last_resp = admin_client.post(remove_url, data={'locale': 'en'})
     assert last_resp.status_code == 302
     assert [code for code, _name in GlobalSettingsForm().platform_locale_choices] == ['en']
+
+
+@pytest.mark.django_db
+def test_platform_name_preserves_submitted_locale_order_after_concurrent_removal():
+    gs = GlobalSettingsObject().settings
+    gs.set('platform_name_locales', ['de'])
+    gs.set(PLATFORM_NAME_SETTING, LazyI18nString({'de': 'Old German'}))
+
+    # Simulate Tab A submitting [en, de] after Tab B removed 'en' from stored settings.
+    form = GlobalSettingsForm(
+        data={
+            'anti_abuse_provider': 'disabled',
+            'email_vendor': 'smtp',
+            'platform_name_locales': ['en', 'de'],
+            f'{PLATFORM_NAME_SETTING}_0': 'English Brand',
+            f'{PLATFORM_NAME_SETTING}_1': 'Deutscher Name',
+        },
+    )
+    assert form.is_valid(), form.errors
+    form.save()
+
+    saved = GlobalSettingsObject().settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+    assert saved.data.get('en') == 'English Brand'
+    assert saved.data.get('de') == 'Deutscher Name'
+
+
+@pytest.mark.django_db
+def test_platform_icon_clear_checkbox_stays_checked_on_invalid_submit():
+    upload_form = GlobalSettingsForm(
+        data={'anti_abuse_provider': 'disabled', 'email_vendor': 'smtp'},
+        files={PLATFORM_ICON_SETTING: make_raster_icon('PNG', 'brand.png')},
+    )
+    assert upload_form.is_valid(), upload_form.errors
+    upload_form.save()
+
+    # Submit with reset checked but an invalid required field so the bound form re-renders.
+    invalid_form = GlobalSettingsForm(
+        data={
+            'anti_abuse_provider': 'not-a-valid-provider',
+            'email_vendor': 'smtp',
+            f'{PLATFORM_ICON_SETTING}-clear': 'on',
+        },
+    )
+    assert not invalid_form.is_valid()
+    rendered = str(invalid_form[PLATFORM_ICON_SETTING])
+    assert 'checked' in rendered

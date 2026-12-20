@@ -156,11 +156,16 @@ class GlobalSettingsForm(SettingsForm):
 
     def _resolve_platform_locales(self, args, kwargs) -> list[str]:
         valid_by_lower = {code.lower(): code for code, _label in settings.LANGUAGES}
-        locales = get_platform_name_locales(self.obj.settings)
+        locales: list[str] = []
+        # Preserve submitted positional order first so I18nFormField.compress() maps
+        # platform_name_0, platform_name_1, ... to the exact locales rendered in the form.
         for lang in self._submitted_platform_locales(args, kwargs):
             canonical = valid_by_lower.get(lang.lower())
             if canonical and canonical not in locales:
                 locales.append(canonical)
+        for lang in get_platform_name_locales(self.obj.settings):
+            if lang not in locales:
+                locales.append(lang)
         return locales
 
     @property

@@ -49,6 +49,7 @@ FORBIDDEN_SVG_TAGS = frozenset({
     'animatetransform',
     'set',
 })
+CSS_COMMENT_PATTERN = re.compile(r'/\*.*?\*/', re.DOTALL)
 CSS_URL_PATTERN = re.compile(r'url\s*\(\s*[\'"]?([^\'"()\s]+)', re.IGNORECASE)
 CSS_DANGEROUS_PATTERN = re.compile(r'expression\s*\(|@import', re.IGNORECASE)
 CSS_PRESENTATION_ATTRS = frozenset({
@@ -67,9 +68,13 @@ CSS_PRESENTATION_ATTRS = frozenset({
 def has_unsafe_css_resource(css_text: str) -> bool:
     if not css_text:
         return False
-    if CSS_DANGEROUS_PATTERN.search(css_text):
+    # Reject CSS backslash escapes (e.g. u\72l(...), \@import) that can obfuscate function names.
+    if '\\' in css_text:
         return True
-    for match in CSS_URL_PATTERN.finditer(css_text):
+    normalized_css = CSS_COMMENT_PATTERN.sub('', css_text)
+    if CSS_DANGEROUS_PATTERN.search(normalized_css):
+        return True
+    for match in CSS_URL_PATTERN.finditer(normalized_css):
         target = re.sub(r'[\x00-\x20]', '', unquote(match.group(1) or ''))
         if not target.startswith('#'):
             return True

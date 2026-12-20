@@ -8,7 +8,7 @@
 {% if widget.is_initial and not widget.required %}
   <div class='checkbox form-image-clear platform-icon-clear-option'>
     <label for='{{ widget.checkbox_id }}'>
-      <input type='checkbox' name='{{ widget.checkbox_name }}' id='{{ widget.checkbox_id }}'{% if widget.attrs.disabled %} disabled{% endif %} />
+      <input type='checkbox' name='{{ widget.checkbox_name }}' id='{{ widget.checkbox_id }}'{% if widget.attrs.disabled %} disabled{% endif %}{% if widget.attrs.checked %} checked{% endif %} />
       {{ widget.clear_checkbox_label }}
     </label>
   </div>
