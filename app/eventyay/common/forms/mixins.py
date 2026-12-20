@@ -776,11 +776,55 @@ class QuestionFieldsMixin:
             return field
         return None
 
+    def question_applies(self, question):
+        """Whether a question currently applies from the cleaned parent answers."""
+        parent_id = question.dependency_question_id
+        if not parent_id:
+            return True
+        parent_name = f'question_{parent_id}'
+        parent_field = self.fields.get(parent_name)
+        if parent_field is None or not hasattr(parent_field, 'question'):
+            return False
+        if not self.question_applies(parent_field.question):
+            return False
+        if parent_name not in self.cleaned_data:
+            return False
+        parent_value = self.cleaned_data[parent_name]
+        if isinstance(parent_value, OtherChoice):
+            parent_value = parent_value.options
+        values = question.dependency_values
+        if parent_value is None or parent_value == '':
+            return False
+        if isinstance(parent_value, bool):
+            return ('True' in values and parent_value) or ('False' in values and not parent_value)
+        if isinstance(parent_value, str):
+            return parent_value in values
+        if hasattr(parent_value, '__iter__'):
+            return any((str(v.pk) if hasattr(v, 'pk') else str(v)) in values for v in parent_value)
+        if hasattr(parent_value, 'pk'):
+            return str(parent_value.pk) in values
+        return str(parent_value) in values
+
     def save_questions(self, key, value):
         """Receives a key and value from cleaned_data."""
-        from eventyay.base.models import Answer, TalkQuestionTarget
+        from eventyay.base.models import Answer, TalkQuestionTarget, TalkQuestionVariant
 
         field = self.fields[key]
+        if field.question.variant == TalkQuestionVariant.BOOLEAN and self.question_applies(field.question):
+            # An unchecked checkbox is omitted from POST and cleans to False.
+            # Persist that False so later pages can tell No from unanswered.
+            value = 'True' if value else 'False'
+            if field.answer:
+                self._save_to_answer(field, field.answer, value)
+            else:
+                answer = Answer(
+                    review=(self.review if field.question.target == TalkQuestionTarget.REVIEWER else None),
+                    submission=(self.submission if field.question.target == TalkQuestionTarget.SUBMISSION else None),
+                    person=(self.speaker if field.question.target == TalkQuestionTarget.SPEAKER else None),
+                    question=field.question,
+                )
+                self._save_to_answer(field, answer, value)
+            return
         if field.answer:
             # We already have a cached answer object, so we don't
             # have to create a new one

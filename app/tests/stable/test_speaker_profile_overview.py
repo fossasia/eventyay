@@ -197,6 +197,66 @@ def test_empty_follow_up_is_shown_when_its_parent_answer_applies(
 
 
 @pytest.mark.django_db
+def test_unchecked_boolean_is_saved_as_false_and_false_follow_up_stays_visible(
+    authenticated_client, user, event, profile
+):
+    parent = create_question(event, 'Need a visa?', TalkQuestionVariant.BOOLEAN)
+    false_follow_up = create_question(
+        event, 'Why not?', dependency_question=parent, dependency_values=['False']
+    )
+    true_follow_up = create_question(
+        event, 'Which visa?', dependency_question=parent, dependency_values=['True']
+    )
+    hidden_boolean = create_question(
+        event,
+        'Need an invitation letter?',
+        TalkQuestionVariant.BOOLEAN,
+        dependency_question=parent,
+        dependency_values=['True'],
+    )
+
+    edit_page = get_page(authenticated_client, event.urls.user_edit)
+    assert edit_page.select_one(f'[name="question_{false_follow_up.pk}"]')
+    assert edit_page.select_one(f'[name="question_{parent.pk}"]').has_attr('checked') is False
+
+    response = authenticated_client.post(
+        event.urls.user_edit,
+        {'form': 'profile', 'fullname': 'Ana Speaker', 'biography': '<p>Builds open tools</p>'},
+    )
+    assert response.status_code == 302
+    assert response['Location'] == event.urls.user
+
+    with scope(event=event):
+        saved = {answer.question_id: answer.answer for answer in Answer.objects.filter(person=user)}
+    assert saved[parent.pk] == 'False'
+    assert hidden_boolean.pk not in saved
+
+    fields = get_fields(get_page(authenticated_client, event.urls.user))
+    assert fields[f'question_{parent.pk}'][0].get_text(strip=True).lower() == 'no'
+    assert fields[f'question_{false_follow_up.pk}'][0].get_text(strip=True) == 'Not provided'
+    assert f'question_{true_follow_up.pk}' not in fields
+    assert f'question_{hidden_boolean.pk}' not in fields
+
+    checked = authenticated_client.post(
+        event.urls.user_edit,
+        {
+            'form': 'profile',
+            'fullname': 'Ana Speaker',
+            'biography': '<p>Builds open tools</p>',
+            f'question_{parent.pk}': 'on',
+        },
+    )
+    assert checked.status_code == 302
+    with scope(event=event):
+        assert Answer.objects.get(question=parent, person=user).answer == 'True'
+    fields = get_fields(get_page(authenticated_client, event.urls.user))
+    assert fields[f'question_{parent.pk}'][0].get_text(strip=True).lower() == 'yes'
+    assert f'question_{false_follow_up.pk}' not in fields
+    assert fields[f'question_{true_follow_up.pk}'][0].get_text(strip=True) == 'Not provided'
+    assert fields[f'question_{hidden_boolean.pk}'][0].get_text(strip=True).lower() == 'no'
+
+
+@pytest.mark.django_db
 def test_follow_up_of_a_choice_question_applies_for_the_selected_option(authenticated_client, user, event, profile):
     parent = create_question(event, 'Travel', TalkQuestionVariant.CHOICES)
     with scope(event=event):
