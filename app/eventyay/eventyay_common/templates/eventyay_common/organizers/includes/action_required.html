@@ -18,7 +18,7 @@
         <div class='od-action-desc'>
           <p class='od-action-summary'>{{ card.description }}</p>
           {% if card.visible_events %}
-            <ul class='od-action-events'>
+            <ul class='od-action-events'{% if card.events_anchor %} id='{{ card.events_anchor }}'{% endif %}>
               {% for item in card.visible_events %}
                 <li class='od-action-event-item'>
                   <a class='od-action-event-link' href='{{ item.url }}'>{{ item.name }}</a>

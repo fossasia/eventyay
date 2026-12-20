@@ -98,6 +98,9 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
                 )
             )
             queryset = self.filter_range(queryset)
+            if self.request.GET.get('missing_reviews') == '1':
+                missing_ids = get_missing_reviews(event, user).values_list('pk', flat=True)
+                queryset = queryset.filter(pk__in=missing_ids)
             user_reviews = Review.objects.filter(user=user, submission_id=OuterRef('pk')).values('score')
             queryset = (
                 annotate_reviewer_access(queryset, event, user)

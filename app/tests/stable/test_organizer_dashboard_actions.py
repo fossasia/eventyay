@@ -200,7 +200,7 @@ def test_single_event_actions_link_directly_to_filtered_views(organizer_client, 
         kwargs={'organizer': organizer.slug, 'event': event.slug},
     )
     expected_cancel = f'{orders_base}?status=rc'
-    expected_reviews = f'{event.orga_urls.reviews}?state=submitted'
+    expected_reviews = f'{event.orga_urls.reviews}?state=submitted&missing_reviews=1'
     expected_unconfirmed = f'{event.orga_urls.submissions}?state=accepted'
     expected_schedule = str(event.orga_urls.schedule)
     expected_outbox = str(event.orga_urls.outbox)
@@ -293,14 +293,10 @@ def test_multiple_events_show_per_event_counts_and_update_on_resolution(
     assert response.status_code == 200
     cards = _cards_by_title(response.content.decode())
 
-    expected_top_orders_pa = (
-        f"{reverse('control:event.orders', kwargs={'organizer': organizer.slug, 'event': event_b.slug})}"
-        '?status=pa'
-    )
     approval_card = cards['Orders need approval']
     assert approval_card['count'] == 3
-    assert approval_card['cta_text'] == 'Review Orders>'
-    assert approval_card['cta_url'] == expected_top_orders_pa
+    assert approval_card['cta_text'] == 'Choose an event>'
+    assert approval_card['cta_url'] == '#od-events-orders-need-approval'
     assert [(item['name'], item['meta']) for item in approval_card['events']] == [
         ('WikiConference', '2 pending orders'),
         ('Wikimania 2027', '1 pending order'),
@@ -436,7 +432,11 @@ def test_action_required_respects_permissions_and_track_limits(client, organizer
     readonly_resp = client.get(f'{dashboard_url}?refresh=1')
     assert readonly_resp.status_code == 200
     readonly_cards = _cards_by_title(readonly_resp.content.decode())
-    assert 'Orders need approval' not in readonly_cards
+    assert readonly_cards['Orders need approval']['count'] == 1
+    assert readonly_cards['Orders need approval']['events'][0]['name'] == event.name
+    assert readonly_cards['Orders need approval']['cta_url'].endswith(
+        f'/control/event/{organizer.slug}/{event.slug}/orders/?status=pa'
+    )
     assert 'Draft events incomplete' not in readonly_cards
     assert 'Proposals requiring review' not in readonly_cards
 
@@ -448,6 +448,12 @@ def test_action_required_respects_permissions_and_track_limits(client, organizer
     assert reviewer_cards['Proposals requiring review']['count'] == 1
     assert reviewer_cards['Proposals requiring review']['events'][0]['name'] == event.name
     assert sub_allowed.event.slug in reviewer_cards['Proposals requiring review']['cta_url']
+    assert 'missing_reviews=1' in reviewer_cards['Proposals requiring review']['cta_url']
+    review_list = client.get(reviewer_cards['Proposals requiring review']['cta_url'])
+    assert review_list.status_code == 200
+    review_html = review_list.content.decode()
+    assert sub_allowed.title in review_html
+    assert 'Already Reviewed' not in review_html
 
 
 @pytest.mark.django_db
@@ -721,9 +727,11 @@ def test_draft_only_organizer_and_past_draft_cta_excludes_published_past_events(
     draft_card = mixed_cards['Draft events incomplete']
     assert draft_card['count'] == 2
     assert 'status=past' not in draft_card['cta_url']
-    cta_resp = organizer_client.get(draft_card['cta_url'])
-    assert cta_resp.status_code == 200
-    assert published_past.name not in cta_resp.content.decode()
+    assert draft_card['cta_url'] == '#od-events-draft-events-incomplete'
+    for item in draft_card['events']:
+        event_resp = organizer_client.get(item['url'])
+        assert event_resp.status_code == 200
+        assert published_past.name not in event_resp.content.decode()
 
 
 @pytest.mark.django_db
@@ -1109,9 +1117,10 @@ def test_duplicate_wip_schedule_and_uneditable_drafts_and_empty_team_track_acces
     with scope(event=event):
         assert Schedule.objects.filter(pk__in=[primary_wip.pk, duplicate_wip.pk]).count() == 2
 
-    # Uneditable third draft keeps CTA on per-event path instead of Review Drafts list.
+    # Uneditable third draft keeps CTA on the per-event overview instead of Review Drafts list.
     draft_card = cards['Draft events incomplete']
     assert draft_card['count'] == 2
     assert 'status=draft' not in draft_card['cta_url']
-    assert draft_card['cta_text'] == 'Open Draft Event>'
+    assert draft_card['cta_url'] == '#od-events-draft-events-incomplete'
+    assert draft_card['cta_text'] == 'Choose an event>'
     assert {item['name'] for item in draft_card['events']} == {event.name, draft_2.name}

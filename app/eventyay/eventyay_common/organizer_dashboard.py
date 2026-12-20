@@ -41,6 +41,11 @@ from eventyay.multidomain.urlreverse import build_absolute_uri
 MAX_VISIBLE_ACTION_EVENTS = 4
 
 
+def _action_events_anchor(title: str) -> str:
+    slug = ''.join(ch.lower() if ch.isalnum() else '-' for ch in title)
+    return 'od-events-' + '-'.join(part for part in slug.split('-') if part)
+
+
 class ActionEventItem(TypedDict):
     name: str
     count: int
@@ -68,6 +73,7 @@ class ActionRequiredCard(TypedDict, total=False):
     visible_events: list[ActionEventItem]
     overflow_events: list[ActionEventItem]
     overflow_events_count: int
+    events_anchor: str
     action_links: list[ActionLink]
 
 
@@ -152,6 +158,7 @@ def build_event_action_card(
     total_count = sum(item['count'] for item in affected_events)
     visible_events = affected_events[:MAX_VISIBLE_ACTION_EVENTS]
     overflow_events = affected_events[MAX_VISIBLE_ACTION_EVENTS:]
+    events_anchor = _action_events_anchor(title)
 
     if len(affected_events) == 1:
         card_url = affected_events[0]['url']
@@ -160,8 +167,9 @@ def build_event_action_card(
         card_url = multi_url
         card_cta = multi_cta
     else:
-        card_url = affected_events[0]['url']
-        card_cta = cta
+        # Keep every affected event reachable from the card overview.
+        card_url = f'#{events_anchor}'
+        card_cta = _('Choose an event')
 
     return {
         'title': title,
@@ -175,6 +183,7 @@ def build_event_action_card(
         'visible_events': visible_events,
         'overflow_events': overflow_events,
         'overflow_events_count': len(overflow_events),
+        'events_anchor': events_anchor,
     }
 
 
@@ -266,6 +275,7 @@ def build_event_action_cards(
     reviewer_event_ids: Sequence[int],
     team_limits: Sequence[TeamLimitEntry] | None = None,
     manage_mail_event_ids: Sequence[int] | None = None,
+    view_order_event_ids: Sequence[int] | None = None,
 ) -> list[ActionRequiredCard]:
     """Build event-scoped actionable cards using batched cross-event queries."""
     slug = organizer.slug
@@ -273,6 +283,7 @@ def build_event_action_cards(
     cards: list[ActionRequiredCard] = []
 
     change_order_id_set = set(change_order_event_ids)
+    view_order_id_set = set(view_order_event_ids or ()) | change_order_id_set
     settings_id_set = set(settings_event_ids)
     proposal_id_set = set(proposal_event_ids)
     reviewer_id_set = set(reviewer_event_ids)
@@ -312,6 +323,7 @@ def build_event_action_cards(
     now = timezone.now()
 
     change_order_ids: list[int] = []
+    view_order_ids: list[int] = []
     proposal_ids: list[int] = []
     reviewer_ids: list[int] = []
     mail_ids: list[int] = (
@@ -331,6 +343,8 @@ def build_event_action_cards(
                     has_past_draft = True
             else:
                 has_uneditable_draft = True
+        if eid in view_order_id_set:
+            view_order_ids.append(eid)
         if eid in change_order_id_set:
             change_order_ids.append(eid)
         if eid in proposal_id_set:
@@ -350,10 +364,10 @@ def build_event_action_cards(
     talk_ids = list(dict.fromkeys([*proposal_ids, *reviewer_ids]))
 
     with scopes_disabled():
-        if change_order_ids:
+        if view_order_ids:
             for row in (
                 Order.objects.filter(
-                    event_id__in=change_order_ids,
+                    event_id__in=view_order_ids,
                     status=Order.STATUS_PENDING,
                     require_approval=True,
                 )
@@ -363,6 +377,7 @@ def build_event_action_cards(
                 if row['total']:
                     approval_counts[row['event_id']] = row['total']
 
+        if change_order_ids:
             annotated_orders = Order.annotate_overpayments(
                 Order.objects.filter(event_id__in=change_order_ids),
                 refunds=False,
@@ -520,7 +535,7 @@ def build_event_action_cards(
                 event_obj = events_by_id[eid]
                 review_counts[eid] = len(combined_pks)
                 if rev_pks:
-                    review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted'
+                    review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted&missing_reviews=1'
                 elif can_list_reviews_by_event.get(eid) and eid in active_phase_by_event:
                     review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted&review-count=0,0'
                 else:
@@ -841,6 +856,7 @@ def build_action_required_cards(
     reviewer_event_ids: Sequence[int],
     team_limits: Sequence[TeamLimitEntry] | None = None,
     manage_mail_event_ids: Sequence[int] | None = None,
+    view_order_event_ids: Sequence[int] | None = None,
 ) -> list[ActionRequiredCard]:
     """Build permission-filtered actionable cards with per-event breakdowns."""
     cards = build_event_action_cards(
@@ -855,6 +871,7 @@ def build_action_required_cards(
         reviewer_event_ids=reviewer_event_ids,
         team_limits=team_limits,
         manage_mail_event_ids=manage_mail_event_ids,
+        view_order_event_ids=view_order_event_ids,
     )
     if integrations_card := build_integrations_card(
         devices_url=devices_url,
@@ -1217,6 +1234,7 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
         reviewer_event_ids=reviewer_event_ids,
         team_limits=team_limits,
         manage_mail_event_ids=manage_mail_event_ids,
+        view_order_event_ids=order_event_ids,
     )
 
     has_meaningful_data = bool(
