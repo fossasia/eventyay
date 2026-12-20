@@ -2986,15 +2986,15 @@ wheels = [
 
 [[package]]
 name = "pytest-env"
-version = "1.11.0"
+version = "1.11.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pytest" },
     { name = "python-dotenv" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/87/74/a962b74bd30be415c90cb8883980b5578ffefdb1fbb2f02d3d6d7862e0fc/pytest_env-1.11.0.tar.gz", hash = "sha256:b81ca08112684f94f2220638ed1c3799164c352acb6b4c6e22005390e164fc7f", size = 69881, upload-time = "2026-12-14T03:51:27.96Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1a/84/70f2a1e004b5f3bb47ed3fc1185659b6c3dd515f6c81fdec54a2c134e353/pytest_env-1.11.1.tar.gz", hash = "sha256:265186129e8dca177d4a0a61807431f8f838316058912dad84fa1bdc60e8bebb", size = 70313, upload-time = "2026-12-14T23:54:56.018Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/79/b2/316784863766e81f7e1699c7f6b57a774628d69425f520e1af41a731c292/pytest_env-1.11.0-py3-none-any.whl", hash = "sha256:02e7293099b82510d764c3f63351c50d4e2cd6dadafa987ad6dc5668596b2c14", size = 67320, upload-time = "2026-12-14T03:51:26.878Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/2f/17222b6197b76f300a7f52ab86f305244671a0d141e966a8fe8441671f76/pytest_env-1.11.1-py3-none-any.whl", hash = "sha256:398e505db53d938ece71b5662b6b8bc561d2b30aec767e0750c82c80c353144b", size = 67961, upload-time = "2026-12-14T23:54:54.621Z" },
 ]
 
 [[package]]
