@@ -173,6 +173,18 @@ def test_schedule_frab_json_export(
     # validate(instance=orga_content, schema=schedule_schema_json)
 
 
+@pytest.mark.parametrize(
+    "minutes,expected",
+    [(30, "003000"), (90, "013000"), (120, "020000")],
+)
+def test_pentabarf_export_duration_format(minutes, expected):
+    from eventyay.base.models import TalkSlot
+
+    start = timezone.now()
+    slot = TalkSlot(start=start, end=start + timedelta(minutes=minutes))
+    assert slot.pentabarf_export_duration == expected
+
+
 @pytest.mark.django_db
 @pytest.mark.usefixtures("break_slot")
 def test_schedule_frab_xcal_export(slot, client, django_assert_max_num_queries):
