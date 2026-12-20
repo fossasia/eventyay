@@ -58,7 +58,7 @@
               {% translate 'Send email' %}
             </a>
           {% endif %}
-          {% if can_edit_speaker %}
+          {% if can_edit_speaker and not profile.removed_at %}
             <a href='{{ profile.orga_urls.edit }}' class='btn btn-info{% if can_remove_speaker_details %} mr-2{% endif %} mb-2'>
               <i class='fa fa-edit' aria-hidden='true'></i>
               {{ phrases.base.edit }}

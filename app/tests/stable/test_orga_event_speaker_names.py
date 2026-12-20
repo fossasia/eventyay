@@ -491,6 +491,33 @@ def test_remove_speaker_without_sessions_deletes_profile_and_keeps_account(
 
 
 @pytest.mark.django_db
+def test_remove_details_clears_availability_hides_edit_and_repeat_delete_redirects(orga_client, event):
+    speaker = _user('availability-removed@example.com', 'Account Name')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=speaker, display_name='Available Speaker')
+        profile.availabilities.create(
+            event=event, start=timezone.now(), end=timezone.now() + timedelta(hours=2)
+        )
+    url = profile.orga_urls.remove_details
+
+    response = orga_client.post(url, data={'action': 'remove_details', 'profile_id': profile.pk})
+    assert response.status_code == 302
+    with scope(event=event):
+        assert not profile.availabilities.exists()
+    detail_response = orga_client.get(profile.orga_urls.base)
+    assert detail_response.status_code == 200
+    assert profile.orga_urls.edit not in detail_response.text
+
+    response = orga_client.post(url, data={'action': 'delete_profile', 'profile_id': profile.pk})
+    assert response.status_code == 302
+    with scope(event=event):
+        assert not SpeakerProfile.objects.filter(event=event, user=speaker).exists()
+    response = orga_client.post(url, data={'action': 'delete_profile', 'profile_id': profile.pk})
+    assert response.status_code == 302
+    assert response.url == str(event.orga_urls.speakers)
+
+
+@pytest.mark.django_db
 def test_api_update_rejects_removed_speaker_profile(event):
     speaker = _user('removed-api@example.com', 'Account Name')
     with scope(event=event):

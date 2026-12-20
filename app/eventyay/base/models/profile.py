@@ -160,7 +160,7 @@ class SpeakerProfile(PretalxModel):
 
     def remove_event_details(self, *, actor) -> bool:
         """Clear this event's profiles; leave the account and session links intact."""
-        from eventyay.base.models import Answer, TalkQuestionTarget, User
+        from eventyay.base.models import Answer, Availability, TalkQuestionTarget, User
 
         with transaction.atomic(), scope(event=self.event):
             if self.user_id is not None:
@@ -187,6 +187,7 @@ class SpeakerProfile(PretalxModel):
                 profile.social_links.all().delete()
                 profile.save(update_fields=[*fields, 'is_featured', 'removed_at'])
 
+            Availability.objects.filter(event=self.event, person__in=profiles).delete()
             answers = Answer.objects.filter(
                 question__event=self.event, question__target=TalkQuestionTarget.SPEAKER, person_id=self.user_id,
             )

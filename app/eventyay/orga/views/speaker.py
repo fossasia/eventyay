@@ -974,6 +974,15 @@ class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
     def handle_no_permission(self):
         raise PermissionDenied
 
+    def dispatch(self, request, *args, **kwargs):
+        try:
+            return super().dispatch(request, *args, **kwargs)
+        except Http404:
+            if request.method == 'POST' and request.user.has_perm('base.orga_update_submission', request.event):
+                messages.warning(request, _('This speaker was already removed from this event.'))
+                return redirect(request.event.orga_urls.speakers)
+            raise
+
     @cached_property
     def linked_sessions(self):
         event = self.request.event
