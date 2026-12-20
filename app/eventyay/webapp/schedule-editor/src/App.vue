@@ -2069,7 +2069,6 @@ async function editorSave(): Promise<void> {
           editorSessionError.value = $t('Another edit to this break is in progress. Please wait a moment.')
         } else if (!result.reconciled || !result.matchesSnapshot) {
           editorSession.value = null
-          editorSessionWaiting.value = false
           showScheduleActionError(getGroupedWriteErrorMessage(result))
         } else {
           editorSessionError.value = $t('Failed to save. Please try again.')
@@ -2077,7 +2076,6 @@ async function editorSave(): Promise<void> {
         return
       }
       editorSession.value = null
-      editorSessionWaiting.value = false
       try {
         await fetchAdditionalScheduleData()
       } catch {
