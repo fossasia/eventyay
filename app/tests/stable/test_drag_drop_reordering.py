@@ -31,6 +31,7 @@ from eventyay.base.models import (
 from eventyay.base.models.product import ProductAddOn
 from eventyay.base.services.tickets import (
     PENDING_REORDER_CACHE_CLEAR_KEY,
+    clear_event_cache_safe,
     retry_pending_reorder_cache_clears,
 )
 
@@ -893,6 +894,26 @@ def test_reorder_tolerates_cache_clear_failure_and_concurrent_edit_preserves_pos
         object=event, key=PENDING_REORDER_CACHE_CLEAR_KEY
     ).exists()
 
+    # A concurrent newer failure marker written during cache.clear() is not deleted by an older clear
+    Event_SettingsStore.objects.update_or_create(
+        object=event, key=PENDING_REORDER_CACHE_CLEAR_KEY, defaults={'value': 'older-token'}
+    )
+
+    def clear_while_newer_marker_written():
+        Event_SettingsStore.objects.update_or_create(
+            object=event, key=PENDING_REORDER_CACHE_CLEAR_KEY, defaults={'value': 'newer-token'}
+        )
+
+    with patch('eventyay.base.cache.ObjectRelatedCache.clear', side_effect=clear_while_newer_marker_written):
+        assert clear_event_cache_safe(event) is True
+    assert (
+        Event_SettingsStore.objects.filter(object=event, key=PENDING_REORDER_CACHE_CLEAR_KEY)
+        .values_list('value', flat=True)
+        .first()
+        == 'newer-token'
+    )
+    Event_SettingsStore.objects.filter(object=event, key=PENDING_REORDER_CACHE_CLEAR_KEY).delete()
+
     # DatabaseError during marker cleanup or lookup does not fail a committed or no-op reorder
     with (
         patch.object(Event_SettingsStore.objects, 'filter', side_effect=DatabaseError('db hiccup')),
@@ -1197,6 +1218,9 @@ assert.strictEqual(dndSortable.disabled, true, 'scope must lock immediately whil
     dndKeydownHandler({ key: 'ArrowUp', target: dndC.handle, preventDefault() {} });
     await Promise.resolve();
     await Promise.resolve();
+    // Seed stale boundary attributes while the request is pending so recovery assertions detect regressions
+    dndList.dataset.dndHasPrev = 'false';
+    dndList.dataset.dndNextId = 'D';
     resolveCrossPageFetch({ ok: false, status: 409, json: async () => ({ error: 'stale' }) });
     await new Promise(resolve => setImmediate(resolve));
     await new Promise(resolve => setImmediate(resolve));

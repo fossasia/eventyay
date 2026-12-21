@@ -1,5 +1,6 @@
 import logging
 import os
+import uuid
 
 from django.core.cache.backends.base import InvalidCacheBackendError
 from django.core.files.base import ContentFile
@@ -258,8 +259,22 @@ def invalidate_cache(event: Event, product: int = None, provider: str = None, or
 PENDING_REORDER_CACHE_CLEAR_KEY = '_pending_reorder_cache_clear'
 
 
-def clear_event_cache_safe(event: Event) -> bool:
+def clear_event_cache_safe(event: Event, expected_token: str | None = None) -> bool:
     """Clear event cache after reorder, persisting a DB retry marker if cache is unreachable."""
+    seen_token = expected_token
+    if seen_token is None:
+        try:
+            seen_token = (
+                Event_SettingsStore.objects.filter(
+                    object=event,
+                    key=PENDING_REORDER_CACHE_CLEAR_KEY,
+                )
+                .values_list('value', flat=True)
+                .first()
+            )
+        except DatabaseError:
+            logger.exception('Failed to read pending cache invalidation marker for event %s', event.pk)
+            seen_token = None
     try:
         event.cache.clear()
     except (RedisError, OSError, TimeoutError, InvalidCacheBackendError):
@@ -268,32 +283,38 @@ def clear_event_cache_safe(event: Event) -> bool:
             Event_SettingsStore.objects.update_or_create(
                 object=event,
                 key=PENDING_REORDER_CACHE_CLEAR_KEY,
-                defaults={'value': '1'},
+                defaults={'value': uuid.uuid4().hex},
             )
         except DatabaseError:
             logger.exception('Failed to persist pending cache invalidation marker for event %s', event.pk)
         return False
-    try:
-        Event_SettingsStore.objects.filter(
-            object=event,
-            key=PENDING_REORDER_CACHE_CLEAR_KEY,
-        ).delete()
-    except DatabaseError:
-        logger.exception('Failed to remove pending cache invalidation marker for event %s', event.pk)
+    if seen_token is not None:
+        try:
+            Event_SettingsStore.objects.filter(
+                object=event,
+                key=PENDING_REORDER_CACHE_CLEAR_KEY,
+                value=seen_token,
+            ).delete()
+        except DatabaseError:
+            logger.exception('Failed to remove pending cache invalidation marker for event %s', event.pk)
     return True
 
 
 def flush_pending_event_cache_clear(event: Event) -> None:
     try:
-        has_pending = Event_SettingsStore.objects.filter(
-            object=event,
-            key=PENDING_REORDER_CACHE_CLEAR_KEY,
-        ).exists()
+        pending_token = (
+            Event_SettingsStore.objects.filter(
+                object=event,
+                key=PENDING_REORDER_CACHE_CLEAR_KEY,
+            )
+            .values_list('value', flat=True)
+            .first()
+        )
     except DatabaseError:
         logger.exception('Failed to check pending cache invalidation marker for event %s', event.pk)
         return
-    if has_pending:
-        clear_event_cache_safe(event)
+    if pending_token is not None:
+        clear_event_cache_safe(event, expected_token=pending_token)
 
 
 @receiver(periodic_task, dispatch_uid='tickets.retry_pending_reorder_cache_clears')
@@ -303,4 +324,4 @@ def retry_pending_reorder_cache_clears(sender, **kwargs):
             Event_SettingsStore.objects.filter(key=PENDING_REORDER_CACHE_CLEAR_KEY).select_related('object')
         )
     for entry in pending_entries:
-        clear_event_cache_safe(entry.object)
+        clear_event_cache_safe(entry.object, expected_token=entry.value)
