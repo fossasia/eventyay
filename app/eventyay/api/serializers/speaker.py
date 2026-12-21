@@ -342,7 +342,7 @@ class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
                 instance.photo_thumbnail_tiny = None
                 instance.photo.save(Path(avatar.name).name, avatar, save=False)
                 instance.save(update_fields=['photo', 'photo_thumbnail', 'photo_thumbnail_tiny'])
-                instance.queue_photo_processing()
+                instance.queue_photo_processing(processed=True)
         return instance
 
     def validate_email(self, value):
