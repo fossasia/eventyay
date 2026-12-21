@@ -38,6 +38,10 @@ def delete_organizer_data(organizer_id: int, user_id: int | None = None) -> None
     event_ids = list(organizer.events.order_by('pk').values_list('pk', flat=True))
 
     try:
+        # Each event commits separately. Check the entire organizer before removing the first event.
+        blocked = Event.awaiting_file_deletion().filter(organizer=organizer).first()
+        if blocked:
+            raise ProtectedError('Retry pending file deletions before deleting this organizer.', [blocked])
         for event_id in event_ids:
             try:
                 event = Event.objects.select_related('organizer').get(pk=event_id)
