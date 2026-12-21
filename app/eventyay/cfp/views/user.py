@@ -27,8 +27,10 @@ from eventyay.base.models import (
     SpeakerInvitation,
     SpeakerInvitationMailStates,
     SpeakerInvitationStates,
+    SpeakerProfile,
     Submission,
     SubmissionStates,
+    User,
 )
 from eventyay.base.models.mail import MailTemplateRoles
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
@@ -132,8 +134,26 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
                     organizer=self.request.event.organizer.slug,
                     event=self.request.event.slug,
                 )
-        elif self.questions_form.is_bound and self.questions_form.is_valid():
-            self.questions_form.save()
+        elif self.questions_form.is_bound:
+            with scope(event=self.request.event), transaction.atomic():
+                # Lock User before SpeakerProfile (same order as delete_event_profile and add_speaker).
+                User.objects.select_for_update().filter(pk=request.user.pk).first()
+                profile = (
+                    SpeakerProfile.objects.select_for_update()
+                    .filter(event=self.request.event, user=request.user)
+                    .order_by('-pk')
+                    .first()
+                )
+                if profile and profile.removed_at:
+                    messages.error(self.request, _('Your speaker profile was removed and can no longer be edited.'))
+                    return redirect(
+                        'cfp:event.user.view',
+                        organizer=self.request.event.organizer.slug,
+                        event=self.request.event.slug,
+                    )
+                if not self.questions_form.is_valid():
+                    return super().get(request, *args, **kwargs)
+                self.questions_form.save()
             if self.questions_form.has_changed():
                 self.request.event.cache.set('rebuild_schedule_export', True, None)
         else:
@@ -747,6 +767,8 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
             return redirect(self.request.event.urls.user)
 
         with scope(event=self.request.event), transaction.atomic():
+            # Lock User before Submission (same order as delete_event_profile and add_speaker).
+            User.objects.select_for_update().filter(pk=self.request.user.pk).first()
             locked_submission = type(submission).all_objects.select_for_update().get(pk=submission.pk)
             token = kwargs.get('invitation') or self.kwargs.get('invitation')
             if token and (
