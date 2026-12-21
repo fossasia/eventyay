@@ -145,43 +145,36 @@ export default {
 					this.$router.replace({name: 'admin:chat:item', params: {roomId: this.roomId}})
 					return
 				}
-				await this.applyProviderFromQuery()
+				this.applyProviderFromQuery()
 			} catch (error) {
 				this.error = error
 				this.errorCode = error?.code || error?.message || String(error)
 				console.error(error)
 			}
 		},
-		async applyProvider(roomTypeId) {
+		applyProvider(roomTypeId) {
 			if (this.inferredType) return
 			if (!this.availableProviders.some(provider => provider.roomTypeId === roomTypeId)) return
 			const type = getRoomTypeById(roomTypeId)
 			if (!type) return
-			const previousModuleConfig = this.config.module_config
+			// Keep the choice on the form until Save. Leaving the page drops it.
 			applyVideoProviderToConfig(this.config, type)
-			try {
-				const updated = await api.call('room.config.patch', {
-					room: this.config.id,
-					module_config: this.config.module_config
-				})
-				Object.assign(this.config, updated)
-			} catch (error) {
-				this.config.module_config = previousModuleConfig
-				console.error('Failed to apply video provider: %o', error)
-			}
 		},
-		async applyProviderFromQuery() {
+		applyProviderFromQuery() {
 			const roomTypeId = this.$route.query.provider
 			if (!roomTypeId) return
-			await this.applyProvider(roomTypeId)
-			if (this.$route.query.provider) {
+			// A saved room no longer needs the selection in the URL.
+			// Clearing it before the room is saved remounts this page and drops the draft.
+			if (this.inferredType) {
 				const query = { ...this.$route.query }
 				delete query.provider
 				this.$router.replace({ query })
+				return
 			}
+			this.applyProvider(roomTypeId)
 		},
 		addVideoProvider(provider) {
-			return this.applyProvider(provider.roomTypeId)
+			this.applyProvider(provider.roomTypeId)
 		},
 		roomDeleted() {
 			this.$router.replace({name: 'admin:rooms:index'})
