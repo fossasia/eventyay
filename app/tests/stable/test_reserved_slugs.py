@@ -123,13 +123,27 @@ def test_unknown_and_expired_invite_links_are_not_found(client, invite):
 
 
 @pytest.mark.django_db
-def test_organizer_pages_take_precedence_over_invite_links(client, invite):
+def test_live_invite_links_take_precedence_over_organizer_pages(client, invite):
     Organizer.objects.create(name='Token-shaped', slug=INVITE_TOKEN.lower())
 
+    response = client.get(f'/{INVITE_TOKEN}/')
+    assert response.status_code == 302
+    assert response['Location'] == room_url(invite)
+
+    invite.expires = now() - timedelta(minutes=1)
+    with scope(event=invite.event):
+        invite.save()
     # Organizer pages match the short form case-insensitively, like before.
     response = client.get(f'/{INVITE_TOKEN}/')
     assert response.status_code == 302
     assert response['Location'] == f'/{INVITE_TOKEN.lower()}/'
+
+
+@pytest.mark.django_db
+def test_token_shaped_organizer_page_is_reachable_without_an_invite(client):
+    Organizer.objects.create(name='Token-shaped', slug='meetup')
+
+    assert client.get('/meetup/').status_code == 200
 
 
 @pytest.mark.django_db
