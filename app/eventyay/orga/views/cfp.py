@@ -45,13 +45,12 @@ from eventyay.cfp.flow import (
     CfPFlow,
     get_field_default,
     get_flow_field_entry,
-    get_flow_field_texts,
     get_flow_step_entry,
     get_flow_step_texts,
+    get_overview_field_texts,
 )
 from eventyay.common.forms import I18nFormSet
 from eventyay.common.language import get_language_choices_native_with_ui_name
-from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.common.session_video import (
     exclude_session_video_from_cfp_questions,
     sync_session_video_question_texts,
@@ -207,6 +206,8 @@ class CfPForms(EventPermissionRequired, TemplateView):
         )
         sform = self.sform
 
+        field_labels, field_help_texts = get_overview_field_texts(self.request.event, self.request.LANGUAGE_CODE)
+
         def get_field_data(targets, config_key):
             questions = exclude_session_video_from_cfp_questions(
                 TalkQuestion.all_objects.filter(
@@ -234,7 +235,13 @@ class CfPForms(EventPermissionRequired, TemplateView):
 
             data = []
             for q in ordered_questions:
-                data.append({'question': q, 'field': sform[f'question_{q.pk}']})
+                key = f'question_{q.pk}'
+                data.append({
+                    'question': q,
+                    'field': sform[key],
+                    'label': field_labels.get(key, q.question),
+                    'help_text': field_help_texts.get(key, q.help_text),
+                })
             return data
 
         context['custom_session_fields'] = get_field_data([TalkQuestionTarget.SUBMISSION], 'session')
@@ -282,49 +289,6 @@ class CfPForms(EventPermissionRequired, TemplateView):
             'availabilities': availabilities_count,
             'social_links': social_links_count,
         }
-
-        field_labels = {}
-        field_help_texts = {}
-        for key in FIELD_STEP_MAP:
-            texts = get_flow_field_texts(event, key, self.request.LANGUAGE_CODE)
-            field_labels[key] = texts.label
-            field_help_texts[key] = texts.help_text
-
-        try:
-            if event.cfp_flow:
-                config = event.cfp_flow.config
-                if isinstance(config, dict) and 'steps' in config:
-                    for step_data in config['steps'].values():
-                        if isinstance(step_data, dict) and 'fields' in step_data:
-                            fields_data = step_data['fields']
-                            items = fields_data if isinstance(fields_data, list) else fields_data.values()
-                            for field_data in items:
-                                if isinstance(field_data, dict) and 'key' in field_data:
-                                    f_key = field_data['key']
-                                    if f_key in FIELD_STEP_MAP:
-                                        continue
-                                    if 'label' in field_data and field_data['label']:
-                                        lbl = field_data['label']
-                                        if hasattr(lbl, 'localize'):
-                                            val = lbl.localize(self.request.LANGUAGE_CODE)
-                                        elif isinstance(lbl, dict):
-                                            val = lbl.get(self.request.LANGUAGE_CODE)
-                                        else:
-                                            val = str(lbl)
-                                        if val:
-                                            field_labels[f_key] = val
-                                    if 'help_text' in field_data and field_data['help_text'] is not None:
-                                        ht = field_data['help_text']
-                                        if hasattr(ht, 'localize'):
-                                            val = ht.localize(self.request.LANGUAGE_CODE)
-                                        elif isinstance(ht, dict):
-                                            val = ht.get(self.request.LANGUAGE_CODE)
-                                        else:
-                                            val = str(ht)
-                                        if val is not None:
-                                            field_help_texts[f_key] = sanitize_rich_text(str(val))
-        except (KeyError, AttributeError, TypeError, ValueError, json.JSONDecodeError) as e:
-            logger.warning('Failed to parse cfp_flow config for event %s: %s', event.id, e)
 
         context['field_labels'] = field_labels
         context['question_texts'] = field_labels

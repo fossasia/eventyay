@@ -417,13 +417,23 @@ urlpatterns = [
                         [
                             path(
                                 '',
-                                speaker.SpeakerDetail.as_view(),
+                                speaker.SpeakerDetailView.as_view(),
                                 name='speakers.view',
+                            ),
+                            path(
+                                'edit',
+                                speaker.SpeakerDetail.as_view(),
+                                name='speakers.edit',
                             ),
                             path(
                                 'reset',
                                 speaker.SpeakerPasswordReset.as_view(),
                                 name='speakers.reset',
+                            ),
+                            path(
+                                'remove-details',
+                                speaker.SpeakerRemoveDetails.as_view(),
+                                name='speakers.remove_details',
                             ),
                             path(
                                 'toggle-arrived',
