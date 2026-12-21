@@ -1445,3 +1445,138 @@ def test_orders_filter_workflow_has_no_leave_site_warning(client, owner, organiz
     html = resp.content.decode()
     assert 'filter-form' in html
     assert 'jquery.are-you-sure.js' not in html
+
+
+def test_review_assignment_direction_switch_guards_dirty_form_in_node():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to verify reviewAssignment.js behavior.'
+
+    node_script = r"""
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+
+const [unsavedPath, reviewAssignmentPath] = process.argv.slice(1);
+
+const docListeners = {};
+const selectListeners = {};
+const modalCalls = [];
+let nextModalResult = false;
+let nativeSubmits = 0;
+
+class FakeEl {
+    constructor(tag, attrs = {}) {
+        this.tagName = tag.toUpperCase();
+        this.attrs = { ...attrs };
+        this.name = attrs.name || '';
+        this.id = attrs.id || '';
+        this.type = attrs.type || '';
+        this.value = attrs.value ?? '';
+        this.defaultValue = attrs.defaultValue ?? this.value;
+        this.checked = Boolean(attrs.checked);
+        this.defaultChecked = Object.prototype.hasOwnProperty.call(attrs, 'defaultChecked')
+            ? Boolean(attrs.defaultChecked)
+            : this.checked;
+        this.elements = [];
+        this.parentElement = null;
+    }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    getAttribute(k) { return this.hasAttribute(k) ? String(this.attrs[k]) : null; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    addEventListener(t, fn) { (selectListeners[t] = selectListeners[t] || []).push(fn); }
+    closest(sel) {
+        if (sel === 'form') return this.tagName === 'FORM' ? this : this.form || null;
+        return null;
+    }
+}
+
+const directionForm = new FakeEl('form', { id: 'direction', method: 'get' });
+const directionSelect = new FakeEl('select', { name: 'direction', value: 'reviewer' });
+directionSelect.form = directionForm;
+directionForm.elements.push(directionSelect);
+
+const assignmentForm = new FakeEl('form', { method: 'post', id: 'assignment-form' });
+const assignmentInput = new FakeEl('input', { type: 'text', name: 'assign', defaultValue: '', value: '' });
+assignmentInput.form = assignmentForm;
+assignmentForm.elements.push(assignmentInput);
+
+const dispatch = (type, payload) => {
+    const evt = {
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        ...payload,
+    };
+    const handlers = (docListeners[type] || []).slice().sort((a, b) => Number(b.cap) - Number(a.cap));
+    handlers.forEach((entry) => entry.fn(evt));
+    return evt;
+};
+
+directionForm.requestSubmit = () => {
+    const evt = dispatch('submit', { target: directionForm });
+    if (!evt.defaultPrevented) nativeSubmits += 1;
+};
+directionForm.submit = () => { nativeSubmits += 1; };
+
+globalThis.window = {
+    location: new URL('http://testserver/orga/event/evt/reviews/assign/'),
+    addEventListener() {},
+    setTimeout,
+    clearTimeout,
+    showConfirmDialog(opts) {
+        modalCalls.push(opts);
+        return Promise.resolve(nextModalResult);
+    },
+};
+globalThis.document = {
+    readyState: 'complete',
+    body: null,
+    addEventListener(t, fn, cap) {
+        docListeners[t] = docListeners[t] || [];
+        docListeners[t].push({ fn, cap: Boolean(cap) });
+    },
+    querySelector(sel) {
+        return sel === '#direction select' ? directionSelect : null;
+    },
+    querySelectorAll(sel) {
+        return sel === 'form' ? [directionForm, assignmentForm] : [];
+    },
+    getElementById: () => null,
+};
+globalThis.onReady = (fn) => fn();
+
+const mod = await import(pathToFileURL(unsavedPath).href);
+vm.runInThisContext(fs.readFileSync(reviewAssignmentPath, 'utf8'), { filename: reviewAssignmentPath });
+
+// Dirty the assignment POST form, then change #direction select.
+assignmentInput.value = 'reviewer-1';
+dispatch('input', { target: assignmentInput });
+assert.equal(mod.isDirty(assignmentForm), true);
+
+nextModalResult = false;
+directionSelect.value = 'submission';
+(selectListeners.change || []).forEach((fn) => fn({ target: directionSelect }));
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(modalCalls.length, 1, 'reviewAssignment direction change triggers unsaved guard');
+assert.equal(nativeSubmits, 0, 'cancelling confirm blocks direction form navigation submit');
+
+nextModalResult = true;
+(selectListeners.change || []).forEach((fn) => fn({ target: directionSelect }));
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(modalCalls.length, 2);
+assert.equal(nativeSubmits, 1, 'confirming allows direction form requestSubmit to proceed');
+"""
+    result = subprocess.run(
+        [
+            node,
+            '--input-type=module',
+            '-e',
+            node_script,
+            str(REPO_APP_DIR / 'eventyay/static/common/js/unsavedChanges.js'),
+            str(REPO_APP_DIR / 'eventyay/static/orga/js/reviewAssignment.js'),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, f'{result.stdout}\n{result.stderr}'

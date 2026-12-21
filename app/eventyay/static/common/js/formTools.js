@@ -817,7 +817,7 @@ const initTextarea = (element, other, limit) => {
         element.addEventListener("keydown", (ev) => {
             if (ev.key === "Enter" && ev.ctrlKey) {
                 ev.preventDefault()
-                element.form.submit()
+                typeof element.form.requestSubmit === "function" ? element.form.requestSubmit() : element.form.submit()
             }
         })
     } else {

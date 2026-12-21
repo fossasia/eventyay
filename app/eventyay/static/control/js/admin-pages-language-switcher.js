@@ -114,7 +114,11 @@
                 next.type = 'hidden'; next.name = 'next'; next.value = window.location.href;
                 form2.appendChild(next);
                 document.body.appendChild(form2);
-                form2.submit();
+                if (typeof form2.requestSubmit === 'function') {
+                    form2.requestSubmit();
+                } else {
+                    form2.submit();
+                }
             });
             pill.appendChild(removeBtn);
         });

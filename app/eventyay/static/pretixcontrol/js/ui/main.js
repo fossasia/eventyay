@@ -807,7 +807,12 @@ var form_handlers = function (el) {
     });
 
     el.find(".simple-subevent-choice").change(function () {
-        $(this).closest("form").submit();
+        var form = $(this).closest("form").get(0);
+        if (form && typeof form.requestSubmit === "function") {
+            form.requestSubmit();
+        } else if (form) {
+            form.submit();
+        }
     });
 
     el.find("input[name=basics-slug]").bind("keyup keydown change", function () {

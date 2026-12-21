@@ -19,6 +19,6 @@ try {
 const select = document.getElementById('navbar-language-select');
 if (select && select.form) {
     select.addEventListener('change', function () {
-        select.form.submit();
+        typeof select.form.requestSubmit === 'function' ? select.form.requestSubmit() : select.form.submit();
     });
 }
