@@ -273,18 +273,26 @@ def clear_event_cache_safe(event: Event) -> bool:
         except DatabaseError:
             logger.exception('Failed to persist pending cache invalidation marker for event %s', event.pk)
         return False
-    Event_SettingsStore.objects.filter(
-        object=event,
-        key=PENDING_REORDER_CACHE_CLEAR_KEY,
-    ).delete()
+    try:
+        Event_SettingsStore.objects.filter(
+            object=event,
+            key=PENDING_REORDER_CACHE_CLEAR_KEY,
+        ).delete()
+    except DatabaseError:
+        logger.exception('Failed to remove pending cache invalidation marker for event %s', event.pk)
     return True
 
 
 def flush_pending_event_cache_clear(event: Event) -> None:
-    if Event_SettingsStore.objects.filter(
-        object=event,
-        key=PENDING_REORDER_CACHE_CLEAR_KEY,
-    ).exists():
+    try:
+        has_pending = Event_SettingsStore.objects.filter(
+            object=event,
+            key=PENDING_REORDER_CACHE_CLEAR_KEY,
+        ).exists()
+    except DatabaseError:
+        logger.exception('Failed to check pending cache invalidation marker for event %s', event.pk)
+        return
+    if has_pending:
         clear_event_cache_safe(event)
 
 

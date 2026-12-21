@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from bs4 import BeautifulSoup
+from django.db import DatabaseError
 from django.test import Client
 from django.urls import reverse
 from django.utils.timezone import now
@@ -892,6 +893,33 @@ def test_reorder_tolerates_cache_clear_failure_and_concurrent_edit_preserves_pos
         object=event, key=PENDING_REORDER_CACHE_CLEAR_KEY
     ).exists()
 
+    # DatabaseError during marker cleanup or lookup does not fail a committed or no-op reorder
+    with (
+        patch.object(Event_SettingsStore.objects, 'filter', side_effect=DatabaseError('db hiccup')),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        cleanup_err_resp = client.post(
+            reorder_url,
+            data={'ids': [cat_a.pk, cat_b.pk]},
+            content_type='application/json',
+        )
+        lookup_err_resp = client.post(
+            reorder_url,
+            data={'ids': [cat_a.pk, cat_b.pk]},
+            content_type='application/json',
+        )
+    assert cleanup_err_resp.status_code == 200
+    assert lookup_err_resp.status_code == 200
+    # Restore [cat_b, cat_a] order so subsequent concurrent-edit assertion checks position=1
+    assert (
+        client.post(
+            reorder_url,
+            data={'ids': [cat_b.pk, cat_a.pk]},
+            content_type='application/json',
+        ).status_code
+        == 200
+    )
+
     # Editing a category while/after another editor reordered it preserves the new DB position
     edit_url = control_url(event, 'control:event.products.categories.edit', category=cat_a.pk)
     orig_get_object = ProductCategory.objects.get
@@ -1063,7 +1091,24 @@ global.Sortable = {
     },
 };
 global.DOMParser = class {
-    parseFromString() {
+    parseFromString(html) {
+        if (html && html.includes('data-dnd-url')) {
+            const serverList = {
+                dataset: { dndUrl: '/reorder/', dndHasPrev: 'true', dndPrevId: 'A' },
+                querySelectorAll(sel) {
+                    if (sel === ':scope > [data-dnd-id]') {
+                        return [{ dataset: { dndId: 'C' } }, { dataset: { dndId: 'D' } }];
+                    }
+                    return [];
+                },
+            };
+            return {
+                querySelectorAll(sel) {
+                    if (sel === '[data-dnd-url]') return [serverList];
+                    return [];
+                },
+            };
+        }
         return {
             body: {
                 querySelectorAll: () => [
@@ -1080,8 +1125,16 @@ global.AbortSignal = { timeout: () => undefined };
 
 let resolveCrossPageFetch;
 let fetchCalls = 0;
-global.fetch = () => {
+const fetchLog = [];
+global.fetch = (url, opts = {}) => {
     fetchCalls += 1;
+    fetchLog.push({ url, method: opts.method || 'GET', body: opts.body });
+    if ((opts.method || 'GET') === 'GET') {
+        return Promise.resolve({
+            ok: true,
+            text: async () => '<tbody data-dnd-url="/reorder/" data-dnd-has-prev="true" data-dnd-prev-id="A"></tbody>',
+        });
+    }
     return new Promise((resolve) => {
         resolveCrossPageFetch = resolve;
     });
@@ -1139,6 +1192,26 @@ assert.strictEqual(dndSortable.disabled, true, 'scope must lock immediately whil
     await new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(dndSortable.disabled, false, 'scope must unlock after cross-page failure');
     assert.deepStrictEqual(dndRows.map(r => r.dataset.dndId), ['C', 'D']);
+
+    // Trigger 409 Conflict and verify boundary attributes refresh from server HTML for the next retry
+    dndKeydownHandler({ key: 'ArrowUp', target: dndC.handle, preventDefault() {} });
+    await Promise.resolve();
+    await Promise.resolve();
+    resolveCrossPageFetch({ ok: false, status: 409, json: async () => ({ error: 'stale' }) });
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(dndList.dataset.dndPrevId, 'A', 'recovery must refresh data-dnd-prev-id');
+    assert.strictEqual(dndList.dataset.dndHasPrev, 'true', 'recovery must refresh data-dnd-has-prev');
+    assert.strictEqual(dndList.dataset.dndNextId, undefined, 'recovery must clear omitted data-dnd-next-id');
+
+    // Retry cross-page move and verify it sends the refreshed expected_neighbor_id
+    dndKeydownHandler({ key: 'ArrowUp', target: dndC.handle, preventDefault() {} });
+    await Promise.resolve();
+    await Promise.resolve();
+    const retryPayload = JSON.parse(fetchLog[fetchLog.length - 1].body);
+    assert.strictEqual(retryPayload.expected_neighbor_id, 'A', 'retry must use refreshed boundary neighbor');
+    resolveCrossPageFetch({ ok: true, status: 200, json: async () => ({ ok: true }) });
+    await new Promise(resolve => setImmediate(resolve));
 })().catch((err) => {
     console.error(err);
     process.exit(1);

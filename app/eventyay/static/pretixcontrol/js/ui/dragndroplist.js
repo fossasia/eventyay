@@ -143,12 +143,38 @@ async function syncOrderFromServer(targetLists) {
                 }
                 orderedRows.push(row)
             }
-            planned.push({ list, orderedRows })
+            const boundary = {
+                prevId: serverList.dataset.dndPrevId || '',
+                nextId: serverList.dataset.dndNextId || '',
+                hasPrev: serverList.dataset.dndHasPrev || '',
+                hasNext: serverList.dataset.dndHasNext || '',
+            }
+            planned.push({ list, orderedRows, boundary })
         }
 
-        for (const { list, orderedRows } of planned) {
+        for (const { list, orderedRows, boundary } of planned) {
             for (const row of orderedRows) {
                 list.appendChild(row)
+            }
+            if (boundary.prevId) {
+                list.dataset.dndPrevId = boundary.prevId
+            } else {
+                delete list.dataset.dndPrevId
+            }
+            if (boundary.nextId) {
+                list.dataset.dndNextId = boundary.nextId
+            } else {
+                delete list.dataset.dndNextId
+            }
+            if (boundary.hasPrev) {
+                list.dataset.dndHasPrev = boundary.hasPrev
+            } else {
+                delete list.dataset.dndHasPrev
+            }
+            if (boundary.hasNext) {
+                list.dataset.dndHasNext = boundary.hasNext
+            } else {
+                delete list.dataset.dndHasNext
             }
             confirmedOrders.set(list, orderedRows)
         }
@@ -219,24 +245,16 @@ function saveOrder(activeList, allLists) {
             setScopeRecovering(queue, true)
             try {
                 const synced = await syncOrderFromServer(targetLists)
-                if (synced) {
-                    showOrderError(
-                        queue,
-                        activeList,
-                        gettextSafe(
-                            'The connection was interrupted while saving. The displayed order has been refreshed from the server.'
-                        )
-                    )
-                } else {
+                if (!synced) {
                     restoreOrder(targetLists)
-                    showOrderError(
-                        queue,
-                        activeList,
-                        gettextSafe(
-                            'The new order could not be confirmed because of a network error or page change. Please reload the page to verify the current order.'
-                        )
-                    )
                 }
+                showOrderError(
+                    queue,
+                    activeList,
+                    gettextSafe(
+                        'The connection was interrupted while saving, and the change may still complete on the server. Please reload the page to confirm the current order.'
+                    )
+                )
             } finally {
                 queue.epoch += 1
                 setScopeRecovering(queue, false)
