@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@emoji-mart/data": "^1.2.1",
-    "@floating-ui/dom": "^1.6.0",
+    "@floating-ui/dom": "^1.8.1",
     "@mdi/font": "^7.4.47",
     "@popperjs/core": "^2.11.8",
     "@splidejs/splide": "^4.1.4",
