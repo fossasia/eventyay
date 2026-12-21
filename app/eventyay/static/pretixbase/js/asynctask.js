@@ -61,6 +61,35 @@ function _redirect_with_unsaved_guard(url, submittedForm) {
     location.href = url;
 }
 
+function _start_async_download(url, submittedForm) {
+    "use strict";
+    var api = window.eventyayUnsavedChanges;
+    if (!api || typeof api.hasOtherDirty !== "function" || !api.hasOtherDirty(submittedForm)) {
+        location.href = url;
+        return;
+    }
+    // Trigger attachment downloads via a hidden iframe when another form has unsaved edits
+    // so downloads keep working without navigating away or triggering a leave confirmation.
+    var $iframe = $("#async-download-iframe");
+    if ($iframe.length === 0) {
+        $iframe = $('<iframe id="async-download-iframe" style="visibility:hidden; position:absolute; width:1px; height:1px; left:-9999px;"></iframe>');
+        $("body").append($iframe);
+    }
+    $iframe.off("load").on("load", function () {
+        try {
+            var doc = this.contentDocument;
+            var contentType = doc && doc.contentType ? String(doc.contentType).toLowerCase() : "";
+            if (doc && (!contentType || contentType.indexOf("html") !== -1) && doc.body && doc.body.childNodes.length > 0) {
+                _redirect_with_unsaved_guard(url, submittedForm);
+            }
+        } catch (e) {
+            console.debug("asynctask: failed to inspect download iframe, falling back to guarded navigation", e);
+            _redirect_with_unsaved_guard(url, submittedForm);
+        }
+    });
+    $iframe.attr("src", url);
+}
+
 function async_task_check() {
     "use strict";
     $.ajax(
@@ -106,9 +135,9 @@ function async_task_check_callback(data, jqXHR, status) {
             return;
         }
         if (async_task_is_download && data.success) {
-            location.href = data.redirect;
+            _start_async_download(data.redirect, submittedForm);
         } else {
-            _redirect_with_unsaved_guard(data.redirect, submittedForm);
+            _redirect_with_unsaved_guard(data.redirect, data.success === false ? null : submittedForm);
         }
         return;
     } else if (typeof data.percentage === "number") {
@@ -212,9 +241,9 @@ function async_task_callback(data, jqXHR, status) {
             return;
         }
         if (async_task_is_download && data.success) {
-            location.href = data.redirect;
+            _start_async_download(data.redirect, submittedForm);
         } else {
-            _redirect_with_unsaved_guard(data.redirect, submittedForm);
+            _redirect_with_unsaved_guard(data.redirect, data.success === false ? null : submittedForm);
         }
         return;
     }

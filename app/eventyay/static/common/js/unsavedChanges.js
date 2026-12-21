@@ -105,23 +105,43 @@ const shouldSkipField = (field) => {
     return false
 }
 
-const serializeFieldValue = (field) => {
+const serializeFieldValue = (field, useDefaults = false) => {
     const tagName = field.tagName.toUpperCase()
     const type = (field.type || '').toLowerCase()
     if (tagName === 'INPUT' && (type === 'checkbox' || type === 'radio')) {
-        return field.checked ? `1:${String(field.value ?? 'on')}` : '0'
+        const isChecked = useDefaults && 'defaultChecked' in field ? field.defaultChecked : field.checked
+        return isChecked ? `1:${String(field.value ?? 'on')}` : '0'
     }
-    if (tagName === 'SELECT' && field.multiple) {
-        const selected = []
+    if (tagName === 'SELECT') {
         const options = field.options || []
-        for (let i = 0; i < options.length; i += 1) {
-            if (options[i].selected) {
-                selected.push(String(options[i].value ?? ''))
+        if (field.multiple) {
+            const selected = []
+            for (let i = 0; i < options.length; i += 1) {
+                const isSelected =
+                    useDefaults && 'defaultSelected' in options[i] ? options[i].defaultSelected : options[i].selected
+                if (isSelected) {
+                    selected.push(String(options[i].value ?? ''))
+                }
             }
+            return selected.join('\u0000')
         }
-        return selected.join('\u0000')
+        if (useDefaults && options.length > 0 && 'defaultSelected' in options[0]) {
+            let fallbackOption = null
+            for (let i = 0; i < options.length; i += 1) {
+                if (options[i].defaultSelected) {
+                    return String(options[i].value ?? '')
+                }
+                if (!fallbackOption && !options[i].disabled) {
+                    fallbackOption = options[i]
+                }
+            }
+            return fallbackOption ? String(fallbackOption.value ?? '') : ''
+        }
     }
     if (tagName === 'INPUT' && type === 'file') {
+        if (useDefaults) {
+            return ''
+        }
         const files = field.files || []
         const tokens = []
         for (let i = 0; i < files.length; i += 1) {
@@ -130,10 +150,13 @@ const serializeFieldValue = (field) => {
         }
         return tokens.join('\u0000')
     }
+    if (useDefaults && 'defaultValue' in field) {
+        return String(field.defaultValue ?? '')
+    }
     return String(field.value ?? '')
 }
 
-const snapshotForm = (form) => {
+const snapshotForm = (form, useDefaults = false) => {
     const entries = []
     const elements = form.elements || []
     for (let i = 0; i < elements.length; i += 1) {
@@ -142,7 +165,7 @@ const snapshotForm = (form) => {
             continue
         }
         const key = `${entries.length}:${field.name || field.id || field.type || field.tagName}`
-        entries.push([key, serializeFieldValue(field)])
+        entries.push([key, serializeFieldValue(field, useDefaults)])
     }
     return entries
 }
@@ -163,7 +186,16 @@ const ensureBaseline = (form) => {
     if (!isTrackableForm(form) || baselines.has(form)) {
         return
     }
-    baselines.set(form, snapshotForm(form))
+    baselines.set(form, snapshotForm(form, true))
+}
+
+const captureAllBaselines = () => {
+    if (typeof document === 'undefined') {
+        return
+    }
+    document.querySelectorAll('form').forEach((form) => {
+        ensureBaseline(form)
+    })
 }
 
 const evaluateForm = (form) => {
@@ -194,8 +226,12 @@ const markClean = (target) => {
         return
     }
     if (isFormElement(target)) {
-        baselines.delete(target)
-        dirtyForms.delete(target)
+        if (isTrackableForm(target)) {
+            resetBaseline(target)
+        } else {
+            baselines.delete(target)
+            dirtyForms.delete(target)
+        }
         return
     }
     if (target && typeof target.markClean === 'function') {
@@ -204,8 +240,12 @@ const markClean = (target) => {
     }
     if (!target && typeof document !== 'undefined') {
         document.querySelectorAll('form').forEach((form) => {
-            baselines.delete(form)
-            dirtyForms.delete(form)
+            if (isTrackableForm(form)) {
+                resetBaseline(form)
+            } else {
+                baselines.delete(form)
+                dirtyForms.delete(form)
+            }
         })
         customSources.forEach((source) => {
             if (typeof source.markClean === 'function') {
@@ -215,7 +255,7 @@ const markClean = (target) => {
     }
 }
 
-const resetBaseline = (form) => {
+const resetBaseline = (form, nextBaseline = null) => {
     if (!isFormElement(form)) {
         return
     }
@@ -224,8 +264,8 @@ const resetBaseline = (form) => {
         dirtyForms.delete(form)
         return
     }
-    baselines.set(form, snapshotForm(form))
-    dirtyForms.delete(form)
+    baselines.set(form, Array.isArray(nextBaseline) ? nextBaseline : snapshotForm(form))
+    evaluateForm(form)
 }
 
 const register = (source) => {
@@ -236,6 +276,7 @@ const register = (source) => {
         if (!isTrackableForm(source) && !source.hasAttribute('data-unsaved-ignore')) {
             source.setAttribute('data-unsaved-track', 'true')
         }
+        ensureBaseline(source)
         return source
     }
     if (typeof source.isDirty === 'function') {
@@ -455,6 +496,7 @@ const onInteractionStart = (event) => {
 const onFormMutation = (event) => {
     const form = resolveFormFromTarget(event.target)
     if (form) {
+        ensureBaseline(form)
         evaluateForm(form)
     }
 }
@@ -479,7 +521,7 @@ const findTargetIframe = (target) => {
     return null
 }
 
-const isPreviewResponseFailure = (iframe) => {
+const isPreviewResponseSuccess = (iframe) => {
     try {
         const doc = iframe.contentDocument
         if (!doc) {
@@ -487,9 +529,12 @@ const isPreviewResponseFailure = (iframe) => {
         }
         const contentType = String(doc.contentType || '').toLowerCase()
         if (contentType && !contentType.includes('html')) {
-            return false
+            return true
         }
-        return Boolean(doc.querySelector?.('.has-error, .alert-danger, .errorlist'))
+        if (doc.querySelector?.('embed[type="application/pdf"], object[type="application/pdf"]')) {
+            return true
+        }
+        return Boolean(doc.querySelector?.('[data-unsaved-preview-success]'))
     } catch (error) {
         console.debug('unsavedChanges: unable to inspect preview iframe document', { error })
         return false
@@ -503,13 +548,13 @@ const bindPreviewIframeLoad = (iframe) => {
     boundPreviewIframes.add(iframe)
     iframe.addEventListener('load', () => {
         const name = iframe.getAttribute('name')
-        const form = name ? pendingPreviewForms.get(name) : null
-        if (!form) {
+        const pending = name ? pendingPreviewForms.get(name) : null
+        if (!pending) {
             return
         }
         pendingPreviewForms.delete(name)
-        if (!isPreviewResponseFailure(iframe)) {
-            resetBaseline(form)
+        if (isPreviewResponseSuccess(iframe)) {
+            resetBaseline(pending.form, pending.baseline)
         }
     })
 }
@@ -578,7 +623,11 @@ const onFormSubmit = (event) => {
     if (target && target.toLowerCase() !== '_self') {
         const iframe = findTargetIframe(target)
         if (iframe) {
-            pendingPreviewForms.set(target, form)
+            ensureBaseline(form)
+            pendingPreviewForms.set(target, {
+                form,
+                baseline: snapshotForm(form),
+            })
             bindPreviewIframeLoad(iframe)
         }
         return
@@ -652,8 +701,12 @@ const initUnsavedChanges = () => {
         return
     }
     initialized = true
-    // Capture-phase interaction listeners record the pre-edit baseline before
-    // any widget or click handler mutates field values.
+    captureAllBaselines()
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', captureAllBaselines, { once: true })
+    }
+    // Capture-phase interaction listeners record baselines for dynamically added forms
+    // before any widget or click handler mutates field values.
     document.addEventListener('pointerdown', onInteractionStart, true)
     document.addEventListener('keydown', onInteractionStart, true)
     document.addEventListener('focusin', onInteractionStart, true)

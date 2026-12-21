@@ -152,7 +152,7 @@ const poll = () => {
                     activeForm = null
                     hide()
                     if (data.redirect) {
-                        redirectWithUnsavedGuard(data.redirect, submittedForm)
+                        redirectWithUnsavedGuard(data.redirect, data.success === false ? null : submittedForm)
                     }
                 }, 2000)
                 return
@@ -222,7 +222,7 @@ const submit = (form) => {
                 }
                 activeForm = null
                 hide()
-                redirectWithUnsavedGuard(data.redirect, submittedForm)
+                redirectWithUnsavedGuard(data.redirect, data.success === false ? null : submittedForm)
                 return
             }
             if (!data.check_url) {
