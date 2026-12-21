@@ -11,25 +11,12 @@ const INVISIBLE_CHARS_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u00ad
 const REQUIRED_SELECTOR = 'textarea[data-tiptap-profile][data-richtext-required="true"]'
 const FORM_ERROR_TEXT = 'We had trouble saving your input – Please see below for details.'
 
-function decodeBasicEntities(text) {
-  return String(text)
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&#160;/g, ' ')
-    .replace(/&#x0*a0;/gi, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-}
-
 function isEmptyRichText(html) {
   if (!html) return true
-  const text = decodeBasicEntities(String(html).replace(/<[^>]*>/g, ''))
-    .replace(INVISIBLE_CHARS_RE, '')
-    .replace(/\u00a0/g, ' ')
-    .trim()
-  return !text
+  // The template is never attached to the document. Only its text is inspected.
+  const template = document.createElement('template')
+  template.innerHTML = html
+  return !template.content.textContent.replace(INVISIBLE_CHARS_RE, '').trim()
 }
 
 function fieldAnchor(textarea) {

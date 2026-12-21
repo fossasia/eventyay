@@ -13,9 +13,11 @@ from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 from asgiref.sync import sync_to_async
+from celery.exceptions import CeleryError
 from channels.db import database_sync_to_async
 import icalendar
 import jwt
+from kombu.exceptions import KombuError
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.core.exceptions import MultipleObjectsReturned, SuspiciousFileOperation, ValidationError
@@ -28,7 +30,7 @@ from django.core.validators import (
     RegexValidator,
 )
 from django.db import models, transaction
-from django.db.models import Exists, OuterRef, Prefetch, Q, Subquery, Value
+from django.db.models import Exists, OuterRef, Prefetch, ProtectedError, Q, Subquery, Value
 from django.template.defaultfilters import date as _date
 from django.urls import reverse
 from django.utils.crypto import get_random_string
@@ -50,6 +52,7 @@ from eventyay.base.plugins import get_all_plugins
 from eventyay.base.reldate import RelativeDateWrapper
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.validators import EventSlugBanlistValidator
+from eventyay.common.exceptions import SendMailException
 from eventyay.common.language import LANGUAGE_NAMES
 from eventyay.common.text.path import path_with_hash, resolve_media_path as _resolve_media_path
 from eventyay.common.text.phrases import phrases
@@ -92,7 +95,6 @@ from .roomquestion import RoomQuestion
 from .systemlog import SystemLog
 
 
-TALK_HOSTNAME = settings.TALK_HOSTNAME
 logger = logging.getLogger(__name__)
 
 
@@ -2346,60 +2348,158 @@ class Event(
     def private_testmode_talks_enabled(self):
         return self.private_testmode and self.settings.get('private_testmode_talks', False, as_type=bool)
 
-    def send_orga_mail(self, text, stats=False, **kwargs):
-        from eventyay.base.models import QueuedMail
+    def get_orga_notification_emails(self) -> list[str]:
+        """Recipients for organizer system notices (new proposal, withdraw, etc.).
 
-        class SafeDict(dict):
-            def __missing__(self, key):
-                return '{' + key + '}'
+        Same resolution as the new-proposal organizer mail:
+        team members who can change event settings, then Reply-To / organizer
+        contact / From. Does not rely on the often-unset ``event.email`` field.
+        """
+        with scope(event=self):
+            emails = list(
+                filter(
+                    None,
+                    (
+                        self.teams.filter(can_change_event_settings=True)
+                        .values_list('members__email', flat=True)
+                        .distinct()
+                    ),
+                )
+            )
+        emails = [email.strip() for email in emails if email and email.strip()]
+        # Preserve first-seen order while dropping duplicates (case-insensitive).
+        unique_emails: list[str] = []
+        seen: set[str] = set()
+        for email in emails:
+            key = email.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            unique_emails.append(email)
+        if unique_emails:
+            return unique_emails
 
-        context = {
+        fallback_source = (
+            self.settings.get('mail_reply_to')
+            or self.organizer.settings.get('contact_mail')
+            or self.settings.mail_from
+        )
+        if not fallback_source:
+            return []
+        raw_fallback = next(
+            (address.strip() for address in str(fallback_source).split(',') if address.strip()),
+            None,
+        )
+        return [raw_fallback] if raw_fallback else []
+
+    def _orga_notice_url_context(self):
+        return {
             'event_dashboard': self.orga_urls.base.full() if hasattr(self, 'orga_urls') else '',
             'event_review': self.orga_urls.reviews.full() if hasattr(self, 'orga_urls') else '',
             'event_schedule': self.orga_urls.schedule.full() if hasattr(self, 'orga_urls') else '',
             'event_submissions': self.orga_urls.submissions.full() if hasattr(self, 'orga_urls') else '',
             'event_team': self.orga_urls.team_settings.full() if hasattr(self, 'orga_urls') else '',
         }
+
+    def _orga_notice_stats_context(self):
         with scope(event=self):
-            context['submission_count'] = self.submissions.all().count() if hasattr(self, 'submissions') else 0
-            if stats:
-                context.update(
-                    {
-                        'talk_count': (
-                            self.current_schedule.talks.filter(is_visible=True).count()
-                            if self.current_schedule
-                            else 0
-                        ),
-                        'review_count': self.reviews.count() if hasattr(self, 'reviews') else 0,
-                        'schedule_count': (
-                            max(0, self.schedules.count() - 1)
-                            if hasattr(self, 'schedules')
-                            else 0
-                        ),
-                        'mail_count': (
-                            self.queued_mails.filter(sent__isnull=False).count()
-                            if hasattr(self, 'queued_mails')
-                            else 0
-                        ),
-                    }
-                )
-        if kwargs:
-            context.update(kwargs)
-
-        with override(self.locale):
-            try:
-                formatted_text = str(text).format_map(SafeDict(context))
-            except (ValueError, KeyError, IndexError):
-                formatted_text = str(text)
-
-            mail = QueuedMail(
-                event=self,
-                subject=_('News from your content system'),
-                text=formatted_text,
-                to=self.email,
-                locale=self.locale,
+            context = {
+                'submission_count': self.submissions.all().count() if hasattr(self, 'submissions') else 0,
+            }
+            context.update(
+                {
+                    'talk_count': (
+                        self.current_schedule.talks.filter(is_visible=True).count()
+                        if self.current_schedule
+                        else 0
+                    ),
+                    'review_count': self.reviews.count() if hasattr(self, 'reviews') else 0,
+                    'schedule_count': (
+                        max(0, self.schedules.count() - 1) if hasattr(self, 'schedules') else 0
+                    ),
+                    'mail_count': (
+                        self.queued_mails.filter(sent__isnull=False, is_system_notice=False).count()
+                        if hasattr(self, 'queued_mails')
+                        else 0
+                    ),
+                }
             )
-            mail.send()
+        return context
+
+    def create_orga_notice_mails(
+        self,
+        role,
+        *,
+        context_kwargs=None,
+        submission=None,
+        stats=False,
+        extra_context=None,
+    ):
+        """Persist organizer notices from an editable mail template; does not deliver."""
+        context_kwargs = dict(context_kwargs or {})
+        context_kwargs.setdefault('event', self)
+
+        merge = self._orga_notice_url_context()
+        if stats:
+            merge.update(self._orga_notice_stats_context())
+        if extra_context:
+            merge.update(extra_context)
+
+        template = self.get_mail_template(role)
+        recipients = self.get_orga_notification_emails()
+        if not recipients:
+            return []
+
+        scheduled_at = now()
+        mails = []
+        submission_list = [submission] if submission else None
+        with scope(event=self):
+            for recipient in recipients:
+                mail_obj = template.to_mail(
+                    user=recipient,
+                    event=self,
+                    context_kwargs=context_kwargs,
+                    context=merge,
+                    skip_queue=False,
+                    commit=True,
+                    locale=self.locale,
+                    submissions=submission_list,
+                    is_system_notice=True,
+                )
+                if mail_obj.scheduled_at is None:
+                    mail_obj.scheduled_at = scheduled_at
+                    mail_obj.save(update_fields=['scheduled_at'])
+                mails.append(mail_obj)
+        return mails
+
+    def deliver_orga_mails(self, mails):
+        """Deliver already-persisted organizer notices.
+
+        Delivery failures are logged and skipped so a broker outage cannot erase
+        the durable QueuedMail row or block callers that already committed state.
+        """
+        with scope(event=self):
+            for mail in mails:
+                try:
+                    mail.send()
+                except (SendMailException, KombuError, CeleryError, OSError):
+                    logger.exception(
+                        'Failed to deliver organizer notice pk=%s to %s',
+                        mail.pk,
+                        mail.to,
+                    )
+
+    def send_orga_notice_from_template(self, role, *, context_kwargs=None, submission=None, stats=False, extra_context=None):
+        mails = self.create_orga_notice_mails(
+            role,
+            context_kwargs=context_kwargs,
+            submission=submission,
+            stats=stats,
+            extra_context=extra_context,
+        )
+        if mails:
+            self.deliver_orga_mails(mails)
+        return mails
 
     def _component_presale_status(self, *, published: bool, private_testmode_enabled: bool, testmode: bool):
         if private_testmode_enabled:
@@ -2640,8 +2740,21 @@ class Event(
             if issue:
                 raise ValidationError(issue)
 
+    @classmethod
+    def awaiting_file_deletion(cls):
+        return cls.objects.filter(
+            Q(anonymizationfiledeletion__isnull=False)
+            | (
+                Q(ticketing_anonymization_run__isnull=False)
+                & ~Q(ticketing_anonymization_run__pending_file_deletions=[])
+            )
+        )
+
+    def has_pending_file_deletions(self):
+        return Event.awaiting_file_deletion().filter(pk=self.pk).exists()
+
     def allow_delete(self):
-        return not self.orders.exists() and not self.invoices.exists()
+        return not self.orders.exists() and not self.invoices.exists() and not self.has_pending_file_deletions()
 
     @scopes_disabled()
     def delete_sub_objects(self):
@@ -2658,13 +2771,17 @@ class Event(
         from eventyay.base.models.submission import Submission
         from eventyay.base.models.systemlog import SystemLog
 
+        if self.has_pending_file_deletions():
+            raise ProtectedError(_('Retry pending file deletions before deleting this event.'), [self])
+
         self.cartposition_set.filter(addon_to__isnull=False).delete()
         self.cartposition_set.all().delete()
         self.queued_mails.all().delete()
 
         answers = Answer.objects.filter(question__event=self)
         for answer in answers.only('pk', 'answer_file').iterator():
-            answer._delete_files()
+            if answer.answer_file:
+                transaction.on_commit(answer._delete_files, robust=True)
         answers.delete()
         AnswerOption.objects.filter(question__event=self).delete()
 
@@ -2673,14 +2790,17 @@ class Event(
 
         resources = Resource.objects.filter(submission__event=self)
         for resource in resources.only('pk', 'resource').iterator():
-            resource._delete_files()
+            if resource.resource:
+                transaction.on_commit(resource._delete_files, robust=True)
         resources.delete()
 
         for domain in self.domains.all().iterator():
             domain.delete()
 
         for stored_file in StoredFile.objects.filter(event=self).iterator():
-            stored_file.full_delete()
+            if stored_file.file:
+                transaction.on_commit(lambda file=stored_file.file: file.delete(save=False), robust=True)
+            stored_file.delete()
 
         self.bbbserver_set.update(event_exclusive=None)
         self.janusserver_set.update(event_exclusive=None)
@@ -3582,7 +3702,9 @@ class Event(
 
         :class:`~eventyay.base.models.mail.QueuedMail` objects.
         """
-        return self.queued_mails.filter(sent__isnull=True, is_draft=False).count()
+        return self.queued_mails.filter(
+            sent__isnull=True, is_draft=False, is_system_notice=False
+        ).count()
 
 
 class EventExtraLink(OrderedModel, PretalxModel):
@@ -4012,6 +4134,13 @@ class EventView(models.Model):
         indexes = [models.Index(fields=['start'])]
 
 
+class AnonymizationFileDeletion(models.Model):
+    event = models.ForeignKey(Event, on_delete=models.PROTECT)
+    path = models.CharField(max_length=255)
+
+    objects = ScopedManager(event='event')
+
+
 class EventAnonymizationRun(models.Model):
     class Trigger(models.TextChoices):
         MANUAL = 'manual', _('Manual')
@@ -4034,6 +4163,8 @@ class EventAnonymizationRun(models.Model):
     snapshot_expires = models.DateTimeField(null=True, db_index=True)
     restored_at = models.DateTimeField(null=True)
     pending_file_deletions = models.JSONField(default=list)
+    # The anonymization logic version applied to the event-level records of a completed run.
+    records_version = models.PositiveSmallIntegerField(default=0)
     started = models.DateTimeField(auto_now_add=True)
     finished = models.DateTimeField(null=True)
     error = models.TextField(blank=True)

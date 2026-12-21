@@ -2,6 +2,9 @@
 .c-room-edit-form
 	.scroll-wrapper(v-scrollbar.y="")
 		.ui-form-body
+			.host-only-notice(v-if="!canEdit")
+				i.mdi.mdi-lock-outline
+				span {{ $t('Room settings are read-only. Only event hosts may modify room configurations.') }}
 			.generic-settings
 				.room-info-card
 					.form-grid
@@ -49,8 +52,13 @@
 								bunt-switch(name="force_join", v-model="config.force_join")
 
 			component.stage-settings(ref="settings", v-if="inferredType && typeComponents[inferredType.id] && !isProviderDisabled", :is="typeComponents[inferredType.id]", :config="config", :modules="modules", :creating="creating")
-			sidebar-addons(v-if="!isProviderDisabled && inferredType && (inferredType.id === 'stage' || inferredType.id === 'channel-janus' || inferredType.id === 'channel-zoom' || inferredType.id === 'channel-loungemesh')", :config="config", :modules="modules", :creating="creating")
-			.danger-zone(v-if="!creating && hasPermission('room:delete')")
+			sidebar-addons(
+				v-if="!isProviderDisabled && inferredType && (inferredType.id === 'stage' || inferredType.id === 'channel-janus' || inferredType.id === 'channel-zoom' || inferredType.id === 'channel-loungemesh')",
+				:config="config",
+				:modules="modules",
+				:creating="creating"
+			)
+			.danger-zone(v-if="!creating && canEdit && hasPermission('room:delete')")
 				h3 {{ $t('Danger Zone') }}
 				template(v-if="config.has_linked_sessions")
 					p {{ $t('This room has linked schedules/sessions. Move or delete those sessions before deleting the room.') }}
@@ -70,9 +78,9 @@
 								:loading="deleting",
 								:error-message="deleteError"
 							) {{ $t('Delete this room') }}
-	.ui-form-actions
+	.ui-form-actions(v-if="canEdit")
+		.errors(v-if="error || validationErrors.length") {{ error || validationErrors.join(', ') }}
 		bunt-button.btn-save(@click="save", :loading="saving", :disabled="isSaveDisabled", :error="!!error") {{ creating ? $t('Create') : $t('Save') }}
-		.errors {{ error || validationErrors.join(', ') }}
 </template>
 <script>
 import { markRaw } from 'vue'
@@ -212,7 +220,11 @@ export default {
 				this.config.description = value
 			}
 		},
+		canEdit() {
+			return Boolean(this.isAdminMode || this.hasPermission('room:update'))
+		},
 		isSaveDisabled() {
+			if (!this.canEdit) return true
 			const usesPluginStreams = Boolean(
 				this.interpretationAdmin?.usePluginStreams ||
 				this.config?.interpretation_use_plugin_streams
@@ -462,7 +474,7 @@ export default {
 		.room-info-card
 			background: #ffffff
 			border: 1px solid $clr-grey-200
-			border-radius: 8px
+			border-radius: 4px
 			box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04)
 			padding: 16px
 			display: flex
@@ -493,7 +505,7 @@ export default {
 				height: 40px
 				padding: 0 12px
 				border: 1px solid $clr-grey-300
-				border-radius: 6px
+				border-radius: 4px
 				font-size: 14px
 				font-family: inherit
 				background: #ffffff
@@ -539,11 +551,26 @@ export default {
 				.bunt-switch
 					margin: 0
 
+	.host-only-notice
+		display: flex
+		align-items: center
+		gap: 8px
+		padding: 12px 16px
+		margin-bottom: 16px
+		background-color: #fff8e1
+		border: 1px solid #ffe082
+		border-radius: 6px
+		color: #795548
+		font-size: 13px
+		font-weight: 500
+		i
+			font-size: 18px
+			color: #f57f17
 	.danger-zone
 		margin-top: 24px
 		padding: 16px
 		border: 1px solid $clr-danger
-		border-radius: 8px
+		border-radius: 4px
 		background-color: rgba($clr-danger, 0.05)
 		h3
 			margin: 0 0 8px

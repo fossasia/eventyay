@@ -1,0 +1,58 @@
+name: Bug report or improvement
+description: Issues created with this template are more likely to be verified.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues without a real scenario or reproduction will be closed. 
+        One issue = one problem. Please do not paste AI-generated lists of findings.
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the issue
+      description: What is wrong, or what should be improved? Include any error message you saw.
+    validations:
+      required: true
+  - type: dropdown
+    id: how-found
+    attributes:
+      label: How did you find this?
+      description: Please select the option that best describes how you found it.
+      default: 0
+      options:
+        - Select one
+        - An AI tool suggested it
+        - I read the code (no reproduction yet)
+        - I tried it on my local machine
+        - I found it on dev.eventyay.com or eventyay.com
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where did it happen?
+      description: Link to the page or screen, or the local path or feature name, and your role (organizer, speaker, attendee, admin).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps. If you cannot reproduce it, say so.
+    validations:
+      required: true
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshot or screencast
+      description: Drag and drop an image or short video here. If it is not visible in the UI (backend, logs), paste the error message or log lines instead. Remove secrets and personal data first.
+  - type: textarea
+    id: impact
+    attributes:
+      label: Who is affected and how badly?
+      description: A real example helps. Does it lose data, block payment or registration, or is it cosmetic? How often could it happen?
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: A short checklist of what should be true when this is fixed, for example "Organizer can save the form without an error".

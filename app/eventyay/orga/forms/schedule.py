@@ -63,6 +63,8 @@ class ScheduleReleaseForm(I18nHelpText, I18nModelForm):
 
 
 class ScheduleExportForm(ExportForm):
+    rich_text_fields = ('abstract', 'description', 'notes', 'internal_notes')
+
     target = forms.MultipleChoiceField(
         required=True,
         label=_('Target group'),
@@ -168,6 +170,10 @@ class ScheduleExportForm(ExportForm):
             label=_('Session videos'),
             help_text=_('YouTube or Vimeo links stored on the session'),
         )
+        self.fields['review_link'] = forms.BooleanField(
+            required=False,
+            label=_('Review page link'),
+        )
 
     @cached_property
     def questions(self):
@@ -200,6 +206,7 @@ class ScheduleExportForm(ExportForm):
             'mean_score',
             'resources',
             'session_videos',
+            'review_link',
         ]
 
     def get_queryset(self):
@@ -212,7 +219,7 @@ class ScheduleExportForm(ExportForm):
         )
         queryset = (
             queryset.prefetch_related('tags', 'speakers')
-            .select_related('submission_type', 'track', 'event')
+            .select_related('submission_type', 'track', 'event', 'event__organizer')
             .prefetch_related('resources')
             .order_by('code')
         )
@@ -236,7 +243,9 @@ class ScheduleExportForm(ExportForm):
         return codes
 
     def _get_speaker_names_value(self, obj):
-        return [speaker.fullname for speaker in obj.speakers.all() if speaker.fullname]
+        # Fall back to the account name only, never to an email address.
+        names = (obj.speaker_event_name(speaker, account_fallback=False) for speaker in obj.speakers.all())
+        return [name for name in names if name]
 
     def _get_room_value(self, obj):
         slot = obj.slot
@@ -311,3 +320,6 @@ class ScheduleExportForm(ExportForm):
         else:
             answer = get_submission_video_answer(obj)
         return (answer.answer or '').strip() if answer else ''
+
+    def _get_review_link_value(self, obj):
+        return obj.orga_urls.reviews.full()

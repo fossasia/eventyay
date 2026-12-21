@@ -1,9 +1,12 @@
 from allauth.account.views import EmailView
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db import transaction
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
+
+from eventyay.base.models import User
 
 from .common import AccountMenuMixIn
 
@@ -29,6 +32,11 @@ class EmailAddressManagementView(LoginRequiredMixin, AccountMenuMixIn, EmailView
             return redirect(self.get_success_url())
 
         return super().post(request, *args, **kwargs)
+
+    @transaction.atomic
+    def _action_primary(self, request, *args, **kwargs):
+        User.objects.select_for_update().only('pk').get(pk=request.user.pk)
+        return super()._action_primary(request, *args, **kwargs)
 
     def get_success_url(self):
         # Override the success URL to use our custom URL instead of allauth's default

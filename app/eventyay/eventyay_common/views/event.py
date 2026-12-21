@@ -20,7 +20,7 @@ from django.db import transaction
 from django.db.models.deletion import ProtectedError
 from django.db.models import Case, F, Max, Min, Prefetch, Q, Sum, When, IntegerField, Count
 from django.db.models.functions import Coalesce, Greatest
-from django.http import HttpRequest, HttpResponseRedirect, JsonResponse
+from django.http import HttpRequest, JsonResponse
 from django.shortcuts import redirect
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -35,6 +35,7 @@ from rest_framework import views
 from django.views import View
 from django.apps import apps
 
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.timezones import localize_datetime
 
 from eventyay.base.i18n import language
@@ -80,7 +81,11 @@ from eventyay.control.views import PaginationMixin, UpdateView
 from eventyay.control.views.event import DecoupleMixin, EventSettingsViewMixin, EventPlugins as ControlEventPlugins
 from eventyay.control.views.product import MetaDataEditorMixin
 from eventyay.eventyay_common.forms.event import EventCommonSettingsForm
-from eventyay.eventyay_common.permissions import managed_event_entry_url, review_only_event_ids
+from eventyay.eventyay_common.permissions import (
+    get_cloneable_event_ids,
+    managed_event_entry_url,
+    review_only_event_ids,
+)
 from eventyay.eventyay_common.utils import (
     EventCreatedFor,
     check_create_permission,
@@ -259,6 +264,7 @@ class EventList(PaginationMixin, ListView):
                 
         from eventyay.base.services.stats import attach_dashboard_stats
         ctx['events'] = attach_dashboard_stats(ctx['events'])
+        ctx['cloneable_event_ids'] = get_cloneable_event_ids(self.request, ctx['events'])
         review_only_ids = review_only_event_ids(self.request.user, ctx['events'], self.request)
         for listed_event in ctx['events']:
             listed_event.entry_url = managed_event_entry_url(
@@ -545,7 +551,7 @@ class EventCreateView(TemplateView):
         legacy_data = request.session.get(self.legacy_session_key, {})
         foundation_post = legacy_data.get('foundation')
         if not foundation_post:
-            return redirect(request.path)
+            return redirect_to_local_url(request.path)
 
         foundation_form = EventWizardFoundationForm(
             data=foundation_post,
@@ -571,7 +577,7 @@ class EventCreateView(TemplateView):
         if step == 'copy':
             basics_post = legacy_data.get('basics')
             if not basics_post:
-                return redirect(request.path)
+                return redirect_to_local_url(request.path)
             copy_from_event = request.POST.get('copy-copy_from_event')
             if copy_from_event:
                 try:
@@ -602,7 +608,7 @@ class EventCreateView(TemplateView):
                 self.get_context_data(foundation_form=foundation_form, basics_form=basics_form)
             )
 
-        return redirect(request.path)
+        return redirect_to_local_url(request.path)
 
     @staticmethod
     def serialize_post_data(post_data):
@@ -1059,7 +1065,7 @@ class EventUpdate(
                 return self.form_invalid(form)
         else:
             messages.warning(self.request, _("You haven't made any changes."))
-            return HttpResponseRedirect(self.request.path)
+            return redirect_to_local_url(self.request.path)
 
     @staticmethod
     def reset_timezone(zone, dt):
@@ -1208,7 +1214,7 @@ class EventLive(TemplateView):
                     self.request,
                     _('Please resolve the billing information before publishing the event.'),
                 )
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
             with transaction.atomic():
                 event.live = True
                 event.save()
@@ -1222,13 +1228,13 @@ class EventLive(TemplateView):
                     self.request,
                     _('You cannot unpublish the event while tickets are published. Please switch ticketing to private test mode first.'),
                 )
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
             if event.talks_published:
                 messages.error(
                     self.request,
                     _('You cannot unpublish the event while talks are published. Please switch talks to private test mode first.'),
                 )
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
 
             with transaction.atomic():
                 event.live = False
@@ -1243,7 +1249,7 @@ class EventLive(TemplateView):
             mode = request.POST.get('ticketing_mode')
             if not ticketing_ready:
                 messages.error(self.request, _('Please set up ticketing before changing ticket modes.'))
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
             with transaction.atomic():
                 previous_testmode = event.testmode
                 previous_private = event.private_testmode
@@ -1256,7 +1262,7 @@ class EventLive(TemplateView):
                 elif mode == 'public_test':
                     if not event.live:
                         messages.error(self.request, _('Publish the event before testing tickets publicly.'))
-                        return redirect(self.request.path)
+                        return redirect_to_local_url(self.request.path)
                     event.tickets_published = True
                     event.settings.private_testmode_tickets = False
                     event.private_testmode = event.settings.get('private_testmode_talks', False, as_type=bool)
@@ -1265,10 +1271,10 @@ class EventLive(TemplateView):
                 elif mode == 'public_sales':
                     if not event.live:
                         messages.error(self.request, _('Publish the event before publishing tickets.'))
-                        return redirect(self.request.path)
+                        return redirect_to_local_url(self.request.path)
                     if ticket_issues:
                         messages.error(self.request, _('Please resolve the ticketing issues before publishing tickets.'))
-                        return redirect(self.request.path)
+                        return redirect_to_local_url(self.request.path)
 
                     if event.testmode and self.request.POST.get('delete_test_orders') == 'yes':
                         try:
@@ -1284,7 +1290,7 @@ class EventLive(TemplateView):
                                     'created by plug-ins) do not allow it.'
                                 ),
                             )
-                            return redirect(self.request.path)
+                            return redirect_to_local_url(self.request.path)
 
                     event.tickets_published = True
                     event.settings.private_testmode_tickets = False
@@ -1295,7 +1301,7 @@ class EventLive(TemplateView):
                     messages.success(self.request, _('Tickets are now publicly sold.'))
                 else:
                     messages.error(self.request, _('Unknown ticketing mode.'))
-                    return redirect(self.request.path)
+                    return redirect_to_local_url(self.request.path)
                 event.save()
                 if previous_testmode != event.testmode:
                     self.request.event.log_action(
@@ -1323,7 +1329,7 @@ class EventLive(TemplateView):
                 elif mode == 'public':
                     if not event.live:
                         messages.error(self.request, _('Publish the event before publishing talks.'))
-                        return redirect(self.request.path)
+                        return redirect_to_local_url(self.request.path)
                     event.talks_published = True
                     event.settings.private_testmode_talks = False
                     event.settings.talks_testmode = False
@@ -1331,7 +1337,7 @@ class EventLive(TemplateView):
                     messages.success(self.request, _('Talk pages are now published.'))
                 else:
                     messages.error(self.request, _('Unknown talk mode.'))
-                    return redirect(self.request.path)
+                    return redirect_to_local_url(self.request.path)
                 event.save()
                 if previous_private != event.private_testmode:
                     self.request.event.log_action(
@@ -1343,12 +1349,12 @@ class EventLive(TemplateView):
         elif request.POST.get('toggle_video_visibility') is not None:
             if not is_video_enabled(event):
                 messages.error(self.request, _('Please configure video settings before changing visibility.'))
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
             current_setting = event.settings.get('venueless_show_public_link', False)
             new_setting = not current_setting
             if new_setting and not event.live:
                 messages.error(self.request, _('Publish the event before enabling public video link.'))
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
             event.settings.set('venueless_show_public_link', new_setting)
             if new_setting:
                 messages.success(self.request, _('Video link is now visible on public pages.'))

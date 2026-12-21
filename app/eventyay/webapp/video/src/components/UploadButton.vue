@@ -1,6 +1,11 @@
 <template lang="pug">
 .c-upload-button
-	label(:for="id", :class="buttonClass", v-tooltip="tooltipOptions || {text: _tooltip, placement: tooltipPlacement, fixed: tooltipFixed}")
+	label(
+		:for="id",
+		:class="buttonClass",
+		:aria-label="ariaLabel || _tooltip || undefined",
+		v-tooltip="_tooltipBinding"
+	)
 		i.bunt-icon.mdi(v-if="iconClass", :class="iconClass")
 		.bunt-button-content
 			.bunt-button-text
@@ -21,6 +26,7 @@ export default {
 		accept: String,
 		multiple: Boolean,
 		tooltip: String,
+		ariaLabel: String,
 		icon: String,
 		errorMessage: {
 			type: String,
@@ -45,6 +51,13 @@ export default {
 	computed: {
 		_tooltip() {
 			return this.errorMessage ? this.errorMessage : this.tooltip
+		},
+		_tooltipBinding() {
+			if (this.errorMessage) {
+				return this.tooltipOptions || { text: this.errorMessage, placement: this.tooltipPlacement, fixed: this.tooltipFixed }
+			}
+			if (!this._tooltip) return false
+			return this.tooltipOptions || { text: this._tooltip, placement: this.tooltipPlacement, fixed: this.tooltipFixed }
 		},
 		buttonClass() {
 			return this.icon ? 'bunt-icon-button' : 'bunt-button'

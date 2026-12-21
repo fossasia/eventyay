@@ -1,4 +1,6 @@
+import stripe
 from django.apps import AppConfig
+from django.conf import settings
 
 
 class EventyayBaseConfig(AppConfig):
@@ -6,6 +8,8 @@ class EventyayBaseConfig(AppConfig):
     label = 'base'
 
     def ready(self):
+        stripe.api_version = settings.STRIPE_API_VERSION
+
         from .operational_logging import OUTCOME_SUCCESS, connect_operational_signals, log_event
 
         connect_operational_signals()

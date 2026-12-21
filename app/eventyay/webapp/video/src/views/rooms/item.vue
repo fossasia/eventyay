@@ -144,7 +144,7 @@ import { fetchListenerToken } from 'lib/interpretation-api'
 import { captionWsUrlWithToken } from 'lib/caption-url'
 import { logOperational } from 'lib/operationalLog'
 import { hasOrganizerTraits } from 'lib/traitGrants'
-import { hasEmbeddedSuite, isRoomVisibleToAttendee } from 'lib/video-providers'
+import { hasEmbeddedSuite, isRoomVisibleToAttendee, supportsPlatformSidebar } from 'lib/video-providers'
 
 const CAPTION_TOKEN_FETCH_ATTEMPTS = 3
 const CAPTION_TOKEN_RETRY_MS = 1000
@@ -232,16 +232,7 @@ export default {
 		},
 		canHaveSidebar() {
 			if (this.roomIsDisabled) return false
-			// Video conference suites (BigBlueButton, Jitsi, Zoom) have their own native in-frame
-			// options for chats, polls, questions, etc.; do not show platform native sidebar for them.
-			// Janus WebRTC uses native platform chat and displays the sidebar when chat.native is attached.
-			if (this.hasEmbeddedCallSuite) return false
-			if (this.room?.modules?.length === 1 && this.modules['chat.native']) return false
-			return Boolean(
-				this.modules['chat.native'] ||
-				this.modules['question'] ||
-				this.modules['poll']
-			)
+			return supportsPlatformSidebar(this.modules)
 		},
 		isMobileLayout() {
 			return Boolean(this.$mq?.below?.m)

@@ -33,7 +33,6 @@ def default_settings():
         'count_length_in': 'chars',
         'show_deadline': True,
         'hide_after_deadline': False,
-        'cfp_enable_gravatar': True,
         'max_proposals_per_speaker': None,
     }
 
@@ -133,8 +132,8 @@ def default_fields():
             'public': False,
         },
         'avatar': {'visibility': 'optional', 'public': True},
-        'avatar_source': {'visibility': 'optional', 'public': False},
-        'avatar_license': {'visibility': 'optional', 'public': False},
+        'avatar_source': {'visibility': 'optional', 'public': True},
+        'avatar_license': {'visibility': 'optional', 'public': True},
         'availabilities': {'visibility': 'do_not_ask', 'public': False},
         'notes': {'visibility': 'optional', 'public': False},
         'do_not_record': {'visibility': 'optional', 'public': False},
@@ -294,11 +293,6 @@ class CfP(PretalxModel):
         if self.deadline:
             deadlines.append(self.deadline)
         return max(deadlines) if deadlines else None
-
-    @property
-    def enable_gravatar(self) -> bool:
-        """Check if Gravatar is enabled for this event's CfP."""
-        return self.settings.get('cfp_enable_gravatar', True)
 
     @property
     def max_proposals_per_speaker(self):

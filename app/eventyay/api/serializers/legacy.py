@@ -52,7 +52,7 @@ class LegacySubmitterOrgaSerializer(LegacySubmitterSerializer):
 
 class LegacySpeakerSerializer(ModelSerializer):
     code = CharField(source='user.code')
-    name = CharField(source='user.fullname')
+    name = CharField(source='public_name')
     avatar = SerializerMethodField()
     submissions = SerializerMethodField()
     answers = SerializerMethodField()

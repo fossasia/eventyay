@@ -3,6 +3,7 @@
 {% load compress %}
 {% load staff_session %}
 {% load i18n %}
+{% load orga_sort %}
 {% load rules %}
 {% load static %}
 
@@ -75,6 +76,9 @@
         <table class="table table-sm table-flip table-sticky speaker-list-table{% if speaker_vouchers_enabled and can_update_speaker %} speaker-list-table--selectable{% endif %}">
             <thead>
                 <tr>
+                    {% if can_update_speaker %}
+                        <th class="dragsort-handle-column"><span class="sr-only">{% translate 'Order' %}</span></th>
+                    {% endif %}
                     {% if speaker_vouchers_enabled and can_update_speaker %}
                         <th class="checkbox-column text-center">
                             <div class="form-check d-inline-block">
@@ -85,45 +89,49 @@
                     {% endif %}
                     <th class="speaker-list-name-cell">
                         {% translate "Name" %}
-                        <a href="{% querystring sort='user__fullname' page=None %}" class="sort-link{% if current_sort == 'user__fullname' %} sort-active{% endif %}" title="{% translate 'Sort by name (a-z)' %}" aria-label="{% translate 'Sort by name (a-z)' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                        <a href="{% querystring sort='-user__fullname' page=None %}" class="sort-link{% if current_sort == '-user__fullname' %} sort-active{% endif %}" title="{% translate 'Sort by name (z-a)' %}" aria-label="{% translate 'Sort by name (z-a)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                        {% sort_links 'speaker_name' _('name') 'text' %}
                     </th>
                     <th class="numeric">
                         {% translate "Accepted Proposals" %}
-                        <a href="{% querystring sort='-accepted_submission_count' page=None %}" class="sort-link{% if current_sort == '-accepted_submission_count' %} sort-active{% endif %}" title="{% translate 'Sort by accepted proposals (high to low)' %}" aria-label="{% translate 'Sort by accepted proposals (high to low)' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                        <a href="{% querystring sort='accepted_submission_count' page=None %}" class="sort-link{% if current_sort == 'accepted_submission_count' %} sort-active{% endif %}" title="{% translate 'Sort by accepted proposals (low to high)' %}" aria-label="{% translate 'Sort by accepted proposals (low to high)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                        {% sort_links 'accepted_submission_count' _('accepted proposals') 'number' %}
                     </th>
                     <th class="numeric">
                         {% translate "Proposals" %}
-                        <a href="{% querystring sort='-submission_count' page=None %}" class="sort-link{% if current_sort == '-submission_count' %} sort-active{% endif %}" title="{% translate 'Sort by proposals (high to low)' %}" aria-label="{% translate 'Sort by proposals (high to low)' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                        <a href="{% querystring sort='submission_count' page=None %}" class="sort-link{% if current_sort == 'submission_count' %} sort-active{% endif %}" title="{% translate 'Sort by proposals (low to high)' %}" aria-label="{% translate 'Sort by proposals (low to high)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                        {% sort_links 'submission_count' _('proposals') 'number' %}
                     </th>
                     <th class="text-center">
                         {% translate "Featured" %}
                         {% if can_update_speaker %}
                             <i class="fa fa-question-circle" data-toggle="tooltip" title="{% translate 'Show this speaker in the list of featured speakers.' %}"></i>
-                            <a href="{% querystring sort='-is_featured' page=None %}" class="sort-link{% if current_sort == '-is_featured' %} sort-active{% endif %}" title="{% translate 'Sort featured speakers first' %}" aria-label="{% translate 'Sort featured speakers first' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                            <a href="{% querystring sort='is_featured' page=None %}" class="sort-link{% if current_sort == 'is_featured' %} sort-active{% endif %}" title="{% translate 'Sort non-featured speakers first' %}" aria-label="{% translate 'Sort non-featured speakers first' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                            {% sort_links 'is_featured' _('featured') 'boolean' up_label=_('Sort non-featured speakers first') down_label=_('Sort featured speakers first') %}
                         {% endif %}
                     </th>
                     <th>{% translate "Sessions" %}</th>
                     {% if speaker_vouchers_enabled %}
                         <th>
                             {% translate "Voucher" %}
-                            <a href="{% querystring sort='voucher_sort' page=None %}" class="sort-link{% if current_sort == 'voucher_sort' %} sort-active{% endif %}" title="{% translate 'Sort by voucher status' %}" aria-label="{% translate 'Sort by voucher status' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                            <a href="{% querystring sort='-voucher_sort' page=None %}" class="sort-link{% if current_sort == '-voucher_sort' %} sort-active{% endif %}" title="{% translate 'Sort by voucher status (reverse)' %}" aria-label="{% translate 'Sort by voucher status (reverse)' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                            {% sort_links 'voucher_sort' _('voucher status') 'boolean' up_key='-voucher_sort' down_key='voucher_sort' up_label=_('Sort by voucher status (reverse)') down_label=_('Sort by voucher status') %}
                         </th>
                     {% endif %}
                     <th class="text-right">
                         {% translate "Arrival" %}
-                        <a href="{% querystring sort='-has_arrived' page=None %}" class="sort-link{% if current_sort == '-has_arrived' %} sort-active{% endif %}" title="{% translate 'Sort arrived speakers first' %}" aria-label="{% translate 'Sort arrived speakers first' %}"><i class="fa fa-caret-down" aria-hidden="true"></i></a>
-                        <a href="{% querystring sort='has_arrived' page=None %}" class="sort-link{% if current_sort == 'has_arrived' %} sort-active{% endif %}" title="{% translate 'Sort not arrived speakers first' %}" aria-label="{% translate 'Sort not arrived speakers first' %}"><i class="fa fa-caret-up" aria-hidden="true"></i></a>
+                        {% sort_links 'has_arrived' _('arrival') 'boolean' up_label=_('Sort not arrived speakers first') down_label=_('Sort arrived speakers first') %}
                     </th>
                 </tr>
             </thead>
             <tbody{% if is_manual_order %} dragsort-url="{{ dragsort_url }}"{% endif %}>
                 {% for profile in speakers %}
                     <tr dragsort-id="{{ profile.pk }}">
+                        {% if can_update_speaker %}
+                            <td class="dragsort-handle-column">
+                                {% if is_manual_order %}
+                                    {% blocktranslate trimmed with name=profile.get_display_name asvar move_label %}Move {{ name }}{% endblocktranslate %}
+                                    {% include 'common/includes/drag_handle.html' with label=move_label %}
+                                {% else %}
+                                    {% include 'common/includes/drag_handle.html' with disabled=True %}
+                                {% endif %}
+                            </td>
+                        {% endif %}
                         {% if speaker_vouchers_enabled and can_update_speaker %}
                             <td class="checkbox-column text-center">
                                 <div class="form-check d-inline-block">
@@ -131,17 +139,17 @@
                                            id="select_speaker_{{ profile.pk }}"
                                            class="speaker-checkbox"
                                            data-profile-id="{{ profile.pk }}"
-                                           data-speaker-name="{{ profile.user.get_display_name }}"
+                                           data-speaker-name="{{ profile.get_display_name }}"
                                            data-voucher-state="{{ profile.voucher_row_state }}"
                                            data-voucher-needs-code="{% if profile.voucher_needs_new_code %}1{% else %}0{% endif %}"
-                                           aria-label="{% blocktranslate trimmed with name=profile.user.get_display_name %}Select {{ name }}{% endblocktranslate %}">
+                                           aria-label="{% blocktranslate trimmed with name=profile.get_display_name %}Select {{ name }}{% endblocktranslate %}">
                                     <label for="select_speaker_{{ profile.pk }}" aria-hidden="true"></label>
                                 </div>
                             </td>
                         {% endif %}
                         <td class="speaker-list-name-cell">
-                            <a href="{{ profile.orga_urls.base }}" title="{{ profile.user.get_display_name }}">
-                                {% include "orga/includes/user_name.html" with user=profile.user %}
+                            <a href="{{ profile.orga_urls.base }}" title="{{ profile.get_display_name }}">
+                                {% include "orga/includes/user_name.html" with speaker_profile=profile %}
                             </a>
                         </td>
                         <td class="numeric">{{ profile.accepted_submission_count }}</td>
@@ -252,17 +260,12 @@
                                     {% endif %}
                                 {% endif %}
                             {% endif %}
-                            {% if can_update_speaker and is_manual_order %}
-                                <button draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% translate "Move item" %}">
-                                    <i class="fa fa-arrows"></i>
-                                </button>
-                            {% endif %}
                             </div>
                         </td>
                     </tr>
                 {% empty %}
                     <tr>
-                        <td colspan="{% if speaker_vouchers_enabled and can_update_speaker %}8{% elif speaker_vouchers_enabled %}7{% else %}6{% endif %}">{% translate "No submitters found." %}</td>
+                        <td colspan="{% if speaker_vouchers_enabled and can_update_speaker %}9{% elif speaker_vouchers_enabled or can_update_speaker %}7{% else %}6{% endif %}">{% translate "No submitters found." %}</td>
                     </tr>
                 {% endfor %}
             </tbody>
@@ -276,7 +279,8 @@
         <dialog id="speaker-voucher-bulk-confirm"
                 class="orga-confirm-dialog speaker-voucher-bulk-dialog"
                 aria-labelledby="speaker-voucher-bulk-confirm-title"
-                data-vouchers-remaining="{{ voucher_batch_remaining }}">
+                data-vouchers-remaining="{{ voucher_batch_remaining }}"
+                data-batch-total="{{ voucher_batch_total }}">
             <h4 id="speaker-voucher-bulk-confirm-title">{% translate "Send speaker vouchers?" %}</h4>
             <dl class="speaker-voucher-confirm-summary" id="speaker-voucher-bulk-summary-list">
                 <dt>{% translate "Voucher batch" %}</dt>
@@ -287,6 +291,8 @@
                 <dd id="speaker-voucher-bulk-resend-count">0</dd>
                 <dt>{% translate "Vouchers used" %}</dt>
                 <dd id="speaker-voucher-bulk-used-count">0</dd>
+                <dt id="speaker-voucher-bulk-create-label" class="d-none">{% translate "New codes to create" %}</dt>
+                <dd id="speaker-voucher-bulk-create-count" class="d-none">0</dd>
                 <dt>{% translate "Vouchers remaining after send" %}</dt>
                 <dd id="speaker-voucher-bulk-remaining-count">0</dd>
             </dl>

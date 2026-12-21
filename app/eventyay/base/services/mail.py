@@ -122,6 +122,7 @@ def mail(
     attach_ical=False,
     attach_cached_files: Sequence = None,
     sync_send: bool = False,
+    require_current_order_email: bool = False,
 ):
     """
     Sends out an email to a user. The mail will be sent synchronously or asynchronously depending on the installation.
@@ -326,7 +327,7 @@ def mail(
 
         send_task = mail_send_task.si(
             to=[email] if isinstance(email, str) else list(email),
-            bcc=bcc,
+            bcc=[] if require_current_order_email else bcc,
             subject=subject,
             body=body_plain,
             html=body_html,
@@ -342,6 +343,7 @@ def mail(
             attach_cached_files=[(cf.id if isinstance(cf, CachedFile) else cf) for cf in attach_cached_files]
             if attach_cached_files
             else [],
+            **({'require_current_order_email': True} if require_current_order_email else {}),
         )
 
         if invoices:
@@ -433,15 +435,16 @@ def mail_send_task(
     attach_cached_files: list[int] = None,
     attach_file_base64: str = None,
     attach_file_name: str = None,
+    require_current_order_email: bool = False,
 ) -> bool:
     # Anonymized orders and attendees keep placeholder addresses that must never receive mail. A message
     # that was addressed only to such recipients is dropped, while one that is sent by BCC only is kept.
     addressed_to, blind_copied = to, bcc
     to = without_anonymized_emails(to)
     bcc = without_anonymized_emails(bcc) if bcc is not None else None
-    if addressed_to and not to:
+    if not require_current_order_email and addressed_to and not to:
         return False
-    if blind_copied and not to and not bcc:
+    if not require_current_order_email and blind_copied and not to and not bcc:
         return False
     email = CustomEmail(subject, body, sender, to=to, bcc=bcc, headers=headers)
     if html is not None:
@@ -574,8 +577,24 @@ def mail_send_task(
             attach_file_content = base64.b64decode(attach_file_base64)
             email.attach(attach_file_name, attach_file_content, 'application/pdf')
 
+        if require_current_order_email:
+            if not event or not order:
+                return False
+            # Recheck after the email filters and just before handing the message to the transport.
+            with scope(organizer=event.organizer, event=event):
+                recipient_is_current = (
+                    len(to) == 1
+                    and list(email.to) == to
+                    and not email.bcc
+                    and not email.cc
+                    and event.orders.filter(pk=order.pk, email=to[0], is_anonymized=False).exists()
+                )
+            if not recipient_is_current:
+                order.log_action('eventyay.event.order.email.refund_suppressed')
+                return False
+
         try:
-            backend.send_messages([email])
+            sent_count = backend.send_messages([email])
             log_event('mail', 'mail.send', OUTCOME_SUCCESS, event_id=event.id if event else None, order_id=order.pk if order else None, mail_type='order' if order else 'transactional')
         except (
             GmailRateLimitError,
@@ -722,6 +741,9 @@ def mail_send_task(
                 )
             logger.exception('Error sending email')
             raise SendMailException(f'Failed to send an email to {to}.')
+
+        if require_current_order_email and sent_count:
+            order.log_action('eventyay.event.order.email.refund_sent')
 
 
 def mail_send(*args, **kwargs):

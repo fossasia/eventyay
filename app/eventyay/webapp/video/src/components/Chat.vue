@@ -11,8 +11,9 @@
 					ChatContent(:content="$t('This message was not visible to {{count}} people.', {count: mergedWarning.missed_users.length, missedUsers: mergedWarning.missed_users})", @clickMention="showUserCard")
 				bunt-icon-button(@click="$store.dispatch('chat/dismissWarnings')") close
 			.chat-input
+				connection-lost-prompt(v-if="showInputConnectionLost", inline)
 				.no-permission(v-if="room && room.permissions && !room.permissions.includes('room:chat.join')") {{ $t("Sorry, you can't join this channel.") }}
-				bunt-button(v-else-if="!activeJoinedChannel", @click="join", :tooltip="$t('Join this chat')") {{ $t('join chat') }}
+				bunt-button(v-else-if="!activeJoinedChannel", @click="join") {{ $t('join chat') }}
 				.no-permission(v-else-if="room && room.permissions && !room.permissions.includes('room:chat.send')") {{ $t('This channel is readonly.') }}
 				chat-input(v-else, @send="send")
 		.user-list(v-if="mode === 'standalone' && showUserlist && $mq.above['m']")
@@ -27,7 +28,6 @@
 						| {{ user.profile.display_name }}
 						span.ui-badge(v-for="badge in user.badges") {{ badge }}
 		chat-user-card(v-if="userCardUser", ref="avatarCard", :user="userCardUser", @close="userCardUser = false")
-	bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
@@ -40,6 +40,7 @@ import ChatInput from 'components/ChatInput'
 import ChatUserCard from 'components/ChatUserCard'
 import ChatMessage from './ChatMessage'
 import InfiniteScroll from './InfiniteScroll'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 // Props & Emits
 const props = defineProps({
@@ -77,6 +78,7 @@ const avatarCard = ref(null)
 
 // Store-derived state
 const connected = computed(() => store.state.connected)
+const showInputConnectionLost = computed(() => Boolean(store.state.offlineInput?.pendingRun))
 const channel = computed(() => store.state.chat.channel)
 const members = computed(() => store.state.chat.members)
 const usersLookup = computed(() => store.state.chat.usersLookup)
@@ -218,6 +220,7 @@ async function showUserCard(event, user, placement = 'left-start') {
 	background-color: $clr-white
 	display: flex
 	min-width: 0
+	position: relative
 	min-height: 0
 	.main-chat
 		flex: auto
@@ -276,8 +279,12 @@ async function showUserCard(event, user, placement = 'left-start') {
 		.bunt-button
 			themed-button-primary()
 			width: 100%
-			border-radius: 22px
+			border-radius: 4px
 			height: 40px
+			min-height: 40px
+			padding: 0 16px
+			font-size: 14px
+			font-weight: 600
 	&.compact
 		flex-direction: column
 		justify-content: stretch

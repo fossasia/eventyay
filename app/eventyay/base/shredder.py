@@ -324,14 +324,18 @@ class AttendeeInfoShredder(BaseDataShredder):
                         d['data'][i]['attendee_name'] = '█'
                     if 'attendee_name_parts' in row:
                         d['data'][i]['attendee_name_parts'] = {'_legacy': '█'}
-                if 'company' in row:
-                    d['data'][i]['company'] = '█'
-                if 'street' in row:
-                    d['data'][i]['street'] = '█'
-                if 'zipcode' in row:
-                    d['data'][i]['zipcode'] = '█'
-                if 'city' in row:
-                    d['data'][i]['city'] = '█'
+                    if 'company' in row:
+                        d['data'][i]['company'] = '█'
+                    if 'street' in row:
+                        d['data'][i]['street'] = '█'
+                    if 'zipcode' in row:
+                        d['data'][i]['zipcode'] = '█'
+                    if 'city' in row:
+                        d['data'][i]['city'] = '█'
+                    if 'country' in row:
+                        d['data'][i]['country'] = '█'
+                    if 'state' in row:
+                        d['data'][i]['state'] = '█'
                 le.data = json.dumps(d)
                 le.shredded = True
                 le.save(update_fields=['data', 'shredded'])
@@ -382,7 +386,9 @@ class QuestionAnswerShredder(BaseDataShredder):
             for a in op.answers.all():
                 if a.file:
                     fname = f'{op.order.code}-{op.positionid}-{a.question.identifier}-{os.path.basename(a.file.name)}'
-                    yield fname, 'application/unknown', a.file.read()
+                    with a.file.open('rb') as upload:
+                        content = upload.read()
+                    yield fname, 'application/unknown', content
             d[f'{op.order.code}-{op.positionid}'] = AnswerSerializer(
                 sorted(op.answers.all(), key=lambda a: a.question_id),
                 context={'request': None},
@@ -426,16 +432,33 @@ class InvoiceShredder(BaseDataShredder):
 
     @transaction.atomic
     def shred_data(self):
-        for i in self.event.invoices.filter(shredded=False):
+        for i in self.event.invoices.all():
             if i.file:
-                i.file.delete()
-                i.shredded = True
-                i.introductory_text = '█'
-                i.additional_text = '█'
-                i.invoice_to = '█'
-                i.payment_provider_text = '█'
-                i.save()
-                i.lines.update(description='█')
+                i.file.delete(save=False)
+            i.shredded = True
+            i.introductory_text = '█'
+            i.additional_text = '█'
+            i.invoice_to = '█'
+            i.payment_provider_text = '█'
+            i.footer_text = '█'
+            i.internal_reference = '█'
+            for field in (
+                'invoice_to_company',
+                'invoice_to_name',
+                'invoice_to_street',
+                'invoice_to_zipcode',
+                'invoice_to_city',
+                'invoice_to_state',
+                'invoice_to_vat_id',
+                'invoice_to_beneficiary',
+            ):
+                if getattr(i, field):
+                    setattr(i, field, '█')
+            if i.custom_field:
+                i.custom_field = '█'
+            i.invoice_to_country = None
+            i.save()
+            i.lines.update(description='█', attendee_name=None)
 
 
 class CachedTicketShredder(BaseDataShredder):

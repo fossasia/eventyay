@@ -12,6 +12,7 @@ import {
 	hasEmbeddedSuite,
 	isVideoProviderEnabled,
 	isVideoProviderPermitted,
+	isRoomListedForOrganizer,
 	isRoomVisibleToAttendee,
 	supportsPlatformSidebar,
 } from './video-providers.js'
@@ -157,10 +158,7 @@ test('applying a provider sets the starting module config', () => {
 		{
 			type: 'call.loungemesh',
 			config: {
-				prefer_server: '',
-				enable_notes: true,
-				enable_whiteboard: true,
-				enable_spatial_chat: true
+				prefer_server: ''
 			}
 		}
 	])
@@ -178,14 +176,16 @@ test('hasEmbeddedSuite identifies BBB and Jitsi but not Janus, Zoom, or LoungeMe
 	assert.equal(hasEmbeddedSuite([{ type: 'call.loungemesh' }]), false)
 })
 
-test('supportsPlatformSidebar allows chat/polls for Janus, stage, Zoom, and LoungeMesh addons, but suppresses for embedded suites', () => {
+test('supportsPlatformSidebar allows chat, questions, and polls for Janus, stage, Zoom, and LoungeMesh', () => {
 	// Janus with chat.native
 	assert.equal(supportsPlatformSidebar({ 'call.janus': {}, 'chat.native': {} }), true)
 	// Zoom with chat.native (supported via platform sidebar)
 	assert.equal(supportsPlatformSidebar({ 'call.zoom': {}, 'chat.native': {} }), true)
-	// LoungeMesh with question addon (supported via platform sidebar)
+	// LoungeMesh supports platform sidebar with chat, questions, or polls
+	assert.equal(supportsPlatformSidebar({ 'call.loungemesh': {}, 'chat.native': {} }), true)
+	assert.equal(supportsPlatformSidebar({ 'call.loungemesh': {}, poll: {} }), true)
 	assert.equal(supportsPlatformSidebar({ 'call.loungemesh': {}, question: {} }), true)
-	// LoungeMesh alone (suppressed by default for spatial immersion)
+	assert.equal(supportsPlatformSidebar([{ type: 'call.loungemesh' }, { type: 'chat.native' }]), true)
 	assert.equal(supportsPlatformSidebar({ 'call.loungemesh': {} }), false)
 	// BBB with chat.native (suppressed because BBB has native chat)
 	assert.equal(supportsPlatformSidebar({ 'call.bigbluebutton': {}, 'chat.native': {} }), false)
@@ -214,6 +214,32 @@ test('videoProvidersConfig hides disabled providers from organizer creation', ()
 		providers.map(p => p.id),
 		['stream', 'bbb', 'zoom', 'janus']
 	)
+})
+
+test('isRoomListedForOrganizer shows server rooms only when enabled or in admin mode', () => {
+	const config = {
+		bbb: { organizer: true, attendee: true },
+		janus: { organizer: true, attendee: false },
+		jitsi: { organizer: false, attendee: false },
+		zoom: { organizer: false, attendee: true },
+		loungemesh: { organizer: true, attendee: true }
+	}
+	const stage = { module_config: [{ type: 'livestream.native' }] }
+	const bbb = { modules: [{ type: 'call.bigbluebutton' }] }
+	const janus = { module_config: [{ type: 'call.janus' }] }
+	const jitsi = { modules: [{ type: 'call.jitsi' }] }
+	const zoom = { modules: [{ type: 'call.zoom' }] }
+	const plain = { modules: [{ type: 'chat.native' }] }
+
+	assert.equal(isRoomListedForOrganizer(stage, config, false), true)
+	assert.equal(isRoomListedForOrganizer(plain, config, false), true)
+	assert.equal(isRoomListedForOrganizer(bbb, config, false), true)
+	assert.equal(isRoomListedForOrganizer(janus, config, false), true)
+	assert.equal(isRoomListedForOrganizer(jitsi, config, false), false)
+	assert.equal(isRoomListedForOrganizer(zoom, config, false), false)
+	assert.equal(isRoomListedForOrganizer(jitsi, config, true), true)
+	assert.equal(isRoomListedForOrganizer(zoom, config, true), true)
+	assert.equal(isRoomListedForOrganizer(bbb, null, false), true)
 })
 
 test('isRoomVisibleToAttendee checks provider attendee visibility', () => {

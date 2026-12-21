@@ -231,6 +231,8 @@ Endpoints
    :statuscode 403: The requested organizer/event does not exist **or** you have no permission to create this
                     resource **or** entries cannot be created for this item at this time **or** this entry already
                     has a voucher assigned
+   :statuscode 409: The entry is currently locked by a concurrent operation. Nothing was changed. Retry after the number
+                    of seconds given in the ``Retry-After`` header.
 
 .. http:post:: /api/v1/organizers/(organizer)/events/(event)/waitinglistentries/(id)/send_voucher/
 
@@ -257,10 +259,12 @@ Endpoints
    :param event: The ``slug`` field of the event to modify
    :param id: The ``id`` field of the entry to modify
    :statuscode 204: no error
-   :statuscode 400: The voucher could not be sent out, see body for details (e.g. voucher has already been sent or
-                    item is not available).
+   :statuscode 400: The voucher could not be sent out. See the response body for details, such as an already assigned
+                    voucher or an exhausted finite quota. A quota with unlimited capacity does not block sending a voucher.
    :statuscode 401: Authentication failure
    :statuscode 403: The requested organizer/event does not exist **or** you have no permission to do this
+   :statuscode 409: The event is currently busy. No voucher was assigned by this request. Retry after the number of
+                    seconds given in the ``Retry-After`` header.
 
 .. http:delete:: /api/v1/organizers/(organizer)/events/(event)/waitinglistentries/(id)/
 
@@ -288,3 +292,5 @@ Endpoints
    :statuscode 401: Authentication failure
    :statuscode 403: The requested organizer/event does not exist **or** you have no permission to delete this
                     resource **or** this entry already has a voucher assigned.
+   :statuscode 409: The entry is currently locked by a concurrent operation. Nothing was changed. Retry after the number
+                    of seconds given in the ``Retry-After`` header.

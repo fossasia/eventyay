@@ -14,6 +14,8 @@ from bleach.linkifier import build_email_re, build_url_re
 from bs4 import BeautifulSoup
 from django import template
 from django.conf import settings
+from django.template.defaultfilters import linebreaksbr
+from django.utils.html import format_html
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.safestring import SafeString, mark_safe
 from markdownify import markdownify as html_to_markdown
@@ -275,7 +277,7 @@ def expand_email_preview_placeholders(
         return expand_email_variable_chips(expanded, dict(context_dict))
 
 
-def compile_email_body(source: str) -> str:
+def compile_email_body(source: str, *, preserve_legacy_structure: bool = False) -> str:
     """Render an email body fragment as HTML.
 
     Plain-text and legacy Markdown bodies are compiled with
@@ -286,7 +288,7 @@ def compile_email_body(source: str) -> str:
         return source
     source = str(source)
     if is_tiptap_email_html(source):
-        return linkify_email_html(sanitize_email_html(source))
+        return linkify_email_html(sanitize_email_html(source, preserve_legacy_structure=preserve_legacy_structure))
     return markdown_compile_email(source)
 
 
@@ -305,14 +307,26 @@ def email_body_to_editor_html(source: str) -> str:
     return markdown_compile_email(source, preserve_line_breaks=True)
 
 
-def email_html_to_plain_text(html_body: str) -> str:
+def unwrap_resolved_email_chips(html_body: str) -> str:
+    """Unwrap Tiptap placeholder chips whose variable has already been resolved."""
+    if not html_body or 'data-variable' not in html_body:
+        return html_body
+    soup = BeautifulSoup(html_body, 'html.parser')
+    for span in soup.find_all('span', attrs={'data-variable': True}):
+        variable = span.get('data-variable')
+        if span.get_text().strip() != f'{{{variable}}}':
+            span.unwrap()
+    return str(soup)
+
+
+def email_html_to_plain_text(html_body: str, *, preserve_legacy_structure: bool = False) -> str:
     """Render the text/plain part for an editor (Tiptap) HTML email body.
 
     Produces Markdown, like legacy plain-text bodies. Images (QR codes) are
     dropped because their data URIs are useless in plain text.
     """
     return html_to_markdown(
-        sanitize_email_html(html_body),
+        sanitize_email_html(html_body, preserve_legacy_structure=preserve_legacy_structure),
         strip=['img'],
         bullets='*',
         escape_underscores=False,
@@ -471,6 +485,22 @@ def rich_text_snippet(text: str):
     return mark_safe(_unwrap_single_paragraph(str(rendered)))
 
 
+@register.simple_tag
+def rich_text_with_plain_suffix(rich_value: str, plain_suffix: str):
+    plain_html = linebreaksbr(plain_suffix or '', autoescape=True)
+    if not rich_value:
+        return plain_html
+    rendered = str(render_markdown(rich_value, cleaner=CLEANER))
+    if not rendered.strip():
+        return plain_html
+    if not plain_suffix:
+        return mark_safe(rendered)
+    unwrapped = _unwrap_single_paragraph(rendered)
+    if unwrapped != rendered:
+        return format_html('<p>{}, {}</p>', mark_safe(unwrapped), plain_html)
+    return format_html('{}<p>{}</p>', mark_safe(rendered), plain_html)
+
+
 def _link_remote_images(html_body: str) -> str:
     """Replace images that are not embedded in the email with links, so viewing it loads nothing."""
     soup = BeautifulSoup(html_body, 'html.parser')
@@ -497,7 +527,7 @@ def rich_text_email(text: str):
     """
     if not text:
         return ''
-    return mark_safe(_link_remote_images(compile_email_body(text)))
+    return mark_safe(_link_remote_images(compile_email_body(text, preserve_legacy_structure=True)))
 
 
 @register.filter

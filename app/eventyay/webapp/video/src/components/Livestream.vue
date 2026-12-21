@@ -10,7 +10,7 @@
 				span.mdi.mdi-volume-off
 				span {{ $t('Tap to unmute') }}
 			.big-button.mdi.mdi-play(v-if="!offline && !playing")
-			bunt-progress-circular(v-if="(buffering || seeking) && !offline", size="huge")
+			bunt-progress-circular(v-if="(buffering || seeking) && !offline && !playing", size="small")
 			.bottom-controls(@click.stop="")
 				.progress-hover(v-if="!offline && seekable", ref="progress", @pointerdown="onProgressPointerdown", @pointermove="onProgressPointermove", @pointerup="onProgressPointerup", @pointercancel="onProgressPointerup", :style="progressStyles.play")
 					.progress
@@ -572,6 +572,11 @@ export default {
 		flex: auto
 		min-height: 0
 		height: 100%	/* required by Safari */
+		video
+			width: 100%
+			height: 100%
+			object-fit: contain
+			background-color: $clr-black
 	.controls
 		position: absolute
 		top: 0
@@ -804,10 +809,11 @@ export default {
 		display: flex
 		justify-content: center
 		align-items: center
-		background-color: $clr-blue-grey-200
+		background-color: $clr-black
 		overflow: hidden
 		.offline-message
 			font-size: 36px
+			color: $clr-primary-text-dark
 		.offline-image
 			height: 100%
 			width: 100%
