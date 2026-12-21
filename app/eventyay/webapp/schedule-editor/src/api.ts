@@ -14,6 +14,7 @@ import {
   getApiConfig,
   getCsrfToken,
 } from './teamshifts-adapter'
+import { ScheduleApiError } from './scheduleApiError'
 import { logOperational } from './operationalLog'
 
 export { resolveMode as getAppMode } from './teamshifts-adapter'
@@ -109,7 +110,7 @@ const api = {
 
     if (!response.ok) {
       logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: 'http_error', status: response.status})
-      throw new Error(`HTTP error ${response.status}: ${JSON.stringify(json)}`)
+      throw new ScheduleApiError(response.status, json)
     }
 
     return json as T

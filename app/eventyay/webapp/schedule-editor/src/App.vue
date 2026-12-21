@@ -183,7 +183,7 @@
 					h3.session-editor-title(v-if="editorSession.code")
 						a(v-if="caps.showSubmissionLinks && organizerSlug && eventSlug", :href="`${api.getOrgaEventBase()}/submissions/${editorSession.code}/`") {{ getLocalizedString(editorSession.title) }}
 						span(v-else) {{ getLocalizedString(editorSession.title) }}
-					.session-editor-error(v-if="editorSessionError")
+					.session-editor-error(v-if="editorSessionError", role="alert")
 						span {{ editorSessionError }}
 						button.session-editor-error-dismiss(type="button", @click="editorSessionError = ''", :aria-label="$t('Dismiss')")
 							i.fa.fa-times(aria-hidden="true")
@@ -308,6 +308,7 @@ import TalkSession from '~/components/Session.vue'
 import ShiftSession from '~/teamshifts-adapter/Session.vue'
 import ConfirmDialog from '~/teamshifts-adapter/ConfirmDialog.vue'
 import api from '~/api'
+import { ScheduleApiError } from '~/scheduleApiError'
 import { resolveMode, getCapabilities } from '~/teamshifts-adapter'
 import type { Capabilities } from '~/teamshifts-adapter/types'
 import { getLocalizedString } from '~/utils'
@@ -1260,6 +1261,9 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
     if (schedule.value) {
       schedule.value.talks = schedule.value.talks.filter((s) => String(s.id) !== tempId)
     }
+    if (caps.canEditRoles && error instanceof ScheduleApiError && error.detail) {
+      showScheduleActionError(error.detail)
+    }
     console.error('Failed to create session', error)
   }
 }
@@ -1365,8 +1369,10 @@ async function editorSave(): Promise<void> {
     } catch {
       // fetchSchedule already records schedule.fetch via api.http
     }
-  } catch {
-    editorSessionError.value = $t('Failed to save. Please try again.')
+  } catch (error) {
+    editorSessionError.value = caps.canEditRoles && error instanceof ScheduleApiError && error.detail
+      ? error.detail
+      : $t('Failed to save. Please try again.')
   } finally {
     editorSessionWaiting.value = false
   }
