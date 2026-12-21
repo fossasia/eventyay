@@ -110,9 +110,10 @@ def test_slides_widget_browser_click_and_reset_behavior():
 
         page.evaluate(
             """() => {
+                window.pendingFileReaders = [];
                 window.FileReader = class {
                     readAsDataURL() {
-                        window.pendingFileReader = this;
+                        window.pendingFileReaders.push(this);
                     }
                 };
             }"""
@@ -121,7 +122,18 @@ def test_slides_widget_browser_click_and_reset_behavior():
             {'name': 'slides.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-1.4'}
         )
         assert page.locator('#id_slides_files_label').text_content() == 'slides.pdf'
-        page.evaluate("() => sessionStorage.setItem('file_upload_id_slides_files', 'saved file')")
+        page.evaluate(
+            """() => window.pendingFileReaders[0].onload({
+                target: {result: 'data:application/pdf;base64,JVBERi0='}
+            })"""
+        )
+        assert page.evaluate("() => JSON.parse(sessionStorage.getItem('file_upload_id_slides_files'))") == [
+            {'name': 'slides.pdf', 'type': 'application/pdf', 'base64': 'JVBERi0='}
+        ]
+
+        page.locator('#id_slides_files').set_input_files(
+            {'name': 'pending.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-1.4'}
+        )
         page.locator('#id_slides_files_error').evaluate("(element) => element.style.display = 'block'")
         page.locator('#id_slides_files_storage_warning').evaluate("(element) => element.style.display = 'block'")
         page.locator('#slides-form').evaluate('(element) => element.reset()')
@@ -132,7 +144,7 @@ def test_slides_widget_browser_click_and_reset_behavior():
         assert page.locator('#id_slides_files_label').text_content() == 'No file chosen'
         assert page.locator('#id_slides_files').evaluate('(element) => element.files.length') == 0
         page.evaluate(
-            """() => window.pendingFileReader.onload({
+            """() => window.pendingFileReaders[1].onload({
                 target: {result: 'data:application/pdf;base64,JVBERi0='}
             })"""
         )
@@ -146,11 +158,13 @@ def test_slides_widget_browser_click_and_reset_behavior():
         assert page.evaluate("() => sessionStorage.getItem('file_upload_id_slides_files')") is None
 
         page.locator('#id_slides_files').set_input_files(
-            {'name': 'slides.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-1.4'}
+            {'name': 'cancel.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-1.4'}
         )
         page.evaluate(
             """() => {
-                sessionStorage.setItem('file_upload_id_slides_files', 'saved file');
+                window.pendingFileReaders[2].onload({
+                    target: {result: 'data:application/pdf;base64,Q0FOQ0VM'}
+                });
                 document.getElementById('id_slides_files_error').style.display = 'block';
                 document.getElementById('id_slides_files_storage_warning').style.display = 'block';
                 document.getElementById('slides-form').addEventListener(
@@ -163,7 +177,7 @@ def test_slides_widget_browser_click_and_reset_behavior():
         page.locator('#slides-form').evaluate('(element) => element.reset()')
         page.wait_for_timeout(50)
 
-        assert page.locator('#id_slides_files_label').text_content() == 'slides.pdf'
+        assert page.locator('#id_slides_files_label').text_content() == 'cancel.pdf'
         assert page.locator('#id_slides_files').evaluate('(element) => element.files.length') == 1
         assert (
             page.locator('#id_slides_files_error').evaluate('(element) => getComputedStyle(element).display') == 'block'
@@ -172,7 +186,40 @@ def test_slides_widget_browser_click_and_reset_behavior():
             page.locator('#id_slides_files_storage_warning').evaluate('(element) => getComputedStyle(element).display')
             == 'block'
         )
-        assert page.evaluate("() => sessionStorage.getItem('file_upload_id_slides_files')") == 'saved file'
+        assert page.evaluate("() => JSON.parse(sessionStorage.getItem('file_upload_id_slides_files'))") == [
+            {'name': 'cancel.pdf', 'type': 'application/pdf', 'base64': 'Q0FOQ0VM'}
+        ]
+
+        page.evaluate(
+            """() => {
+                const form = document.getElementById('slides-form');
+                const input = document.getElementById('id_slides_files');
+                form.reset();
+                const files = new DataTransfer();
+                files.items.add(new File(['%PDF-1.4'], 'new.pdf', {type: 'application/pdf'}));
+                input.files = files.files;
+                input.dispatchEvent(new Event('change', {bubbles: true}));
+                window.pendingFileReaders[3].onload({
+                    target: {result: 'data:application/pdf;base64,TkVX'}
+                });
+                document.getElementById('id_slides_files_error').style.display = 'block';
+                document.getElementById('id_slides_files_storage_warning').style.display = 'block';
+            }"""
+        )
+        page.wait_for_timeout(50)
+
+        assert page.locator('#id_slides_files_label').text_content() == 'new.pdf'
+        assert page.locator('#id_slides_files').evaluate('(element) => element.files.length') == 1
+        assert (
+            page.locator('#id_slides_files_error').evaluate('(element) => getComputedStyle(element).display') == 'block'
+        )
+        assert (
+            page.locator('#id_slides_files_storage_warning').evaluate('(element) => getComputedStyle(element).display')
+            == 'block'
+        )
+        assert page.evaluate("() => JSON.parse(sessionStorage.getItem('file_upload_id_slides_files'))") == [
+            {'name': 'new.pdf', 'type': 'application/pdf', 'base64': 'TkVX'}
+        ]
     finally:
         browser.close()
         playwright.stop()

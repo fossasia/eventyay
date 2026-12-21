@@ -43,22 +43,27 @@ document.addEventListener('DOMContentLoaded', () => {
       // frame, so restore ours only after those frames have run.
       if (input.form) {
         input.form.addEventListener('reset', (event) => {
-          requestAnimationFrame(() => {
-            if (event.defaultPrevented) return;
-            fileReadGeneration++;
-            setTimeout(() => {
-              label.textContent = label.dataset.original;
-              label.classList.add('text-muted');
-              errorMsg.style.display = 'none';
-              if (storageWarningMsg) {
-                storageWarningMsg.style.display = 'none';
-              }
-              try {
-                sessionStorage.removeItem(storageKey);
-              } catch (e) {
-                console.warn('Failed to clear stored slide after reset', e);
-              }
-            }, 0);
+          const generationAtReset = fileReadGeneration;
+          queueMicrotask(() => {
+            if (event.defaultPrevented || fileReadGeneration !== generationAtReset) return;
+            const resetGeneration = ++fileReadGeneration;
+            requestAnimationFrame(() => {
+              if (fileReadGeneration !== resetGeneration) return;
+              setTimeout(() => {
+                if (fileReadGeneration !== resetGeneration) return;
+                label.textContent = label.dataset.original;
+                label.classList.add('text-muted');
+                errorMsg.style.display = 'none';
+                if (storageWarningMsg) {
+                  storageWarningMsg.style.display = 'none';
+                }
+                try {
+                  sessionStorage.removeItem(storageKey);
+                } catch (e) {
+                  console.warn('Failed to clear stored slide after reset', e);
+                }
+              }, 0);
+            });
           });
         });
       }
