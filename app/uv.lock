@@ -3685,11 +3685,10 @@ wheels = [
 
 [[package]]
 name = "starkbank-ecdsa"
-version = "2.3.1"
+version = "3.0.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/c2/90/1a9e28c73a7cef965c6811ff129a20ddd6bec1fc438a99d938261314e913/starkbank_ecdsa-2.3.1.tar.gz", hash = "sha256:712315c87ba7966a963f6f939a773f7a7a15cdc056ece097a30c0a9d393ee513", size = 20588, upload-time = "2026-04-23T20:59:57.736Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/68/f3/6d0a27fe51ba9cca11a1d5f44616ba384c1326ab704d74e4367839a67219/starkbank_ecdsa-2.3.1-py3-none-any.whl", hash = "sha256:c6dcb0caeb5d7d181c3ef0a6b0185df700d4fa5d5e5669b40bc6d20816aa25a8", size = 22067, upload-time = "2026-04-23T20:59:56.556Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/f3/0f7851b58f2780bacc63be970dad2b85f9b9cc52f5c6951618c637ce2034/starkbank_ecdsa-3.0.0-py3-none-any.whl", hash = "sha256:d6a97d57d312b2be1962e6a2910eb181baca07320455e07283b2a967f3452190", size = 22431, upload-time = "2026-12-17T20:18:51.356Z" },
 ]
 
 [[package]]
