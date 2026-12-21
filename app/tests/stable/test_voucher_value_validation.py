@@ -211,6 +211,33 @@ def test_voucher_group_form_allows_unchanged_mixed_value_and_rejects_new_mode_wi
 
 
 @pytest.mark.django_db
+def test_voucher_group_form_does_not_stack_error_on_invalid_decimal_with_mixed_value(event, product):
+    voucher = event.vouchers.create(
+        code='GROUPBAD1',
+        tag='speakers',
+        product=product,
+        price_mode='percent',
+        value=None,
+    )
+    form = VoucherGroupForm(
+        data={
+            'tag': 'speakers',
+            'max_usages': '1',
+            'price_mode': 'percent',
+            'value': 'not-a-number',
+            'productvar': str(product.pk),
+            'show_hidden_products': 'on',
+        },
+        instance=voucher,
+        mixed_fields={'value'},
+        initial={'value': None},
+    )
+    assert not form.is_valid()
+    assert 'value' in form.errors
+    assert len(form.errors['value']) == 1
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize('waiver_type', ['percent', 'subtract'])
 def test_invoice_voucher_form_keeps_single_specific_error_for_empty_value(waiver_type):
     valid_until = now() + timedelta(days=30)
@@ -248,6 +275,27 @@ def test_invoice_voucher_form_accepts_zero_value(waiver_type):
         }
     )
     assert form.is_valid(), form.errors
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('waiver_type', ['percent', 'subtract'])
+def test_invoice_voucher_form_does_not_stack_error_on_invalid_decimal(waiver_type):
+    valid_until = now() + timedelta(days=30)
+    form = InvoiceVoucherForm(
+        data={
+            'code': 'ADMINBAD1',
+            'status': InvoiceVoucher.STATUS_ACTIVE,
+            'valid_until_0': f'{valid_until:%Y-%m-%d}',
+            'valid_until_1': '12:00:00',
+            'waiver_type': waiver_type,
+            'value': 'not-a-number',
+            'max_usages': '1',
+            'scope_type': 'platform_wide',
+        }
+    )
+    assert not form.is_valid()
+    assert 'value' in form.errors
+    assert len(form.errors['value']) == 1
 
 
 @pytest.mark.django_db

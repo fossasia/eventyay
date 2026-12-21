@@ -361,6 +361,7 @@ class VoucherForm(I18nModelForm):
         existing_value_errors = list(self._errors.get('value', ()))
         keep_mixed_value = (
             'value' in getattr(self, 'mixed_fields', ())
+            and 'value' not in self._errors
             and self.cleaned_data.get('value') is None
             and 'price_mode' not in self.changed_data
         )
@@ -368,7 +369,7 @@ class VoucherForm(I18nModelForm):
         super()._post_clean()
         if keep_mixed_value:
             self.instance.value = original_value
-            if 'value' in self._errors and not existing_value_errors:
+            if 'value' in self._errors:
                 del self._errors['value']
         elif existing_value_errors:
             self._errors['value'] = self.error_class(existing_value_errors, renderer=self.renderer)
