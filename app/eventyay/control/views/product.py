@@ -218,7 +218,7 @@ def reorder_products(request, organizer, event):
             return JsonResponse({'error': _('Some of the provided product IDs are invalid.')}, status=400)
         if changed:
             Product.objects.bulk_update(changed, ['position'])
-            transaction.on_commit(request.event.cache.clear)
+            transaction.on_commit(request.event.cache.clear, robust=True)
     return JsonResponse({'ok': True})
 
 
@@ -398,7 +398,7 @@ def reorder_categories(request, organizer, event):
             return JsonResponse({'error': _('Some of the provided category IDs are invalid.')}, status=400)
         if changed:
             ProductCategory.objects.bulk_update(changed, ['position'])
-            transaction.on_commit(request.event.cache.clear)
+            transaction.on_commit(request.event.cache.clear, robust=True)
     return JsonResponse({'ok': True})
 
 

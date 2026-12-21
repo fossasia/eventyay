@@ -203,14 +203,23 @@ function initAjaxSortableLists() {
     }
 }
 
-function isUntouchedRuntimeRow(row) {
-    if (!row.hasAttribute('data-formset-created-at-runtime')) {
-        return false
-    }
-    for (const el of row.querySelectorAll('input, select, textarea')) {
+function getInitialFormsCount(body) {
+    const container = body.closest('[data-formset]')
+    const input = container ? container.querySelector('input[name$="-INITIAL_FORMS"]') : null
+    const parsed = input ? Number.parseInt(input.value, 10) : 0
+    return Number.isNaN(parsed) ? 0 : parsed
+}
+
+function getFieldSuffix(name) {
+    const match = (name || '').match(/-(?:\d+|__prefix__)-(.+)$/)
+    return match ? match[1] : name || ''
+}
+
+function getEditableControls(root) {
+    return [...root.querySelectorAll('input, select, textarea')].filter(el => {
         const type = (el.type || '').toLowerCase()
         const name = el.name || ''
-        if (
+        return !(
             el.disabled ||
             type === 'hidden' ||
             type === 'submit' ||
@@ -219,18 +228,55 @@ function isUntouchedRuntimeRow(row) {
             name.endsWith('-id') ||
             name.endsWith('-ORDER') ||
             name.endsWith('-DELETE')
-        ) {
+        )
+    })
+}
+
+function getControlValue(el) {
+    const type = (el.type || '').toLowerCase()
+    if (type === 'checkbox' || type === 'radio') return el.checked
+    if (el.tagName === 'SELECT' && el.multiple) {
+        return [...el.selectedOptions].map(opt => opt.value).join('\u0000')
+    }
+    return el.value
+}
+
+function getEmptyFormDefaults(body) {
+    const defaults = new Map()
+    const container = body.closest('[data-formset]')
+    const tpl = container ? container.querySelector('script[type="form-template"][data-formset-empty-form]') : null
+    if (!tpl || !tpl.textContent || typeof DOMParser !== 'function') {
+        return defaults
+    }
+    const html = tpl.textContent.replace(/<\\\/script>/g, '</script>')
+    const parsed = new DOMParser().parseFromString(html, 'text/html').body
+    for (const el of getEditableControls(parsed)) {
+        const suffix = getFieldSuffix(el.name)
+        if (suffix) defaults.set(suffix, getControlValue(el))
+    }
+    return defaults
+}
+
+function isEmptyExtraRow(row, initialFormsCount, emptyDefaults) {
+    const idInput = row.querySelector('input[name$="-id"]')
+    if (idInput && idInput.value.trim() !== '') return false
+    const orderInput = row.querySelector('input[name$="-ORDER"]')
+    if (orderInput && orderInput.defaultValue.trim() !== '') return false
+    const match = orderInput && orderInput.name ? orderInput.name.match(/-(\d+)-ORDER$/) : null
+    if (match && Number.parseInt(match[1], 10) < initialFormsCount) return false
+
+    for (const el of getEditableControls(row)) {
+        const suffix = getFieldSuffix(el.name)
+        if (emptyDefaults.has(suffix)) {
+            if (getControlValue(el) !== emptyDefaults.get(suffix)) return false
             continue
         }
+        const type = (el.type || '').toLowerCase()
         if (type === 'checkbox' || type === 'radio') {
             if (el.checked !== el.defaultChecked) return false
         } else if (el.tagName === 'SELECT') {
-            if (el.value !== '' && [...el.options].some(opt => opt.selected !== opt.defaultSelected)) {
-                return false
-            }
-            if (el.value !== '' && [...el.options].every(opt => !opt.defaultSelected || opt.value === '')) {
-                return false
-            }
+            if (el.value !== '' && [...el.options].some(opt => opt.selected !== opt.defaultSelected)) return false
+            if (el.value !== '' && [...el.options].every(opt => !opt.defaultSelected || opt.value === '')) return false
         } else if (el.value !== el.defaultValue) {
             return false
         }
@@ -238,12 +284,15 @@ function isUntouchedRuntimeRow(row) {
     return true
 }
 
-function restoreBoundFormsetOrder(body) {
+function restoreBoundFormsetOrder(body, initialFormsCount, emptyDefaults) {
     const activeForms = [...body.querySelectorAll(':scope > [data-formset-form]:not([data-formset-form-deleted])')]
     for (const row of activeForms) {
         const orderInput = row.querySelector('input[name$="-ORDER"]')
-        if (orderInput && orderInput.defaultValue.trim() !== '') {
+        if (!orderInput) continue
+        if (orderInput.defaultValue.trim() !== '') {
             orderInput.value = orderInput.defaultValue
+        } else if (isEmptyExtraRow(row, initialFormsCount, emptyDefaults)) {
+            orderInput.value = ''
         }
     }
     const entries = activeForms.map((row, index) => {
@@ -263,13 +312,14 @@ function restoreBoundFormsetOrder(body) {
     }
 }
 
-function syncFormsetOrder(body) {
+function syncFormsetOrder(body, emptyDefaults) {
+    const initialFormsCount = getInitialFormsCount(body)
     const activeForms = [...body.querySelectorAll(':scope > [data-formset-form]:not([data-formset-form-deleted])')]
     let pos = 1
     for (const row of activeForms) {
         const orderInput = row.querySelector('input[name$="-ORDER"]')
         if (!orderInput) continue
-        if (isUntouchedRuntimeRow(row)) {
+        if (isEmptyExtraRow(row, initialFormsCount, emptyDefaults)) {
             orderInput.value = ''
         } else {
             orderInput.value = String(pos)
@@ -285,8 +335,9 @@ function initSortableFormsets() {
     formsetsSortableInitialized = true
 
     for (const body of document.querySelectorAll('[data-formset-body][data-formset-sortable]')) {
+        const emptyDefaults = getEmptyFormDefaults(body)
         disableNativeHandleDrag(body)
-        restoreBoundFormsetOrder(body)
+        restoreBoundFormsetOrder(body, getInitialFormsCount(body), emptyDefaults)
 
         Sortable.create(body, {
             handle: '.dragsort-handle:not(.disabled)',
@@ -297,7 +348,7 @@ function initSortableFormsets() {
             dragClass: 'dragsort-dragging',
             onUpdate: () => {
                 body.dataset.formsetReordered = 'true'
-                syncFormsetOrder(body)
+                syncFormsetOrder(body, emptyDefaults)
             },
         })
 
@@ -314,14 +365,15 @@ function initSortableFormsets() {
             neighbour.insertAdjacentElement(up ? 'beforebegin' : 'afterend', row)
             handle.focus()
             body.dataset.formsetReordered = 'true'
-            syncFormsetOrder(body)
+            syncFormsetOrder(body, emptyDefaults)
         })
 
         const observer = new MutationObserver(() => {
             disableNativeHandleDrag(body)
+            const initialFormsCount = getInitialFormsCount(body)
             for (const row of body.querySelectorAll(':scope > [data-formset-form][data-formset-created-at-runtime]')) {
                 const orderInput = row.querySelector('input[name$="-ORDER"]')
-                if (orderInput && isUntouchedRuntimeRow(row)) {
+                if (orderInput && isEmptyExtraRow(row, initialFormsCount, emptyDefaults)) {
                     orderInput.value = ''
                 }
             }
@@ -332,7 +384,7 @@ function initSortableFormsets() {
         if (parentForm) {
             parentForm.addEventListener('submit', () => {
                 if (body.dataset.formsetReordered === 'true') {
-                    syncFormsetOrder(body)
+                    syncFormsetOrder(body, emptyDefaults)
                 }
             })
         }
