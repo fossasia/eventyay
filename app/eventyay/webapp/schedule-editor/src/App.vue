@@ -362,10 +362,6 @@ interface EditorRoleEntry {
   capacity: number
 }
 
-function hasRoleId(role: EditorRoleEntry): role is Required<EditorRoleEntry> {
-  return role.id !== undefined
-}
-
 interface SessionData {
   id: number
   code?: string
@@ -382,11 +378,15 @@ interface SessionData {
   uncreated?: boolean
   availabilities?: AvailabilityEntry[]
   do_not_record?: boolean
-  roles?: (RoleAssignment | EditorRoleEntry)[]
+  roles?: RoleAssignment[]
   role?: string | number
   capacity?: number
   session_type?: string | Record<string, string>
   submission_type?: string | Record<string, string>
+}
+
+interface EditorSession extends Omit<SessionData, 'roles'> {
+  roles?: EditorRoleEntry[]
 }
 
 interface SortMethod {
@@ -429,7 +429,7 @@ const availableMembersByRole = ref<Record<string, { id: number; name: string; em
 const warnings = reactive<Record<string, Warning[]>>({})
 const currentDay = ref<Moment | null>(null)
 const draggedSession = ref<SessionData | null>(null)
-const editorSession = ref<SessionData | null>(null)
+const editorSession = ref<EditorSession | null>(null)
 const editorSessionWaiting = ref<boolean>(false)
 const editorSessionError = ref<string>('')
 const assigningSession = ref<SessionData | null>(null)
@@ -1276,7 +1276,7 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
 
 function editorStart(session: SessionData | Talk): void {
   editorSessionError.value = ''
-  const newEditorSession = { ...session } as SessionData
+  const newEditorSession = { ...session } as EditorSession
   if (newEditorSession.title && typeof newEditorSession.title === 'object') {
     newEditorSession.title = { ...newEditorSession.title }
   }
@@ -1346,7 +1346,7 @@ async function editorSave(): Promise<void> {
   }
 
   if (caps.canEditRoles) {
-    talk.roles = editorSession.value.roles?.filter(hasRoleId)
+    talk.roles = editorSession.value.roles?.filter((role): role is Required<EditorRoleEntry> => role.id !== undefined)
   }
 
   try {
@@ -1428,11 +1428,10 @@ async function openAssignModal(session: SessionData | Talk): Promise<void> {
   assignModalError.value = ''
   assigningSession.value = { ...session } as SessionData
   if (assigningSession.value.roles && assigningSession.value.roles.length > 0) {
-    const roles = assigningSession.value.roles.filter(hasRoleId)
-    for (const role of roles) {
+    for (const role of assigningSession.value.roles) {
       selectedMemberIds.value[String(role.id)] = undefined
     }
-    await Promise.all(roles.map((role) => loadMembers(role.id)))
+    await Promise.all(assigningSession.value.roles.map((role) => loadMembers(role.id)))
   }
 }
 
