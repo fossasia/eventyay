@@ -49,9 +49,6 @@ const initUserSearch = () => {
         removeItemIconText: "×",
         maxItemText: "",
     })
-    if (select.multiple && window.hideSelectedChoicesInSearch) {
-        window.hideSelectedChoicesInSearch(choices)
-    }
     select.addEventListener("search", (ev) => {
         fetchUsers(ev.detail.value)
             .then((users) => {
