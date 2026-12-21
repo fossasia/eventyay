@@ -66,6 +66,21 @@ def test_widget_pages(
 
 
 @pytest.mark.django_db
+def test_widget_script_supports_legacy_and_eventyay_elements(client, event):
+    event.feature_flags['show_schedule'] = True
+    event.talks_published = True
+    event.save()
+
+    response = client.get(event.urls.base + 'widgets/schedule.js', follow=True)
+
+    assert response.status_code == 200
+
+    loader = response.content.decode()
+    assert 'pretalx-schedule' in loader
+    assert 'eventyay-schedule' in loader
+
+
+@pytest.mark.django_db
 @pytest.mark.usefixtures('slot', 'other_slot')
 def test_widget_data(
     client,
