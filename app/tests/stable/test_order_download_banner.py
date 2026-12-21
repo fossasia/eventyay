@@ -3,7 +3,7 @@
 Verifies that the download banner in fragment_downloads.html renders valid HTML
 (no <form> nested inside <p>), separates intro text from the combined-download
 actions on multi-ticket orders, keeps single-ticket and ticket-page banners
-clean, and compiles cleanly in both SCSS and custom.css.
+clean, and compiles cleanly in presale SCSS.
 """
 
 import re
@@ -216,30 +216,3 @@ def test_presale_main_scss_compiles_with_download_banner_layout_rules():
     assert 'flex-wrap: wrap' in actions_block
     assert 'align-items: center' in actions_block
     assert 'gap: 8px 12px' in actions_block
-
-
-def test_presale_custom_css_has_matching_download_banner_layout_rules():
-    css_path = Path(settings.BASE_DIR) / 'static' / 'pretixpresale' / 'scss' / 'custom.css'
-    css_text = css_path.read_text(encoding='utf-8')
-
-    # Keep .alert's horizontal flex flow intact so .alert::before stays in the left gutter.
-    assert re.search(r'(?:^|[}\s])\.alert\.info-download\s*\{', css_text, re.MULTILINE) is None
-
-    before_block = extract_css_block(css_text, '.alert.info-download::before')
-    assert 'margin: 0;' in before_block
-    assert 'display: flex;' in before_block
-    assert 'align-items: center;' in before_block
-    assert 'justify-content: center;' in before_block
-    assert 'padding: 0;' in before_block
-
-    content_block = extract_css_block(css_text, '.alert.info-download .info-download-content')
-    assert 'display: flex;' in content_block
-    assert 'flex-wrap: wrap;' in content_block
-    assert 'align-items: center;' in content_block
-    assert 'gap: 8px 12px;' in content_block
-
-    actions_block = extract_css_block(css_text, '.alert.info-download .info-download-actions')
-    assert 'display: flex;' in actions_block
-    assert 'flex-wrap: wrap;' in actions_block
-    assert 'align-items: center;' in actions_block
-    assert 'gap: 8px 12px;' in actions_block

@@ -95,7 +95,7 @@
             {% endif %}
         </div>
     </div>
-    {% elif not download_buttons and ticket_download_date %}
+{% elif not download_buttons and ticket_download_date %}
     {% if order.status == 'p' %}
         <div class="alert alert-info info-download">
             <div class="info-download-content">
