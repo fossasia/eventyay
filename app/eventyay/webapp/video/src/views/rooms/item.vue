@@ -669,11 +669,14 @@ export default {
 				display: flex
 				align-items: center
 				justify-content: center
-				border-radius: 4px
+				border-radius: 0
 				overflow: hidden
 				border: none
 				box-shadow: none
-				background-color: transparent
+				background-color: #000000
+				+below('l')
+					border: 1px solid #e7e7e7
+					border-radius: 4px
 
 				.c-media-source-placeholder
 					position: absolute
