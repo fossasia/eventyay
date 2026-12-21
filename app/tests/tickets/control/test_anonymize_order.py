@@ -210,8 +210,8 @@ class OrderAnonymizeTest(SoupTest):
             assert str(self.invoice_addr.country) == ''
             assert self.invoice_addr.name_parts == {}
 
-            # Answers are kept and stay linked to the anonymous attendee
-            assert self.qa.answer == 'Vegan'
+            # Free-text answers are removed, choices stay linked to the anonymous attendee
+            assert self.qa.answer == '█'
             assert self.qa_choice.answer == 'L'
             assert self.qa_choice.options.count() == 1
 
@@ -219,9 +219,9 @@ class OrderAnonymizeTest(SoupTest):
             assert self.invoice.shredded is False
             assert bool(self.invoice.file) is False
             assert self.invoice.invoice_to == 'Anonymized'
-            assert self.invoice.introductory_text == 'Hello John'
-            assert self.invoice.additional_text == 'Thank you'
-            assert self.invoice.payment_provider_text == 'Paid via bank transfer'
+            assert self.invoice.introductory_text == ''
+            assert self.invoice.additional_text == ''
+            assert self.invoice.payment_provider_text == ''
             assert self.invoice.invoice_no == '1001'
             assert self.invoice_line.gross_value == Decimal('23.00')
 
