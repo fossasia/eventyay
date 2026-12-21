@@ -174,8 +174,14 @@ def test_slides_widget_browser_click_and_reset_behavior():
                 );
             }"""
         )
+        previous_revision = page.locator('#id_slides_files').evaluate(
+            '(element) => Number(element.dataset.eventyayPreviewRevision || 0)'
+        )
         page.locator('#slides-form').evaluate('(element) => element.reset()')
-        page.wait_for_timeout(50)
+        page.wait_for_function(
+            "(revision) => document.getElementById('id_slides_files').dataset.eventyayPreviewRevision > revision",
+            arg=previous_revision,
+        )
 
         assert page.locator('#id_slides_files_label').text_content() == 'cancel.pdf'
         assert page.locator('#id_slides_files').evaluate('(element) => element.files.length') == 1
@@ -190,6 +196,9 @@ def test_slides_widget_browser_click_and_reset_behavior():
             {'name': 'cancel.pdf', 'type': 'application/pdf', 'base64': 'Q0FOQ0VM'}
         ]
 
+        previous_revision = page.locator('#id_slides_files').evaluate(
+            '(element) => Number(element.dataset.eventyayPreviewRevision || 0)'
+        )
         page.evaluate(
             """() => {
                 const form = document.getElementById('slides-form');
@@ -206,7 +215,10 @@ def test_slides_widget_browser_click_and_reset_behavior():
                 document.getElementById('id_slides_files_storage_warning').style.display = 'block';
             }"""
         )
-        page.wait_for_timeout(50)
+        page.wait_for_function(
+            "(revision) => document.getElementById('id_slides_files').dataset.eventyayPreviewRevision > revision",
+            arg=previous_revision,
+        )
 
         assert page.locator('#id_slides_files_label').text_content() == 'new.pdf'
         assert page.locator('#id_slides_files').evaluate('(element) => element.files.length') == 1
