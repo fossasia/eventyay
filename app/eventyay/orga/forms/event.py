@@ -73,8 +73,8 @@ class EventForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18nModelForm):
     show_speakers_before_release = forms.BooleanField(
         label=_('Publish speakers page before schedule release'),
         help_text=_(
-            'Opens the speakers page before the schedule is released and published. It lists every speaker '
-            'with a confirmed session. Sessions are shown as to be announced, without date or room.'
+            'Opens the Speakers page before the schedule is released and lists speakers with a confirmed session. '
+            'After release, only speakers on the schedule are shown.'
         ),
         required=False,
     )

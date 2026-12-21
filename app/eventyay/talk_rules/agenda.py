@@ -79,16 +79,49 @@ def submission_belongs_to_public_featured_speaker(user, submission):
     return submission.speakers.filter(profiles__event=event, profiles__is_featured=True).exists()
 
 
-def submission_belongs_to_pre_release_listed_speaker(user, submission):
-    """Confirmed sessions on the pre-release speakers list open as to-be-announced talk pages."""
-    if not submission or not speakers_page_before_release_active(submission.event):
+def is_early_speakers_page_open(event) -> bool:
+    """Whether the speakers page shows confirmed speakers ahead of the public schedule.
+
+    A released schedule that is not public yet still counts as "before release".
+    Private talk test mode always wins.
+    """
+    return bool(
+        event.get_feature_flag('show_speakers_before_release')
+        and not event.private_testmode_talks_enabled
+        and not is_agenda_visible(None, event)
+    )
+
+
+def public_speaker_profile_order():
+    """Which of a speaker's profiles public pages show: active first, then featured, then the oldest."""
+    return (F('removed_at').asc(nulls_first=True), '-is_featured', 'pk')
+
+
+def early_public_speaker_profiles(event):
+    """Profiles listed on the speakers page before the schedule is public, one per speaker."""
+    # These models import this module while they are being defined.
+    from eventyay.base.models import SpeakerProfile, SubmissionStates, User
+
+    confirmed = event.submissions.filter(state=SubmissionStates.CONFIRMED)
+    active = SpeakerProfile.objects.filter(event=event, removed_at__isnull=True)
+    shown_profile = active.filter(user=OuterRef('user')).order_by(*public_speaker_profile_order()).values('pk')[:1]
+    return active.filter(user__in=User.objects.filter(submissions__in=confirmed), pk=Subquery(shown_profile))
+
+
+def submission_belongs_to_early_public_speaker(submission) -> bool:
+    """A confirmed session linked from the early speakers page, shown without date or room."""
+    if not submission or not is_early_speakers_page_open(submission.event):
         return False
     # submission.py imports this module before SubmissionStates is defined.
     from eventyay.base.models.submission import SubmissionStates
 
-    if submission.state != SubmissionStates.CONFIRMED:
-        return False
-    return submission.speakers.filter(profiles__event=submission.event, profiles__removed_at__isnull=True).exists()
+    return (
+        submission.state == SubmissionStates.CONFIRMED
+        and submission.speakers.filter(
+            profiles__event=submission.event,
+            profiles__removed_at__isnull=True,
+        ).exists()
+    )
 
 
 def is_submission_visible_via_schedule(user, submission):
@@ -143,6 +176,9 @@ def filter_agenda_slots(qs, user, event, *, wip_preview=False):
     if wip_preview:
         return qs
     if not accepted_sessions_publicly_visible(event):
+        if is_early_speakers_page_open(event) and not can_view_schedule(user, event):
+            # Early speaker and session pages must not reveal dates or rooms.
+            return qs.none()
         return qs.filter(is_visible=True)
     schedule = event.current_schedule or event.wip_schedule
     if not schedule_exposes_slot_times(user, event, schedule):
@@ -193,7 +229,8 @@ can_view_schedule = is_agenda_visible | orga_can_change_submissions | (is_review
 
 
 @rules.predicate
-def is_agenda_submission_visible(user, submission):
+def is_agenda_slot_visible(user, submission):
+    """Whether the public may read a slot, which carries the date and room."""
     submission = getattr(submission, 'submission', submission)
     if not submission:
         return False
@@ -201,9 +238,14 @@ def is_agenda_submission_visible(user, submission):
         is_submission_visible_via_schedule(user, submission)
         or is_submission_visible_via_featured(user, submission)
         or submission_belongs_to_public_featured_speaker(user, submission)
-        or submission_belongs_to_pre_release_listed_speaker(user, submission)
         or is_submission_visible_via_accepted(user, submission)
     )
+
+
+@rules.predicate
+def is_agenda_submission_visible(user, submission):
+    submission = getattr(submission, 'submission', submission)
+    return is_agenda_slot_visible(user, submission) or submission_belongs_to_early_public_speaker(submission)
 
 
 @rules.predicate
@@ -261,18 +303,11 @@ def speaker_has_public_accepted_submissions(user, profile):
         ).exists()
 
 
-@rules.predicate
-def is_listed_on_pre_release_speakers_page(user, profile):
-    """Speakers on the pre-release speakers list get a public speaker page."""
-    return is_pre_release_listed_profile(profile)
-
-
 is_speaker_viewable = (
     (is_viewable_profile & can_view_schedule)
     | is_featured_speaker_profile
     | speaker_has_public_featured_submissions
     | speaker_has_public_accepted_submissions
-    | is_listed_on_pre_release_speakers_page
 )
 
 
@@ -311,70 +346,15 @@ def can_list_released_schedule_speakers(user, event):
     return is_agenda_visible(user, event_obj)
 
 
-def speakers_page_before_release_active(event) -> bool:
-    """Whether the speakers page lists speakers ahead of the public schedule.
-
-    Needs the "Publish speakers page before schedule release" setting and a
-    schedule that is not yet released and published. Private talk test mode
-    keeps the page closed. Featured speaker settings play no part.
-    """
+def can_open_speakers_page(user, event) -> bool:
+    """Whether the speakers overview is open, through a public schedule or ahead of it."""
     event_obj = getattr(event, 'event', event)
-    if not event_obj or not hasattr(event_obj, 'get_feature_flag'):
-        return False
-    if not event_obj.get_feature_flag('show_speakers_before_release'):
-        return False
-    if event_obj.private_testmode_talks_enabled:
-        return False
-    return not is_agenda_visible(None, event_obj)
-
-
-def public_speaker_profile_order():
-    """How public pages pick one of a speaker's profiles in an event: active first, then the oldest.
-
-    The pre-release list picks the same profile, so every listed speaker's page opens.
-    """
-    return (F('removed_at').asc(nulls_first=True), 'pk')
-
-
-def pre_release_speaker_profiles(event):
-    """Speaker profiles listed before release: each speaker with a confirmed session, once."""
-    from eventyay.base.models import SpeakerProfile, User
-
-    # submission.py imports this module before SubmissionStates is defined.
-    from eventyay.base.models.submission import SubmissionStates
-
-    speakers = User.objects.filter(submissions__event=event, submissions__state=SubmissionStates.CONFIRMED)
-    active = SpeakerProfile.objects.filter(event=event, removed_at__isnull=True)
-    # A speaker can have several profiles in one event. Keep the one the public speaker
-    # pages show, so each speaker is listed once and their page opens.
-    first_profile = active.filter(user=OuterRef('user')).order_by(*public_speaker_profile_order()).values('pk')[:1]
-    return active.filter(user__in=speakers, pk=Subquery(first_profile))
-
-
-def is_pre_release_listed_profile(profile) -> bool:
-    if not profile or not profile.user_id or not speakers_page_before_release_active(profile.event):
-        return False
-    return pre_release_speaker_profiles(profile.event).filter(pk=profile.pk).exists()
-
-
-def shows_pre_release_speakers_list(user, event) -> bool:
-    """Whether the speakers page shows the pre-release list rather than the released schedule's speakers."""
-    event_obj = getattr(event, 'event', event)
-    return bool(
-        not can_list_released_schedule_speakers(user, event_obj) and speakers_page_before_release_active(event_obj)
-    )
-
-
-def can_list_public_speakers(user, event):
-    """Whether the public speakers page may open: a public schedule, or the pre-release list."""
-    event_obj = getattr(event, 'event', event)
-    return bool(can_list_released_schedule_speakers(user, event_obj) or speakers_page_before_release_active(event_obj))
+    return can_list_released_schedule_speakers(user, event_obj) or is_early_speakers_page_open(event_obj)
 
 
 def _speaker_profile_by_code(event, speaker_code, *, select_related=()):
     from eventyay.base.models import SpeakerProfile
 
-    # The same profile the pre-release list and the speaker pages pick.
     queryset = SpeakerProfile.objects.filter(event=event, user__code__iexact=speaker_code).order_by(
         *public_speaker_profile_order()
     )
@@ -386,19 +366,20 @@ def _speaker_profile_by_code(event, speaker_code, *, select_related=()):
 def public_speakers_list_available(user, event):
     """Whether the full public speakers overview may be shown."""
     event_obj = getattr(event, 'event', event)
-    if can_list_released_schedule_speakers(user, event_obj):
-        return event_obj.speakers.exists()
-    if speakers_page_before_release_active(event_obj):
-        return pre_release_speaker_profiles(event_obj).exists()
-    return False
+    if is_early_speakers_page_open(event_obj):
+        with scope(event=event_obj):
+            return early_public_speaker_profiles(event_obj).exists()
+    if not can_list_released_schedule_speakers(user, event_obj):
+        return False
+    return event_obj.speakers.exists()
 
 
 def public_speakers_nav_available(user, event):
     """Whether the Speakers header tab may be shown.
 
-    The speakers page follows a released public schedule, or the
-    "Publish speakers page before schedule release" setting. Featured speakers
-    on the info page use their own setting and do not open this list.
+    The speakers page follows a released public schedule, or the setting that
+    opens it early. Featured speakers on the info page use their own setting
+    and do not open this list.
     """
     return public_speakers_list_available(user, event)
 
@@ -406,19 +387,15 @@ def public_speakers_nav_available(user, event):
 def agenda_speakers_page_reachable(user, event):
     """Whether the speakers list view may run and show schedule-style redirects.
 
-    A public released schedule or the pre-release speakers list opens the page.
-    Otherwise the view may still run so it can redirect, as long as the
-    schedule is meant to be public. Featured speakers do not open this page on
-    their own.
+    A public released schedule opens the page. Otherwise the view still runs so
+    it can redirect to the info page, also while talk pages are unpublished, as
+    long as the schedule is meant to be public. Featured speakers do not open
+    this page on their own.
     """
     event_obj = getattr(event, 'event', event)
-    if speakers_page_before_release_active(event_obj):
+    if event_obj and is_early_speakers_page_open(event_obj):
         return True
-    if not event_obj or not event_obj.get_feature_flag('show_schedule'):
-        return False
-    if can_list_released_schedule_speakers(user, event):
-        return True
-    return bool(event_obj.current_schedule or event_obj.talks_published)
+    return bool(event_obj and event_obj.get_feature_flag('show_schedule'))
 
 
 def should_hide_public_speaker_sessions(user, event, *, wip_preview=False):
@@ -460,8 +437,7 @@ def pending_public_submission_codes_for_speaker(event, user, speaker_code):
         return set()
 
     featured_speaker = profile.is_featured and are_featured_speakers_visible(user, event)
-    # The pre-release speakers list shows every confirmed session of a listed speaker as to be announced.
-    listed_before_release = is_pre_release_listed_profile(profile)
+    early_speaker = profile.removed_at is None and is_early_speakers_page_open(event)
     codes = set()
     with scope(event=event):
         submissions = (
@@ -474,7 +450,7 @@ def pending_public_submission_codes_for_speaker(event, user, speaker_code):
         for submission in submissions:
             if (
                 featured_speaker
-                or (listed_before_release and submission.state == SubmissionStates.CONFIRMED)
+                or (early_speaker and submission.state == SubmissionStates.CONFIRMED)
                 or is_submission_visible_via_accepted(user, submission)
                 or is_submission_visible_via_featured(user, submission)
             ):
@@ -545,7 +521,7 @@ def agenda_page_allowed_without_talks_published(url_name, user, event, *, url_kw
         return bool(
             is_submission_visible_via_featured(user, submission)
             or submission_belongs_to_public_featured_speaker(user, submission)
-            or submission_belongs_to_pre_release_listed_speaker(user, submission)
+            or submission_belongs_to_early_public_speaker(submission)
             or is_submission_visible_via_accepted(user, submission)
         )
     if url_name in ('speaker', 'widget.messages'):
@@ -557,7 +533,7 @@ def agenda_page_allowed_without_talks_published(url_name, user, event, *, url_kw
             return bool(profile and is_speaker_viewable(user, profile))
         return (
             has_public_featured_speakers(user, event)
-            or can_list_public_speakers(user, event)
+            or can_open_speakers_page(user, event)
         )
     return are_featured_submissions_visible(user, event)
 

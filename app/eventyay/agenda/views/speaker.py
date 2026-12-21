@@ -54,17 +54,17 @@ from eventyay.common.views.mixins import (
 )
 from eventyay.talk_rules.agenda import (
     agenda_speaker_talks,
-    can_list_public_speakers,
+    can_open_speakers_page,
+    early_public_speaker_profiles,
+    is_early_speakers_page_open,
     is_speaker_viewable,
-    pre_release_speaker_profiles,
     public_speaker_profile_order,
     should_hide_public_speaker_sessions,
-    shows_pre_release_speakers_list,
     speaker_may_show_pending_sessions,
 )
 
 
-def public_speaker_search_q(event, query: str, *, include_session_titles: bool = True) -> Q:
+def public_speaker_search_q(event, query: str) -> Q:
     """Search only public, this-event schedule data (name, public bio, visible titles)."""
     search_q = Q(display_name__icontains=query) | (
         (Q(display_name__isnull=True) | Q(display_name='')) & Q(user__fullname__icontains=query)
@@ -73,7 +73,7 @@ def public_speaker_search_q(event, query: str, *, include_session_titles: bool =
     if include_biography:
         search_q |= Q(biography__icontains=query)
     schedule = event.current_schedule
-    if schedule and include_session_titles:
+    if schedule and not is_early_speakers_page_open(event):
         search_q |= Q(
             user__submissions__event=event,
             user__submissions__title__icontains=query,
@@ -132,28 +132,22 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
             )
         return super().render_to_response(context, **response_kwargs)
 
-    @cached_property
-    def before_release(self):
-        """The pre-release list: speakers with confirmed sessions, without schedule data.
-
-        Every visitor gets the same list, as for the cards and filter metadata.
-        """
-        return shows_pre_release_speakers_list(AnonymousUser(), self.request.event)
-
     def has_permission(self):
-        return can_list_public_speakers(self.request.user, self.request.event)
+        return can_open_speakers_page(self.request.user, self.request.event)
 
     def dispatch(self, request, *args, **kwargs):
         if is_public_speakers_list_empty(request):
             return redirect_to_presale_with_warning(request, _('No published speakers.'))
-        if not can_list_public_speakers(request.user, request.event):
+        if not can_open_speakers_page(request.user, request.event):
+            if request.GET.get('format') == 'json' and not request.event.talks_published:
+                raise Http404()
             return redirect_when_public_speakers_unavailable(request)
         return super().dispatch(request, *args, **kwargs)
 
     def get_queryset(self):
         event = self.request.event
-        if self.before_release:
-            qs = pre_release_speaker_profiles(event)
+        if is_early_speakers_page_open(event):
+            qs = early_public_speaker_profiles(event)
         else:
             # Removed profiles are not listed or searchable on public pages.
             qs = SpeakerProfile.objects.filter(user__in=event.speakers, event=event, removed_at__isnull=True)
@@ -177,12 +171,9 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
         event = self.request.event
         query = self.request.GET.get('q')
         if query:
-            qs = qs.filter(
-                public_speaker_search_q(event, unquote(query), include_session_titles=not self.before_release)
-            )
+            qs = qs.filter(public_speaker_search_q(event, unquote(query)))
         schedule = event.current_schedule
-        # Track and language filters need a released, published schedule.
-        if not schedule or self.before_release:
+        if not schedule or is_early_speakers_page_open(event):
             return qs
 
         tracks = self.request.GET.getlist('track')

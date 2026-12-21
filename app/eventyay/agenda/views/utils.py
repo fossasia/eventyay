@@ -44,22 +44,22 @@ from eventyay.person.tasks import enqueue_missing_photo_thumbnails
 from eventyay.schedule.exporters import FavedICalExporter, filter_featured_public_talk_slots
 from eventyay.talk_rules.agenda import (
     accepted_sessions_publicly_visible,
-    can_list_public_speakers,
     can_list_released_schedule_speakers,
+    can_open_speakers_page,
     can_view_public_schedule_sessions,
     can_view_schedule,
+    early_public_speaker_profiles,
     has_public_featured_speakers,
+    is_early_speakers_page_open,
     is_submission_visible_via_accepted,
     is_submission_visible_via_featured,
     pending_public_submission_codes_for_speaker,
-    pre_release_speaker_profiles,
     public_speaker_profile_order,
     public_speakers_list_available,
     require_wip_schedule_access,
     schedule_exposes_slot_times,
-    shows_pre_release_speakers_list,
     speaker_may_show_pending_sessions,
-    submission_belongs_to_pre_release_listed_speaker,
+    submission_belongs_to_early_public_speaker,
     submission_belongs_to_public_featured_speaker,
 )
 from eventyay.talk_rules.submission import (
@@ -324,35 +324,31 @@ def _sort_speaker_sessions(sessions: list[dict]) -> list[dict]:
     )
 
 
-def _pre_release_speaker_sessions(event, profiles, show_content_locale) -> dict[int, list[dict]]:
-    """Confirmed sessions of the listed speakers, as to-be-announced entries without date or room."""
-    user_ids = [profile.user_id for profile in profiles]
-    if not user_ids:
-        return {}
-    with scope(event=event):
-        submissions = (
-            event.submissions.filter(state=SubmissionStates.CONFIRMED, speakers__in=user_ids)
-            .prefetch_related('speakers')
-            .distinct()
-            .order_by('title', 'pk')
-        )
-        sessions_by_speaker: dict[int, list[dict]] = {}
-        for submission in submissions:
-            session = {
-                'id': submission.code,
-                'slot_id': None,
-                'title': submission.title,
-                'start': None,
-                'end': None,
-                'track': None,
-                'room': None,
-                'content_locale': (submission.content_locale or '') if show_content_locale else '',
-                'schedule_pending': True,
-            }
-            for speaker in submission.speakers.all():
-                if speaker.id in user_ids:
-                    sessions_by_speaker.setdefault(speaker.id, []).append(session)
-    return sessions_by_speaker
+def _early_speaker_sessions(event, user_ids, *, show_content_locale: bool) -> dict[int, list[dict]]:
+    """Confirmed sessions per speaker, without date or room, for the early speakers page."""
+    submissions = (
+        event.submissions.filter(state=SubmissionStates.CONFIRMED, speakers__in=user_ids)
+        .select_related('track')
+        .prefetch_related('speakers')
+        .order_by('title', 'pk')
+        .distinct()
+    )
+    sessions: dict[int, list[dict]] = {}
+    for submission in submissions:
+        track = submission.track
+        session = {
+            'id': submission.code,
+            'slot_id': None,
+            'title': submission.title,
+            'start': None,
+            'end': None,
+            'track': {'id': str(track.id), 'name': track.name, 'color': track.color} if track else None,
+            'room': None,
+            'content_locale': (submission.content_locale or '') if show_content_locale else '',
+        }
+        for speaker in submission.speakers.all():
+            sessions.setdefault(speaker.id, []).append(session)
+    return sessions
 
 
 def build_speaker_cards(profiles, event):
@@ -366,20 +362,15 @@ def build_speaker_cards(profiles, event):
     show_social_links = speaker_public_social_links_enabled(event)
     include_avatar_source, include_avatar_license = speaker_public_photo_attribution_flags(event)
     show_content_locale = speaker_public_content_locale_enabled(event)
-    include_featured = include_public_featured_speaker_metadata(AnonymousUser(), event)
+    early = is_early_speakers_page_open(event)
+    include_featured = early or include_public_featured_speaker_metadata(AnonymousUser(), event)
     cards = []
     profile_list = list(profiles)
 
-    speaker_sessions_map: dict[int, list[dict]] = {}
-    if shows_pre_release_speakers_list(AnonymousUser(), event):
-        # Before release, sessions carry no schedule data: they are to be announced.
-        speaker_sessions_map = _pre_release_speaker_sessions(event, profile_list, show_content_locale)
-        schedule = None
-    else:
-        schedule = event.current_schedule
+    schedule = event.current_schedule
     talks = []
-    if schedule:
-        user_ids = [profile.user_id for profile in profile_list]
+    user_ids = [profile.user_id for profile in profile_list]
+    if schedule and not early:
         talks = list(
             schedule.talks.select_related('submission', 'room', 'submission__track')
             .prefetch_related('submission__speakers')
@@ -396,6 +387,9 @@ def build_speaker_cards(profiles, event):
             .distinct()
         )
 
+    speaker_sessions_map: dict[int, list[dict]] = {}
+    if early:
+        speaker_sessions_map = _early_speaker_sessions(event, user_ids, show_content_locale=show_content_locale)
     for talk in talks:
         if not talk.submission:
             continue
@@ -568,7 +562,7 @@ def serialize_widget_schedule_data(data, *, event=None, user=None):
             or bool(data.get('exports_disabled'))
         )
         if 'speakers_list_public' not in data:
-            data['speakers_list_public'] = can_list_public_speakers(AnonymousUser(), event)
+            data['speakers_list_public'] = can_list_released_schedule_speakers(AnonymousUser(), event)
     return escape_json_for_script(json.dumps(data, cls=I18nJSONEncoder))
 
 
@@ -811,14 +805,13 @@ def get_or_build_speakers_list_meta(event) -> dict:
     if cached is not None:
         return copy.deepcopy(cached)
 
-    before_release = shows_pre_release_speakers_list(AnonymousUser(), event)
-    if before_release:
-        # Track and language filters depend on a released schedule, so the pre-release list offers none.
-        schedule = None
-        listed_profiles = pre_release_speaker_profiles(event)
-    else:
-        schedule = event.current_schedule
-        listed_profiles = SpeakerProfile.objects.filter(event=event, user__in=event.speakers)
+    schedule = event.current_schedule
+    early = is_early_speakers_page_open(event)
+    listed_profiles = (
+        early_public_speaker_profiles(event)
+        if early
+        else SpeakerProfile.objects.filter(event=event, user__in=event.speakers)
+    )
     meta = {
         'tracks': [],
         'content_locales': [],
@@ -826,7 +819,10 @@ def get_or_build_speakers_list_meta(event) -> dict:
         'feature_flags': event.schedule_client_feature_flags(),
         'has_featured_speakers': listed_profiles.filter(is_featured=True).exists(),
     }
-    if schedule:
+    if early:
+        # The early list sorts featured speakers first whatever "Show featured speakers" says.
+        meta['feature_flags']['featured_speakers_enabled'] = True
+    elif schedule:
         meta['tracks'] = [
             {'id': str(track.pk), 'name': track.name, 'color': track.color}
             for track in event.tracks.filter(
@@ -1398,7 +1394,7 @@ def build_pre_agenda_featured_talk_schedule_json(event, user, submission_code):
     if not submission or not (
         is_submission_visible_via_featured(user, submission)
         or submission_belongs_to_public_featured_speaker(user, submission)
-        or submission_belongs_to_pre_release_listed_speaker(user, submission)
+        or submission_belongs_to_early_public_speaker(submission)
         or is_submission_visible_via_accepted(user, submission)
     ):
         return '{}'
@@ -1654,7 +1650,7 @@ def is_public_schedule_empty(request):
 
 def is_public_speakers_list_empty(request):
     """True when the public speakers overview page has nothing to show."""
-    if can_list_public_speakers(request.user, request.event):
+    if can_open_speakers_page(request.user, request.event):
         return not public_speakers_list_available(request.user, request.event)
     if has_public_featured_speakers(request.user, request.event):
         return False
