@@ -930,8 +930,15 @@ def build_enriched_schedule_json(request: HttpRequest, *, wip_preview: bool = Fa
         return '{}'
 
     featured = include_public_featured_speaker_metadata(request.user, event)
+    cache_key = None
     if schedule.version:
-        cache_key = f'eagenda:enriched:{schedule.pk}:{int(featured)}'
+        cache_version = get_schedule_cache_version(event.pk)
+        cache_key = enriched_schedule_cache_key(
+            event.pk,
+            schedule.pk,
+            featured,
+            cache_version=cache_version,
+        )
         cached = cache.get(cache_key)
         if cached is not None:
             return cached
@@ -944,7 +951,7 @@ def build_enriched_schedule_json(request: HttpRequest, *, wip_preview: bool = Fa
         respect_public_visibility=not wip_preview,
     )
 
-    if schedule.version:
+    if cache_key is not None:
         cache.set(cache_key, result, CACHE_TTL)
     return result
 
@@ -1407,6 +1414,44 @@ def build_pre_agenda_featured_talk_schedule_json(event, user, submission_code):
     return serialize_widget_schedule_data(data, event=event)
 
 
+def enriched_schedule_cache_key(
+    event_id: int,
+    schedule_pk: int,
+    featured: bool,
+    *,
+    cache_version: int | None = None,
+) -> str:
+    if cache_version is None:
+        cache_version = get_schedule_cache_version(event_id)
+    return f'eagenda:enriched:{schedule_pk}:{int(featured)}:ver={cache_version}'
+
+
+def talk_detail_cache_key(
+    event_id: int,
+    schedule_pk: int,
+    submission_code: str,
+    featured: bool,
+    *,
+    cache_version: int | None = None,
+) -> str:
+    if cache_version is None:
+        cache_version = get_schedule_cache_version(event_id)
+    return f'eagenda:talk:{schedule_pk}:{submission_code}:{int(featured)}:ver={cache_version}'
+
+
+def speaker_detail_cache_key(
+    event_id: int,
+    schedule_pk: int,
+    speaker_code: str,
+    featured: bool,
+    *,
+    cache_version: int | None = None,
+) -> str:
+    if cache_version is None:
+        cache_version = get_schedule_cache_version(event_id)
+    return f'eagenda:speaker:v2:{schedule_pk}:{speaker_code}:{int(featured)}:ver={cache_version}'
+
+
 def build_talk_schedule_json(request: HttpRequest, submission_code: str) -> str:
     """Build a minimal non-enriched schedule JSON scoped to a single talk.
 
@@ -1423,7 +1468,14 @@ def build_talk_schedule_json(request: HttpRequest, submission_code: str) -> str:
         return build_pre_agenda_featured_talk_schedule_json(event, user, submission_code)
 
     if schedule.version:
-        cache_key = f'eagenda:talk:{schedule.pk}:{submission_code}:{int(featured)}'
+        cache_version = get_schedule_cache_version(event.pk)
+        cache_key = talk_detail_cache_key(
+            event.pk,
+            schedule.pk,
+            submission_code,
+            featured,
+            cache_version=cache_version,
+        )
         cached = cache.get(cache_key)
         if cached is not None and _schedule_json_includes_talk(cached, submission_code):
             return cached
@@ -1495,7 +1547,14 @@ def build_speaker_schedule_json(request: HttpRequest, speaker_code: str) -> str:
     schedule = event.current_schedule
     if schedule and can_view_public_schedule_sessions(request.user, event, schedule):
         if schedule.version:
-            cache_key = f'eagenda:speaker:v2:{schedule.pk}:{speaker_code}:{int(featured)}'
+            cache_version = get_schedule_cache_version(event.pk)
+            cache_key = speaker_detail_cache_key(
+                event.pk,
+                schedule.pk,
+                speaker_code,
+                featured,
+                cache_version=cache_version,
+            )
             cached = cache.get(cache_key)
             if cached is not None:
                 return cached
@@ -1539,7 +1598,14 @@ def warm_scoped_schedule_caches(schedule, *, featured):
         submission__isnull=False,
     ).values_list('submission__code', flat=True).distinct()
     for submission_code in submission_codes:
-        cache_key = f'eagenda:talk:{schedule.pk}:{submission_code}:{int(featured)}'
+        cache_version = get_schedule_cache_version(schedule.event_id)
+        cache_key = talk_detail_cache_key(
+            schedule.event_id,
+            schedule.pk,
+            submission_code,
+            featured,
+            cache_version=cache_version,
+        )
         if cache.get(cache_key) is not None:
             continue
         cache.set(
@@ -1560,7 +1626,14 @@ def warm_scoped_schedule_caches(schedule, *, featured):
     for speaker_code in speaker_codes:
         if not speaker_code:
             continue
-        cache_key = f'eagenda:speaker:{schedule.pk}:{speaker_code}:{int(featured)}'
+        cache_version = get_schedule_cache_version(schedule.event_id)
+        cache_key = speaker_detail_cache_key(
+            schedule.event_id,
+            schedule.pk,
+            speaker_code,
+            featured,
+            cache_version=cache_version,
+        )
         if cache.get(cache_key) is not None:
             continue
         cache.set(
@@ -1721,11 +1794,17 @@ def clear_schedule_caches(event, submission=None, speaker=None):
         settings_part = schedule_widget_featured_cache_key_part(event)
         if speaker:
             speaker_codes = [speaker.code]
+            submission_codes = list(
+                event.submissions.filter(speakers=speaker).values_list('code', flat=True)
+            )
         elif submission:
             speaker_codes = list(submission.speakers.values_list('code', flat=True))
+            submission_codes = [submission.code]
         else:
             speaker_codes = []
+            submission_codes = []
 
+        cache_version = get_schedule_cache_version(event.pk)
         keys = []
         for schedule_pk in schedule_pks:
             for featured in (0, 1):
@@ -1733,12 +1812,37 @@ def clear_schedule_caches(event, submission=None, speaker=None):
                 keys.append(f'eagenda:schedule:{schedule_pk}:{featured}:{settings_part}')
                 keys.append(f'eagenda:enriched:{schedule_pk}:{featured}')
                 keys.append(f'eagenda:enriched:{schedule_pk}:{featured}:{settings_part}')
-                if submission:
-                    keys.append(f'eagenda:talk:{schedule_pk}:{submission.code}:{featured}')
-                keys.extend(
-                    f'eagenda:speaker:{schedule_pk}:{code}:{featured}'
-                    for code in speaker_codes
+                keys.append(
+                    enriched_schedule_cache_key(
+                        event.pk,
+                        schedule_pk,
+                        bool(featured),
+                        cache_version=cache_version,
+                    )
                 )
+                for sub_code in submission_codes:
+                    keys.append(f'eagenda:talk:{schedule_pk}:{sub_code}:{featured}')
+                    keys.append(
+                        talk_detail_cache_key(
+                            event.pk,
+                            schedule_pk,
+                            sub_code,
+                            bool(featured),
+                            cache_version=cache_version,
+                        )
+                    )
+                for code in speaker_codes:
+                    keys.append(f'eagenda:speaker:{schedule_pk}:{code}:{featured}')
+                    keys.append(f'eagenda:speaker:v2:{schedule_pk}:{code}:{featured}')
+                    keys.append(
+                        speaker_detail_cache_key(
+                            event.pk,
+                            schedule_pk,
+                            code,
+                            bool(featured),
+                            cache_version=cache_version,
+                        )
+                    )
 
     cache.delete_many(keys)
     bump_schedule_cache_version_on_commit(event.pk)
