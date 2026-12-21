@@ -1,22 +1,16 @@
 import logging
 import os
-import uuid
 
-from django.core.cache.backends.base import InvalidCacheBackendError
 from django.core.files.base import ContentFile
-from django.db import DatabaseError
-from django.dispatch import receiver
 from django.utils.timezone import now
 from django.utils.translation import gettext as _
 from django_scopes import scopes_disabled
-from redis.exceptions import RedisError
 
 from eventyay.base.i18n import language
 from eventyay.base.models import (
     CachedCombinedTicket,
     CachedTicket,
     Event,
-    Event_SettingsStore,
     InvoiceAddress,
     Order,
     OrderPosition,
@@ -24,7 +18,7 @@ from eventyay.base.models import (
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.services.tasks import EventTask, ProfiledTask
 from eventyay.base.settings import PERSON_NAME_SCHEMES
-from eventyay.base.signals import allow_ticket_download, periodic_task, register_ticket_outputs
+from eventyay.base.signals import allow_ticket_download, register_ticket_outputs
 from eventyay.celery_app import app
 from eventyay.helpers.database import rolledback_transaction
 
@@ -254,74 +248,3 @@ def invalidate_cache(event: Event, product: int = None, provider: str = None, or
         ct.delete()
     for ct in qsc:
         ct.delete()
-
-
-PENDING_REORDER_CACHE_CLEAR_KEY = '_pending_reorder_cache_clear'
-
-
-def clear_event_cache_safe(event: Event, expected_token: str | None = None) -> bool:
-    """Clear event cache after reorder, persisting a DB retry marker if cache is unreachable."""
-    seen_token = expected_token
-    if seen_token is None:
-        try:
-            seen_token = (
-                Event_SettingsStore.objects.filter(
-                    object=event,
-                    key=PENDING_REORDER_CACHE_CLEAR_KEY,
-                )
-                .values_list('value', flat=True)
-                .first()
-            )
-        except DatabaseError:
-            logger.exception('Failed to read pending cache invalidation marker for event %s', event.pk)
-            seen_token = None
-    try:
-        event.cache.clear()
-    except (RedisError, OSError, TimeoutError, InvalidCacheBackendError):
-        logger.exception('Failed to clear event cache after reordering for event %s', event.pk)
-        try:
-            Event_SettingsStore.objects.update_or_create(
-                object=event,
-                key=PENDING_REORDER_CACHE_CLEAR_KEY,
-                defaults={'value': uuid.uuid4().hex},
-            )
-        except DatabaseError:
-            logger.exception('Failed to persist pending cache invalidation marker for event %s', event.pk)
-        return False
-    if seen_token is not None:
-        try:
-            Event_SettingsStore.objects.filter(
-                object=event,
-                key=PENDING_REORDER_CACHE_CLEAR_KEY,
-                value=seen_token,
-            ).delete()
-        except DatabaseError:
-            logger.exception('Failed to remove pending cache invalidation marker for event %s', event.pk)
-    return True
-
-
-def flush_pending_event_cache_clear(event: Event) -> None:
-    try:
-        pending_token = (
-            Event_SettingsStore.objects.filter(
-                object=event,
-                key=PENDING_REORDER_CACHE_CLEAR_KEY,
-            )
-            .values_list('value', flat=True)
-            .first()
-        )
-    except DatabaseError:
-        logger.exception('Failed to check pending cache invalidation marker for event %s', event.pk)
-        return
-    if pending_token is not None:
-        clear_event_cache_safe(event, expected_token=pending_token)
-
-
-@receiver(periodic_task, dispatch_uid='tickets.retry_pending_reorder_cache_clears')
-def retry_pending_reorder_cache_clears(sender, **kwargs):
-    with scopes_disabled():
-        pending_entries = list(
-            Event_SettingsStore.objects.filter(key=PENDING_REORDER_CACHE_CLEAR_KEY).select_related('object')
-        )
-    for entry in pending_entries:
-        clear_event_cache_safe(entry.object, expected_token=entry.value)

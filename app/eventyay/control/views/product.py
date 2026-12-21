@@ -60,11 +60,7 @@ from eventyay.base.services.system_questions import (
     get_system_question_base_states,
     get_system_question_product_overrides,
 )
-from eventyay.base.services.tickets import (
-    clear_event_cache_safe,
-    flush_pending_event_cache_clear,
-    invalidate_cache,
-)
+from eventyay.base.services.tickets import invalidate_cache
 from eventyay.base.services.waitinglist import assign_automatically
 from eventyay.base.signals import quota_availability
 from eventyay.control.forms.event import OrderFormDefaultFieldSettingsForm, OrderFormSettingsForm
@@ -132,22 +128,6 @@ def parse_reorder_ids(raw_ids) -> list[int]:
     return parsed
 
 
-def parse_optional_expected_ids(payload: dict) -> list[int] | None:
-    if 'expected_ids' not in payload or payload['expected_ids'] is None:
-        return None
-    return parse_reorder_ids(payload['expected_ids'])
-
-
-def validate_expected_order(ordered_objects, expected_ids: list[int] | None) -> bool:
-    if expected_ids is None:
-        return True
-    expected_set = set(expected_ids)
-    current_slice = [obj.pk for obj in ordered_objects if obj.pk in expected_set]
-    if len(current_slice) != len(expected_ids) or current_slice != expected_ids:
-        raise OrderConflictError('order changed since page load')
-    return True
-
-
 def compute_reordered_objects(ordered_objects, submitted_ids: list[int], expected_ids: list[int] | None = None):
     """Reorder only the submitted IDs within their existing slots, preserving other pages."""
     current = {obj.pk: obj for obj in ordered_objects}
@@ -155,47 +135,13 @@ def compute_reordered_objects(ordered_objects, submitted_ids: list[int], expecte
     if not submitted_set.issubset(current):
         return None
     if expected_ids is not None:
-        if set(expected_ids) != submitted_set:
-            raise OrderConflictError('expected_ids do not match submitted ids')
-        validate_expected_order(ordered_objects, expected_ids)
+        current_slice = [obj.pk for obj in ordered_objects if obj.pk in submitted_set]
+        if set(expected_ids) != submitted_set or current_slice != expected_ids:
+            raise OrderConflictError('order changed since page load')
     replacements = iter(submitted_ids)
     changed = []
     for index, pk in enumerate(current):
         obj = current[next(replacements)] if pk in submitted_set else current[pk]
-        if obj.position != index:
-            obj.position = index
-            changed.append(obj)
-    return changed
-
-
-def parse_optional_int_id(payload: dict, key: str) -> int | None:
-    if key not in payload or payload[key] in (None, ''):
-        return None
-    return parse_int_id(payload[key])
-
-
-def compute_step_moved_objects(
-    ordered_objects,
-    move_id: int,
-    direction: str,
-    expected_ids: list[int] | None = None,
-    expected_neighbor_id: int | None = None,
-):
-    """Move a single item one step across the full ordered list (including across page boundaries)."""
-    ordered = list(ordered_objects)
-    pks = [obj.pk for obj in ordered]
-    if move_id not in pks:
-        return None
-    validate_expected_order(ordered, expected_ids)
-    idx = pks.index(move_id)
-    target_idx = idx - 1 if direction == 'prev' else idx + 1
-    if expected_neighbor_id is not None:
-        if not (0 <= target_idx < len(ordered)) or ordered[target_idx].pk != expected_neighbor_id:
-            raise OrderConflictError('boundary neighbor changed since page load')
-    if 0 <= target_idx < len(ordered):
-        ordered[idx], ordered[target_idx] = ordered[target_idx], ordered[idx]
-    changed = []
-    for index, obj in enumerate(ordered):
         if obj.position != index:
             obj.position = index
             changed.append(obj)
@@ -220,49 +166,6 @@ class ProductList(EventPermissionRequiredMixin, PaginationMixin, ListView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['sales_channels'] = get_all_sales_channels()
-        products = list(ctx['products'])
-        ctx['products'] = products
-        if not products:
-            return ctx
-
-        visible_cat_ids = {p.category_id for p in products}
-        non_null_cat_ids = [cid for cid in visible_cat_ids if cid is not None]
-        cat_filter = Q()
-        if non_null_cat_ids:
-            cat_filter |= Q(category_id__in=non_null_cat_ids)
-        if None in visible_cat_ids:
-            cat_filter |= Q(category_id__isnull=True)
-
-        page_obj = ctx.get('page_obj')
-        prev_boundary = None
-        next_boundary = None
-        with scope(organizer=self.request.organizer, event=self.request.event):
-            counts = dict(
-                Product.objects.filter(event=self.request.event)
-                .filter(cat_filter)
-                .values('category_id')
-                .annotate(c=Count('id'))
-                .values_list('category_id', 'c')
-            )
-            if page_obj and (page_obj.has_previous() or page_obj.has_next()):
-                qs = self.get_queryset().values_list('id', 'category_id')
-                if page_obj.has_previous():
-                    prev_idx = page_obj.start_index() - 2
-                    if prev_idx >= 0:
-                        prev_boundary = qs[prev_idx : prev_idx + 1].first()
-                if page_obj.has_next():
-                    next_idx = page_obj.end_index()
-                    next_boundary = qs[next_idx : next_idx + 1].first()
-
-        for product in products:
-            product.category_total_count = counts.get(product.category_id, 0)
-            product.category_prev_pk = None
-            product.category_next_pk = None
-
-        if prev_boundary and prev_boundary[1] == products[0].category_id:
-            products[0].category_prev_pk = prev_boundary[0]
-        if next_boundary and next_boundary[1] == products[-1].category_id:
-            products[-1].category_next_pk = next_boundary[0]
         return ctx
 
 
@@ -272,32 +175,14 @@ class ProductList(EventPermissionRequiredMixin, PaginationMixin, ListView):
 def reorder_products(request, organizer, event):
     try:
         payload = json.loads(request.body.decode('utf-8'))
-        if not isinstance(payload, dict):
-            raise ValueError('expected JSON object')
-        expected_ids = parse_optional_expected_ids(payload)
-        expected_neighbor_id = parse_optional_int_id(payload, 'expected_neighbor_id')
-        is_step_move = 'move_id' in payload
-        if is_step_move:
-            move_id = parse_int_id(payload['move_id'])
-            direction = payload.get('direction')
-            if direction not in ('prev', 'next'):
-                raise ValueError('direction must be prev or next')
-            submitted_ids = [move_id]
-        else:
-            if 'ids' not in payload:
-                raise ValueError('expected JSON object with ids')
-            move_id = None
-            direction = None
-            submitted_ids = parse_reorder_ids(payload['ids'])
-
+        if not isinstance(payload, dict) or 'ids' not in payload:
+            raise ValueError('expected JSON object with ids')
+        submitted_ids = parse_reorder_ids(payload['ids'])
+        raw_expected = payload.get('expected_ids')
+        expected_ids = parse_reorder_ids(raw_expected) if raw_expected is not None else None
         has_category_param = 'category' in payload
-        requested_category_id = None
-        if has_category_param:
-            raw_category = payload['category']
-            if raw_category in (None, ''):
-                requested_category_id = None
-            else:
-                requested_category_id = parse_int_id(raw_category)
+        raw_category = payload.get('category')
+        requested_category_id = None if raw_category in (None, '') else parse_int_id(raw_category)
     except (JSONDecodeError, UnicodeDecodeError, TypeError, ValueError):
         return JsonResponse({'error': _('Invalid product order payload.')}, status=400)
 
@@ -309,17 +194,12 @@ def reorder_products(request, organizer, event):
             return JsonResponse({'error': _('Some of the provided product IDs are invalid.')}, status=400)
 
         category_ids = {category_id for _, category_id in submitted_rows}
-        if len(category_ids) != 1:
+        if len(category_ids) != 1 or (has_category_param and next(iter(category_ids)) != requested_category_id):
             return JsonResponse(
                 {'error': _('Products can only be reordered within the same category.')},
                 status=400,
             )
         category_id = next(iter(category_ids))
-        if has_category_param and category_id != requested_category_id:
-            return JsonResponse(
-                {'error': _('Products can only be reordered within the same category.')},
-                status=400,
-            )
 
         category_products = sorted(
             request.event.products.filter(category_id=category_id)
@@ -328,16 +208,7 @@ def reorder_products(request, organizer, event):
             key=lambda obj: (obj.position, obj.pk),
         )
         try:
-            if is_step_move:
-                changed = compute_step_moved_objects(
-                    category_products,
-                    move_id,
-                    direction,
-                    expected_ids=expected_ids,
-                    expected_neighbor_id=expected_neighbor_id,
-                )
-            else:
-                changed = compute_reordered_objects(category_products, submitted_ids, expected_ids=expected_ids)
+            changed = compute_reordered_objects(category_products, submitted_ids, expected_ids=expected_ids)
         except OrderConflictError:
             return JsonResponse(
                 {'error': _('The order has changed since this page was loaded. Please reload and try again.')},
@@ -345,12 +216,9 @@ def reorder_products(request, organizer, event):
             )
         if changed is None:
             return JsonResponse({'error': _('Some of the provided product IDs are invalid.')}, status=400)
-        event_obj = request.event
         if changed:
             Product.objects.bulk_update(changed, ['position'])
-            transaction.on_commit(lambda: clear_event_cache_safe(event_obj))
-        else:
-            transaction.on_commit(lambda: flush_pending_event_cache_clear(event_obj))
+            transaction.on_commit(request.event.cache.clear)
     return JsonResponse({'ok': True})
 
 
@@ -499,26 +367,6 @@ class CategoryList(EventPermissionRequiredMixin, PaginationMixin, ListView):
     def get_queryset(self):
         return self.request.event.categories.all()
 
-    def get_context_data(self, **kwargs):
-        ctx = super().get_context_data(**kwargs)
-        page_obj = ctx.get('page_obj')
-        ctx['total_categories'] = page_obj.paginator.count if page_obj else len(ctx['categories'])
-        ctx['has_prev_categories'] = bool(page_obj and page_obj.has_previous())
-        ctx['has_next_categories'] = bool(page_obj and page_obj.has_next())
-        ctx['prev_category_pk'] = None
-        ctx['next_category_pk'] = None
-        if page_obj and (ctx['has_prev_categories'] or ctx['has_next_categories']):
-            with scope(organizer=self.request.organizer, event=self.request.event):
-                qs = self.get_queryset().values_list('id', flat=True)
-                if ctx['has_prev_categories']:
-                    prev_idx = page_obj.start_index() - 2
-                    if prev_idx >= 0:
-                        ctx['prev_category_pk'] = qs[prev_idx : prev_idx + 1].first()
-                if ctx['has_next_categories']:
-                    next_idx = page_obj.end_index()
-                    ctx['next_category_pk'] = qs[next_idx : next_idx + 1].first()
-        return ctx
-
 
 @require_POST
 @transaction.atomic
@@ -526,23 +374,11 @@ class CategoryList(EventPermissionRequiredMixin, PaginationMixin, ListView):
 def reorder_categories(request, organizer, event):
     try:
         payload = json.loads(request.body.decode('utf-8'))
-        if not isinstance(payload, dict):
-            raise ValueError('expected JSON object')
-        expected_ids = parse_optional_expected_ids(payload)
-        expected_neighbor_id = parse_optional_int_id(payload, 'expected_neighbor_id')
-        is_step_move = 'move_id' in payload
-        if is_step_move:
-            move_id = parse_int_id(payload['move_id'])
-            direction = payload.get('direction')
-            if direction not in ('prev', 'next'):
-                raise ValueError('direction must be prev or next')
-            submitted_ids = [move_id]
-        else:
-            if 'ids' not in payload:
-                raise ValueError('expected JSON object with ids')
-            move_id = None
-            direction = None
-            submitted_ids = parse_reorder_ids(payload['ids'])
+        if not isinstance(payload, dict) or 'ids' not in payload:
+            raise ValueError('expected JSON object with ids')
+        submitted_ids = parse_reorder_ids(payload['ids'])
+        raw_expected = payload.get('expected_ids')
+        expected_ids = parse_reorder_ids(raw_expected) if raw_expected is not None else None
     except (JSONDecodeError, UnicodeDecodeError, TypeError, ValueError):
         return JsonResponse({'error': _('Invalid category order payload.')}, status=400)
 
@@ -552,16 +388,7 @@ def reorder_categories(request, organizer, event):
             key=lambda obj: (obj.position, obj.pk),
         )
         try:
-            if is_step_move:
-                changed = compute_step_moved_objects(
-                    categories,
-                    move_id,
-                    direction,
-                    expected_ids=expected_ids,
-                    expected_neighbor_id=expected_neighbor_id,
-                )
-            else:
-                changed = compute_reordered_objects(categories, submitted_ids, expected_ids=expected_ids)
+            changed = compute_reordered_objects(categories, submitted_ids, expected_ids=expected_ids)
         except OrderConflictError:
             return JsonResponse(
                 {'error': _('The order has changed since this page was loaded. Please reload and try again.')},
@@ -569,12 +396,9 @@ def reorder_categories(request, organizer, event):
             )
         if changed is None:
             return JsonResponse({'error': _('Some of the provided category IDs are invalid.')}, status=400)
-        event_obj = request.event
         if changed:
             ProductCategory.objects.bulk_update(changed, ['position'])
-            transaction.on_commit(lambda: clear_event_cache_safe(event_obj))
-        else:
-            transaction.on_commit(lambda: flush_pending_event_cache_clear(event_obj))
+            transaction.on_commit(request.event.cache.clear)
     return JsonResponse({'ok': True})
 
 

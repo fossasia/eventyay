@@ -45,13 +45,11 @@
                 </tr>
                 </thead>
                 {% trans 'At least two categories are needed to reorder.' as single_category_disabled_label %}
-                <tbody data-dnd-url="{% url 'control:event.products.categories.reorder' organizer=request.event.organizer.slug event=request.event.slug %}"
-                       {% if prev_category_pk %}data-dnd-has-prev="true" data-dnd-prev-id="{{ prev_category_pk }}"{% endif %}
-                       {% if next_category_pk %}data-dnd-has-next="true" data-dnd-next-id="{{ next_category_pk }}"{% endif %}>
+                <tbody data-dnd-url="{% url 'control:event.products.categories.reorder' organizer=request.event.organizer.slug event=request.event.slug %}">
                 {% for c in categories %}
                     <tr data-dnd-id="{{ c.id }}">
                         <td class="dragsort-handle-column">
-                            {% if total_categories < 2 %}
+                            {% if categories|length < 2 %}
                                 {% include 'common/includes/drag_handle.html' with disabled=True disabled_label=single_category_disabled_label %}
                             {% else %}
                                 {% include 'common/includes/drag_handle.html' %}
