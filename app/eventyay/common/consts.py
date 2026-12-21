@@ -9,3 +9,7 @@ KEY_PINNED_USER_AGENT = 'pinned_user_agent'
 # Session key set by OAuthLoginView when the preferred-provider OAuth flow starts,
 # so that post_login() knows to activate a long session.
 KEY_SOCIAL_KEEP_LOGGED_IN = 'socialauth_keep_logged_in'
+
+# Session key set by SignupView when the user ticks "Keep me logged in" on the
+# signup form, so the login after email confirmation can honour that choice.
+KEY_SIGNUP_KEEP_LOGGED_IN = 'signup_keep_logged_in'
