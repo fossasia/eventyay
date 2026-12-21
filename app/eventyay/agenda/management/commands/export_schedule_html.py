@@ -237,9 +237,6 @@ class Command(BaseCommand):
                 export_event(event, tmp_dir)
                 delete_directory(export_dir)
                 tmp_dir.rename(export_dir)
-            except Exception as exc:
-                logging.error(f'Export failed: {exc}')
-                delete_directory(tmp_dir)
             finally:
                 delete_directory(tmp_dir)
 
