@@ -38,6 +38,7 @@ from eventyay.api.serializers.product import (
 from eventyay.base.forms import I18nFormSet
 from eventyay.base.models import (
     CartPosition,
+    Event,
     Order,
     Product,
     ProductCategory,
@@ -429,7 +430,11 @@ def reorder_questions(request, organizer, event):
             q.position = pos
             q.save(update_fields=['position'])
 
-    system_question_order = dict(request.event.settings.system_question_order or {})
+    locked_event = Event.objects.select_for_update(no_key=True).get(pk=request.event.pk)
+    locked_event.settings.flush()
+
+    system_question_order = dict(locked_event.settings.system_question_order or {})
+    street_pos = ids.index('street') if 'street' in ids else None
     for s in (
         'attendee_name_parts',
         'attendee_email',
@@ -445,7 +450,9 @@ def reorder_questions(request, organizer, event):
     ):
         if s in ids:
             system_question_order[s] = ids.index(s)
-    request.event.settings.system_question_order = system_question_order
+        elif s in ('zipcode', 'city', 'country') and street_pos is not None:
+            system_question_order[s] = street_pos
+    locked_event.settings.system_question_order = system_question_order
 
     return HttpResponse()
 

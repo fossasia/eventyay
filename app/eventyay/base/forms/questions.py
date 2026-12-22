@@ -556,13 +556,20 @@ class BaseQuestionsForm(forms.Form):
         # Build field positions using saved order from system_question_order
         system_question_order = event.settings.system_question_order or {}
         field_positions = []
+        street_position = system_question_order.get('street')
         for field_name in add_fields.keys():
             # State follows country's position
             lookup_name = field_name if field_name != 'state' else 'country'
 
-            # Use saved position if available, otherwise use a high default to maintain relative order
+            # Use saved position if available, otherwise fall back to street for address components
             if lookup_name in system_question_order and system_question_order[lookup_name] >= 0:
                 position = system_question_order[lookup_name]
+            elif (
+                field_name in ('zipcode', 'city', 'country', 'state')
+                and street_position is not None
+                and street_position >= 0
+            ):
+                position = street_position
             else:
                 # Default positions for fields not in saved order
                 default_order = [

@@ -1,10 +1,15 @@
+import json
+from datetime import timedelta
+
 import pytest
 from bs4 import BeautifulSoup
 from django.test import override_settings
 from django.urls import reverse
+from django.utils.timezone import now
 from django_scopes import scope
 
-from eventyay.base.models import Question
+from eventyay.base.forms.questions import BaseQuestionsForm
+from eventyay.base.models import CartPosition, Event, Event_SettingsStore, Product, Question
 
 
 CUSTOMER_FIELDS = ['order_email', 'order_phone', 'name_address']
@@ -136,3 +141,167 @@ def test_attendee_only_reorder_preserves_customer_order(organizer_client, event,
     customer, attendee = sortable_lists(organizer_client, event)
     assert row_ids(attendee) == updated_attendee
     assert row_ids(customer) == initial_customer
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_reordering_street_groups_address_fields_and_keeps_unrelated_positions(organizer_client, event, questions):
+    event.settings.attendee_addresses_asked = True
+    event.settings.system_question_order = {
+        'order_email': 2,
+        'zipcode': 5,
+        'city': 6,
+        'country': 7,
+    }
+    with scope(organizer=event.organizer, event=event):
+        product = Product.objects.create(event=event, name='Ticket', default_price=10, admission=True)
+        for q in questions:
+            q.products.add(product)
+        cartpos = CartPosition.objects.create(
+            event=event,
+            product=product,
+            price=10,
+            cart_id='cart-addr-group',
+            country='US',
+            expires=now() + timedelta(hours=1),
+        )
+
+    attendee_ids = [
+        'street',
+        'attendee_name_parts',
+        'attendee_email',
+        'company',
+        'job_title',
+        str(questions[0].pk),
+        str(questions[1].pk),
+    ]
+    response = organizer_client.post(
+        control_url(event, 'control:event.products.questions.reorder'),
+        data={'ids': attendee_ids},
+        content_type='application/json',
+    )
+    assert response.status_code == 200
+
+    event.settings.flush()
+    saved_order = event.settings.system_question_order
+    assert saved_order['street'] == 0
+    assert saved_order['zipcode'] == 0
+    assert saved_order['city'] == 0
+    assert saved_order['country'] == 0
+    assert saved_order['order_email'] == 2
+
+    with scope(organizer=event.organizer, event=event):
+        cartpos.product.questions_to_ask = list(event.questions.order_by('position'))
+        cartpos.answerlist = []
+        form = BaseQuestionsForm(event=event, cartpos=cartpos)
+    field_names = list(form.fields.keys())
+    assert field_names == [
+        'street',
+        'zipcode',
+        'city',
+        'country',
+        'state',
+        'attendee_name_parts',
+        f'question_{questions[0].pk}',
+        f'question_{questions[1].pk}',
+    ]
+
+
+@pytest.mark.django_db
+def test_base_questions_form_uses_street_position_when_address_subfields_missing(event, questions):
+    event.settings.attendee_names_asked = False
+    event.settings.attendee_addresses_asked = True
+    event.settings.system_question_order = {'street': 0}
+    with scope(organizer=event.organizer, event=event):
+        product = Product.objects.create(event=event, name='Ticket', default_price=10, admission=True)
+        for idx, q in enumerate(questions, start=1):
+            q.position = idx
+            q.save(update_fields=['position'])
+            q.products.add(product)
+        cartpos = CartPosition.objects.create(
+            event=event,
+            product=product,
+            price=10,
+            cart_id='cart-addr-fallback',
+            country='US',
+            expires=now() + timedelta(hours=1),
+        )
+        cartpos.product.questions_to_ask = list(questions)
+        cartpos.answerlist = []
+        form = BaseQuestionsForm(event=event, cartpos=cartpos)
+
+    field_names = list(form.fields.keys())
+    assert field_names == [
+        'street',
+        'zipcode',
+        'city',
+        'country',
+        'state',
+        f'question_{questions[0].pk}',
+        f'question_{questions[1].pk}',
+    ]
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_explicit_address_component_positions_are_respected(organizer_client, event, questions):
+    response = organizer_client.post(
+        control_url(event, 'control:event.products.questions.reorder'),
+        data={'ids': ['street', 'city', 'zipcode', 'country', str(questions[0].pk), str(questions[1].pk)]},
+        content_type='application/json',
+    )
+    assert response.status_code == 200
+
+    event.settings.flush()
+    saved_order = event.settings.system_question_order
+    assert saved_order['street'] == 0
+    assert saved_order['city'] == 1
+    assert saved_order['zipcode'] == 2
+    assert saved_order['country'] == 3
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_reorder_questions_locks_event_and_flushes_stale_settings_cache(
+    organizer_client, event, questions, monkeypatch
+):
+    event.settings.system_question_order = {'order_email': 99}
+    # Populate stale cache in memory/backend, then update DB directly behind the cache.
+    _ = event.settings.system_question_order
+    Event_SettingsStore.objects.filter(object=event, key='system_question_order').update(
+        value=json.dumps({'order_email': 0, 'order_phone': 2, 'name_address': 1})
+    )
+
+    select_for_update_calls = []
+    original_select_for_update = Event.objects.select_for_update
+
+    def tracked_select_for_update(*args, **kwargs):
+        select_for_update_calls.append(kwargs)
+        return original_select_for_update(*args, **kwargs)
+
+    monkeypatch.setattr(Event.objects, 'select_for_update', tracked_select_for_update)
+
+    response = organizer_client.post(
+        control_url(event, 'control:event.products.questions.reorder'),
+        data={
+            'ids': [
+                'attendee_name_parts',
+                'attendee_email',
+                'company',
+                'job_title',
+                'street',
+                str(questions[0].pk),
+                str(questions[1].pk),
+            ]
+        },
+        content_type='application/json',
+    )
+    assert response.status_code == 200
+    assert select_for_update_calls == [{'no_key': True}]
+
+    event.settings.flush()
+    saved_order = event.settings.system_question_order
+    assert saved_order['order_email'] == 0
+    assert saved_order['order_phone'] == 2
+    assert saved_order['name_address'] == 1
+    assert saved_order['street'] == 4
