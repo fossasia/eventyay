@@ -331,12 +331,21 @@ class VoucherForm(I18nModelForm):
                 limit_variations=getattr(self, '_limit_variations', []),
             )
         Voucher.clean_voucher_code(data, self.instance.event, self.instance.pk)
+        mixed_fields = getattr(self, 'mixed_fields', ())
         keep_mixed_value = (
-            'value' in getattr(self, 'mixed_fields', ())
+            'value' in mixed_fields
             and data.get('value') is None
             and 'price_mode' not in self.changed_data
         )
-        Voucher.clean_value_and_budget(data, require_value='value' not in self._errors and not keep_mixed_value)
+        require_value = 'value' not in self._errors and not keep_mixed_value
+        Voucher.clean_value_and_budget(data, require_value=require_value)
+        if (
+            require_value
+            and 'price_mode' in mixed_fields
+            and not data.get('price_mode')
+            and data.get('value') is None
+        ):
+            self.add_error('value', _('Please enter a value for this price effect.'))
         if 'seat' in self.fields and data.get('seat'):
             limit_products = getattr(self, '_limit_products', [])
             limit_variations = getattr(self, '_limit_variations', [])

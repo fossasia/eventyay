@@ -238,6 +238,81 @@ def test_voucher_group_form_does_not_stack_error_on_invalid_decimal_with_mixed_v
 
 
 @pytest.mark.django_db
+def test_voucher_group_form_rejects_clearing_uniform_value_when_price_mode_is_mixed(event, product):
+    voucher = event.vouchers.create(
+        code='GROUPMIX1',
+        tag='speakers',
+        product=product,
+        price_mode='set',
+        value=Decimal('10.00'),
+    )
+    form_cleared = VoucherGroupForm(
+        data={
+            'tag': 'speakers',
+            'max_usages': '1',
+            'price_mode': '',
+            'value': '',
+            'productvar': str(product.pk),
+            'show_hidden_products': 'on',
+        },
+        instance=voucher,
+        mixed_fields={'price_mode'},
+        initial={'price_mode': None},
+    )
+    assert not form_cleared.is_valid()
+    assert 'value' in form_cleared.errors
+    assert len(form_cleared.errors['value']) == 1
+
+    form_zero = VoucherGroupForm(
+        data={
+            'tag': 'speakers',
+            'max_usages': '1',
+            'price_mode': '',
+            'value': '0.00',
+            'productvar': str(product.pk),
+            'show_hidden_products': 'on',
+        },
+        instance=voucher,
+        mixed_fields={'price_mode'},
+        initial={'price_mode': None},
+    )
+    assert form_zero.is_valid(), form_zero.errors
+
+    form_invalid_decimal = VoucherGroupForm(
+        data={
+            'tag': 'speakers',
+            'max_usages': '1',
+            'price_mode': '',
+            'value': 'not-a-number',
+            'productvar': str(product.pk),
+            'show_hidden_products': 'on',
+        },
+        instance=voucher,
+        mixed_fields={'price_mode'},
+        initial={'price_mode': None},
+    )
+    assert not form_invalid_decimal.is_valid()
+    assert 'value' in form_invalid_decimal.errors
+    assert len(form_invalid_decimal.errors['value']) == 1
+
+    form_both_mixed = VoucherGroupForm(
+        data={
+            'tag': 'speakers',
+            'max_usages': '1',
+            'price_mode': '',
+            'value': '',
+            'productvar': str(product.pk),
+            'show_hidden_products': 'on',
+            'comment': 'Keep both unchanged',
+        },
+        instance=voucher,
+        mixed_fields={'price_mode', 'value'},
+        initial={'price_mode': None, 'value': None},
+    )
+    assert form_both_mixed.is_valid(), form_both_mixed.errors
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize('waiver_type', ['percent', 'subtract'])
 def test_invoice_voucher_form_keeps_single_specific_error_for_empty_value(waiver_type):
     valid_until = now() + timedelta(days=30)
