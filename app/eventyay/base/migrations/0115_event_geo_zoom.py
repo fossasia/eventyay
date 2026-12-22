@@ -1,9 +1,12 @@
+
 import django.core.validators
-from django.contrib.postgres.operations import AddConstraintNotValid
+from django.contrib.postgres.operations import AddConstraintNotValid, ValidateConstraint
 from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
+    atomic = False
+
     dependencies = [
         ('base', '0114_shorttoken_kiosk_token_id'),
     ]
@@ -29,5 +32,9 @@ class Migration(migrations.Migration):
                 condition=models.Q(('geo_zoom__isnull', True), ('geo_zoom__lte', 18), _connector='OR'),
                 name='event_geo_zoom_lte_max',
             ),
+        ),
+        ValidateConstraint(
+            model_name='event',
+            name='event_geo_zoom_lte_max',
         ),
     ]
