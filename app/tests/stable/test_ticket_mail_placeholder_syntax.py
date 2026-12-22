@@ -11,6 +11,7 @@ from eventyay.base.email import get_available_placeholders
 from eventyay.base.models import Order, Team
 from eventyay.control.forms.orders import OrderMailForm
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholders
+from eventyay.plugins.sendmail import views as sendmail_views
 from eventyay.plugins.sendmail.forms import EmailQueueEditForm, TeamMailForm, TicketMailTemplateForm
 from eventyay.plugins.sendmail.models import EmailQueue, EmailQueueToUser
 
@@ -196,6 +197,33 @@ def test_queued_ticket_mail_edit_accepts_position_placeholders(event, user):
             },
         )
     assert form.is_valid(), form.errors
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('action', ['preview', 'test'])
+def test_ticket_mail_preview_and_test_include_position_context(mail_client, event, monkeypatch, action):
+    preview_context = sendmail_views.build_email_preview_context
+    calls = []
+
+    def capture_context(*args):
+        calls.append(args[1])
+        return preview_context(*args)
+
+    monkeypatch.setattr(sendmail_views, 'build_email_preview_context', capture_context)
+    data = {
+        'order_status': 'na',
+        'recipients': 'orders',
+        'subject_0': 'Hello {attendee_name}',
+        'text_0': 'Your ticket: {ticket_url}',
+        'action': action,
+    }
+    if action == 'test':
+        data['test_email'] = 'test@example.org'
+
+    response = mail_client.post(event_url(event, 'sendmail/'), data, secure=True)
+
+    assert response.status_code == 200
+    assert calls == [['event', 'order', 'position', 'position_or_address']]
 
 
 @pytest.mark.django_db
