@@ -119,10 +119,12 @@ def test_shared_map_frame_dimensions():
 def test_page_stylesheets_do_not_override_map_size(path):
     # Any size set here would make one page's map differ from the shared box.
     css = read_static_css(path)
-    for selector, declarations in re.findall(r'([^{};]+)\{([^{}]*)\}', css):
-        if MAP_BOX_SELECTOR.search(selector):
-            size = SIZE_PROPERTY.search('{' + declarations)
-            assert size is None, f'{path}: "{selector.strip()}" sets {size.group(1)}'
+    violations = [
+        f'{path}: "{selector.strip()}" sets {size.group(1)}'
+        for selector, declarations in re.findall(r'([^{};]+)\{([^{}]*)\}', css)
+        if MAP_BOX_SELECTOR.search(selector) and (size := SIZE_PROPERTY.search('{' + declarations))
+    ]
+    assert not violations, '; '.join(violations)
 
 
 @pytest.mark.django_db
@@ -202,19 +204,26 @@ def test_meetup_page_map_uses_shared_frame_and_saved_zoom(client, organizer, eve
 @override_settings(MIGRATION_MODULES={})
 def test_geo_zoom_constraint_migration_uses_not_valid_and_separate_validation():
     loader = MigrationLoader(connection, ignore_no_migrations=True)
-    add_migration = loader.get_migration('base', '0115_event_geo_zoom')
-    validate_migration = loader.get_migration('base', '0116_event_validate_event_geo_zoom_lte_max')
+    migration = loader.get_migration('base', '0115_event_geo_zoom')
 
-    assert ('base', '0114_shorttoken_kiosk_token_id') in add_migration.dependencies
-    assert len(add_migration.operations) == 2
-    assert isinstance(add_migration.operations[1], AddConstraintNotValid)
-    assert add_migration.operations[1].constraint.name == 'event_geo_zoom_lte_max'
+    assert migration.atomic is False
+    assert ('base', '0114_shorttoken_kiosk_token_id') in migration.dependencies
+    assert len(migration.operations) == 3
 
-    assert validate_migration.atomic is False
-    assert ('base', '0115_event_geo_zoom') in validate_migration.dependencies
-    assert len(validate_migration.operations) == 1
-    assert isinstance(validate_migration.operations[0], ValidateConstraint)
-    assert validate_migration.operations[0].name == 'event_geo_zoom_lte_max'
+    add_ops = [
+        (idx, op) for idx, op in enumerate(migration.operations) if isinstance(op, AddConstraintNotValid)
+    ]
+    validate_ops = [
+        (idx, op) for idx, op in enumerate(migration.operations) if isinstance(op, ValidateConstraint)
+    ]
+    assert len(add_ops) == 1
+    assert len(validate_ops) == 1
+
+    add_idx, add_op = add_ops[0]
+    validate_idx, validate_op = validate_ops[0]
+    assert add_op.constraint.name == 'event_geo_zoom_lte_max'
+    assert validate_op.name == 'event_geo_zoom_lte_max'
+    assert add_idx < validate_idx
 
     with connection.cursor() as cursor:
         cursor.execute(
