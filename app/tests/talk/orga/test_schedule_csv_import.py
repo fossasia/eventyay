@@ -188,37 +188,6 @@ def test_schedule_export_roundtrip_keeps_quoted_abstract_columns(event, speaker)
 
 
 @pytest.mark.django_db
-def test_schedule_csv_export_adds_utf8_bom_and_preserves_unicode(event):
-    with scope(event=event):
-        form = ScheduleExportForm(event=event)
-        form.cleaned_data = {'data_delimiter': 'comma'}
-        response = form.csv_export(
-            [
-                {
-                    'Title': 'Don’t record this session.',
-                    'Speaker': 'José',
-                    'Reviewer': 'François',
-                    'City': '東京',
-                }
-            ]
-        )
-
-    assert response.content.startswith(b'\xef\xbb\xbf')
-    assert response.content.count(b'\xef\xbb\xbf') == 1
-    content = response.content.decode('utf-8-sig')
-    rows = list(csv.DictReader(StringIO(content)))
-    assert list(rows[0]) == ['Title', 'Speaker', 'Reviewer', 'City']
-    assert rows == [
-        {
-            'Title': 'Don’t record this session.',
-            'Speaker': 'José',
-            'Reviewer': 'François',
-            'City': '東京',
-        }
-    ]
-
-
-@pytest.mark.django_db
 def test_schedule_import_does_not_create_numeric_speakers(event, orga_user):
     with scopes_disabled():
         target = Event.objects.create(

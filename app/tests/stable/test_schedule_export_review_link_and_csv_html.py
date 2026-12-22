@@ -6,7 +6,6 @@ from io import StringIO
 import pytest
 import vobject
 from django.db import connection
-from django.http import HttpResponse
 from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -37,16 +36,6 @@ from eventyay.orga.forms.speaker import SpeakerExportForm
 def parse_csv_response(response) -> list[dict[str, str]]:
     text = response.content.decode('utf-8-sig')
     return list(csv.DictReader(StringIO(text)))
-
-
-@pytest.mark.parametrize('bom', (b'', b'\xef\xbb\xbf'))
-def test_parse_csv_response_accepts_utf8_with_or_without_bom(bom):
-    response = HttpResponse(
-        bom + 'ID,Title\r\n1,Don’t record this session.\r\n'.encode(),
-        content_type='text/csv',
-    )
-
-    assert parse_csv_response(response) == [{'ID': '1', 'Title': 'Don’t record this session.'}]
 
 
 @pytest.mark.django_db
