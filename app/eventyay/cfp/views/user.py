@@ -1,17 +1,17 @@
 import logging
-import textwrap
 import urllib
+from dataclasses import dataclass
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import models, transaction
+from django.db.models import prefetch_related_objects
 from django.forms.models import BaseModelFormSet, inlineformset_factory
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import override
 from django.views.generic import (
     DetailView,
     FormView,
@@ -29,9 +29,14 @@ from eventyay.base.models import (
     SpeakerInvitation,
     SpeakerInvitationMailStates,
     SpeakerInvitationStates,
+    SpeakerProfile,
     Submission,
     SubmissionStates,
+    TalkQuestionVariant,
+    User,
 )
+from eventyay.base.models.mail import MailTemplateRoles
+from eventyay.cfp.flow import get_flow_field_texts
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
 from eventyay.cfp.views.wizard import proposal_limit_message
@@ -39,7 +44,9 @@ from eventyay.common.forms.fields import SizeFileInput
 from eventyay.common.middleware.event import get_login_redirect
 from eventyay.common.text.phrases import phrases
 from eventyay.common.views import is_form_bound
+from eventyay.mail.withdraw_orga import build_withdraw_orga_extra_context
 from eventyay.person.forms import SpeakerProfileForm
+from eventyay.person.forms.profile import RequiredSpeakerPhotoCopyError
 from eventyay.person.social_link_mixin import SpeakerSocialLinksMixin
 from eventyay.schedule.forms import AvailabilitiesFormMixin
 from eventyay.submission.forms import InfoForm, ResourceForm, TalkQuestionsForm
@@ -47,6 +54,85 @@ from eventyay.talk_rules.person import can_view_information
 
 
 logger = logging.getLogger(__name__)
+
+CHOICE_VARIANTS = (TalkQuestionVariant.CHOICES, TalkQuestionVariant.MULTIPLE, TalkQuestionVariant.SELECT)
+
+
+@dataclass(frozen=True)
+class ProfileOverviewField:
+    """One configured speaker field as shown on the read-only overview."""
+
+    name: str
+    label: str
+    value: object
+    is_public: bool
+    is_answer: bool = False
+
+
+def follow_up_applies(question, fields: dict) -> bool:
+    """Check the saved parent answers before showing an empty follow-up."""
+    parent = fields.get(f'question_{question.dependency_question_id}')
+    if not parent or not parent.answer:
+        return False
+    if parent.question.dependency_question_id and not follow_up_applies(parent.question, fields):
+        return False
+    values = question.dependency_values
+    if parent.question.variant == TalkQuestionVariant.BOOLEAN:
+        return str(parent.answer.boolean_answer) in values
+    if parent.question.variant in CHOICE_VARIANTS:
+        return any(str(option.pk) in values for option in parent.answer.options.all())
+    return parent.answer.answer in values
+
+
+def get_profile_overview_fields(form: SpeakerProfileForm, locale: str) -> list[ProfileOverviewField]:
+    """Collect the saved values behind the profile form.
+
+    Going through the form keeps the organiser's field selection, order and
+    labels identical on the overview and the edit page.
+    """
+    profile = form.instance
+    cfp = form.event.cfp
+    values = {
+        'avatar': profile.preview_photo_url('default'),
+        'availabilities': profile.availabilities.order_by('start'),
+        'social_links': profile.social_links.all(),
+    }
+    question_fields = [field for name, field in form.fields.items() if name.startswith('question_')]
+    prefetch_related_objects([field.answer for field in question_fields if field.answer], 'options')
+    overview_fields = []
+    for name, field in form.fields.items():
+        label = field.label
+        is_answer = name.startswith('question_')
+        if is_answer:
+            # Reuse the loaded event, date and time answers read its timezone.
+            field.question.event = form.event
+            value = field.answer
+            if value:
+                # Reuse the loaded question instead of querying it again for every answer.
+                value.question = field.question
+                value = value if value.is_answered else None
+            if (
+                not value
+                and field.question.dependency_question_id
+                and not follow_up_applies(field.question, form.fields)
+            ):
+                # The edit page hides follow-up questions that do not apply to the speaker.
+                continue
+            if value and field.question.variant in CHOICE_VARIANTS:
+                # The answer text is a copy from when it was saved, the options carry the current labels.
+                value = value.answer_string
+                is_answer = False
+            is_public = field.question.is_public
+        else:
+            if name == 'social_links':
+                label = get_flow_field_texts(form.event, name, locale).label
+            value = values[name] if name in values else form.get_initial_for_field(field, name)
+            is_public = cfp.is_field_public(name)
+            if name in ('avatar_source', 'avatar_license'):
+                # The attribution is only published next to a public photo.
+                is_public = is_public and cfp.public_avatar
+        overview_fields.append(ProfileOverviewField(name, label, value, is_public, is_answer))
+    return overview_fields
 
 
 class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView):
@@ -57,6 +143,10 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
 
     def social_links_should_bind_post(self):
         return is_form_bound(self.request, 'profile')
+
+    @cached_property
+    def editing(self) -> bool:
+        return self.request.method == 'POST' or self.request.GET.get('edit') == '1'
 
     @context
     @cached_property
@@ -72,15 +162,14 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
         return SpeakerProfileForm(
             user=self.request.user,
             event=self.request.event,
-            read_only=False,
+            read_only=not self.editing,
             with_email=False,
+            allow_save_as_default=self.editing,
             field_configuration=field_configuration,
             data=self.request.POST if bind else None,
             files=self.request.FILES if bind else None,
         )
 
-    @context
-    @context
     @cached_property
     def questions_form(self):
         bind = is_form_bound(self.request, 'questions')
@@ -98,25 +187,69 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context.update(self.get_social_links_context())
+        profile = self.profile_form.instance
+        context['editing'] = self.editing and not profile.removed_at
+        context['profile_title'] = _('Edit your speaker profile') if context['editing'] else _('Your Speaker Profile')
+        if context['editing']:
+            context.update(self.get_social_links_context())
+        elif not profile.removed_at:
+            context['profile_fields'] = get_profile_overview_fields(self.profile_form, self.request.LANGUAGE_CODE)
         return context
 
+    def get(self, request, *args, **kwargs):
+        if self.editing and self.profile_form.instance.removed_at:
+            return redirect(request.event.urls.user)
+        return super().get(request, *args, **kwargs)
+
     def post(self, request, *args, **kwargs):
-        if self.profile_form.is_bound:
-            if self.profile_form.is_valid() and self.social_media_formset_is_valid():
+        if is_form_bound(request, 'profile'):
+            form = None
+            committed = False
+            try:
                 with transaction.atomic():
-                    self.profile_form.save()
-                    profile = self.request.user.profiles.get_or_create(event=self.request.event)[0]
+                    form = self.profile_form
+                    if not form.is_valid() or not self.social_media_formset_is_valid():
+                        return super().get(request, *args, **kwargs)
+                    profile = form.save()
                     self.save_social_media_formset(profile)
                     profile.log_action('eventyay.user.profile.update', person=request.user)
-                if self.profile_form.has_changed() or (
-                    self.social_media_formset and self.social_media_formset.has_changed()
-                ):
-                    self.request.event.cache.set('rebuild_schedule_export', True, None)
-            else:
+                committed = True
+            except RequiredSpeakerPhotoCopyError as exc:
+                form.add_error('use_default_profile_photo', exc)
                 return super().get(request, *args, **kwargs)
-        elif self.questions_form.is_bound and self.questions_form.is_valid():
-            self.questions_form.save()
+            finally:
+                if not committed and form is not None:
+                    form.rollback_default_photo()
+            if form.has_changed() or (self.social_media_formset and self.social_media_formset.has_changed()):
+                self.request.event.cache.set('rebuild_schedule_export', True, None)
+            if form.warning_messages:
+                for warning in form.warning_messages:
+                    messages.warning(self.request, warning)
+                return redirect(
+                    'cfp:event.user.view',
+                    organizer=self.request.event.organizer.slug,
+                    event=self.request.event.slug,
+                )
+        elif self.questions_form.is_bound:
+            with scope(event=self.request.event), transaction.atomic():
+                # Lock User before SpeakerProfile (same order as delete_event_profile and add_speaker).
+                User.objects.select_for_update().filter(pk=request.user.pk).first()
+                profile = (
+                    SpeakerProfile.objects.select_for_update()
+                    .filter(event=self.request.event, user=request.user)
+                    .order_by('-pk')
+                    .first()
+                )
+                if profile and profile.removed_at:
+                    messages.error(self.request, _('Your speaker profile was removed and can no longer be edited.'))
+                    return redirect(
+                        'cfp:event.user.view',
+                        organizer=self.request.event.organizer.slug,
+                        event=self.request.event.slug,
+                    )
+                if not self.questions_form.is_valid():
+                    return super().get(request, *args, **kwargs)
+                self.questions_form.save()
             if self.questions_form.has_changed():
                 self.request.event.cache.set('rebuild_schedule_export', True, None)
         else:
@@ -189,66 +322,86 @@ class SubmissionsWithdrawView(LoggedInEventPageMixin, SubmissionViewMixin, Detai
     def get_permission_object(self):
         return self.get_object()
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        submission = self.object
+        other_speakers = [s for s in submission.speakers.all() if s.pk != self.request.user.pk]
+        ctx['other_speaker_names'] = ', '.join(
+            name for speaker in other_speakers if (name := submission.speaker_event_name(speaker))
+        )
+        return ctx
+
+    def _queue_withdraw_orga_mails(self, locked, *, remaining_speaker_names=''):
+        extra_context = build_withdraw_orga_extra_context(
+            locked.event,
+            locked,
+            self.request.user,
+            remaining_speaker_names=remaining_speaker_names,
+        )
+        return locked.event.create_orga_notice_mails(
+            MailTemplateRoles.SUBMISSION_WITHDRAWN,
+            context_kwargs={'user': self.request.user, 'submission': locked},
+            submission=locked,
+            extra_context=extra_context,
+        )
+
     def post(self, request, *args, **kwargs):
         obj = self.get_object()
         if self.request.user.has_perm('base.withdraw_submission', obj):
-            # Lock, persist any orga notice with the withdraw, then deliver after
-            # commit so a broker failure cannot drop the notice or leave the
-            # proposal stuck in accepted.
+            # Lock, persist any notices with the withdraw, then deliver after
+            # commit so a broker failure cannot drop a notice or leave stale state.
             pending_mails = []
+            removed_only_self = False
             with scope(event=request.event), transaction.atomic():
                 locked = (
                     Submission.objects.select_for_update(of=('self',))
                     .select_related('event')
+                    .prefetch_related('speakers')
                     .filter(pk=obj.pk)
                     .first()
                 )
-                if locked is None:
+                is_confirmed = locked is not None and locked.state == SubmissionStates.CONFIRMED
+                speakers = list(locked.speakers.all()) if locked is not None else []
+                is_current_speaker = any(s.pk == request.user.pk for s in speakers)
+                can_withdraw_locked = (
+                    locked is not None
+                    and is_current_speaker
+                    and (
+                        is_confirmed
+                        or SubmissionStates.WITHDRAWN
+                        in SubmissionStates.valid_next_states.get(locked.state, ())
+                    )
+                )
+                if not can_withdraw_locked:
                     messages.error(self.request, phrases.cfp.submission_not_withdrawn)
                     return redirect(
                         'cfp:event.user.submissions',
                         organizer=self.request.event.organizer.slug,
                         event=self.request.event.slug,
                     )
-                if SubmissionStates.WITHDRAWN not in SubmissionStates.valid_next_states.get(
-                    locked.state, ()
-                ):
-                    messages.error(self.request, phrases.cfp.submission_not_withdrawn)
-                    return redirect(
-                        'cfp:event.user.submissions',
-                        organizer=self.request.event.organizer.slug,
-                        event=self.request.event.slug,
+                if is_confirmed:
+                    remaining_speakers = [s for s in speakers if s.pk != request.user.pk]
+                    remaining_names = ', '.join(
+                        name for s in remaining_speakers if (name := locked.speaker_event_name(s))
                     )
-                if locked.state == SubmissionStates.ACCEPTED:
-                    with override(locked.event.locale):
-                        template = _(
-                            textwrap.dedent(
-                                """
-                Hi,
-
-                this is your content system at {event_dashboard}.
-                Your accepted talk “{title}” by {speakers} was just withdrawn by {user}.
-                You can find details at {url}.
-
-                Best regards,
-                eventyay
-                """
-                            )
-                        )
-                    pending_mails = locked.event.create_orga_mails(
-                        template,
-                        title=locked.title,
-                        speakers=locked.display_speaker_names,
-                        user=locked.speaker_event_name(request.user),
-                        event_dashboard=request.event.orga_urls.base.full(),
-                        url=locked.orga_urls.edit.full(),
-                    )
-                locked.withdraw(person=request.user)
+                    pending_mails = self._queue_withdraw_orga_mails(locked, remaining_speaker_names=remaining_names)
+                    if remaining_speakers:
+                        locked.remove_speaker(request.user, orga=False, user=request.user)
+                        removed_only_self = True
+                    else:
+                        locked.withdraw(person=request.user, force=True)
+                else:
+                    if locked.state in (SubmissionStates.SUBMITTED, SubmissionStates.ACCEPTED):
+                        pending_mails = self._queue_withdraw_orga_mails(locked)
+                    locked.withdraw(person=request.user)
                 obj = locked
 
             if pending_mails:
                 obj.event.deliver_orga_mails(pending_mails)
-            messages.success(self.request, phrases.cfp.submission_withdrawn)
+            if removed_only_self:
+                messages.success(self.request, _('You have been removed from this session.'))
+            else:
+                messages.success(self.request, phrases.cfp.submission_withdrawn)
         else:
             messages.error(self.request, phrases.cfp.submission_not_withdrawn)
         return redirect(
@@ -710,6 +863,8 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
             return redirect(self.request.event.urls.user)
 
         with scope(event=self.request.event), transaction.atomic():
+            # Lock User before Submission (same order as delete_event_profile and add_speaker).
+            User.objects.select_for_update().filter(pk=self.request.user.pk).first()
             locked_submission = type(submission).all_objects.select_for_update().get(pk=submission.pk)
             token = kwargs.get('invitation') or self.kwargs.get('invitation')
             if token and (
@@ -758,4 +913,6 @@ class MailListView(LoggedInEventPageMixin, TemplateView):
 
     @context
     def mails(self):
-        return self.request.user.mails.filter(sent__isnull=False).order_by('-sent')
+        event = self.request.event
+        with scope(event=event):
+            return list(self.request.user.mails.filter(event=event, sent__isnull=False).order_by('-sent'))

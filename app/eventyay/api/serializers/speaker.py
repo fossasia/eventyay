@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from django.db import transaction
+from django_scopes import scope
 from drf_spectacular.utils import extend_schema_field
 from rest_flex_fields.serializers import FlexFieldsSerializerMixin
 from rest_framework import exceptions
@@ -54,7 +56,10 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
         request = self.context.get('request')
         is_public_view = bool(request and not request.user.has_perm('base.orga_list_speakerprofile', self.event))
 
-        if not self.event.cfp.request_avatar or (is_public_view and not self.event.cfp.public_avatar):
+        avatar_hidden = not self.event.cfp.request_avatar or (
+            is_public_view and not self.event.cfp.public_avatar
+        )
+        if avatar_hidden:
             self.fields.pop('avatar_url')
         if is_public_view and not self.event.cfp.public_biography:
             self.fields.pop('biography', None)
@@ -66,9 +71,17 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             is_public_view and not self.event.cfp.is_field_public('organization')
         ):
             self.fields.pop('organization', None)
-        if is_public_view and not self.event.cfp.is_field_public('avatar_source'):
+        if (
+            avatar_hidden
+            or not self.event.cfp.request_avatar_source
+            or (is_public_view and not self.event.cfp.is_field_public('avatar_source'))
+        ):
             self.fields.pop('avatar_source', None)
-        if is_public_view and not self.event.cfp.is_field_public('avatar_license'):
+        if (
+            avatar_hidden
+            or not self.event.cfp.request_avatar_license
+            or (is_public_view and not self.event.cfp.is_field_public('avatar_license'))
+        ):
             self.fields.pop('avatar_license', None)
         if not self.event.cfp.request_social_links or (
             is_public_view and not self.event.cfp.is_field_public('social_links')
@@ -291,26 +304,35 @@ class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
         avatar = validated_data.pop('photo', None)
         user_fields = validated_data.pop('user', None) or {}
         availabilities_data = validated_data.pop('availabilities', None)
-        # Save only the submitted columns, so a photo the background task
-        # replaced meanwhile is not written back from this loaded copy.
-        for key, value in validated_data.items():
-            setattr(instance, key, value)
-        if validated_data:
-            instance.save(update_fields=list(validated_data))
-        if availabilities_data is not None:
-            self._handle_availabilities(instance, availabilities_data, field='person')
-        for key, value in user_fields.items():
-            setattr(instance.user, key, value)
-            instance.user.save(update_fields=[key])
-        # An account without a name takes its first one from the event, as in the profile form.
-        give_account_first_name(instance.user, instance.display_name)
-        if avatar:
-            # Replaced files are deleted by FileCleanupMixin once this commits.
-            instance.photo_thumbnail = None
-            instance.photo_thumbnail_tiny = None
-            instance.photo.save(Path(avatar.name).name, avatar, save=False)
-            instance.save(update_fields=['photo', 'photo_thumbnail', 'photo_thumbnail_tiny'])
-            instance.queue_photo_processing()
+        with transaction.atomic(), scope(event=instance.event):
+            # Lock User before SpeakerProfile (same order as delete_event_profile and add_speaker).
+            User.objects.select_for_update().filter(pk=instance.user_id).first()
+            try:
+                locked = SpeakerProfile.objects.select_for_update().get(pk=instance.pk)
+            except SpeakerProfile.DoesNotExist as exc:
+                raise exceptions.NotFound('This speaker profile no longer exists.') from exc
+            if locked.removed_at:
+                raise exceptions.PermissionDenied('This speaker profile has been removed for this event.')
+            # Save only the submitted columns, so a photo the background task
+            # replaced meanwhile is not written back from this loaded copy.
+            for key, value in validated_data.items():
+                setattr(instance, key, value)
+            if validated_data:
+                instance.save(update_fields=list(validated_data))
+            if availabilities_data is not None:
+                self._handle_availabilities(instance, availabilities_data, field='person')
+            for key, value in user_fields.items():
+                setattr(instance.user, key, value)
+                instance.user.save(update_fields=[key])
+            # An account without a name takes its first one from the event, as in the profile form.
+            give_account_first_name(instance.user, instance.display_name)
+            if avatar:
+                # Replaced files are deleted by FileCleanupMixin once this commits.
+                instance.photo_thumbnail = None
+                instance.photo_thumbnail_tiny = None
+                instance.photo.save(Path(avatar.name).name, avatar, save=False)
+                instance.save(update_fields=['photo', 'photo_thumbnail', 'photo_thumbnail_tiny'])
+                instance.queue_photo_processing()
         return instance
 
     def validate_email(self, value):
