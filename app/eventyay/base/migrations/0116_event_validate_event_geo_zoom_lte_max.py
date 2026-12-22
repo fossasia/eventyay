@@ -6,7 +6,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ('base', '0114_event_geo_zoom'),
+        ('base', '0115_event_geo_zoom'),
     ]
 
     operations = [
