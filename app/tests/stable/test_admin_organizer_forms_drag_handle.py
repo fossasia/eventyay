@@ -70,3 +70,12 @@ def test_organizer_form_order_still_persists(admin_client):
 
     assert response.status_code == 200
     assert row_ids(field_list(admin_client)) == reordered
+
+
+@pytest.mark.django_db
+def test_move_label_with_special_characters_is_escaped_once(admin_client):
+    question = OrganizerRequestQuestion.objects.create(label="Terms & Conditions: what's your role?", position=100)
+    page = field_list(admin_client)
+    handle = page.select_one(f'tr[dragsort-id="question:{question.pk}"] button.dragsort-button')
+
+    assert handle['aria-label'] == "Move Terms & Conditions: what's your role?"
