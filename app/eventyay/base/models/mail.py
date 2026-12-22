@@ -461,11 +461,7 @@ class MailTemplate(PretalxModel):
         elif self.role == MailTemplateRoles.SUBMISSION_WITHDRAWN:
             placeholders.update(_withdraw_orga_placeholders())
         elif self.role == MailTemplateRoles.EVENT_CREATED:
-            placeholders.update({
-                key: value
-                for key, value in _orga_lifecycle_placeholders().items()
-                if not key.endswith('_count')
-            })
+            placeholders.update(_orga_lifecycle_placeholders())
         elif self.role in (MailTemplateRoles.CFP_CLOSED, MailTemplateRoles.EVENT_OVER):
             placeholders.update(_orga_lifecycle_placeholders())
         elif self.role == MailTemplateRoles.SPEAKER_VOUCHER:

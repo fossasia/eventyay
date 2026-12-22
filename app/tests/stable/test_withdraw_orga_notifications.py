@@ -49,6 +49,7 @@ def test_withdraw_creates_orga_notice_for_each_state(event, team, user, client, 
     assert len(orga_messages) == 1
     assert f'Withdraw {state}' in orga_messages[0].subject
     assert submission.orga_urls.base.full() in orga_messages[0].body
+    assert submission.orga_urls.edit.full() not in orga_messages[0].body
 
     with scope(event=event):
         queued = QueuedMail.objects.get(event=event, to='orga-withdraw@example.com')
@@ -70,6 +71,7 @@ def test_accepted_withdraw_includes_session_link_without_schedule_paragraph(even
 
     body = [m for m in mail.outbox if 'orga-links@example.com' in m.to][0].body
     assert submission.orga_urls.base.full() in body
+    assert submission.orga_urls.edit.full() not in body
     assert 'If this session was in the public schedule' not in body
 
 
@@ -93,6 +95,7 @@ def test_withdraw_orga_mail_uses_edited_template(event, team, user, client):
     assert len(orga_messages) == 1
     assert 'CUSTOM BODY' in orga_messages[0].body
     assert submission.orga_urls.base.full() in orga_messages[0].body
+    assert submission.orga_urls.edit.full() not in orga_messages[0].body
 
 
 @pytest.mark.django_db
