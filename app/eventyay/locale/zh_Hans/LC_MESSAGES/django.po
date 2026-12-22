@@ -17729,8 +17729,8 @@ msgid "Do nothing and keep the order as it is."
 msgstr "什么都不做，保持原样。"
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and no more than {}."
-msgstr "退款金额必须为正数且不超过{}。"
+msgid "The refund amount needs to be positive and less than {}."
+msgstr "退款金额必须为正数且小于{}。"
 
 #: eventyay/control/forms/orders.py:602
 msgid "You need to specify an amount for a partial refund."

@@ -18500,8 +18500,8 @@ msgid "Do nothing and keep the order as it is."
 msgstr "Usifanye chochote na uache agizo kama lilivyo."
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and no more than {}."
-msgstr "Kiasi cha kurejesha fedha kinahitaji kuwa chanya na kisizidi {}."
+msgid "The refund amount needs to be positive and less than {}."
+msgstr "Kiasi cha kurejesha fedha kinahitaji kuwa chanya na chini ya {}."
 
 #: eventyay/control/forms/orders.py:602
 msgid "You need to specify an amount for a partial refund."

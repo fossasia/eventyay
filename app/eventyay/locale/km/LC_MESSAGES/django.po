@@ -17977,8 +17977,8 @@ msgid "Do nothing and keep the order as it is."
 msgstr "មិនអនុវត្តអ្វីទេ ហើយរក្សាការបញ្ជាទិញទំនិញដែល់មាន។"
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and no more than {}."
-msgstr "ចំនួនទឹកប្រាក់សង់ត្រឡប់ត្រូវតែមានតម្លៃវិជ្ជមាន និងមិនលើសពី {}។"
+msgid "The refund amount needs to be positive and less than {}."
+msgstr "ចំនួនទឹកប្រាក់សង់ត្រឡប់ត្រូវតែមានតម្លៃវិជ្ជមាន និងតិចជាង {}។"
 
 #: eventyay/control/forms/orders.py:602
 msgid "You need to specify an amount for a partial refund."

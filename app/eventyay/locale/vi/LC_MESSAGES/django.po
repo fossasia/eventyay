@@ -18386,8 +18386,8 @@ msgid "Do nothing and keep the order as it is."
 msgstr "Không làm gì, giữ nguyên đơn hàng."
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and no more than {}."
-msgstr "Số tiền hoàn trả phải là số dương và không được vượt quá {}."
+msgid "The refund amount needs to be positive and less than {}."
+msgstr "Số tiền hoàn trả phải là số dương và nhỏ hơn {}."
 
 #: eventyay/control/forms/orders.py:602
 msgid "You need to specify an amount for a partial refund."

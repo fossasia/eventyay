@@ -16318,7 +16318,7 @@ msgid "Do nothing and keep the order as it is."
 msgstr ""
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and no more than {}."
+msgid "The refund amount needs to be positive and less than {}."
 msgstr ""
 
 #: eventyay/control/forms/orders.py:602

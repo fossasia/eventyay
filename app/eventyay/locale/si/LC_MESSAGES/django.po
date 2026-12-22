@@ -18137,8 +18137,8 @@ msgid "Do nothing and keep the order as it is."
 msgstr "කිසිවක් නොකර ඇණවුම එලෙසම තබන්න."
 
 #: eventyay/control/forms/orders.py:596
-msgid "The refund amount needs to be positive and no more than {}."
-msgstr "ආපසු ගෙවීමේ මුදල ධනාත්මක විය යුතු අතර {} ට වඩා වැඩි නොවිය යුතුය."
+msgid "The refund amount needs to be positive and less than {}."
+msgstr "ආපසු ගෙවීමේ මුදල ධනාත්මක විය යුතු අතර {} ට වඩා අඩු විය යුතුය."
 
 #: eventyay/control/forms/orders.py:602
 msgid "You need to specify an amount for a partial refund."
