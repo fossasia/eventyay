@@ -53,6 +53,30 @@ def encode_email(email):
     return short_hash.upper()
 
 
+def normalize_email_for_token(email: str | None) -> str:
+    """Return a stripped, lowercased email suitable for deterministic token hashing."""
+    return (email or '').strip().lower()
+
+
+def encode_normalized_email(email: str) -> str:
+    """Generate a 7-character uppercase SHA-256 prefix from a normalized email address."""
+    return encode_email(normalize_email_for_token(email))
+
+
+def email_token_candidates(email: str | None) -> tuple[str, ...]:
+    """Return deduplicated ``(normalized_hash, raw_hash)`` UID candidates for ``email``."""
+    raw = (email or '').strip()
+    if not raw:
+        return ()
+    normalized = raw.lower()
+    candidates = [encode_email(normalized)]
+    if raw != normalized:
+        raw_hash = encode_email(raw)
+        if raw_hash not in candidates:
+            candidates.append(raw_hash)
+    return tuple(candidates)
+
+
 def check_create_permission(request):
     """
     Check if the user has permission to create videos ('can_create_events' permission) and

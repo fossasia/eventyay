@@ -550,8 +550,9 @@ def perform_checkin(
         _save_answers(op, answers, given_answers)
 
     with transaction.atomic():
-        # Lock order positions
-        op = OrderPosition.all.select_for_update().select_related('product').get(pk=op.pk)
+        # Lock the position first, then its order, without locking joined Event rows.
+        op = OrderPosition.all.select_for_update(of=('self',)).select_related('product').get(pk=op.pk)
+        op.order = Order.objects.select_for_update(of=('self',)).get(pk=op.order_id)
 
         if type == Checkin.TYPE_ENTRY and not force and not op.product.admission:
             raise CheckInError(
