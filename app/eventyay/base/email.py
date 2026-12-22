@@ -547,15 +547,39 @@ def get_best_name(position_or_address, parts=False):
     return {} if parts else ''
 
 
+def _is_absolute_http_url(url: str) -> bool:
+    """Return whether url is an absolute HTTP(S) URL."""
+    if not isinstance(url, str):
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return parsed.scheme in {'http', 'https'} and bool(parsed.netloc and parsed.hostname)
+
+
 def generate_sample_video_url(event: Event) -> str:
     """Return a trusted HTML sample matching the configured online-event join URL."""
     from eventyay.multidomain.urlreverse import mainreverse
 
     sample_token = secrets.token_urlsafe(16)
-    baseurl = event.settings.venueless_url
+    baseurl = event.settings.venueless_url or ''
+    video_url = None
+
     if '{token}' in baseurl:
-        video_url = baseurl.format(token=sample_token)
-    else:
+        try:
+            candidate_url = baseurl.format(token=sample_token)
+        except (IndexError, KeyError, ValueError):
+            candidate_url = None
+        if candidate_url and _is_absolute_http_url(candidate_url):
+            video_url = candidate_url
+
+    if video_url is None:
+        # A malformed token template or a non-HTTP URL must not break the
+        # preview or become a trusted link. Keep the configured host only
+        # when it is a valid absolute HTTP(S) URL.
+        origin_url = baseurl if _is_absolute_http_url(baseurl) else settings.SITE_URL
+        parsed = urlparse(origin_url)
         video_path = mainreverse(
             'video.spa',
             kwargs={
@@ -563,9 +587,8 @@ def generate_sample_video_url(event: Event) -> str:
                 'event': event.slug,
             },
         )
-        parsed = urlparse(baseurl)
-        baseurl = urlunparse((parsed.scheme, parsed.netloc, video_path, '', '', ''))
-        video_url = f'{baseurl}/#token={sample_token}'.replace('//#', '/#')
+        video_url = urlunparse((parsed.scheme, parsed.netloc, video_path, '', '', ''))
+        video_url = f'{video_url}/#token={sample_token}'.replace('//#', '/#')
 
     return mark_safe(
         f'<a href="{escape(video_url)}" class="button">'

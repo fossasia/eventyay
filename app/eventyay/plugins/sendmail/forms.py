@@ -18,7 +18,7 @@ from i18nfield.strings import LazyI18nString
 
 from eventyay.base.channels import get_all_sales_channels
 from eventyay.base.email import get_available_placeholders
-from eventyay.base.templatetags.rich_text import email_body_to_editor_html
+from eventyay.base.templatetags.rich_text import email_body_to_editor_html, is_placeholder_html_sample
 from eventyay.mail.context import get_available_placeholders as get_talk_placeholders
 from eventyay.base.forms import I18nModelForm, PlaceholderValidator, SettingsForm
 from eventyay.base.forms.widgets import SplitDateTimePickerWidget
@@ -345,7 +345,10 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
         for placeholder in placeholders.values():
             if getattr(placeholder, 'is_visible', True) is False:
                 continue
-            placeholder.rendered_sample = escape(placeholder.render_sample(self.event))
+            sample = placeholder.render_sample(self.event)
+            placeholder.rendered_sample = (
+                str(sample) if is_placeholder_html_sample(sample) else escape(sample)
+            )
             for arg, group in specificity:
                 if arg in placeholder.required_context:
                     grouped[group].append(placeholder)
@@ -1289,7 +1292,10 @@ class TeamMailForm(ScheduledAtValidationMixin, forms.Form):
         for placeholder in placeholders.values():
             if getattr(placeholder, 'is_visible', True) is False:
                 continue
-            placeholder.rendered_sample = escape(placeholder.render_sample(self.event))
+            sample = placeholder.render_sample(self.event)
+            placeholder.rendered_sample = (
+                str(sample) if is_placeholder_html_sample(sample) else escape(sample)
+            )
             for arg, group in specificity:
                 if arg in placeholder.required_context:
                     grouped[group].append(placeholder)
@@ -1449,7 +1455,10 @@ class TicketMailTemplateForm(I18nModelForm):
         for placeholder in placeholders.values():
             if getattr(placeholder, 'is_visible', True) is False:
                 continue
-            placeholder.rendered_sample = escape(placeholder.render_sample(self.event))
+            sample = placeholder.render_sample(self.event)
+            placeholder.rendered_sample = (
+                str(sample) if is_placeholder_html_sample(sample) else escape(sample)
+            )
             for arg, group in specificity:
                 if arg in placeholder.required_context:
                     grouped[group].append(placeholder)
