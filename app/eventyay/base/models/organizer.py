@@ -279,12 +279,13 @@ class Organizer(LoggedModel, TimestampedModel, RulesModelMixin, models.Model, me
             )
 
     def allow_delete(self):
-        from . import Invoice, Order
+        from . import Event, Invoice, Order
 
         return (
             not Order.objects.filter(event__organizer=self).exists()
             and not Invoice.objects.filter(event__organizer=self).exists()
             and not self.devices.exists()
+            and not Event.awaiting_file_deletion().filter(organizer=self).exists()
         )
 
     @scopes_disabled()
