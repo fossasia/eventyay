@@ -133,17 +133,7 @@
         <span class="fa fa-calendar" aria-hidden="true"></span>
         {% trans "Month" %}
     </a>
-    {% if "old" in request.GET %}
-        <a href="?{% url_replace request "old" "" "year" "" "month" "" "week" "" "page" "" %}" class="header-tab organizer-toggle-past">
-            <span class="fa fa-clock-o" aria-hidden="true"></span>
-            <span class="hidden-xs">{% trans "Show upcoming" %}</span>
-        </a>
-    {% else %}
-        <a href="?{% url_replace request "old" "1" "year" "" "month" "" "week" "" "page" "" %}" class="header-tab organizer-toggle-past">
-            <span class="fa fa-clock-o" aria-hidden="true"></span>
-            <span class="hidden-xs">{% trans "Show past events" %}</span>
-        </a>
-    {% endif %}
+    {% include 'pretixpresale/organizers/fragment_toggle_past.html' with link_class='header-tab' %}
 {% endblock %}
 
 {% block header_right %}
