@@ -243,14 +243,10 @@
 									li(v-for="warning of warnings[editorSession.code]") {{ warning.message }}
 					.button-row
 						input(type="submit")
-						bunt-button#btn-delete(v-if="caps.canEditRoles ? editorSession.id : !editorSession.code", type="button", @click="editorDelete", :disabled="editorSessionWaiting")
-							span(v-if="editorDeleteWaiting")
-								i.fa.fa-spinner.fa-spin(aria-hidden="true")
-								|  {{ $t('Deleting…') }}
-							span(v-else) {{ $t('Delete') }}
-						bunt-button#btn-cancel(type="button", @click="editorCancel", :disabled="editorSessionWaiting") {{ $t('Cancel') }}
+						bunt-button#btn-delete(v-if="caps.canEditRoles ? editorSession.id : !editorSession.code", type="button", @click="editorDelete", :disabled="editorSessionWaiting") {{ $t('Delete') }}
+						bunt-button#btn-cancel(type="button", @click="editorCancel") {{ $t('Cancel') }}
 						bunt-button#btn-save(type="button", @click="editorSave", :disabled="editorSessionWaiting")
-							span(v-if="editorSaveWaiting")
+							span(v-if="editorSessionWaiting")
 								i.fa.fa-spinner.fa-spin(aria-hidden="true")
 								|  {{ $t('Saving…') }}
 							span(v-else) {{ $t('Save') }}
@@ -436,15 +432,14 @@ const warnings = reactive<Record<string, Warning[]>>({})
 const currentDay = ref<Moment | null>(null)
 const draggedSession = ref<SessionData | null>(null)
 const editorSession = ref<SessionData | null>(null)
-const editorSaveWaiting = ref<boolean>(false)
-const editorDeleteWaiting = ref<boolean>(false)
-const editorSessionWaiting = computed(() => editorSaveWaiting.value || editorDeleteWaiting.value)
+const editorSessionWaiting = ref<boolean>(false)
 const editorSessionError = ref<string>('')
 const hasAutoRolePlaceholder = ref<boolean>(false)
+// A click that reaches the grid right after the editor closes must not open the session underneath.
+const EDITOR_REOPEN_GUARD_MS = 400
 let lastModalClosedAt = 0
-let lastClosedSessionId: string | number | null = null
+let editorDeleteConfirming = false
 let activeSaveToken = 0
-let activeDeleteToken = 0
 let scheduleRefreshSeq = 0
 const assigningSession = ref<SessionData | null>(null)
 const assigningWaiting = ref<boolean>(false)
@@ -1284,9 +1279,7 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
 
 function closeEditorModal(): void {
   lastModalClosedAt = Date.now()
-  lastClosedSessionId = editorSession.value?.id ?? null
-  editorSaveWaiting.value = false
-  editorDeleteWaiting.value = false
+  editorSessionWaiting.value = false
   editorSession.value = null
   editorSessionError.value = ''
   hasAutoRolePlaceholder.value = false
@@ -1308,20 +1301,20 @@ function removeEditorRole(index: number): void {
 }
 
 function editorStart(session: SessionData | Talk): void {
-  if (
-    editorSession.value ||
-    editorSessionWaiting.value ||
-    (lastClosedSessionId !== null &&
-      String(session.id) === String(lastClosedSessionId) &&
-      Date.now() - lastModalClosedAt < 400)
-  ) return
+  if (editorSession.value || Date.now() - lastModalClosedAt < EDITOR_REOPEN_GUARD_MS) return
   if (String(session.id).startsWith('temp-')) return
-  editorSaveWaiting.value = false
-  editorDeleteWaiting.value = false
+  editorSessionWaiting.value = false
   editorSessionError.value = ''
   const newEditorSession = { ...session } as SessionData
   if (newEditorSession.title && typeof newEditorSession.title === 'object') {
-    newEditorSession.title = { ...newEditorSession.title }
+    const title: Record<string, string> = { ...newEditorSession.title }
+    if (!newEditorSession.code) {
+      const fallbackTitle = locales.value.map((locale) => title[locale]).find(Boolean) || Object.values(title).find(Boolean) || ''
+      for (const locale of locales.value) {
+        if (!title[locale]) title[locale] = fallbackTitle
+      }
+    }
+    newEditorSession.title = title
   }
   if (caps.canEditRoles) {
     if (!newEditorSession.roles || newEditorSession.roles.length === 0) {
@@ -1382,7 +1375,7 @@ async function editorSave(): Promise<void> {
   }
 
   const saveToken = ++activeSaveToken
-  editorSaveWaiting.value = true
+  editorSessionWaiting.value = true
 
   try {
     const duration = activeEditor.duration ?? 0
@@ -1427,13 +1420,17 @@ async function editorSave(): Promise<void> {
     }
     // Invalidate any earlier refresh started before this save committed.
     scheduleRefreshSeq += 1
-    closeEditorModal()
+    if (editorSession.value === activeEditor) closeEditorModal()
   } catch {
-    editorSessionError.value = $t('Failed to save. Please try again.')
+    if (editorSession.value === activeEditor) {
+      editorSessionError.value = $t('Failed to save. Please try again.')
+    } else {
+      showScheduleActionError($t('Failed to save. Please try again.'))
+    }
     return
   } finally {
     if (saveToken === activeSaveToken) {
-      editorSaveWaiting.value = false
+      editorSessionWaiting.value = false
     }
   }
 
@@ -1452,30 +1449,25 @@ async function editorSave(): Promise<void> {
 }
 
 function editorCancel(): void {
-  if (editorSessionWaiting.value) return
   closeEditorModal()
 }
 
 async function editorDelete(): Promise<void> {
   const activeEditor = editorSession.value
-  if (!activeEditor || editorSessionWaiting.value) return
-  const deleteToken = ++activeDeleteToken
-  editorDeleteWaiting.value = true
+  if (!activeEditor || editorSessionWaiting.value || editorDeleteConfirming) return
+  const isShiftMode = mode === 'shifts' || mode === 'public-shifts'
+  if (!isShiftMode && activeEditor.code) return
+  editorDeleteConfirming = true
+  let deleted: boolean
   try {
-    let deleted: boolean
-    if (mode === 'shifts' || mode === 'public-shifts') {
-      deleted = await deleteShiftById(activeEditor.id)
-    } else {
-      if (activeEditor.code) return
-      deleted = await deleteTalkBreakById(activeEditor.id)
-    }
-    if (deleted) {
-      closeEditorModal()
-    }
+    deleted = isShiftMode
+      ? await deleteShiftById(activeEditor.id)
+      : await deleteTalkBreakById(activeEditor.id)
   } finally {
-    if (deleteToken === activeDeleteToken) {
-      editorDeleteWaiting.value = false
-    }
+    editorDeleteConfirming = false
+  }
+  if (deleted && editorSession.value === activeEditor) {
+    closeEditorModal()
   }
 }
 
@@ -1958,7 +1950,7 @@ const preventScrollOnDrag = (e: TouchEvent) => {
 }
 
 function onWindowKeydown(event: KeyboardEvent): void {
-  if (!editorSession.value) return
+  if (!editorSession.value || editorDeleteConfirming) return
   if (event.key === 'Escape') {
     editorCancel()
     return
