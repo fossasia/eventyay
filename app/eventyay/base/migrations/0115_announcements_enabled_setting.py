@@ -51,7 +51,7 @@ def move_flag_back_to_config(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0113_anonymization_version'),
+        ('base', '0114_shorttoken_kiosk_token_id'),
     ]
 
     operations = [
