@@ -27,7 +27,7 @@ def build_withdraw_orga_extra_context(event, submission, withdrawing_user, *, re
         'speaker': submission.speaker_event_name(withdrawing_user),
         'state': state_display,
         'title': submission.title,
-        'session_link': submission.orga_urls.edit.full(),
+        'session_link': submission.orga_urls.base.full(),
         'schedule_link': schedule_link,
         'schedule_paragraph': schedule_paragraph,
         'other_speakers_line': other_speakers_line,

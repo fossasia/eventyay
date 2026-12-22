@@ -76,7 +76,7 @@ like to ask you to answer:
 
 {questions}
 
-You can answer them at {url}.
+You can answer them at {all_submissions_url}.
 
 Please do not hesitate to contact us if you have any questions in turn!
 
@@ -93,7 +93,7 @@ you have received a new proposal for your event {event_name}:
 "{submission_title}" by {speakers}.
 You can see details at
 
-{event_url}
+{orga_url}
 
 All the best,
 your {event_name} CfP system.
@@ -114,7 +114,7 @@ An account has been created for you – please follow this link to set your acco
 
 Afterwards, you can edit your user profile and see the state of your proposal.
 
-The {event} orga crew"""
+The {event_name} orga crew"""
     )
 )
 EXISTING_SPEAKER_INVITE_TEXT = LazyI18nString.from_gettext(

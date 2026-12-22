@@ -1042,7 +1042,7 @@ TEMPLATE_PREVIEW_CONTEXT = {
         'If this session was in the public schedule, please release a new schedule version '
         'so the public schedule is up to date: https://eventyay.com/orga/event/fossasia/summit-2026/schedule/'
     ),
-    'session_link': 'https://eventyay.com/orga/event/fossasia/summit-2026/submissions/ABC12/edit',
+    'session_link': 'https://eventyay.com/orga/event/fossasia/summit-2026/submissions/ABC12/',
     'settings_url': 'https://eventyay.com/common/account/notifications/',
     'speaker': 'Jane Doe',
     'speaker_schedule_new': 'Building Open Source Communities: Saturday, 10:00, Main Hall',
@@ -1054,8 +1054,12 @@ TEMPLATE_PREVIEW_CONTEXT = {
     'talk_count': '20',
     'team': 'Organisers',
     'title': 'New order placed',
+    'full_submission_content': 'Building Open Source Communities\nA proposal about sustainable communities.',
+    'orga_url': 'https://eventyay.com/orga/event/fossasia/summit-2026/submissions/ABC12/',
     'total_with_currency': 'EUR 49.00',
     'url': 'https://eventyay.com/fossasia/summit-2026/order/ABC12/',
+    'voucher_code': 'SPEAKER-EXAMPLE',
+    'voucher_url': 'https://eventyay.com/fossasia/summit-2026/redeem/?voucher=SPEAKER-EXAMPLE',
 }
 
 
