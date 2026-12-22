@@ -49,7 +49,7 @@
                         <tr data-dnd-id="{{ i.pk }}">
                             <td class="dragsort-handle-column">
                                 {% blocktrans trimmed with name=i asvar move_label %}Move {{ name }}{% endblocktrans %}
-                                {% include 'common/includes/drag_handle.html' with label=move_label title=move_label %}
+                                {% include 'common/includes/drag_handle.html' with label=move_label|safe title=move_label|safe %}
                             </td>
                             <td class="list-name-cell">
                                 <strong>

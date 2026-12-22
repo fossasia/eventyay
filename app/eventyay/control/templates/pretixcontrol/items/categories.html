@@ -42,7 +42,7 @@
                     <tr data-dnd-id="{{ c.pk }}">
                         <td class="dragsort-handle-column">
                             {% blocktrans trimmed with name=c asvar move_label %}Move {{ name }}{% endblocktrans %}
-                            {% include 'common/includes/drag_handle.html' with label=move_label title=move_label %}
+                            {% include 'common/includes/drag_handle.html' with label=move_label|safe title=move_label|safe %}
                         </td>
                         <td class="list-name-cell">
                             <strong><a href="{% url "control:event.products.categories.edit" organizer=request.event.organizer.slug event=request.event.slug category=c.id %}">{{ c.internal_name|default:c.name }}</a></strong>

@@ -120,6 +120,17 @@ def test_product_and_category_order_in_warm_shop(
         ]
 
 
+def test_product_and_category_drag_labels_preserve_special_characters(organizer_client, event):
+    name = """Artist's "VIP" pass & <guest>"""
+    with scope(event=event, organizer=event.organizer):
+        category = event.categories.create(name=name)
+        event.products.create(name=name, category=category, default_price=10)
+    for page in ('products', 'products.categories'):
+        (group,) = lists(organizer_client, url(event, page))
+        handle = group.select_one('button.dragsort-handle')
+        assert handle['aria-label'] == handle['title'] == f'Move {name}'
+
+
 def test_constraints_stale_order_and_permissions(organizer_client, user, event, catalog, team):
     group, other = lists(organizer_client, url(event, 'products'))
     path = group['data-dnd-url']
