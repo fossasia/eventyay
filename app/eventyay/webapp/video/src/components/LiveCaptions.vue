@@ -3,13 +3,20 @@
 	.caption-log(ref="log")
 		transition-group.caption-lines(name="caption-line", tag="div")
 			.caption-line(v-for="line in lines", :key="line.id") {{ line.text }}
-		.caption-placeholder(v-if="docked && lines.length === 0")
+		.caption-placeholder(v-if="isReconnecting", role="status")
+			span.listening-dot
+			span {{ $t('Reconnecting captions...') }}
+		.caption-placeholder(v-else-if="docked && lines.length === 0")
 			span.listening-dot
 			span {{ $t('Listening for live speech... Subtitles will stream here in real-time.') }}
 </template>
 
 <script>
+import { applyCaption, createCaptionLines, dropLiveLine, reconnectDelay } from 'lib/caption-lines'
 import { logOperational } from 'lib/operationalLog'
+
+// One lost connection comes back in a second, so only tell about it when it takes longer.
+const ATTEMPTS_BEFORE_NOTICE = 2
 
 export default {
 	name: 'LiveCaptions',
@@ -29,16 +36,19 @@ export default {
 	},
 	data() {
 		return {
-			lines: [],
-			liveId: null,
-			nextId: 1,
+			captions: createCaptionLines(),
 			ws: null,
 			reconnectAttempts: 0,
-			maxReconnectAttempts: 5,
 			reconnectTimeout: null
 		}
 	},
 	computed: {
+		lines() {
+			return this.captions.lines
+		},
+		isReconnecting() {
+			return this.reconnectAttempts >= ATTEMPTS_BEFORE_NOTICE
+		},
 		fontSizePx() {
 			const presets = { auto: 13, small: 12, normal: 14, large: 16 }
 			if (typeof this.textSize === 'string' && presets[this.textSize] != null) {
@@ -52,8 +62,7 @@ export default {
 	watch: {
 		wsUrl(newUrl) {
 			this.teardown()
-			this.lines = []
-			this.liveId = null
+			this.captions = createCaptionLines()
 			this.reconnectAttempts = 0
 			if (newUrl) {
 				this.connect()
@@ -61,11 +70,13 @@ export default {
 		}
 	},
 	mounted() {
+		window.addEventListener('online', this.reconnectNow)
 		if (this.wsUrl) {
 			this.connect()
 		}
 	},
 	beforeUnmount() {
+		window.removeEventListener('online', this.reconnectNow)
 		this.teardown()
 	},
 	methods: {
@@ -75,11 +86,9 @@ export default {
 
 			this.ws = new WebSocket(this.wsUrl)
 			this.ws.onmessage = this.onMessage
-			this.ws.onopen = () => {
-				this.reconnectAttempts = 0
-			}
 			this.ws.onclose = () => {
 				this.ws = null
+				this.captions = dropLiveLine(this.captions)
 				// Skip reconnect after teardown / language switch (wsUrl cleared).
 				if (this.wsUrl) {
 					this.attemptReconnect()
@@ -108,15 +117,13 @@ export default {
 			}
 		},
 		attemptReconnect() {
-			if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-				this.lines = [{ id: this.nextId++, text: this.$t('Captions disconnected') }]
-				return
-			}
-			const backoffMs = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 10000)
-			this.reconnectAttempts++
 			this.reconnectTimeout = setTimeout(() => {
 				this.connect()
-			}, backoffMs)
+			}, reconnectDelay(this.reconnectAttempts))
+			this.reconnectAttempts++
+		},
+		reconnectNow() {
+			if (this.wsUrl && !this.ws) this.connect()
 		},
 		async onMessage(event) {
 			try {
@@ -125,29 +132,12 @@ export default {
 				}
 
 				const data = JSON.parse(event.data)
+				// VoxBento accepts the socket before it checks access, so only a message shows that it works.
+				this.reconnectAttempts = 0
 				if (data.type !== 'caption' && data.type !== 'translated_caption') {
 					return
 				}
-				const text = typeof data.text === 'string' ? data.text.trim() : ''
-				if (data.status === 'clear') {
-					// Keep committed finals; Voxbento clears between utterances.
-					this.dropLiveLine()
-					return
-				}
-				if (!text) return
-				if (data.status === 'partial') {
-					this.upsertLiveLine(text)
-				} else {
-					this.commitLine(text)
-				}
-				const maxLines = this.docked ? 24 : 2
-				if (this.lines.length > maxLines) {
-					const removed = this.lines.slice(0, this.lines.length - maxLines)
-					if (this.liveId != null && removed.some(item => item.id === this.liveId)) {
-						this.liveId = null
-					}
-					this.lines = this.lines.slice(-maxLines)
-				}
+				this.captions = applyCaption(this.captions, data, this.docked ? 24 : 2)
 				this.$nextTick(() => {
 					if (this.$refs.log) {
 						this.$refs.log.scrollTop = this.$refs.log.scrollHeight
@@ -156,33 +146,6 @@ export default {
 			} catch (e) {
 				console.error('Failed to parse caption message', e)
 			}
-		},
-		upsertLiveLine(text) {
-			const line = this.liveLine()
-			if (line) {
-				line.text = text
-				return
-			}
-			this.liveId = this.nextId++
-			this.lines.push({ id: this.liveId, text })
-		},
-		commitLine(text) {
-			const line = this.liveLine()
-			if (line) {
-				line.text = text
-			} else {
-				this.lines.push({ id: this.nextId++, text })
-			}
-			this.liveId = null
-		},
-		dropLiveLine() {
-			if (this.liveId == null) return
-			this.lines = this.lines.filter(item => item.id !== this.liveId)
-			this.liveId = null
-		},
-		liveLine() {
-			if (this.liveId == null) return null
-			return this.lines.find(item => item.id === this.liveId) || null
 		}
 	}
 }
