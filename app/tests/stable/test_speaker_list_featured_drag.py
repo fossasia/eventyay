@@ -281,6 +281,7 @@ def test_speaker_list_clear_sorting_button_visibility_and_preserves_filters(orga
         clear_link = doc.select_one('[data-ajax-results-region] a.speaker-clear-sort-btn')
         assert clear_link is not None
         assert clear_link.find_parent('table') is None
+        assert clear_link.has_attr('data-ajax-sort-link')
         assert 'Clear sorting' in clear_link.get_text(' ', strip=True)
         assert 'sort-link' not in clear_link.get('class', [])
         query = parse_qs(urlparse(clear_link['href']).query)

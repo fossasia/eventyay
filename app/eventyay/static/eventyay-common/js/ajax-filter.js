@@ -555,7 +555,7 @@ const handlePaginationClick = function(event) {
  */
 const handleSortClick = function(event) {
     const sortLink = event.target.closest(
-        'thead a[href], [data-ajax-results-region] th a[href], .table-sort a[href], .gc-sort-arrows a[href]'
+        'thead a[href], [data-ajax-results-region] th a[href], [data-ajax-results-region] a[data-ajax-sort-link][href], .table-sort a[href], .gc-sort-arrows a[href]'
     );
     if (!sortLink) {
         return;
