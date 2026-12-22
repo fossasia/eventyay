@@ -297,6 +297,13 @@ def test_speaker_list_clear_sorting_button_visibility_and_preserves_filters(orga
         assert f'dragsort-url="{event.orga_urls.speakers}?readiness=featured"' in reset_res.content.decode()
         assert reset_res.content.decode().count(ACTIVE_HANDLE) == 2
 
+    sort_only_res = orga_client.get(event.orga_urls.speakers, {'sort': 'speaker_name'})
+    assert sort_only_res.status_code == 200
+    clear_link = BeautifulSoup(sort_only_res.content, 'html.parser').select_one('a.speaker-clear-sort-btn')
+    assert clear_link is not None
+    assert clear_link['href'].startswith('?')
+    assert 'sort' not in parse_qs(urlparse(clear_link['href']).query)
+
 
 @pytest.mark.django_db
 def test_speaker_list_order_info_tooltip_accessible(orga_client, event):

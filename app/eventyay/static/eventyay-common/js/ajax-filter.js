@@ -554,6 +554,10 @@ const handlePaginationClick = function(event) {
  * @param {MouseEvent} event - The click event.
  */
 const handleSortClick = function(event) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+    }
+
     const sortLink = event.target.closest(
         'thead a[href], [data-ajax-results-region] th a[href], [data-ajax-results-region] a[data-ajax-sort-link][href], .table-sort a[href], .gc-sort-arrows a[href]'
     );
