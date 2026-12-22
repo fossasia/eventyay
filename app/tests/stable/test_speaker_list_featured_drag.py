@@ -278,9 +278,9 @@ def test_speaker_list_clear_sorting_button_visibility_and_preserves_filters(orga
         )
         assert sorted_res.status_code == 200
         doc = BeautifulSoup(sorted_res.content, 'html.parser')
-        clear_link = doc.select_one('thead a.speaker-clear-sort-btn')
+        clear_link = doc.select_one('[data-ajax-results-region] a.speaker-clear-sort-btn')
         assert clear_link is not None
-        assert clear_link.find_parent('th')['colspan'] == '7'
+        assert clear_link.find_parent('table') is None
         assert 'Clear sorting' in clear_link.get_text(' ', strip=True)
         assert 'sort-link' not in clear_link.get('class', [])
         query = parse_qs(urlparse(clear_link['href']).query)
@@ -465,4 +465,26 @@ def test_readonly_speaker_list_shows_order_info_tooltip(client, user, team, even
     doc = BeautifulSoup(response.content, 'html.parser')
     assert len(doc.select('thead button.speaker-order-info-btn')) == 1
     assert len(doc.select('#speaker-order-tooltip[role="tooltip"]')) == 1
-    assert doc.select_one('thead a.speaker-clear-sort-btn').find_parent('th')['colspan'] == '6'
+    assert doc.select_one('a.speaker-clear-sort-btn') is not None
+    name_header = doc.select_one('thead th.speaker-list-name-cell')
+    assert 'Order' not in name_header.get_text(' ', strip=True)
+    assert len(doc.select('thead th')) == 6
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('params', [{}, {'sort': 'speaker_name'}])
+def test_speaker_list_thead_matches_columns_for_mobile_labels(orga_client, event, params):
+    with scope(event=event):
+        _speaker(event, 'ada@example.org', 'Ada', featured=True, position=0)
+
+    response = orga_client.get(event.orga_urls.speakers, params)
+    assert response.status_code == 200
+    doc = BeautifulSoup(response.content, 'html.parser')
+    table = doc.select_one('table.speaker-list-table')
+    headers = table.select('thead th')
+    first_row_cells = table.select_one('tbody tr').find_all('td', recursive=False)
+    assert len(headers) == response.context['table_column_count'] == len(first_row_cells)
+    assert table.select_one('#speaker-order-tooltip') is None
+    assert ' '.join(headers[0].get_text().split()) == 'Order'
+    for header in headers:
+        assert 'Featured Speakers section' not in header.get_text()

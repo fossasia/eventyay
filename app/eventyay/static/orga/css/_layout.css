@@ -3807,14 +3807,12 @@ a.btn-speaker-not-arrived {
   vertical-align: middle;
 }
 
-.speaker-sort-clear-row th {
-  padding: 0.5rem 0.75rem;
-  font-weight: normal;
-  background-color: var(--color-grey-ultralight, #f8f9fa);
-  border-bottom: 1px solid var(--color-grey-light, #dee2e6);
-}
-
 .speaker-sort-clear-bar {
+  margin-bottom: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  background-color: var(--color-grey-ultralight, #f8f9fa);
+  border: 1px solid var(--color-grey-light, #dee2e6);
+  border-radius: var(--size-border-radius, 4px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3910,20 +3908,6 @@ a.btn-speaker-not-arrived {
   .speaker-list-table.table-flip thead {
     display: block;
     margin-bottom: 0.75rem;
-  }
-
-  .speaker-list-table.table-flip thead tr.speaker-sort-clear-row {
-    display: block;
-    margin-bottom: 0.5rem;
-    border: 1px solid var(--color-grey-light, #dee2e6);
-    border-radius: var(--size-border-radius, 4px);
-    overflow: hidden;
-  }
-
-  .speaker-list-table.table-flip thead tr.speaker-sort-clear-row th {
-    display: block;
-    width: 100%;
-    border: 0;
   }
 
   .speaker-list-table.table-flip thead tr.speaker-list-header-row {

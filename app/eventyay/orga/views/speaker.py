@@ -291,7 +291,10 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        can_update_speaker = self.request.user.has_perm('base.update_speakerprofile', self.request.event)
+        # Mirror the template's ``has_event_perm`` check so admin mode renders matching columns.
+        can_update_speaker = is_admin_mode_active(self.request) or self.request.user.has_perm(
+            'base.update_speakerprofile', self.request.event
+        )
         column_count = 6
         if can_update_speaker:
             column_count += 1

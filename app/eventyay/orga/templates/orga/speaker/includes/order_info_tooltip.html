@@ -9,8 +9,5 @@
   >
     <i class='fa fa-info-circle' aria-hidden='true'></i>
   </button>
-  <span id='speaker-order-tooltip' class='speaker-order-tooltip' role='tooltip' hidden>
-    {% translate 'Speakers can be arranged in a custom order to determine their display order in the Featured Speakers section. This custom order is displayed by default. To reorder only featured speakers, use the Featured filter above.' %}
-  </span>
 </span>
-<span class='speaker-order-label'>{% translate 'Order' %}</span>
+{% if show_label %}<span class='speaker-order-label'>{% translate 'Order' %}</span>{% endif %}

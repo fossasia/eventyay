@@ -73,29 +73,28 @@
         </form>
     {% endif %}
     <div data-ajax-results-region>
+    {% if not is_manual_order %}
+        <div class="speaker-sort-clear-bar">
+            <span class="speaker-sort-clear-hint">
+                <i class="fa fa-sort" aria-hidden="true"></i>
+                {% translate 'Sorted by column. Clear sorting to restore the custom order.' %}
+            </span>
+            <a href="{% querystring sort=None page=None %}" class="btn btn-sm btn-outline-secondary speaker-clear-sort-btn">
+                <i class="fa fa-undo" aria-hidden="true"></i>
+                {% translate 'Clear sorting' %}
+            </a>
+        </div>
+    {% endif %}
+    <span id="speaker-order-tooltip" class="speaker-order-tooltip" role="tooltip" hidden>
+        {% translate 'Speakers can be arranged in a custom order to determine their display order in the Featured Speakers section. This custom order is displayed by default. To reorder only featured speakers, use the Featured filter above.' %}
+    </span>
     <div class="table-responsive-md talk-list-table-scroll">
         <table class="table table-sm table-flip table-sticky speaker-list-table{% if speaker_vouchers_enabled and can_update_speaker %} speaker-list-table--selectable{% endif %}">
             <thead>
-                {% if not is_manual_order %}
-                    <tr class="speaker-sort-clear-row">
-                        <th colspan="{{ table_column_count }}">
-                            <div class="speaker-sort-clear-bar">
-                                <span class="speaker-sort-clear-hint">
-                                    <i class="fa fa-sort" aria-hidden="true"></i>
-                                    {% translate 'Sorted by column. Clear sorting to restore the custom order.' %}
-                                </span>
-                                <a href="{% querystring sort=None page=None %}" class="btn btn-sm btn-outline-secondary speaker-clear-sort-btn">
-                                    <i class="fa fa-undo" aria-hidden="true"></i>
-                                    {% translate 'Clear sorting' %}
-                                </a>
-                            </div>
-                        </th>
-                    </tr>
-                {% endif %}
                 <tr class="speaker-list-header-row">
                     {% if can_update_speaker %}
                         <th class="dragsort-handle-column speaker-order-info-th">
-                            {% include 'orga/speaker/includes/order_info_tooltip.html' %}
+                            {% include 'orga/speaker/includes/order_info_tooltip.html' with show_label=True %}
                         </th>
                     {% endif %}
                     {% if speaker_vouchers_enabled and can_update_speaker %}

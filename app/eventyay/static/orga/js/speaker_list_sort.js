@@ -197,7 +197,8 @@ document.addEventListener('keydown', (event) => {
 
 document.addEventListener('eventyay:ajax-results-replaced', closeAll)
 
-const repositionIfOpen = () => {
+const repositionIfOpen = (event) => {
+  if (event?.target instanceof Element && event.target.closest(`#${TOOLTIP_ID}`)) return
   const controls = getControls()
   if (!controls || controls.tooltip.hidden) return
   positionTooltip(controls.button, controls.tooltip)
