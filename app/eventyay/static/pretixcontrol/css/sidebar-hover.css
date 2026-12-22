@@ -76,7 +76,7 @@
   right: 0;
   bottom: 0;
   background-color: rgba(0, 0, 0, 0.4);
-  z-index: 1030;
+  z-index: 11;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;

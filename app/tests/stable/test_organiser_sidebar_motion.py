@@ -5,6 +5,8 @@ shadow are read from its component and must appear in the other two.
 """
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -36,7 +38,7 @@ def video():
     mobile_shadow = (
         re.search(r"\+below\('m'\)\s+z-index: \d+\s+width: [^\n]+\s+box-shadow: ([^\n]+)", source).group(1).strip()
     )
-    backdrop_bg = re.search(r'\.sidebar-backdrop[\s\S]*?background-color: ([^\n]+)', app_source).group(1).strip()
+    backdrop_bg = re.search(r'\n\t\.sidebar-backdrop\n[\s\S]*?background-color: ([^\n]+)', app_source).group(1).strip()
     return {
         'easing': easing,
         'shadow': shadow,
@@ -140,6 +142,7 @@ def test_tickets_phone_drawer_matches_video_width_shadow_and_backdrop(video):
     backdrop_body = rule_body(css[css.index('\n.sidebar-backdrop') :], '.sidebar-backdrop')
     assert 'position: fixed;' in backdrop_body
     assert f'background-color: {video["backdrop_bg"]};' in backdrop_body
+    assert 'z-index: 11;' in backdrop_body
     assert 'opacity: 0;' in backdrop_body
     assert 'opacity: 1;' in rule_body(phone, 'body:not(.sidebar-minimized) .sidebar-backdrop')
     desktop = css[css.index('@media (min-width: 768px) {\n  .sidebar-backdrop') :]
@@ -160,6 +163,7 @@ def test_talks_phone_drawer_matches_video_width_shadow_and_backdrop(video):
     backdrop_body = rule_body(phone, '.sidebar-backdrop')
     assert 'position: fixed;' in backdrop_body
     assert f'background-color: {video["backdrop_bg"]};' in backdrop_body
+    assert 'z-index: 590;' in backdrop_body
     assert 'opacity: 0;' in backdrop_body
     assert 'opacity: 1;' in rule_body(phone, 'aside.sidebar.sidebar-uncollapsed ~ .sidebar-backdrop')
     desktop = css[css.index('@media (min-width: 769px) {\n  .sidebar-backdrop') :]
@@ -172,9 +176,218 @@ def test_talks_phone_drawer_matches_video_width_shadow_and_backdrop(video):
 
 
 def test_tickets_and_talks_scripts_create_and_handle_backdrop():
-    tickets_js = TICKETS_JS.read_text()
-    assert 'sidebar-backdrop' in tickets_js
-    assert "backdrop.addEventListener('click'" in tickets_js
-    talks_js = TALKS_JS.read_text()
-    assert 'sidebar-backdrop' in talks_js
-    assert 'backdrop.addEventListener("click"' in talks_js
+    node = shutil.which('node')
+    assert node, 'Node.js is required to test sidebar backdrop behavior.'
+
+    node_script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+function makeClassList(initial = []) {
+    const set = new Set(initial);
+    return {
+        add: (...cls) => cls.forEach((c) => set.add(c)),
+        remove: (...cls) => cls.forEach((c) => set.delete(c)),
+        toggle: (c, force) => {
+            if (force === undefined) {
+                if (set.has(c)) { set.delete(c); return false; }
+                set.add(c); return true;
+            }
+            if (force) { set.add(c); return true; }
+            set.delete(c); return false;
+        },
+        contains: (c) => set.has(c),
+    };
+}
+
+function makeElement(tag, classes = []) {
+    const listeners = {};
+    const attrs = {};
+    const children = [];
+    const el = {
+        tagName: tag.toUpperCase(),
+        className: classes.join(' '),
+        classList: makeClassList(classes),
+        style: { setProperty() {}, removeProperty() {} },
+        parentNode: null,
+        children,
+        setAttribute(k, v) { attrs[k] = String(v); },
+        getAttribute(k) { return attrs[k] ?? null; },
+        addEventListener(type, fn) {
+            listeners[type] = listeners[type] || [];
+            listeners[type].push(fn);
+        },
+        dispatchClick() {
+            const event = { target: el, preventDefault() {}, stopPropagation() {} };
+            (listeners.click || []).forEach((fn) => fn(event));
+        },
+        contains(other) { return other === el || children.includes(other); },
+        closest() { return null; },
+        getBoundingClientRect() { return { height: 50 }; },
+        insertBefore(node, ref) {
+            node.parentNode = el;
+            const idx = children.indexOf(ref);
+            if (idx === -1) children.push(node);
+            else children.splice(idx, 0, node);
+            return node;
+        },
+        insertAdjacentElement(pos, node) {
+            if (pos === 'afterend' && el.parentNode) {
+                node.parentNode = el.parentNode;
+                const idx = el.parentNode.children.indexOf(el);
+                el.parentNode.children.splice(idx + 1, 0, node);
+            }
+            return node;
+        },
+        appendChild(node) {
+            node.parentNode = el;
+            children.push(node);
+            return node;
+        },
+    };
+    return el;
+}
+
+// 1. Test Tickets (sb-admin-2.js)
+{
+    let isMobile = true;
+    const body = makeElement('body', ['sidebar-minimized']);
+    const nav = makeElement('nav', ['navbar']);
+    const sidebar = makeElement('div', ['sidebar']);
+    const toggle = makeElement('button');
+    nav.appendChild(sidebar);
+    body.appendChild(nav);
+
+    const makeJq = (target) => {
+        const items = target == null ? [] : Array.isArray(target) ? target : [target];
+        const jq = {
+            length: items.length,
+            0: items[0],
+            on() { return jq; },
+            bind() { return jq; },
+            off() { return jq; },
+            css() { return jq; },
+            outerHeight() { return 50; },
+            scrollTop() { return 0; },
+            metisMenu() { return jq; },
+            parent() { return makeJq([]); },
+            closest() { return makeJq([]); },
+            hasClass: (c) => Boolean(items[0] && items[0].classList.contains(c)),
+            addClass: (c) => { items.forEach((el) => el.classList && el.classList.add(c)); return jq; },
+            removeClass: (c) => { items.forEach((el) => el.classList && el.classList.remove(c)); return jq; },
+            toggleClass: (c) => { items.forEach((el) => el.classList && el.classList.toggle(c)); return jq; },
+        };
+        return jq;
+    };
+    const $ = (arg) => {
+        if (typeof arg === 'function') { arg(); return; }
+        if (arg === 'body') return makeJq(body);
+        if (arg === '.sidebar') return makeJq(sidebar);
+        if (arg === '.navbar') return makeJq(nav);
+        if (arg === '#sidebar-toggle') return makeJq(toggle);
+        return makeJq([]);
+    };
+
+    const cssStub = { supports: () => true };
+    const sandbox = {
+        $,
+        CSS: cssStub,
+        window: {
+            innerHeight: 812,
+            screen: { height: 812 },
+            matchMedia: () => ({ matches: isMobile }),
+            requestAnimationFrame: () => 0,
+            CSS: cssStub,
+        },
+        document: {
+            body,
+            documentElement: { style: { setProperty() {} } },
+            createElement: (tag) => makeElement(tag),
+        },
+        sessionStorage: { getItem: () => null, setItem() {} },
+        setTimeout,
+        clearTimeout,
+    };
+    sandbox.window.window = sandbox.window;
+    vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), sandbox, { filename: process.argv[1] });
+
+    assert.strictEqual(nav.children.length, 2, 'Tickets backdrop should be inserted inside nav before sidebar');
+    const backdrop = nav.children[0];
+    assert.strictEqual(backdrop.className, 'sidebar-backdrop');
+    assert.strictEqual(backdrop.getAttribute('aria-hidden'), 'true');
+    assert.strictEqual(nav.children[1], sidebar);
+
+    // Open mobile drawer, then click backdrop -> drawer closes
+    body.classList.remove('sidebar-minimized');
+    backdrop.dispatchClick();
+    assert.strictEqual(
+        body.classList.contains('sidebar-minimized'),
+        true,
+        'Tapping Tickets backdrop must close drawer',
+    );
+
+    // On desktop, clicking backdrop must not mutate state
+    isMobile = false;
+    body.classList.remove('sidebar-minimized');
+    backdrop.dispatchClick();
+    assert.strictEqual(body.classList.contains('sidebar-minimized'), false, 'Desktop backdrop click must be a no-op');
+}
+
+// 2. Test Talks (sidebar.js)
+{
+    let isMobile = true;
+    const wrapper = makeElement('div');
+    const sidebar = makeElement('aside', ['sidebar']);
+    const navbar = makeElement('nav', ['navbar']);
+    const toggle = makeElement('button');
+    wrapper.appendChild(sidebar);
+
+    const sandbox = {
+        onReady: (fn) => fn(),
+        localStorage: {},
+        window: {
+            matchMedia: () => ({ matches: isMobile }),
+            addEventListener() {},
+        },
+        document: {
+            createElement: (tag) => makeElement(tag),
+            addEventListener() {},
+            querySelector(sel) {
+                if (sel === '[data-toggle=sidebar]') return toggle;
+                if (sel === 'aside.sidebar') return sidebar;
+                if (sel === 'nav.navbar') return navbar;
+                return null;
+            },
+        },
+        requestAnimationFrame: () => 0,
+    };
+    vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox, { filename: process.argv[2] });
+
+    assert.strictEqual(wrapper.children.length, 2, 'Talks backdrop should be inserted after aside.sidebar');
+    const backdrop = wrapper.children[1];
+    assert.strictEqual(backdrop.className, 'sidebar-backdrop');
+    assert.strictEqual(backdrop.getAttribute('aria-hidden'), 'true');
+
+    // Open drawer via toggle button, then click backdrop -> drawer closes
+    toggle.dispatchClick();
+    assert.strictEqual(sidebar.classList.contains('sidebar-uncollapsed'), true);
+    backdrop.dispatchClick();
+    assert.strictEqual(
+        sidebar.classList.contains('sidebar-uncollapsed'),
+        false,
+        'Tapping Talks backdrop must close drawer',
+    );
+
+    // On desktop, clicking backdrop must not mutate state
+    isMobile = false;
+    sidebar.classList.add('sidebar-uncollapsed');
+    backdrop.dispatchClick();
+    assert.strictEqual(
+        sidebar.classList.contains('sidebar-uncollapsed'),
+        true,
+        'Desktop backdrop click must be a no-op',
+    );
+}
+"""
+    subprocess.run([node, '-e', node_script, str(TICKETS_JS), str(TALKS_JS)], check=True)

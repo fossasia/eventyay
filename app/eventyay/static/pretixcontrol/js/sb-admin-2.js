@@ -104,7 +104,12 @@ $(function () {
         const backdrop = document.createElement('div');
         backdrop.className = 'sidebar-backdrop';
         backdrop.setAttribute('aria-hidden', 'true');
-        document.body.appendChild(backdrop);
+        const sidebarEl = $sidebar[0];
+        if (sidebarEl.parentNode) {
+            sidebarEl.parentNode.insertBefore(backdrop, sidebarEl);
+        } else {
+            document.body.appendChild(backdrop);
+        }
         backdrop.addEventListener('click', function () {
             if (!isMobileView() || document.body.classList.contains('sidebar-minimized')) return;
             document.body.classList.add('sidebar-minimized');
