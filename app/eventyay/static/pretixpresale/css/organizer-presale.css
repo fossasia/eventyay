@@ -457,10 +457,23 @@ body.organizer-presale-page #main-card .week-calendar a.event.over {
     gap: 0.75rem;
   }
 
+  .organizer-event-toolbar {
+    flex-basis: 100%;
+  }
+
   .organizer-toggle-past-inline {
     display: inline-block;
     margin: -10px 0;
     padding: 10px 0;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 24px;
+  }
+
+  details.organizer-export-dropdown > summary {
+    padding-left: 0;
+    padding-right: 0;
+    border: 0;
     font-size: 15px;
     font-weight: 500;
     line-height: 24px;
