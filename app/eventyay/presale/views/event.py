@@ -117,7 +117,7 @@ def product_group_by_category(products):
     )
 
 
-def _product_is_free(product):
+def product_is_free(product):
     """Return True if every current offer on the product is free.
 
     Ignore ended/upcoming phases only. Sold-out variants still count (same as
@@ -904,7 +904,7 @@ class EventIndex(EventViewMixin, EventListMixin, CartMixin, TemplateView):
             # allfree drives "Register" vs "Order now". Only purchasable
             # variations count so an expired paid phase does not flip the CTA
             # when every buyable variation is free.
-            context['allfree'] = bool(products) and all(_product_is_free(p) for p in products)
+            context['allfree'] = bool(products) and all(product_is_free(p) for p in products)
 
             # Regroup those by category
             context['products_by_category'] = product_group_by_category(products)

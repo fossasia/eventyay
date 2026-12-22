@@ -1,7 +1,6 @@
 import json
 import mimetypes
 import os
-from decimal import Decimal
 from urllib.parse import quote, urlsplit
 
 from django.conf import settings
@@ -28,6 +27,7 @@ from eventyay.base.models import (
     Order,
     OrderPosition,
     QuestionAnswer,
+    Quota,
     SubEvent,
     Voucher,
 )
@@ -51,6 +51,7 @@ from eventyay.presale.views import (
 from eventyay.presale.views.event import (
     get_grouped_products,
     product_group_by_category,
+    product_is_free,
 )
 from eventyay.presale.views.robots import NoSearchIndexViewMixin
 
@@ -605,27 +606,29 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
             channel=self.request.sales_channel.identifier,
         )
 
-        # Calculate how many options the user still has. If there is only one option, we can
-        # check the box right away ;)
+        # Count selectable options so a single buyable option can be pre-selected.
         context['options'] = sum(
-            [(len(product.available_variations) if product.has_variations else 1) for product in products]
+            sum(
+                1
+                for var in product.available_variations
+                if var.order_max > 0 and var.cached_availability[0] == Quota.AVAILABILITY_OK
+            )
+            if product.has_variations
+            else (1 if product.order_max > 0 and product.cached_availability[0] == Quota.AVAILABILITY_OK else 0)
+            for product in products
         )
 
-        context['allfree'] = all(
-            product.display_price.gross == Decimal('0.00') for product in products if not product.has_variations
-        ) and all(
-            all(var.display_price.gross == Decimal('0.00') for var in product.available_variations)
-            for product in products
-            if product.has_variations
-        )
+        context['allfree'] = bool(products) and all(product_is_free(p) for p in products)
 
         # Regroup those by category
         context['products_by_category'] = product_group_by_category(products)
 
+        context['ev'] = self.subevent or self.request.event
         context['subevent'] = self.subevent
         context['seating_available'] = self.request.event.settings.seating_choice and self.voucher.seating_available(
             self.subevent
         )
+        context['display_add_to_cart'] = display_add_to_cart or context['seating_available']
 
         context['new_tab'] = (
             'require_cookie' in self.request.GET and settings.SESSION_COOKIE_NAME not in self.request.COOKIES
