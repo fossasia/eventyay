@@ -154,10 +154,12 @@ def test_speaker_page_opens_read_only_with_ordered_actions(orga_client, event, s
         'Reset password',
         'Send email',
         'Edit',
+        'Remove speaker',
     ]
     assert action_links[0]['href'] == reset_url
     assert f'?speakers={profile.user.code}' in action_links[1]['href']
     assert action_links[2]['href'] == edit_url
+    assert action_links[3]['href'] == profile.orga_urls.remove_details
 
 
 @pytest.mark.django_db
