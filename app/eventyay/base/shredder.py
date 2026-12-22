@@ -386,7 +386,9 @@ class QuestionAnswerShredder(BaseDataShredder):
             for a in op.answers.all():
                 if a.file:
                     fname = f'{op.order.code}-{op.positionid}-{a.question.identifier}-{os.path.basename(a.file.name)}'
-                    yield fname, 'application/unknown', a.file.read()
+                    with a.file.open('rb') as upload:
+                        content = upload.read()
+                    yield fname, 'application/unknown', content
             d[f'{op.order.code}-{op.positionid}'] = AnswerSerializer(
                 sorted(op.answers.all(), key=lambda a: a.question_id),
                 context={'request': None},

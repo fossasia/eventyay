@@ -147,6 +147,8 @@ class EventViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         if not instance.allow_delete():
+            if instance.has_pending_file_deletions():
+                raise PermissionDenied('Retry pending file deletions before deleting this event.')
             raise PermissionDenied(
                 "The event can not be deleted as it already contains orders. Please set 'live' to false to hide "
                 'the event and take the shop offline instead.'
