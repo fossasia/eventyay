@@ -20,6 +20,7 @@ from eventyay.base.models import (
     ProductVariation,
     Quota,
     TaxRule,
+    Voucher,
 )
 from eventyay.base.services.cart import CartError, CartManager
 from eventyay.base.services.quotas import QuotaAvailability
@@ -948,3 +949,222 @@ def test_variation_sales_date_localization_and_year():
         assert format_variation_sales_date(dt_next_year_midnight, tz, until=True, include_year=True) == '13. Februar 2027'
     with translation.override('es'):
         assert format_variation_sales_date(dt, tz) == '13 de febrero, 18:00'
+
+
+def _voucher_row_by_name(soup, name: str):
+    for row in soup.select('.product-row.variation'):
+        heading = row.select_one('h5')
+        if heading and heading.get_text(strip=True) == name:
+            return row
+    return None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'price_mode,discount_value,max_usages,block_quota,expected_active,expected_upcoming',
+    [
+        ('percent', Decimal('20.00'), 1, False, '80.00', '120.00'),
+        ('subtract', Decimal('15.00'), 5, False, '85.00', '135.00'),
+        ('percent', Decimal('10.00'), 5, True, '90.00', '135.00'),
+    ],
+)
+def test_voucher_redemption_variation_sales_states(
+    client,
+    event,
+    price_mode,
+    discount_value,
+    max_usages,
+    block_quota,
+    expected_active,
+    expected_upcoming,
+):
+    """Voucher redemption matches main ticket page sales-period display and controls."""
+    with scope(organizer=event.organizer, event=event):
+        event.tickets_published = True
+        event.sales_channels = ['web']
+        event.save(update_fields=['tickets_published', 'sales_channels'])
+        event.settings.set('require_registered_account_for_tickets', False)
+        event.settings.set('timezone', 'Europe/Berlin')
+        tz = ZoneInfo('Europe/Berlin')
+
+        past_until = (now().astimezone(tz) - timedelta(days=7)).replace(hour=23, minute=59, second=0, microsecond=0)
+        future_until = (now().astimezone(tz) + timedelta(days=30)).replace(hour=0, minute=0, second=0, microsecond=0)
+        future_from = (now().astimezone(tz) + timedelta(days=40)).replace(hour=9, minute=0, second=0, microsecond=0)
+
+        product = Product.objects.create(
+            event=event,
+            name='Conference Pass',
+            default_price=Decimal('100.00'),
+            active=True,
+        )
+        quota = Quota.objects.create(event=event, name='Pass Quota', size=50)
+        quota.products.add(product)
+
+        ended_var = ProductVariation.objects.create(
+            product=product,
+            value='Ended Phase',
+            default_price=Decimal('80.00'),
+            available_until=past_until,
+            position=0,
+        )
+        active_var = ProductVariation.objects.create(
+            product=product,
+            value='Active Phase',
+            default_price=Decimal('100.00'),
+            available_from=now() - timedelta(days=2),
+            available_until=future_until,
+            description='Active description',
+            position=1,
+        )
+        upcoming_var = ProductVariation.objects.create(
+            product=product,
+            value='Upcoming Phase',
+            default_price=Decimal('150.00'),
+            available_from=future_from,
+            description='Upcoming description',
+            position=2,
+        )
+        nodate_var = ProductVariation.objects.create(
+            product=product,
+            value='Standard Phase',
+            default_price=Decimal('100.00'),
+            position=3,
+        )
+        quota.variations.add(ended_var, active_var, upcoming_var, nodate_var)
+
+        voucher = Voucher.objects.create(
+            event=event,
+            product=product,
+            price_mode=price_mode,
+            value=discount_value,
+            max_usages=max_usages,
+            block_quota=block_quota,
+            allow_ignore_quota=block_quota,
+        )
+
+        include_year = _phase_spans_multiple_years(
+            tz,
+            [
+                (active_var.available_from, active_var.available_until),
+                (upcoming_var.available_from, upcoming_var.available_until),
+            ],
+        )
+        expected_until_label = format_variation_sales_date(future_until, tz, until=True, include_year=include_year)
+        expected_from_label = format_variation_sales_date(future_from, tz, until=False, include_year=include_year)
+        voucher_code = voucher.code
+        active_id = active_var.id
+        upcoming_id = upcoming_var.id
+        nodate_id = nodate_var.id
+        product_id = product.id
+
+    response = client.get(
+        f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher_code}',
+        secure=True,
+    )
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+
+    # Ended variant stays hidden
+    assert _voucher_row_by_name(soup, 'Ended Phase') is None
+
+    # Active variant: "On sale until", discounted price, strikethrough original price, selection input
+    active_row = _voucher_row_by_name(soup, 'Active Phase')
+    assert active_row is not None
+    assert 'variation-active' in active_row.get('class', [])
+    active_label = active_row.select_one('.variation-sales-date--active')
+    assert active_label is not None
+    assert active_label.get_text(strip=True) == f'On sale until {expected_until_label}'
+    assert active_row.select_one('.price del') is not None
+    assert '100.00' in active_row.select_one('.price del').get_text()
+    assert expected_active in active_row.select_one('.price ins').get_text()
+    assert active_row.select_one(f'#variation_{product_id}_{active_id}') is not None
+    assert active_row.select_one('.variation-description') is not None
+
+    # Upcoming variant: visible, "From", discounted price, NO strikethrough, NO selection input
+    upcoming_row = _voucher_row_by_name(soup, 'Upcoming Phase')
+    assert upcoming_row is not None
+    assert 'variation-upcoming' in upcoming_row.get('class', [])
+    upcoming_label = upcoming_row.select_one('.variation-sales-date')
+    assert upcoming_label is not None
+    assert upcoming_label.get_text(strip=True) == f'From {expected_from_label}'
+    assert upcoming_row.select_one('.price del') is None
+    assert expected_upcoming in upcoming_row.select_one('.price').get_text()
+    assert upcoming_row.select_one(f'#variation_{product_id}_{upcoming_id}') is None
+    assert upcoming_row.select_one('.availability-box') is None
+    assert upcoming_row.select_one('.variation-description') is None
+    assert upcoming_row.select_one(f'label[for="variation_{product_id}_{upcoming_id}"]') is None
+
+    # Variant without sale dates: no sales date label, discounted price, strikethrough, selection input
+    nodate_row = _voucher_row_by_name(soup, 'Standard Phase')
+    assert nodate_row is not None
+    assert nodate_row.select_one('.variation-sales-date') is None
+    assert nodate_row.select_one('.price del') is not None
+    assert expected_active in nodate_row.select_one('.price ins').get_text()
+    assert nodate_row.select_one(f'#variation_{product_id}_{nodate_id}') is not None
+
+
+@pytest.mark.django_db
+def test_voucher_redemption_restricted_to_single_variation(client, event):
+    """Voucher restricted to one active variation displays only that variation with sales info."""
+    with scope(organizer=event.organizer, event=event):
+        event.tickets_published = True
+        event.sales_channels = ['web']
+        event.save(update_fields=['tickets_published', 'sales_channels'])
+        event.settings.set('require_registered_account_for_tickets', False)
+        event.settings.set('timezone', 'Europe/Berlin')
+        tz = ZoneInfo('Europe/Berlin')
+        future_until = (now().astimezone(tz) + timedelta(days=20)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+        product = Product.objects.create(
+            event=event,
+            name='Workshop Pass',
+            default_price=Decimal('50.00'),
+            active=True,
+        )
+        quota = Quota.objects.create(event=event, name='Workshop Quota', size=20)
+        quota.products.add(product)
+        active_var = ProductVariation.objects.create(
+            product=product,
+            value='Restricted Active',
+            default_price=Decimal('50.00'),
+            available_until=future_until,
+        )
+        other_var = ProductVariation.objects.create(
+            product=product,
+            value='Other Variant',
+            default_price=Decimal('60.00'),
+            available_from=now() + timedelta(days=10),
+        )
+        quota.variations.add(active_var, other_var)
+
+        voucher = Voucher.objects.create(
+            event=event,
+            product=product,
+            variation=active_var,
+            price_mode='subtract',
+            value=Decimal('10.00'),
+            max_usages=1,
+        )
+        include_year = _phase_spans_multiple_years(tz, [(None, active_var.available_until)])
+        expected_until_label = format_variation_sales_date(future_until, tz, until=True, include_year=include_year)
+        voucher_code = voucher.code
+        active_id = active_var.id
+        product_id = product.id
+
+    response = client.get(
+        f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher_code}',
+        secure=True,
+    )
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+
+    assert _voucher_row_by_name(soup, 'Other Variant') is None
+    active_row = _voucher_row_by_name(soup, 'Restricted Active')
+    assert active_row is not None
+    assert f'On sale until {expected_until_label}' in active_row.select_one('.variation-sales-date--active').get_text()
+    assert '50.00' in active_row.select_one('.price del').get_text()
+    assert '40.00' in active_row.select_one('.price ins').get_text()
+    radio = active_row.select_one(f'#variation_{product_id}_{active_id}')
+    assert radio is not None
+    assert radio.get('type') == 'radio'
+    assert radio.has_attr('checked')
