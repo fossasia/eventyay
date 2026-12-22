@@ -292,7 +292,7 @@ class SenderView(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin,
 
             try:
                 context_dict = build_email_preview_context(
-                    self.request.event, ['event', 'order', 'position_or_address']
+                    self.request.event, ['event', 'order', 'position', 'position_or_address']
                 )
 
                 mail(
@@ -344,7 +344,7 @@ class SenderView(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin,
             for l in self.request.event.settings.locales:
                 with language(l, self.request.event.settings.region):
                     context_dict = build_email_preview_context(
-                        self.request.event, ['event', 'order', 'position_or_address']
+                        self.request.event, ['event', 'order', 'position', 'position_or_address']
                     )
                     subject_val = form.cleaned_data.get('subject')
                     subject = nh3.clean(subject_val.localize(l), tags=set()) if subject_val else ''

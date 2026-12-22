@@ -1055,7 +1055,7 @@ class EmailQueueEditForm(ScheduledAtValidationMixin, forms.ModelForm):
             talk_ph = get_talk_placeholders(self.event, base_placeholders)
             placeholder_names = sorted({**base_ph, **talk_ph}.keys())
         else:
-            base_placeholders = ['event', 'order', 'position_or_address']
+            base_placeholders = ['event', 'order', 'position', 'position_or_address']
             placeholder_names = sorted(get_available_placeholders(self.event, base_placeholders).keys())
 
         existing_recipients = EmailQueueToUser.objects.filter(mail=self.instance).order_by('id')
