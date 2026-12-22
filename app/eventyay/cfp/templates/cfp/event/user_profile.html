@@ -1,20 +1,24 @@
 {% extends "cfp/event/base.html" %}
 {% load html_signal %}
-{% load i18n %}
+{% load i18n compress rich_text static tz %}
 
-{% block title %}{% translate "Your Profile" %} - {% endblock title %}
+{% block title %}{{ profile_title }} - {% endblock title %}
 
 {% block cfp_header %}
-    {% include "cfp/includes/forms_header.html" %}
+    {% if editing %}
+        {% include "cfp/includes/forms_header.html" %}
+    {% else %}
+        {% compress css %}
+            <link rel="stylesheet" href="{% static 'common/css/_forms.css' %}">
+        {% endcompress %}
+    {% endif %}
 {% endblock cfp_header %}
 
 {% block content %}
     {% html_signal "eventyay.cfp.signals.html_above_profile_page" sender=request.event request=request %}
 
-    <h2>{% translate "Your Profile" %}</h2>
-    <p>
-        {% translate "This data will be displayed publicly if your proposal is accepted. It is also visible to reviewers." %}
-    </p>
+    <h2>{{ profile_title }}</h2>
+    {% if editing %}
     <form method="post" enctype="multipart/form-data" class="speaker-profile-form">
         {% csrf_token %}
         {% include "common/forms/errors.html" with form=profile_form %}
@@ -36,8 +40,13 @@
             {% endif %}
         {% endfor %}
 
-        <div class="row">
+        <div class="row speaker-profile-actions">
             <div class="col-md-4 flip ml-auto">
+                <a href="{{ request.event.urls.user }}" class="btn btn-block btn-info btn-lg">
+                    {{ phrases.base.cancel }}
+                </a>
+            </div>
+            <div class="col-md-4 flip">
                 <input type="hidden" name="form" value="profile">
                 <button type="submit" class="btn btn-block btn-success btn-lg">
                     {{ phrases.base.save }}
@@ -45,16 +54,81 @@
             </div>
         </div>
     </form>
+    {% elif profile_form.instance.removed_at %}
+      <div class="alert alert-warning" role="alert">
+        {% translate 'Your speaker profile was removed and can no longer be edited.' %}
+      </div>
+    {% else %}
+      <p>
+        {% blocktranslate trimmed %}
+          Fields marked as public can be shown on the public event pages, for example after your proposal is accepted. All other fields are only visible to you and the event team, which can include reviewers.
+        {% endblocktranslate %}
+      </p>
+
+      {% for field in profile_fields %}
+        <div class="submission-detail" data-profile-field="{{ field.name }}">
+          <strong class="submission-detail-label">
+            {{ field.label }}
+            {% if field.is_public %}
+              <span class="badge color-success"><i class="fa fa-globe" aria-hidden="true"></i> {% translate 'Public' %}</span>
+            {% else %}
+              <span class="badge color-secondary"><i class="fa fa-lock" aria-hidden="true"></i> {% translate 'Not public' %}</span>
+            {% endif %}
+          </strong>
+          <div class="submission-detail-value">
+            {% if not field.value %}
+              <span class="text-muted">{% translate 'Not provided' %}</span>
+            {% elif field.is_answer %}
+              {% include 'common/question_answer.html' with answer=field.value %}
+            {% elif field.name == 'avatar' %}
+              <img class="speaker-avatar-preview" src="{{ field.value }}" alt="{{ field.label }}">
+            {% elif field.name == 'biography' %}
+              {{ field.value|rich_text }}
+            {% elif field.name == 'social_links' %}
+              <ul class="submission-detail-value">
+                {% for link in field.value %}
+                  <li>
+                    {% if link.spec.icon_class %}<i class="fa {{ link.spec.icon_class }}" aria-hidden="true"></i>{% endif %}
+                    {{ link.spec.label }}:
+                    <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">{{ link.url }}</a>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% elif field.name == 'availabilities' %}
+              {# The availability calendar on the edit page uses this timezone as well. #}
+              {% timezone request.event.timezone %}
+                <ul class="submission-detail-value">
+                  {% for availability in field.value %}
+                    <li>{{ availability.start|date:'DATE_FORMAT' }}, {{ availability.start|time:'TIME_FORMAT' }} – {{ availability.end|date:'DATE_FORMAT' }}, {{ availability.end|time:'TIME_FORMAT' }}</li>
+                  {% endfor %}
+                </ul>
+              {% endtimezone %}
+            {% else %}
+              {{ field.value|linebreaksbr }}
+            {% endif %}
+          </div>
+        </div>
+      {% endfor %}
+
+      <div class="row mt-4 speaker-profile-actions">
+        <div class="col-md-4 flip ml-auto">
+          <a href="{{ request.event.urls.user }}?edit=1" class="btn btn-block btn-success btn-lg">
+            {% translate 'Edit speaker profile' %}
+          </a>
+        </div>
+      </div>
+    {% endif %}
 
     {% html_signal "eventyay.common.signals.profile_bottom_html" sender=request.event user=user %}
 
 {% endblock content %}
 
 {% block body_bottom %}
-{% load static %}
+{% if editing %}
 <script defer src="{% static 'js/jquery.js' %}"></script>
 <script defer src="{% static 'js/jquery.formset.js' %}"></script>
 <script defer src="{% static 'cfp/js/animateFormset.js' %}"></script>
 <script defer src="{% static 'cfp/js/talk_dependencies.js' %}"></script>
 <script type="module" src="{% static 'common/js/speaker_social_links.js' %}"></script>
+{% endif %}
 {% endblock %}
