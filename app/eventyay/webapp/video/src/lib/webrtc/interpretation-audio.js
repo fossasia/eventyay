@@ -78,7 +78,12 @@ export class InterpretationAudio {
 	}
 
 	async listen(client) {
-		const energy = await client.soundEnergy()
+		let energy = null
+		try {
+			energy = await client.soundEnergy()
+		} catch {
+			// getStats() rejects when the connection closes mid-poll. Treat it as no reading and keep listening.
+		}
 		if (client !== this.client) return
 		if (energy === null) {
 			this.unknownMs += LISTEN_INTERVAL_MS
