@@ -1,5 +1,7 @@
 """Organizer withdraw notices and system-mail visibility (#8208)."""
 
+import re
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.core import mail
@@ -28,6 +30,18 @@ def _submission(event, user, *, state, title='Talk title'):
         return submission
 
 
+def _assert_session_link_is_overview(message, submission):
+    """The organizer withdrawal notice links to the submission overview, not a sub-page."""
+    overview_url = re.escape(submission.orga_urls.base.full())
+    # Plain-text part: the overview URL must appear as a complete URL, so sub-pages
+    # such as .../edit or .../speakers/ cannot satisfy the check.
+    assert re.search(overview_url + r'(?![\w/-])', message.body), message.body
+    assert submission.orga_urls.edit.full() not in message.body
+    # HTML part: the anchor must point exactly at the overview URL.
+    html = next(content for content, mimetype in message.alternatives if mimetype == 'text/html')
+    assert f'href="{submission.orga_urls.base.full()}"' in html
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     'state',
@@ -48,9 +62,7 @@ def test_withdraw_creates_orga_notice_for_each_state(event, team, user, client, 
     orga_messages = [m for m in mail.outbox if 'orga-withdraw@example.com' in m.to]
     assert len(orga_messages) == 1
     assert f'Withdraw {state}' in orga_messages[0].subject
-    assert submission.orga_urls.base.full() in orga_messages[0].body
-    assert submission.orga_urls.edit.full() not in orga_messages[0].body
-    assert f'href="{submission.orga_urls.base.full()}"' in orga_messages[0].body
+    _assert_session_link_is_overview(orga_messages[0], submission)
 
     with scope(event=event):
         queued = QueuedMail.objects.get(event=event, to='orga-withdraw@example.com')
@@ -70,10 +82,9 @@ def test_accepted_withdraw_includes_session_link_without_schedule_paragraph(even
     mail.outbox.clear()
     client.post(submission.urls.withdraw)
 
-    body = [m for m in mail.outbox if 'orga-links@example.com' in m.to][0].body
-    assert submission.orga_urls.base.full() in body
-    assert submission.orga_urls.edit.full() not in body
-    assert f'href="{submission.orga_urls.base.full()}"' in body
+    message = [m for m in mail.outbox if 'orga-links@example.com' in m.to][0]
+    body = message.body
+    _assert_session_link_is_overview(message, submission)
     assert 'If this session was in the public schedule' not in body
 
 
@@ -96,9 +107,7 @@ def test_withdraw_orga_mail_uses_edited_template(event, team, user, client):
     orga_messages = [m for m in mail.outbox if 'orga-edit@example.com' in m.to]
     assert len(orga_messages) == 1
     assert 'CUSTOM BODY' in orga_messages[0].body
-    assert submission.orga_urls.base.full() in orga_messages[0].body
-    assert submission.orga_urls.edit.full() not in orga_messages[0].body
-    assert f'href="{submission.orga_urls.base.full()}"' in orga_messages[0].body
+    _assert_session_link_is_overview(orga_messages[0], submission)
 
 
 @pytest.mark.django_db

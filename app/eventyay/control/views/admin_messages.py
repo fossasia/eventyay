@@ -1009,6 +1009,7 @@ TEMPLATE_PREVIEW_CONTEXT = {
     'platform_url': 'https://eventyay.com',
     'account_url': 'https://eventyay.com/common/account/',
     'activate_url': 'https://eventyay.com/accounts/confirm-email/demo-key/',
+    'all_submissions_url': 'https://eventyay.com/fossasia/summit-2026/me/submissions/',
     'changes': '- Email address changed',
     'code': 'ABC12',
     'confirmation_link': 'https://eventyay.com/fossasia/summit-2026/me/submissions/ABC12/confirm',
