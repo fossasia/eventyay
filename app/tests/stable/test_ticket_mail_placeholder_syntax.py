@@ -4,12 +4,16 @@ from datetime import timedelta
 import pytest
 from django.core import mail as djmail
 from django.utils import timezone
+from django.utils.safestring import SafeData
 from django_scopes import scope, scopes_disabled
 
+from eventyay.base.email import get_available_placeholders
 from eventyay.base.models import Order, Team
 from eventyay.control.forms.orders import OrderMailForm
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholders
-from eventyay.plugins.sendmail.forms import TicketMailTemplateForm, TeamMailForm
+from eventyay.plugins.sendmail.forms import EmailQueueEditForm, TeamMailForm, TicketMailTemplateForm
+from eventyay.plugins.sendmail.models import EmailQueue, EmailQueueToUser
+
 
 # The subject and message from the #6251 review recording.
 REVIEW_SUBJECT = 'TEST "{"    Chai ki Tapri "}"'
@@ -153,6 +157,45 @@ def test_ticket_mail_template_accepts_attendee_name_placeholder(event):
             },
         )
         assert form.is_valid(), form.errors
+
+
+@pytest.mark.django_db
+def test_ticket_mail_preview_includes_online_event_button(event, settings):
+    settings.SITE_URL = 'https://eventyay.example'
+    with scope(event=event):
+        event.settings.set('venueless_url', 'https://video.example.com/')
+        event.settings.set('venueless_issuer', 'issuer')
+        event.settings.set('venueless_audience', 'audience')
+        event.settings.set('venueless_secret', 'a-test-secret-that-is-at-least-32-bytes')
+
+    preview = get_available_placeholders(event, ['event', 'order'])['join_online_event'].render_sample(event)
+    expected_url = f'https://eventyay.example/{event.organizer.slug}/{event.slug}/video/#token='
+    assert isinstance(preview, SafeData)
+    assert f'<a href="{expected_url}' in preview
+    assert 'class="button"' in preview
+    assert 'Join online event' in preview
+
+
+@pytest.mark.django_db
+def test_queued_ticket_mail_edit_accepts_position_placeholders(event, user):
+    with scope(event=event):
+        queued = EmailQueue.objects.create(
+            event=event,
+            user=user,
+            subject='Hello {attendee_name}',
+            message='Your ticket: {ticket_url}',
+        )
+        EmailQueueToUser.objects.create(mail=queued, email='attendee@example.org')
+        form = EmailQueueEditForm(
+            instance=queued,
+            event=event,
+            data={
+                'emails': 'attendee@example.org',
+                'subject_0': 'Hello {attendee_name}',
+                'text_0': 'Your ticket: {ticket_url}',
+            },
+        )
+    assert form.is_valid(), form.errors
 
 
 @pytest.mark.django_db

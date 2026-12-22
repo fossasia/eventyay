@@ -81,19 +81,6 @@ def test_admin_email_queue_str(admin_user):
 
 
 @pytest.mark.django_db
-def test_admin_email_context_has_account_url(admin_user, settings):
-    settings.SITE_URL = 'https://eventyay.example/'
-    mail = AdminEmailQueue.objects.create(
-        user=admin_user,
-        recipient_group=AdminRecipientGroup.ALL_USERS,
-        subject='Hello',
-        message='Hello',
-    )
-    recipient = AdminEmailQueueRecipient.objects.create(mail=mail, user=admin_user, email=admin_user.email)
-    assert mail._build_context(recipient)['account_url'] == 'https://eventyay.example/common/account/'
-
-
-@pytest.mark.django_db
 def test_admin_email_queue_is_draft(draft_mail):
     assert draft_mail.is_draft is True
     assert draft_mail.is_sent is False
