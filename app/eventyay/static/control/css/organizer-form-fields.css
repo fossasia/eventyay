@@ -11,7 +11,7 @@
 }
 
 @media (min-width: 769px) {
-  .organiser-form-fields .cfp-option-table thead th:first-child,
+  .organiser-form-fields .cfp-option-table thead th.dragsort-handle-column + th,
   .organiser-form-fields .cfp-option-table tbody th {
     text-align: right;
     vertical-align: middle;
