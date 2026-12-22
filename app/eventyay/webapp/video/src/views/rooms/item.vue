@@ -64,6 +64,7 @@
 					.dropdown-wrapper(v-if="showPluginLanguageDropdown")
 						i.mdi.mdi-account-voice
 						AudioTranslationDropdown(:key="`${room.id}-plugin`", :languages="interpretationLanguages", :selected-language="selectedPluginLanguage", :label="$t('Interpretation')", @languageChanged="handlePluginLanguageChange")
+					span.interpretation-waiting(v-if="isInterpretationWaiting", role="status") {{ $t('Waiting for the interpreter. You hear the original.') }}
 					.static-audio-pill(v-else)
 						i.mdi.mdi-volume-high
 						span {{ $t('Original Audio') }}
@@ -269,6 +270,9 @@ export default {
 		},
 		interpVolume() {
 			return this.$store.state.interpretationVolume ?? 1.0
+		},
+		isInterpretationWaiting() {
+			return Boolean(this.$store.state.interpretationWaitingByRoom[this.room?.id])
 		},
 		captionTextSize() {
 			return Number(this.$store.state.captionTextSize) || 13
@@ -738,6 +742,10 @@ export default {
 				align-items: center
 				gap: 6px
 				flex-wrap: wrap
+
+			.interpretation-waiting
+				font-size: 12px
+				color: var(--clr-text-secondary, #64748b)
 
 			.lang-wrapper,
 			.dropdown-wrapper
