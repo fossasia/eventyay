@@ -79,7 +79,7 @@
                 <i class="fa fa-sort" aria-hidden="true"></i>
                 {% translate 'Sorted by column. Clear sorting to restore the custom order.' %}
             </span>
-            <a href="{% querystring sort=None page=None %}" class="btn btn-sm btn-outline-secondary speaker-clear-sort-btn" data-ajax-sort-link>
+            <a href="{% querystring sort=None page=None %}" class="btn btn-sm btn-outline-secondary speaker-clear-sort-btn" data-ajax-sort-link data-ajax-announcement="{% translate 'Sorting cleared.' %}">
                 <i class="fa fa-undo" aria-hidden="true"></i>
                 {% translate 'Clear sorting' %}
             </a>
