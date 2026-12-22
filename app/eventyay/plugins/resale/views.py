@@ -31,8 +31,8 @@ from .services import (
     calculate_seller_payout,
     create_listing,
     is_position_eligible,
-    max_allowed_price,
     marketplace_is_open,
+    max_allowed_price,
     release_expired_reservations,
     release_reservation,
     reserve_listing,
@@ -138,6 +138,7 @@ class ResaleSellView(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['max_price'] = max_allowed_price(self.position)
+        kwargs['currency'] = self.request.event.currency
         return kwargs
 
     def get_initial(self):

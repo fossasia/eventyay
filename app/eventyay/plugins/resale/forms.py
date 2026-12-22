@@ -3,10 +3,12 @@ from __future__ import annotations
 from decimal import Decimal
 
 from django import forms
+from django.conf import settings
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.forms import SettingsForm
 from eventyay.base.models import Product
+from eventyay.helpers.money import change_decimal_field
 
 from .settings import FEE_MODE_CHOICES, MAX_PRICE_CHOICES
 
@@ -115,9 +117,13 @@ class ResaleSellForm(forms.Form):
         required=True,
     )
 
-    def __init__(self, *args, max_price=None, **kwargs):
+    def __init__(self, *args, max_price=None, currency=None, **kwargs):
         self.max_price = max_price
         super().__init__(*args, **kwargs)
+        if currency:
+            places = settings.CURRENCY_PLACES.get(currency, 2)
+            self.fields['price'].min_value = Decimal(1).scaleb(-places)
+            change_decimal_field(self.fields['price'], currency)
         if max_price is not None:
             self.fields['price'].max_value = max_price
             self.fields['price'].help_text = _('Maximum: {price}').format(price=max_price)

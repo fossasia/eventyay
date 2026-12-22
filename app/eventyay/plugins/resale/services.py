@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Sum
@@ -10,6 +10,7 @@ from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
 
+from eventyay.base.decimal import round_decimal
 from eventyay.base.models import Order, OrderPayment, OrderPosition, OrderRefund, Quota
 from eventyay.base.services.orders import OrderChangeManager, OrderError, _cancel_order
 
@@ -21,6 +22,7 @@ from .settings import (
     marketplace_is_open,
     reservation_ttl,
 )
+
 
 logger = logging.getLogger(__name__)
 
@@ -67,28 +69,28 @@ def order_resale_meta(order: Order) -> dict:
     return {}
 
 
-def quantize_money(value: Decimal) -> Decimal:
-    return Decimal(value).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+def quantize_money(value: Decimal, currency: str) -> Decimal:
+    return round_decimal(value, currency)
 
 
 def calculate_fee(event, price: Decimal) -> Decimal:
     mode = event.settings.get('resale_fee_mode', as_type=str) or FEE_MODE_FIXED
-    price = quantize_money(price)
+    price = quantize_money(price, event.currency)
     if mode == FEE_MODE_PERCENT:
         percent = Decimal(event.settings.get('resale_fee_percent', as_type=Decimal) or 0)
-        fee = quantize_money(price * percent / Decimal('100'))
+        fee = quantize_money(price * percent / Decimal('100'), event.currency)
     else:
-        fee = quantize_money(Decimal(event.settings.get('resale_fee_fixed', as_type=Decimal) or 0))
+        fee = quantize_money(Decimal(event.settings.get('resale_fee_fixed', as_type=Decimal) or 0), event.currency)
     return min(fee, price)
 
 
 def calculate_seller_payout(event, price: Decimal) -> tuple[Decimal, Decimal]:
     fee = calculate_fee(event, price)
-    return fee, quantize_money(price - fee)
+    return fee, quantize_money(price - fee, event.currency)
 
 
 def max_allowed_price(position: OrderPosition) -> Decimal:
-    return quantize_money(position.price)
+    return quantize_money(position.price, position.order.event.currency)
 
 
 def position_has_checkin(position: OrderPosition) -> bool:
@@ -123,6 +125,7 @@ def is_position_eligible(
         return False, _('Only paid tickets can be listed for resale.')
     refund_sum = position.order.refunds.filter(
         state__in=(
+            OrderRefund.REFUND_STATE_EXTERNAL,
             OrderRefund.REFUND_STATE_DONE,
             OrderRefund.REFUND_STATE_TRANSIT,
             OrderRefund.REFUND_STATE_CREATED,
@@ -158,7 +161,7 @@ def create_listing(*, event, position: OrderPosition, price: Decimal) -> ResaleL
         if not ok:
             raise ResaleError(reason)
 
-        price = quantize_money(price)
+        price = quantize_money(price, event.currency)
         max_price = max_allowed_price(position)
         if price <= Decimal('0.00'):
             raise ResaleError(_('The resale price must be greater than zero.'))
@@ -373,7 +376,7 @@ def complete_resale(*, listing: ResaleListing, buyer_order: Order, buyer_positio
     try:
         if remaining == 0:
             paid_credit = listing.seller_order.payment_refund_sum
-            retained = quantize_money(max(paid_credit - payout, Decimal('0.00')))
+            retained = quantize_money(max(paid_credit - payout, Decimal('0.00')), listing.event.currency)
             cancel_kwargs = {'send_mail': True, 'cancel_invoice': True}
             if retained > Decimal('0.00'):
                 cancel_kwargs['cancellation_fee'] = retained

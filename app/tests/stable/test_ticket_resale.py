@@ -8,6 +8,7 @@ from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import Order, OrderPayment, OrderPosition, Product, Quota, Voucher
+from eventyay.plugins.resale.forms import ResaleSellForm
 from eventyay.plugins.resale.models import ResaleListing
 from eventyay.plugins.resale.services import (
     RESALE_ROLE_BUYER,
@@ -100,6 +101,18 @@ def test_fee_calculation_fixed_and_percent(resale_event):
         resale_event.settings.set('resale_fee_mode', 'percent')
         resale_event.settings.set('resale_fee_percent', Decimal('10.00'))
         assert calculate_fee(resale_event, Decimal('200.00')) == Decimal('20.00')
+
+
+@pytest.mark.django_db
+def test_resale_uses_event_currency_precision(resale_event):
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        resale_event.currency = 'JPY'
+        resale_event.save(update_fields=['currency'])
+        resale_event.settings.set('resale_fee_fixed', Decimal('1.50'))
+
+        assert calculate_fee(resale_event, Decimal('200.00')) == Decimal('2')
+        form = ResaleSellForm(data={'price': '1', 'confirm': 'on'}, currency='JPY')
+        assert form.is_valid()
 
 
 @pytest.mark.django_db
