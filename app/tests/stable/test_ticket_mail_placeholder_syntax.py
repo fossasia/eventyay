@@ -196,7 +196,41 @@ def test_queued_ticket_mail_edit_accepts_position_placeholders(event, user):
                 'text_0': 'Your ticket: {ticket_url}',
             },
         )
-    assert form.is_valid(), form.errors
+        assert form.is_valid(), form.errors
+        form.save()
+        queued.refresh_from_db()
+        assert '{attendee_name}' in str(queued.subject)
+        assert '{ticket_url}' in str(queued.message)
+
+
+@pytest.mark.django_db
+def test_queued_ticket_mail_preview_renders_position_placeholders(mail_client, event, user):
+    with scope(event=event):
+        queued = EmailQueue.objects.create(
+            event=event,
+            user=user,
+            subject='Hello {attendee_name}',
+            message='Your ticket: {ticket_url}',
+        )
+        EmailQueueToUser.objects.create(mail=queued, email='attendee@example.org')
+
+    response = mail_client.post(
+        event_url(event, f'mails/{queued.pk}/'),
+        {
+            'action': 'preview',
+            'emails': 'attendee@example.org',
+            'subject_0': 'Hello {attendee_name}',
+            'text_0': 'Your ticket: {ticket_url}',
+        },
+        HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        secure=True,
+    )
+
+    assert response.status_code == 200
+    html = response.json()['html']
+    assert 'John Doe' in html
+    assert '{attendee_name}' not in html
+    assert '{ticket_url}' not in html
 
 
 @pytest.mark.django_db
@@ -220,10 +254,18 @@ def test_ticket_mail_preview_and_test_include_position_context(mail_client, even
     if action == 'test':
         data['test_email'] = 'test@example.org'
 
-    response = mail_client.post(event_url(event, 'sendmail/'), data, secure=True)
+    # The preview button is submitted by mail-preview.js as an AJAX request. Without
+    # that header and with no matching orders, the view returns before building the preview.
+    extra = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'} if action == 'preview' else {}
+    response = mail_client.post(event_url(event, 'sendmail/'), data, secure=True, **extra)
 
     assert response.status_code == 200
     assert calls == [['event', 'order', 'position', 'position_or_address']]
+    if action == 'preview':
+        html = response.json()['html']
+        assert 'John Doe' in html
+        assert '{attendee_name}' not in html
+        assert '{ticket_url}' not in html
 
 
 @pytest.mark.django_db

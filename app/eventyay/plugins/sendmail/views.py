@@ -1071,7 +1071,7 @@ class EditEmailQueueView(EventPermissionRequiredMixin, UpdateView):
                     'Best regards,\nThe {event_name} team'
                 )
             else:
-                base_placeholders = ['event', 'order', 'position_or_address']
+                base_placeholders = ['event', 'order', 'position', 'position_or_address']
                 sample_body = _(
                     'Hello {attendee_name},\n\n'
                     'This is an example preview email for {event_name}.\n\n'
