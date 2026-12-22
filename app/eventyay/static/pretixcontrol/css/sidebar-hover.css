@@ -19,14 +19,32 @@
   body.sidebar-motion:not(.sidebar-minimized) .sidebar {
     transition-delay: 0s;
   }
+  body.sidebar-motion .sidebar-backdrop {
+    transition: opacity 0.2s, visibility 0s linear 0.2s;
+  }
+  body.sidebar-motion:not(.sidebar-minimized) .sidebar-backdrop {
+    transition-delay: 0s;
+  }
 }
 
-/* On phones, draw the closed drawer like the open one, so it slides out
-   whole instead of first shrinking to the desktop icon rail. */
+/* On phones, match the Video drawer width, shadow and backdrop, and draw
+   the closed drawer like the open one so it slides out whole instead of
+   first shrinking to the desktop icon rail. */
 @media (max-width: 767px) {
+  .sidebar,
+  body:not(.sidebar-minimized) .sidebar {
+    width: min(260px, 85vw);
+    box-shadow: 2px 0 5px rgba(0, 0, 0, 0.2);
+  }
   body.sidebar-minimized .sidebar {
-    width: 250px;
+    width: min(260px, 85vw);
+    box-shadow: 2px 0 5px rgba(0, 0, 0, 0.2);
     visibility: hidden;
+  }
+  html.rtl .sidebar,
+  html.rtl body:not(.sidebar-minimized) .sidebar,
+  html.rtl body.sidebar-minimized .sidebar {
+    box-shadow: -2px 0 5px rgba(0, 0, 0, 0.2);
   }
   body.sidebar-minimized .sidebar .nav > li > a .sidebar-text {
     display: inline-block;
@@ -43,6 +61,36 @@
     flex-grow: 1;
     overflow: hidden;
     margin-left: 2px;
+  }
+  body:not(.sidebar-minimized) .sidebar-backdrop {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+}
+
+.sidebar-backdrop {
+  position: fixed;
+  top: var(--navbar-height, 50px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.4);
+  z-index: 1030;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@media (min-width: 768px) {
+  .sidebar-backdrop {
+    display: none !important;
+  }
+}
+
+@media print {
+  .sidebar-backdrop {
+    display: none !important;
   }
 }
 
@@ -66,79 +114,81 @@
   min-width: 0;
 }
 
-/* Base styles and :focus-within. The peek opens over the page, raised
-   and with a shadow. */
-body.sidebar-minimized .sidebar:focus-within {
-  width: 250px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
-  z-index: 1020;
+/* Base styles and :focus-within. The peek opens over the page on desktop,
+   raised and with a shadow. */
+@media (min-width: 768px) {
+  body.sidebar-minimized .sidebar:focus-within {
+    width: 250px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
+    z-index: 1020;
+  }
+
+  html.rtl body.sidebar-minimized .sidebar:focus-within {
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
+  }
+
+  body.sidebar-minimized .sidebar:focus-within .nav > li > a .sidebar-text {
+    display: inline-block;
+  }
+
+  body.sidebar-minimized .sidebar:focus-within .nav > li > a.arrow {
+    display: inline-block;
+  }
+
+  body.sidebar-minimized .sidebar:focus-within .sidebar-nav .nav-second-level {
+    display: none;
+  }
+
+  body.sidebar-minimized .sidebar:focus-within .sidebar-nav .nav-second-level.in,
+  body.sidebar-minimized .sidebar:focus-within .sidebar-nav .nav-second-level.collapsing {
+    display: block;
+  }
+
+  body.sidebar-minimized .sidebar:focus-within .context-selector .dropdown-toggle {
+    padding: 8px 0 8px 4px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: 56px;
+  }
+
+  body.sidebar-minimized .sidebar:focus-within .context-selector .dropdown-toggle span.caret {
+    display: inline-block;
+  }
+
+  body.sidebar-minimized .sidebar:focus-within .context-selector .context-indicator {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    overflow: hidden;
+    margin-left: 2px;
+  }
+
+  body.sidebar-minimized .sidebar:focus-within .context-selector .context-indicator span {
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+    line-height: 17px;
+  }
+
+  body.sidebar-minimized .sidebar:focus-within .context-selector .context-indicator span.context-name {
+    font-weight: 600;
+    font-size: 15px;
+    padding-bottom: 2px;
+    margin-bottom: 2px;
+  }
+
+  body.sidebar-minimized .sidebar:focus-within .context-selector .context-indicator span.context-meta {
+    font-size: 11px;
+    color: #a0aabf;
+    font-weight: normal;
+  }
 }
 
-html.rtl body.sidebar-minimized .sidebar:focus-within {
-  box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
-}
-
-body.sidebar-minimized .sidebar:focus-within .nav > li > a .sidebar-text {
-  display: inline-block;
-}
-
-body.sidebar-minimized .sidebar:focus-within .nav > li > a.arrow {
-  display: inline-block;
-}
-
-body.sidebar-minimized .sidebar:focus-within .sidebar-nav .nav-second-level {
-  display: none;
-}
-
-body.sidebar-minimized .sidebar:focus-within .sidebar-nav .nav-second-level.in,
-body.sidebar-minimized .sidebar:focus-within .sidebar-nav .nav-second-level.collapsing {
-  display: block;
-}
-
-body.sidebar-minimized .sidebar:focus-within .context-selector .dropdown-toggle {
-  padding: 8px 0 8px 4px;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  height: 56px;
-}
-
-body.sidebar-minimized .sidebar:focus-within .context-selector .dropdown-toggle span.caret {
-  display: inline-block;
-}
-
-body.sidebar-minimized .sidebar:focus-within .context-selector .context-indicator {
-  display: flex;
-  flex-direction: column;
-  flex-grow: 1;
-  overflow: hidden;
-  margin-left: 2px;
-}
-
-body.sidebar-minimized .sidebar:focus-within .context-selector .context-indicator span {
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
-  line-height: 17px;
-}
-
-body.sidebar-minimized .sidebar:focus-within .context-selector .context-indicator span.context-name {
-  font-weight: 600;
-  font-size: 15px;
-  padding-bottom: 2px;
-  margin-bottom: 2px;
-}
-
-body.sidebar-minimized .sidebar:focus-within .context-selector .context-indicator span.context-meta {
-  font-size: 11px;
-  color: #a0aabf;
-  font-weight: normal;
-}
-
-/* :hover styles gated behind @media (hover: hover) */
-@media (hover: hover) {
+/* :hover styles gated behind desktop + @media (hover: hover) */
+@media (min-width: 768px) and (hover: hover) {
   body.sidebar-minimized .sidebar:hover {
     width: 250px;
     overflow-y: auto;

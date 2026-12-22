@@ -5,6 +5,8 @@ onReady(() => {
     const cls = "sidebar-uncollapsed"
     const isMobile = () => window.matchMedia("(max-width: 768px)").matches
 
+    let backdrop = null
+
     const syncMobileSidebarOffset = () => {
         if (!sidebar) return
 
@@ -12,14 +14,29 @@ onReady(() => {
             const navbarHeight = navbar.getBoundingClientRect().height
             sidebar.style.top = `${navbarHeight}px`
             sidebar.style.height = `calc(100vh - ${navbarHeight}px)`
+            if (backdrop) {
+                backdrop.style.top = `${navbarHeight}px`
+            }
             return
         }
 
         sidebar.style.removeProperty("top")
         sidebar.style.removeProperty("height")
+        if (backdrop) {
+            backdrop.style.removeProperty("top")
+        }
     }
 
     if (sidebar) {
+        backdrop = document.createElement("div")
+        backdrop.className = "sidebar-backdrop"
+        backdrop.setAttribute("aria-hidden", "true")
+        sidebar.insertAdjacentElement("afterend", backdrop)
+        backdrop.addEventListener("click", () => {
+            if (!isMobile() || !sidebar.classList.contains(cls)) return
+            sidebar.classList.remove(cls)
+        })
+
         syncMobileSidebarOffset()
         window.addEventListener("resize", syncMobileSidebarOffset)
         window.addEventListener("orientationchange", syncMobileSidebarOffset)

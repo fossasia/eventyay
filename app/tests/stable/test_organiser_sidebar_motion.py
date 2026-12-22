@@ -11,6 +11,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2] / 'eventyay'
+VIDEO_APP = ROOT / 'webapp/video/src/App.vue'
 VIDEO_SIDEBAR = ROOT / 'webapp/video/src/components/OrganiserSidebar.vue'
 TICKETS_SCSS = ROOT / 'static/pretixcontrol/scss/_sidebar.scss'
 TICKETS_HOVER = ROOT / 'static/pretixcontrol/css/sidebar-hover.css'
@@ -28,9 +29,21 @@ def rule_body(css, selector):
 @pytest.fixture(scope='module')
 def video():
     source = VIDEO_SIDEBAR.read_text()
+    app_source = VIDEO_APP.read_text()
     easing = re.search(r'transition: width (0\.2s cubic-bezier\([^)]*\))', source).group(1)
     shadow = re.search(r'sidebar-collapsed:hover\s+width: 250px\s+box-shadow: ([^\n]+)', source).group(1).strip()
-    return {'easing': easing, 'shadow': shadow}
+    mobile_width = re.search(r"\+below\('m'\)\s+z-index: \d+\s+width: ([^\n]+)", source).group(1).strip()
+    mobile_shadow = (
+        re.search(r"\+below\('m'\)\s+z-index: \d+\s+width: [^\n]+\s+box-shadow: ([^\n]+)", source).group(1).strip()
+    )
+    backdrop_bg = re.search(r'\.sidebar-backdrop[\s\S]*?background-color: ([^\n]+)', app_source).group(1).strip()
+    return {
+        'easing': easing,
+        'shadow': shadow,
+        'mobile_width': mobile_width,
+        'mobile_shadow': mobile_shadow,
+        'backdrop_bg': backdrop_bg,
+    }
 
 
 def test_tickets_toggle_animates_rail_and_content_together(video):
@@ -115,3 +128,53 @@ def test_tickets_sidebar_pages_load_the_motion_styles(base):
     # eventyay_common/base.html renders the Tickets event home.
     template = next(ROOT.glob(f'*/templates/{base}')).read_text()
     assert 'pretixcontrol/css/sidebar-hover.css' in template
+
+
+def test_tickets_phone_drawer_matches_video_width_shadow_and_backdrop(video):
+    css = TICKETS_HOVER.read_text()
+    phone = css[css.index('@media (max-width: 767px) {') :]
+    closed_body = rule_body(phone, 'body.sidebar-minimized .sidebar')
+    assert f'width: {video["mobile_width"]};' in closed_body
+    assert f'box-shadow: {video["mobile_shadow"]};' in closed_body
+    assert f'width: {video["mobile_width"]};' in rule_body(phone, 'body:not(.sidebar-minimized) .sidebar')
+    backdrop_body = rule_body(css[css.index('\n.sidebar-backdrop') :], '.sidebar-backdrop')
+    assert 'position: fixed;' in backdrop_body
+    assert f'background-color: {video["backdrop_bg"]};' in backdrop_body
+    assert 'opacity: 0;' in backdrop_body
+    assert 'opacity: 1;' in rule_body(phone, 'body:not(.sidebar-minimized) .sidebar-backdrop')
+    desktop = css[css.index('@media (min-width: 768px) {\n  .sidebar-backdrop') :]
+    assert 'display: none !important;' in rule_body(desktop, '.sidebar-backdrop')
+    motion = css[css.index('@media (max-width: 767px) and (prefers-reduced-motion') :]
+    assert 'opacity 0.2s' in rule_body(motion, 'body.sidebar-motion .sidebar-backdrop')
+    assert 'transition-delay: 0s;' in rule_body(motion, 'body.sidebar-motion:not(.sidebar-minimized) .sidebar-backdrop')
+
+
+def test_talks_phone_drawer_matches_video_width_shadow_and_backdrop(video):
+    css = TALKS_CSS.read_text()
+    phone = css[css.index('@media (max-width: 768px) {\n  aside.sidebar') :]
+    drawer_body = rule_body(phone, 'aside.sidebar')
+    assert f'width: {video["mobile_width"]};' in drawer_body
+    assert f'box-shadow: {video["mobile_shadow"]};' in drawer_body
+    assert f'width: {video["mobile_width"]};' in rule_body(phone, 'aside.sidebar:focus-within')
+    assert f'width: {video["mobile_width"]};' in rule_body(css, 'aside.sidebar:hover')
+    backdrop_body = rule_body(phone, '.sidebar-backdrop')
+    assert 'position: fixed;' in backdrop_body
+    assert f'background-color: {video["backdrop_bg"]};' in backdrop_body
+    assert 'opacity: 0;' in backdrop_body
+    assert 'opacity: 1;' in rule_body(phone, 'aside.sidebar.sidebar-uncollapsed ~ .sidebar-backdrop')
+    desktop = css[css.index('@media (min-width: 769px) {\n  .sidebar-backdrop') :]
+    assert 'display: none !important;' in rule_body(desktop, '.sidebar-backdrop')
+    motion = css[css.index('@media (max-width: 768px) and (prefers-reduced-motion') :]
+    assert 'opacity 0.2s' in rule_body(motion, 'aside.sidebar.sidebar-motion ~ .sidebar-backdrop')
+    assert 'transition-delay: 0s;' in rule_body(
+        motion, 'aside.sidebar.sidebar-motion.sidebar-uncollapsed ~ .sidebar-backdrop'
+    )
+
+
+def test_tickets_and_talks_scripts_create_and_handle_backdrop():
+    tickets_js = TICKETS_JS.read_text()
+    assert 'sidebar-backdrop' in tickets_js
+    assert "backdrop.addEventListener('click'" in tickets_js
+    talks_js = TALKS_JS.read_text()
+    assert 'sidebar-backdrop' in talks_js
+    assert 'backdrop.addEventListener("click"' in talks_js
