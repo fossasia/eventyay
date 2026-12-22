@@ -274,12 +274,7 @@ def expand_email_preview_placeholders(
         base_parameters = _preview_parameters(html_body, preview_context)
     with language(resolved_locale, event.settings.region):
         context_dict = build_email_preview_context(event, list(base_parameters), role=role)
-        if is_tiptap_email_html(html_body):
-            from eventyay.base.services.mail import format_html_email_body
-
-            expanded = format_html_email_body(html_body, context_dict)
-        else:
-            expanded = escape_stray_braces(html_body).format_map(context_dict)
+        expanded = escape_stray_braces(html_body).format_map(context_dict)
         return expand_email_variable_chips(expanded, dict(context_dict))
 
 
@@ -364,6 +359,21 @@ def is_placeholder_html_sample(sample) -> bool:
     return isinstance(sample, SafeString)
 
 
+class _RawMarkdownPreviewSample(str):
+    """Raw Markdown returned by ``str()`` for a ``!s`` conversion in a preview placeholder.
+
+    ``{full_submission_content!s:.9}`` converts with ``str()`` before the format spec
+    runs, so the converted value must still format the raw Markdown and compile the
+    result, exactly like the unconverted placeholder.
+    """
+
+    def __format__(self, format_spec: str) -> str:
+        raw = str.__str__(self)
+        if not format_spec:
+            return markdown_compile_email(raw)
+        return markdown_compile_email(format(raw, format_spec))
+
+
 class _MarkdownPreviewSample(str):
     """Compiled Markdown preview sample that applies format specs to the raw Markdown first.
 
@@ -377,7 +387,8 @@ class _MarkdownPreviewSample(str):
         return sample
 
     def __str__(self) -> str:
-        return self.raw
+        # Only ``!s`` calls ``str()``; it still has to compile after formatting.
+        return _RawMarkdownPreviewSample(self.raw)
 
     def __format__(self, format_spec: str) -> str:
         if not format_spec:
