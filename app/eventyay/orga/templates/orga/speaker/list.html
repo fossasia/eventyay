@@ -155,7 +155,7 @@
                         <td class="numeric">{{ profile.accepted_submission_count }}</td>
                         <td class="numeric">{{ profile.submission_count }}</td>
                         <td class="submission_featured text-center">
-                            {% if can_update_speaker %}
+                            {% if can_update_speaker and not profile.removed_at %}
                                 <div class="form-check d-inline-block" title="{% translate 'Show this speaker in the list of featured speakers.' %}">
                                     <input
                                         type="checkbox"
@@ -258,6 +258,16 @@
                                     {% else %}
                                         <span><i class="fa fa-times"></i> {% translate "Not arrived" %}</span>
                                     {% endif %}
+                                {% endif %}
+                            {% endif %}
+                            {% if can_update_speaker and not profile.has_hidden_sessions %}
+                                {% if not profile.removed_at or not profile.has_any_sessions %}
+                                <a href="{{ profile.orga_urls.remove_details }}?from=list"
+                                   class="btn btn-sm btn-danger"
+                                   title="{% translate 'Remove speaker' %}"
+                                   aria-label="{% translate 'Remove speaker' %}">
+                                    <i class="fa fa-trash" aria-hidden="true"></i>
+                                </a>
                                 {% endif %}
                             {% endif %}
                             </div>
