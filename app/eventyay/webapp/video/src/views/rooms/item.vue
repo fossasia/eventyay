@@ -65,7 +65,7 @@
 						i.mdi.mdi-account-voice
 						AudioTranslationDropdown(:key="`${room.id}-plugin`", :languages="interpretationLanguages", :selected-language="selectedPluginLanguage", :label="$t('Interpretation')", @languageChanged="handlePluginLanguageChange")
 					span.interpretation-waiting(v-if="isInterpretationWaiting", role="status") {{ $t('Waiting for the interpreter. You hear the original.') }}
-					.static-audio-pill(v-else)
+					.static-audio-pill(v-if="!showPluginLanguageDropdown")
 						i.mdi.mdi-volume-high
 						span {{ $t('Original Audio') }}
 					.interp-volume-box(v-if="hasInterpretationActive")

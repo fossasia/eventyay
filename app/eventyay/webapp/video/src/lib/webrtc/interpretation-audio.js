@@ -82,18 +82,18 @@ export class InterpretationAudio {
 		if (client !== this.client) return
 		if (energy === null) {
 			this.unknownMs += LISTEN_INTERVAL_MS
-			if (this.unknownMs >= MAX_UNKNOWN_MS) {
-				// This browser can't tell silence from sound, so trust the connection.
-				this.setPlaying(true)
-				return
-			}
-		} else if (energy > this.energy) {
-			this.energy = energy
-			this.silentMs = 0
-			this.setPlaying(true)
+			// No sound energy yet, or ever in some browsers: trust the connection, but keep listening.
+			if (this.unknownMs >= MAX_UNKNOWN_MS) this.setPlaying(true)
 		} else {
-			this.silentMs += LISTEN_INTERVAL_MS
-			if (this.silentMs >= MAX_SILENCE_MS) this.setPlaying(false)
+			this.unknownMs = 0
+			if (energy > this.energy) {
+				this.energy = energy
+				this.silentMs = 0
+				this.setPlaying(true)
+			} else {
+				this.silentMs += LISTEN_INTERVAL_MS
+				if (this.silentMs >= MAX_SILENCE_MS) this.setPlaying(false)
+			}
 		}
 		this.listenTimer = this.timers.set(() => this.listen(client), LISTEN_INTERVAL_MS)
 	}

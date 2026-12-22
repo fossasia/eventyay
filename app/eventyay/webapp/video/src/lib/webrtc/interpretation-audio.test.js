@@ -34,7 +34,7 @@ function createClock() {
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
 function setup({ hasStream = true, isSpeaking = true, knowsEnergy = true } = {}) {
-	const world = { hasStream, isSpeaking, events: [], clients: [], connects: 0, clock: createClock() }
+	const world = { hasStream, isSpeaking, knowsEnergy, events: [], clients: [], connects: 0, clock: createClock() }
 	let energy = 0
 	world.audio = new InterpretationAudio('https://media.example/fr/whep', {}, {
 		onPlaying: () => world.events.push('playing'),
@@ -50,7 +50,7 @@ function setup({ hasStream = true, isSpeaking = true, knowsEnergy = true } = {})
 					onStateChange('connected')
 				},
 				async soundEnergy() {
-					if (!knowsEnergy) return null
+					if (!world.knowsEnergy) return null
 					if (world.isSpeaking) energy += 0.01
 					return energy
 				},
@@ -117,7 +117,25 @@ test('trusts the connection when the browser reports no sound energy', async() =
 	assert.deepEqual(world.events, ['waiting'])
 	await world.clock.advance(3000)
 	assert.deepEqual(world.events, ['waiting', 'playing'])
-	assert.equal(world.clock.pending.size, 0)
+	await world.clock.advance(60000)
+	assert.deepEqual(world.events, ['waiting', 'playing'])
+	assert.equal(world.clock.pending.size, 1)
+})
+
+test('listens for silence once the sound energy becomes known', async() => {
+	const world = setup({ knowsEnergy: false })
+	await world.start()
+	await world.clock.advance(3000)
+	assert.deepEqual(world.events, ['waiting', 'playing'])
+
+	world.knowsEnergy = true
+	await world.clock.advance(500)
+	world.isSpeaking = false
+	await world.clock.advance(10000)
+	assert.deepEqual(world.events, ['waiting', 'playing', 'waiting'])
+	world.isSpeaking = true
+	await world.clock.advance(500)
+	assert.equal(world.events.at(-1), 'playing')
 })
 
 test('a failed connection brings the original back and recovers', async() => {
