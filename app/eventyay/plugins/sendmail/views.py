@@ -295,9 +295,16 @@ class SenderView(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin,
                     self.request.event, ['event', 'order', 'position', 'position_or_address']
                 )
 
+                # Preview samples are wrapped in <span class="placeholder"> markup for the
+                # HTML preview. Subjects are plain text, so strip that markup here.
+                locale = self.request.event.settings.locale
+                subject_val = form.cleaned_data['subject']
+                subject_text = subject_val.localize(locale) if subject_val else ''
+                test_subject = nh3.clean(escape_stray_braces(str(subject_text)).format_map(context_dict), tags=set())
+
                 mail(
                     email=test_email,
-                    subject=form.cleaned_data['subject'],
+                    subject=test_subject,
                     template=form.cleaned_data['text'],
                     context=context_dict,
                     event=self.request.event,

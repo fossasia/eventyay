@@ -8,7 +8,7 @@ from django.utils.safestring import SafeData
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.email import get_available_placeholders
-from eventyay.base.models import Order, Team
+from eventyay.base.models import Order, OrderPosition, Product, Team
 from eventyay.control.forms.orders import OrderMailForm
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholders
 from eventyay.plugins.sendmail import views as sendmail_views
@@ -261,6 +261,15 @@ def test_ticket_mail_preview_and_test_include_position_context(mail_client, even
 
     assert response.status_code == 200
     assert calls == [['event', 'order', 'position', 'position_or_address']]
+    if action == 'test':
+        # A failed send is caught by the view and still returns HTTP 200, so check the delivered email.
+        assert len(djmail.outbox) == 1
+        sent = djmail.outbox[0]
+        assert sent.to == ['test@example.org']
+        assert sent.subject == 'Hello John Doe'
+        assert '{attendee_name}' not in sent.body
+        assert '{ticket_url}' not in sent.body
+        assert '/ticket/F8VVL/123/' in sent.body
     if action == 'preview':
         html = response.json()['html']
         assert 'John Doe' in html
@@ -378,3 +387,49 @@ def test_team_composer_requests_team_preview_context(mail_client, event):
     response = mail_client.get(event_url(event, 'mails/compose/teams/'), secure=True)
     assert response.status_code == 200
     assert 'editor/email-preview?context=team' in response.content.decode()
+
+
+def _paid_order_with_position(event, product, code):
+    order = Order.objects.create(
+        event=event,
+        code=code,
+        email='shared@example.org',
+        status=Order.STATUS_PAID,
+        datetime=timezone.now(),
+        expires=timezone.now() + timedelta(days=1),
+        total=10,
+        locale='en',
+    )
+    position = OrderPosition.all.create(order=order, product=product, price=10, attendee_email='shared@example.org')
+    return order, position
+
+
+@pytest.mark.django_db
+def test_queued_ticket_mail_pairs_order_with_selected_position(event, user):
+    with scopes_disabled():
+        product = Product.objects.create(event=event, name='Ticket', default_price=10, active=True)
+        order_a, position_a = _paid_order_with_position(event, product, 'ORDAA')
+        order_b, position_b = _paid_order_with_position(event, product, 'ORDBB')
+        queued = EmailQueue.objects.create(
+            event=event,
+            user=user,
+            subject='Your links',
+            message='Order: {order_url} Ticket: {ticket_url}',
+        )
+        # orders and positions are stored from unordered sets; list the orders so that the
+        # first order does not own the first position.
+        EmailQueueToUser.objects.create(
+            mail=queued,
+            email='shared@example.org',
+            orders=[order_a.pk, order_b.pk],
+            positions=[position_b.pk, position_a.pk],
+        )
+        djmail.outbox.clear()
+        queued.send(async_send=False)
+
+        assert len(djmail.outbox) == 1
+        body = djmail.outbox[0].body
+        position_b.refresh_from_db()
+        assert f'/order/{order_b.code}/{order_b.secret}/' in body
+        assert f'/order/{order_a.code}/' not in body
+        assert f'/ticket/{order_b.code}/{position_b.positionid}/' in body
