@@ -274,7 +274,12 @@ def expand_email_preview_placeholders(
         base_parameters = _preview_parameters(html_body, preview_context)
     with language(resolved_locale, event.settings.region):
         context_dict = build_email_preview_context(event, list(base_parameters), role=role)
-        expanded = escape_stray_braces(html_body).format_map(context_dict)
+        if is_tiptap_email_html(html_body):
+            from eventyay.base.services.mail import format_html_email_body
+
+            expanded = format_html_email_body(html_body, context_dict)
+        else:
+            expanded = escape_stray_braces(html_body).format_map(context_dict)
         return expand_email_variable_chips(expanded, dict(context_dict))
 
 
@@ -371,9 +376,12 @@ class _MarkdownPreviewSample(str):
         sample.raw = raw
         return sample
 
+    def __str__(self) -> str:
+        return self.raw
+
     def __format__(self, format_spec: str) -> str:
         if not format_spec:
-            return str(self)
+            return markdown_compile_email(self.raw)
         return markdown_compile_email(format(self.raw, format_spec))
 
 
