@@ -87,3 +87,36 @@ def test_both_sections_keep_their_order_after_reload(organizer_client, event, qu
     customer, attendee = sortable_lists(organizer_client, event)
     assert row_ids(customer) == customer_ids
     assert row_ids(attendee) == attendee_ids
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_partial_reorder_preserves_omitted_system_question_order(organizer_client, event, questions):
+    url = control_url(event, 'control:event.products.questions.reorder')
+    customer, attendee = sortable_lists(organizer_client, event)
+    customer_ids = row_ids(customer)[::-1]
+    attendee_ids = row_ids(attendee)[::-1]
+
+    response = organizer_client.post(
+        url,
+        data={'previous': row_ids(customer) + row_ids(attendee), 'ids': customer_ids + attendee_ids},
+        content_type='application/json',
+    )
+    assert response.status_code == 204
+
+    with scope(organizer=event.organizer, event=event):
+        saved = event.__class__.objects.get(pk=event.pk).settings.get('system_question_order')
+
+    # Posting only the customer section must not reset the attendee section's saved positions.
+    response = organizer_client.post(
+        url,
+        data={'previous': customer_ids, 'ids': CUSTOMER_FIELDS},
+        content_type='application/json',
+    )
+    assert response.status_code == 409
+
+    with scope(organizer=event.organizer, event=event):
+        assert event.__class__.objects.get(pk=event.pk).settings.get('system_question_order') == saved
+    customer, attendee = sortable_lists(organizer_client, event)
+    assert row_ids(customer) == customer_ids
+    assert row_ids(attendee) == attendee_ids
