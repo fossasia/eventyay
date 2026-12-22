@@ -429,7 +429,7 @@ def reorder_questions(request, organizer, event):
             q.position = pos
             q.save(update_fields=['position'])
 
-    system_question_order = {}
+    system_question_order = dict(request.event.settings.system_question_order or {})
     for s in (
         'attendee_name_parts',
         'attendee_email',
@@ -445,8 +445,6 @@ def reorder_questions(request, organizer, event):
     ):
         if s in ids:
             system_question_order[s] = ids.index(s)
-        else:
-            system_question_order[s] = -1
     request.event.settings.system_question_order = system_question_order
 
     return HttpResponse()

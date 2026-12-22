@@ -80,3 +80,59 @@ def test_both_sections_keep_their_order_after_reload(organizer_client, event, qu
     customer, attendee = sortable_lists(organizer_client, event)
     assert row_ids(customer) == customer_ids
     assert row_ids(attendee) == attendee_ids
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_customer_only_reorder_preserves_attendee_order(organizer_client, event, questions):
+    customer, attendee = sortable_lists(organizer_client, event)
+    initial_customer = row_ids(customer)[::-1]
+    initial_attendee = row_ids(attendee)[::-1]
+    reorder_url = control_url(event, 'control:event.products.questions.reorder')
+
+    response = organizer_client.post(
+        reorder_url,
+        data={'ids': initial_customer + initial_attendee},
+        content_type='application/json',
+    )
+    assert response.status_code == 200
+
+    updated_customer = [initial_customer[1], initial_customer[2], initial_customer[0]]
+    response = organizer_client.post(
+        reorder_url,
+        data={'ids': updated_customer},
+        content_type='application/json',
+    )
+    assert response.status_code == 200
+
+    customer, attendee = sortable_lists(organizer_client, event)
+    assert row_ids(customer) == updated_customer
+    assert row_ids(attendee) == initial_attendee
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_attendee_only_reorder_preserves_customer_order(organizer_client, event, questions):
+    customer, attendee = sortable_lists(organizer_client, event)
+    initial_customer = row_ids(customer)[::-1]
+    initial_attendee = row_ids(attendee)[::-1]
+    reorder_url = control_url(event, 'control:event.products.questions.reorder')
+
+    response = organizer_client.post(
+        reorder_url,
+        data={'ids': initial_customer + initial_attendee},
+        content_type='application/json',
+    )
+    assert response.status_code == 200
+
+    updated_attendee = initial_attendee[1:] + initial_attendee[:1]
+    response = organizer_client.post(
+        reorder_url,
+        data={'ids': updated_attendee},
+        content_type='application/json',
+    )
+    assert response.status_code == 200
+
+    customer, attendee = sortable_lists(organizer_client, event)
+    assert row_ids(attendee) == updated_attendee
+    assert row_ids(customer) == initial_customer
