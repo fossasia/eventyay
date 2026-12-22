@@ -215,6 +215,9 @@ class Order(LockModel, LoggedModel):
     sales_channel = models.CharField(max_length=190, default='web')
     email_known_to_work = models.BooleanField(default=False, verbose_name=_('E-mail address verified'))
     is_anonymized = models.BooleanField(default=False)
+    # The anonymization logic version last applied to this order. Orders anonymized before versioning
+    # existed have version 0, so corrected logic can be applied to them again.
+    anonymization_version = models.PositiveSmallIntegerField(default=0)
 
     objects = ScopedManager(SecureOrderQuerySet.as_manager().__class__, organizer='event__organizer')
 
