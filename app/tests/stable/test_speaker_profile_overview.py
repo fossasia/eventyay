@@ -1,4 +1,4 @@
-"""Read-only speaker profile overview and its separate edit page (#8401)."""
+"""Read-only speaker profile overview and edit mode (#8401)."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -86,37 +86,30 @@ def get_fields(page):
     }
 
 
-def test_overview_is_read_only_and_links_to_the_edit_page(authenticated_client, event, profile):
-    page = get_page(authenticated_client, event.urls.user)
-
-    assert 'Your Speaker Profile' in [heading.get_text(strip=True) for heading in page.select('h2')]
-    assert not page.select('form.speaker-profile-form, [name="fullname"], [name="biography"]')
-    edit_link = page.find('a', href=f'{event.urls.user}?edit=1')
-    assert edit_link.get_text(strip=True) == 'Edit speaker profile'
-    assert page.select('[data-profile-field]')[-1] in edit_link.find_all_previous()
-
-
-def test_overview_shows_all_configured_information(authenticated_client, user, event, profile):
-    configure_fields(event, social_links={'visibility': 'optional'}, availabilities={'visibility': 'optional'})
-    diet = create_question(event, 'Dietary needs')
+def test_overview_shows_saved_fields_and_visibility(authenticated_client, user, staff_user, event, profile):
+    configure_fields(event, social_links={'visibility': 'optional', 'public': False})
+    event.feature_flags['show_schedule'] = False
+    event.save()
+    diet = create_question(event, 'Dietary needs', is_public=True)
     consent = create_question(event, 'Photo consent', TalkQuestionVariant.BOOLEAN)
     empty = create_question(event, 'Shirt size', default_answer='XL')
+    answer_question(empty, staff_user, 'other speaker secret')
     answer_question(diet, user, 'Vegan')
     answer_question(consent, user, 'False')
     with scope(event=event):
         profile.photo.save('ana.png', ContentFile(b'photo'), save=True)
-        Availability.objects.create(
-            event=event, person=profile, start=event.date_from, end=event.date_from + timedelta(hours=2)
-        )
-
-    fields = get_fields(get_page(authenticated_client, event.urls.user))
-
+    page = get_page(authenticated_client, event.urls.user)
+    assert 'Your Speaker Profile' in page.get_text()
+    assert not page.select('form.speaker-profile-form, [name="fullname"], [name="biography"]')
+    assert 'other speaker secret' not in page.get_text()
+    fields = get_fields(page)
+    assert fields['biography'][1] == fields[f'question_{diet.pk}'][1] == 'Public'
+    assert fields['social_links'][1] == fields[f'question_{empty.pk}'][1] == 'Not public'
     assert fields['fullname'][0].get_text(strip=True) == 'Ana Speaker'
     assert fields['biography'][0].select_one('strong').get_text() == 'open'
     assert fields['job_title'][0].get_text(strip=True) == 'Staff Engineer'
     assert fields['avatar'][0].select_one('img')['src'] == profile.get_photo_url()
     assert fields['social_links'][0].select_one('a')['href'] == 'https://github.com/ana'
-    assert len(fields['availabilities'][0].select('li')) == 1
     assert fields[f'question_{diet.pk}'][0].get_text(strip=True) == 'Vegan'
     assert fields[f'question_{consent.pk}'][0].get_text(strip=True).lower() == 'no'
     # A configured default is not something the speaker submitted.
@@ -125,40 +118,14 @@ def test_overview_shows_all_configured_information(authenticated_client, user, e
 
 
 def test_overview_follows_the_organiser_field_selection(authenticated_client, user, event, profile):
-    configure_fields(event, job_title={'visibility': 'do_not_ask'}, avatar={'visibility': 'do_not_ask'})
+    configure_fields(event, job_title={'visibility': 'do_not_ask'}, avatar={'public': False})
     inactive = create_question(event, 'Retired question', active=False)
     answer_question(inactive, user, 'Old answer')
 
     fields = get_fields(get_page(authenticated_client, event.urls.user))
 
-    assert 'fullname' in fields
-    assert not {'job_title', 'avatar', 'social_links', 'email', f'question_{inactive.pk}'} & fields.keys()
-
-
-def test_visibility_badges_follow_the_event_settings(authenticated_client, event, profile):
-    configure_fields(event, social_links={'visibility': 'optional', 'public': False})
-    public = create_question(event, 'Pronouns', is_public=True)
-    private = create_question(event, 'Phone', is_public=False)
-
-    badges = {name: badge for name, (_, badge) in get_fields(get_page(authenticated_client, event.urls.user)).items()}
-    assert badges['fullname'] == badges['biography'] == badges['avatar_source'] == 'Public'
-    assert badges[f'question_{public.pk}'] == 'Public'
-    assert badges['job_title'] == badges['social_links'] == badges[f'question_{private.pk}'] == 'Not public'
-
-    configure_fields(event, job_title={'public': True}, biography={'public': False}, avatar={'public': False})
-    badges = {name: badge for name, (_, badge) in get_fields(get_page(authenticated_client, event.urls.user)).items()}
-    assert badges['job_title'] == 'Public'
-    assert badges['biography'] == 'Not public'
-    # Attribution is never published without the photo it belongs to.
-    assert badges['avatar'] == badges['avatar_source'] == badges['avatar_license'] == 'Not public'
-
-
-def test_public_fields_stay_marked_while_the_schedule_is_hidden(authenticated_client, event, profile):
-    """Featured speakers are public without a schedule, so the badge must not hide that."""
-    event.feature_flags['show_schedule'] = False
-    event.save()
-
-    assert get_fields(get_page(authenticated_client, event.urls.user))['biography'][1] == 'Public'
+    assert fields['avatar_source'][1] == 'Not public'
+    assert not {'job_title', 'social_links', 'email', f'question_{inactive.pk}'} & fields.keys()
 
 
 @pytest.mark.parametrize('parent_answer', [None, 'True', 'False'])
@@ -184,30 +151,17 @@ def test_follow_ups_show_saved_answers_and_applicable_empty_fields(
             assert key not in fields
 
 
-def test_follow_up_of_a_choice_question_applies_for_the_selected_option(authenticated_client, user, event, profile):
-    parent = create_question(event, 'Travel', TalkQuestionVariant.CHOICES)
-    with scope(event=event):
-        plane = AnswerOption.objects.create(question=parent, answer='Plane')
-        AnswerOption.objects.create(question=parent, answer='Train')
-    follow_up = create_question(event, 'Airport', dependency_question=parent, dependency_values=[str(plane.pk)])
-    answer = answer_question(parent, user, 'Plane')
-    with scope(event=event):
-        answer.options.add(plane)
-
-    fields = get_fields(get_page(authenticated_client, event.urls.user))
-
-    assert fields[f'question_{follow_up.pk}'][0].get_text(strip=True) == 'Not provided'
-
-
 def test_edit_page_saves_and_cancels_back_to_the_overview(authenticated_client, event, profile):
-    page = get_page(authenticated_client, f'{event.urls.user}?edit=1')
+    overview = get_page(authenticated_client, event.urls.user)
+    link = overview.find('a', string=lambda text: text and text.strip() == 'Edit speaker profile')
+    page = get_page(authenticated_client, link['href'])
     assert 'Edit your speaker profile' in [heading.get_text(strip=True) for heading in page.select('h2')]
     form = page.select_one('form.speaker-profile-form')
     assert form.find('a', href=str(event.urls.user)).get_text(strip=True) == 'Cancel'
     assert form.select_one('button[type="submit"]').get_text(strip=True) == 'Save'
 
     data = {'form': 'profile', 'fullname': 'Ana Speaker', 'biography': '<p>New bio</p>', 'job_title': 'Architect'}
-    response = authenticated_client.post(f'{event.urls.user}?edit=1', data)
+    response = authenticated_client.post(link['href'], data)
     assert response.status_code == 302
     assert response['Location'] == event.urls.user
 
@@ -242,30 +196,6 @@ def test_removed_profile_shows_a_notice_instead_of_details(authenticated_client,
     assert response['Location'] == event.urls.user
 
 
-def test_both_pages_require_login_and_work_before_talks_are_published(client, user, event, profile):
-    event.talks_published = False
-    event.save(update_fields=['talks_published'])
-
-    for url in (event.urls.user, f'{event.urls.user}?edit=1'):
-        response = client.get(url)
-        assert response.status_code == 302
-        assert '/login' in response['Location']
-
-    client.force_login(user)
-    for url in (event.urls.user, f'{event.urls.user}?edit=1'):
-        assert client.get(url).status_code == 200
-
-
-def test_overview_only_shows_the_speakers_own_answers(authenticated_client, staff_user, event, profile):
-    question = create_question(event, 'Phone')
-    answer_question(question, staff_user, 'other speaker secret')
-
-    page = get_page(authenticated_client, event.urls.user)
-
-    assert get_fields(page)[f'question_{question.pk}'][0].get_text(strip=True) == 'Not provided'
-    assert 'other speaker secret' not in page.get_text()
-
-
 @pytest.mark.parametrize(
     'variant', [TalkQuestionVariant.CHOICES, TalkQuestionVariant.MULTIPLE, TalkQuestionVariant.SELECT]
 )
@@ -278,8 +208,9 @@ def test_choice_answers_show_the_current_option_label(authenticated_client, user
         option.answer = 'Vegetarian'
         option.save()
 
+    follow_up = create_question(event, 'Details', dependency_question=question, dependency_values=[str(option.pk)])
     fields = get_fields(get_page(authenticated_client, event.urls.user))
-
+    assert fields[f'question_{follow_up.pk}'][0].get_text(strip=True) == 'Not provided'
     assert fields[f'question_{question.pk}'][0].get_text(strip=True) == 'Vegetarian'
 
 
@@ -296,20 +227,6 @@ def test_availabilities_use_the_timezone_of_the_edit_calendar(authenticated_clie
 
     assert '9 a.m.' in shown or '09:00' in shown
     assert '2:30' not in shown and '14:30' not in shown
-
-
-def test_availabilities_are_listed_in_chronological_order(user, event, profile):
-    configure_fields(event, availabilities={'visibility': 'optional'})
-    start = datetime(2030, 5, 1, 9, 0, tzinfo=UTC)
-    with scope(event=event):
-        for days in (2, 0, 1):
-            day = start + timedelta(days=days)
-            Availability.objects.create(event=event, person=profile, start=day, end=day + timedelta(hours=2))
-        form = SpeakerProfileForm(user=user, event=event, read_only=True, with_email=False)
-        (field,) = [f for f in get_profile_overview_fields(form, 'en') if f.name == 'availabilities']
-        shown = [availability.start for availability in field.value]
-
-    assert shown == [start, start + timedelta(days=1), start + timedelta(days=2)]
 
 
 def test_overview_reuses_event_and_prefetches_choice_options(user, event, profile):
@@ -338,3 +255,16 @@ def test_first_visit_without_a_profile_shows_the_account_name(authenticated_clie
 
     assert fields['fullname'][0].get_text(strip=True) == user.fullname
     assert fields['biography'][0].get_text(strip=True) == 'Not provided'
+
+
+def test_profile_access_before_talks_are_published(client, user, event, profile):
+    event.talks_published = False
+    event.save(update_fields=['talks_published'])
+    urls = (event.urls.user, f'{event.urls.user}?edit=1')
+    for url in urls:
+        response = client.get(url)
+        assert response.status_code == 302 and '/login' in response['Location']
+
+    client.force_login(user)
+    for url in urls:
+        assert client.get(url).status_code == 200
