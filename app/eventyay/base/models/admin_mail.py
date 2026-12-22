@@ -12,7 +12,6 @@ from i18nfield.fields import I18nCharField, I18nTextField
 from eventyay.base.i18n import LazyI18nString
 from eventyay.base.models.auth import User
 from eventyay.base.models.base import CachedFile
-from eventyay.multidomain.urlreverse import mainreverse
 
 logger = logging.getLogger(__name__)
 
@@ -309,6 +308,9 @@ class AdminEmailQueue(models.Model):
         return True
 
     def _build_context(self, recipient: 'AdminEmailQueueRecipient') -> dict[str, str]:
+        # Local import avoids the base-models ↔ multidomain-urlreverse import cycle.
+        from eventyay.multidomain.urlreverse import mainreverse
+
         context: dict[str, str] = {
             'platform_name': str(getattr(django_settings, 'PLATFORM_NAME', 'Eventyay')),
             'platform_url': str(getattr(django_settings, 'SITE_URL', '')),
