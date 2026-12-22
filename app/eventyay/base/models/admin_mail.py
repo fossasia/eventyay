@@ -12,6 +12,7 @@ from i18nfield.fields import I18nCharField, I18nTextField
 from eventyay.base.i18n import LazyI18nString
 from eventyay.base.models.auth import User
 from eventyay.base.models.base import CachedFile
+from eventyay.multidomain.urlreverse import mainreverse
 
 logger = logging.getLogger(__name__)
 
@@ -321,13 +322,13 @@ class AdminEmailQueue(models.Model):
             context['first_name'] = (user.fullname or '').split(' ')[0] if user.fullname else ''
             context['last_name'] = ' '.join((user.fullname or '').split(' ')[1:]) if user.fullname else ''
             context['email'] = user.email or ''
-            context['account_url'] = ''
+            context['account_url'] = f'{django_settings.SITE_URL.rstrip("/")}{mainreverse("common:account")}'
         elif recipient.email:
             context['user_name'] = recipient.name or recipient.email
             context['first_name'] = ''
             context['last_name'] = ''
             context['email'] = recipient.email
-            context['account_url'] = ''
+            context['account_url'] = f'{django_settings.SITE_URL.rstrip("/")}{mainreverse("common:account")}'
 
         return context
 

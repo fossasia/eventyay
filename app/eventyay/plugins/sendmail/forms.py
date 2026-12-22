@@ -327,7 +327,7 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
 
     @cached_property
     def valid_placeholders(self):
-        message_placeholders = ['event', 'order', 'position_or_address']
+        message_placeholders = ['event', 'order', 'position', 'position_or_address']
         return get_available_placeholders(self.event, message_placeholders)
 
     @cached_property
@@ -423,7 +423,7 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
             required=True,
             locales=event.settings.get('locales'),
         )
-        message_placeholders = ['event', 'order', 'position_or_address']
+        message_placeholders = ['event', 'order', 'position', 'position_or_address']
         placeholder_names = sorted(get_available_placeholders(self.event, message_placeholders).keys())
         self.fields['text'] = I18nEmailBodyFormField(
             label=_('Message'),
@@ -1370,7 +1370,7 @@ class TeamMailRecipientsForm(TeamMailForm):
             self.fields.pop(name, None)
 
 
-TICKET_CUSTOM_TEMPLATE_PLACEHOLDERS = ('event', 'order', 'position_or_address')
+TICKET_CUSTOM_TEMPLATE_PLACEHOLDERS = ('event', 'order', 'position', 'position_or_address')
 
 
 class TicketMailTemplateForm(I18nModelForm):

@@ -9,7 +9,7 @@ from django_scopes import scope, scopes_disabled
 from eventyay.base.models import Order, Team
 from eventyay.control.forms.orders import OrderMailForm
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholders
-from eventyay.plugins.sendmail.forms import TeamMailForm
+from eventyay.plugins.sendmail.forms import TicketMailTemplateForm, TeamMailForm
 
 # The subject and message from the #6251 review recording.
 REVIEW_SUBJECT = 'TEST "{"    Chai ki Tapri "}"'
@@ -140,6 +140,19 @@ def test_team_mail_form_still_rejects_misspelled_placeholder(event):
         form = TeamMailForm(event=event, data={'subject_0': 'Briefing for {evnt_name}', 'message_0': 'Hi'})
         assert not form.is_valid()
     assert 'Invalid placeholder(s): {evnt_name}' in str(form.errors['subject'])
+
+
+@pytest.mark.django_db
+def test_ticket_mail_template_accepts_attendee_name_placeholder(event):
+    with scope(event=event):
+        form = TicketMailTemplateForm(
+            event=event,
+            data={
+                'subject_0': 'Hello {attendee_name}',
+                'text_0': 'Hello {attendee_name}',
+            },
+        )
+        assert form.is_valid(), form.errors
 
 
 @pytest.mark.django_db

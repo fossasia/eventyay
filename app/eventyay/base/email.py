@@ -461,6 +461,7 @@ class SimpleFunctionalMailTextPlaceholder(BaseMailTextPlaceholder):
 
 
 def get_available_placeholders(event: Event, base_parameters: Iterable[str]) -> dict[str, BaseMailTextPlaceholder]:
+    base_parameters = list(base_parameters)
     if 'order' in base_parameters:
         base_parameters.append('invoice_address')
         base_parameters.append('position_or_address')
@@ -547,9 +548,9 @@ def get_best_name(position_or_address, parts=False):
     return {} if parts else ''
 
 
-def generate_sample_video_url():
+def generate_sample_video_url(event: Event):
     sample_token = secrets.token_urlsafe(16)
-    return f'{settings.SITE_URL}/#token={sample_token}'
+    return f'{settings.SITE_URL}/{event.organizer.slug}/{event.slug}/video/#token={sample_token}'
 
 
 def render_qr_code_img(payload: str, *, alt: str, size: int = 160) -> str:
@@ -663,6 +664,10 @@ def base_placeholders(sender: Event, **kwargs):
         url = build_join_video_url(event, order)
         return mark_safe(f'<a href="{escape(url)}" class="button">{escape(_("Join online event"))}</a>')
 
+    def sample_video_join_link(event: Event) -> str:
+        url = generate_sample_video_url(event)
+        return mark_safe(f'<a href="{escape(url)}" class="button">{escape(_("Join online event"))}</a>')
+
     def sample_ticket_qr(event=None):
         return render_qr_code_img(
             '{"event":"DEMO","ticket":"sample-secret","lead":"ABCDEF"}',
@@ -728,6 +733,24 @@ def base_placeholders(sender: Event, **kwargs):
             ['event', 'order'],
             lambda event, order: LazyExpiresDate(order.expires.astimezone(ZoneInfo(event.settings.timezone))),
             lambda event: LazyDate(djnow() + timedelta(days=15)),
+        ),
+        SimpleFunctionalMailTextPlaceholder(
+            'order_url',
+            ['order', 'event'],
+            lambda order, event: build_absolute_uri(
+                event,
+                'presale:event.order.open',
+                kwargs={
+                    'order': order.code,
+                    'secret': order.secret,
+                    'hash': order.email_confirm_hash(),
+                },
+            ),
+            lambda event: build_absolute_uri(
+                event,
+                'presale:event.order.open',
+                kwargs={'order': 'F8VVL', 'secret': '6zzjnumtsx136ddy', 'hash': '98kusd8ofsj8dnkd'},
+            ),
         ),
         SimpleFunctionalMailTextPlaceholder(
             'url',
@@ -812,6 +835,24 @@ def base_placeholders(sender: Event, **kwargs):
             ),
         ),
         SimpleFunctionalMailTextPlaceholder(
+            'ticket_url',
+            ['event', 'position'],
+            lambda event, position: build_absolute_uri(
+                event,
+                'presale:event.order.position',
+                kwargs={
+                    'order': position.order.code,
+                    'secret': position.web_secret,
+                    'position': position.positionid,
+                },
+            ),
+            lambda event: build_absolute_uri(
+                event,
+                'presale:event.order.position',
+                kwargs={'order': 'F8VVL', 'secret': '6zzjnumtsx136ddy', 'position': '123'},
+            ),
+        ),
+        SimpleFunctionalMailTextPlaceholder(
             'url',
             ['event', 'position'],
             lambda event, position: build_absolute_uri(
@@ -832,6 +873,14 @@ def base_placeholders(sender: Event, **kwargs):
                     'position': '123',
                 },
             ),
+        ),
+        SimpleFunctionalMailTextPlaceholder(
+            'waiting_list_url',
+            ['waiting_list_entry', 'event'],
+            lambda waiting_list_entry, event: build_absolute_uri(event, 'presale:event.redeem')
+            + '?voucher='
+            + waiting_list_entry.voucher.code,
+            lambda event: build_absolute_uri(event, 'presale:event.redeem') + '?voucher=68CYU2H6ZTP3WLK5',
         ),
         SimpleFunctionalMailTextPlaceholder(
             'url',
@@ -944,6 +993,20 @@ def base_placeholders(sender: Event, **kwargs):
             lambda event: voucher_redemption_urls(event, ['68CYU2H6ZTP3WLK5', '7MB94KKPVEPSMVF2']),
         ),
         SimpleFunctionalMailTextPlaceholder(
+            'event_url',
+            ['event', 'voucher_list'],
+            lambda event, voucher_list: build_absolute_uri(
+                event,
+                'presale:event.index',
+                kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+            ),
+            lambda event: build_absolute_uri(
+                event,
+                'presale:event.index',
+                kwargs={'event': event.slug, 'organizer': event.organizer.slug},
+            ),
+        ),
+        SimpleFunctionalMailTextPlaceholder(
             'url',
             ['event', 'voucher_list'],
             lambda event, voucher_list: build_absolute_uri(
@@ -1032,7 +1095,7 @@ def base_placeholders(sender: Event, **kwargs):
                 'join_online_event',
                 ['order', 'event'],
                 lambda order, event: render_video_join_link(event, order),
-                generate_sample_video_url(),
+                sample_video_join_link,
             ),
         )
     else:
