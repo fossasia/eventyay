@@ -12,7 +12,8 @@
 </template>
 
 <script>
-import { applyCaption, createCaptionLines, dropLiveLine, reconnectDelay } from 'lib/caption-lines'
+import { applyCaption, createCaptionLines, dropLiveLine } from 'lib/caption-lines'
+import { CaptionSocket } from 'lib/caption-socket'
 import { logOperational } from 'lib/operationalLog'
 
 // One lost connection comes back in a second, so only tell about it when it takes longer.
@@ -37,9 +38,7 @@ export default {
 	data() {
 		return {
 			captions: createCaptionLines(),
-			ws: null,
-			reconnectAttempts: 0,
-			reconnectTimeout: null
+			reconnectAttempts: 0
 		}
 	},
 	computed: {
@@ -61,69 +60,42 @@ export default {
 	},
 	watch: {
 		wsUrl(newUrl) {
-			this.teardown()
 			this.captions = createCaptionLines()
-			this.reconnectAttempts = 0
-			if (newUrl) {
-				this.connect()
-			}
+			this.open(newUrl)
 		}
+	},
+	created() {
+		// Not reactive: the socket is no state to render.
+		this.socket = null
 	},
 	mounted() {
-		window.addEventListener('online', this.reconnectNow)
-		if (this.wsUrl) {
-			this.connect()
-		}
+		this.open(this.wsUrl)
 	},
 	beforeUnmount() {
-		window.removeEventListener('online', this.reconnectNow)
-		this.teardown()
+		this.close()
 	},
 	methods: {
-		async connect() {
-			this.clearReconnectTimer()
-			if (!this.wsUrl) return
-
-			this.ws = new WebSocket(this.wsUrl)
-			this.ws.onmessage = this.onMessage
-			this.ws.onclose = () => {
-				this.ws = null
-				this.captions = dropLiveLine(this.captions)
-				// Skip reconnect after teardown / language switch (wsUrl cleared).
-				if (this.wsUrl) {
-					this.attemptReconnect()
+		open(url) {
+			this.close()
+			this.reconnectAttempts = 0
+			if (!url) return
+			this.socket = new CaptionSocket(url, {
+				onMessage: this.onMessage,
+				onClose: () => {
+					this.captions = dropLiveLine(this.captions)
+				},
+				onError: () => {
+					logOperational({action: 'captions.ws', outcome: 'failure', backend: 'captions', error_code: 'ws_error'})
+				},
+				onAttemptsChange: (attempts) => {
+					this.reconnectAttempts = attempts
 				}
-			}
-			this.ws.onerror = () => {
-				logOperational({action: 'captions.ws', outcome: 'failure', backend: 'captions', error_code: 'ws_error'})
-				this.ws?.close()
-			}
+			})
+			this.socket.start()
 		},
-		async teardown() {
-			this.clearReconnectTimer()
-			if (this.ws) {
-				const ws = this.ws
-				this.ws = null
-				ws.onclose = null
-				ws.onerror = null
-				ws.onmessage = null
-				ws.close()
-			}
-		},
-		clearReconnectTimer() {
-			if (this.reconnectTimeout) {
-				clearTimeout(this.reconnectTimeout)
-				this.reconnectTimeout = null
-			}
-		},
-		attemptReconnect() {
-			this.reconnectTimeout = setTimeout(() => {
-				this.connect()
-			}, reconnectDelay(this.reconnectAttempts))
-			this.reconnectAttempts++
-		},
-		reconnectNow() {
-			if (this.wsUrl && !this.ws) this.connect()
+		close() {
+			this.socket?.stop()
+			this.socket = null
 		},
 		async onMessage(event) {
 			try {
@@ -132,8 +104,6 @@ export default {
 				}
 
 				const data = JSON.parse(event.data)
-				// VoxBento accepts the socket before it checks access, so only a message shows that it works.
-				this.reconnectAttempts = 0
 				if (data.type !== 'caption' && data.type !== 'translated_caption') {
 					return
 				}

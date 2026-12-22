@@ -63,3 +63,9 @@ test('reconnecting slows down but never stops', () => {
 	assert.equal(reconnectDelay(0, () => 0), 750)
 	assert.equal(reconnectDelay(0, () => 1), 1250)
 })
+
+test('reconnecting never waits longer than 15 seconds', () => {
+	assert.equal(reconnectDelay(4, () => 0.9), 15000)
+	assert.equal(reconnectDelay(50, () => 1), 15000)
+	assert.equal(reconnectDelay(4, () => 0), 11250)
+})

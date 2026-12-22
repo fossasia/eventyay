@@ -55,8 +55,10 @@ function withLines(state, lines, maxLines = Infinity) {
 	return { ...state, lines: kept, liveId: isLiveKept ? state.liveId : null }
 }
 
+const MAX_RECONNECT_DELAY_MS = 15000
+
 /** Wait longer after each failure, with some chance so that a full room does not come back all at once. */
 export function reconnectDelay(attempt, random = Math.random) {
-	const base = Math.min(1000 * 2 ** attempt, 15000)
-	return Math.round(base * (0.75 + random() * 0.5))
+	const base = Math.min(1000 * 2 ** attempt, MAX_RECONNECT_DELAY_MS)
+	return Math.min(Math.round(base * (0.75 + random() * 0.5)), MAX_RECONNECT_DELAY_MS)
 }
