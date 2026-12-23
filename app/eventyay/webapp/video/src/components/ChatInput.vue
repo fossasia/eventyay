@@ -359,6 +359,8 @@ export default {
 
 		scheduleMentionSearch (search) {
 			window.clearTimeout(this.autocompleteSearchTimeout)
+			// Show the spinner instead of the previous "No people found" while searching again
+			if (!this.autocomplete.options?.length) this.autocomplete.options = null
 			const sequence = ++this.autocompleteSearchSequence
 			this.autocompleteSearchTimeout = window.setTimeout(() => {
 				this.loadMentionResults(search, 1, sequence)
