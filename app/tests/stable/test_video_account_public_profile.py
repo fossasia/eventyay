@@ -1,8 +1,11 @@
 from datetime import timedelta
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import jwt
 import pytest
 from django.contrib.auth.models import AnonymousUser
+from django.core import signing
 from django.test import RequestFactory, override_settings
 from django.utils import timezone
 from django.utils.html import format_html
@@ -16,6 +19,7 @@ from eventyay.base.services.user import (
     get_public_users,
     get_user,
     list_users,
+    public_display_names,
     publish_video_public_profile,
     publish_video_visibility,
     save_account_public_profile,
@@ -33,12 +37,15 @@ from eventyay.base.public_profile import (
 from eventyay.common.signals import user_dashboard_links
 from eventyay.common.templatetags.event_tags import short_user_label
 from eventyay.eventyay_common.utils import encode_email
-from eventyay.features.live.channels import GROUP_USER
+from eventyay.features.integrations.zoom.views import MeetingView
+from eventyay.features.live.channels import GROUP_EVENT, GROUP_USER
 from eventyay.features.live.exceptions import ConsumerException
+from eventyay.features.live.modules.jitsi import JitsiModule
 
 
 fetch_users = getattr(get_public_users, 'func', get_public_users)
 search_users = getattr(list_users, 'func', list_users)
+read_display_names = getattr(public_display_names, 'func', public_display_names)
 
 
 def _video_user(event, token_id, name, email, show_publicly=False, avatar=None):
@@ -1045,4 +1052,144 @@ def test_first_account_profile_save_keeps_persona_avatar(event):
         persona.refresh_from_db()
         assert account.profile['avatar'] == avatar
         assert persona.profile['avatar'] == avatar
+
+
+@pytest.mark.django_db
+def test_bulk_and_single_payloads_mask_anonymous_alike(event):
+    with scopes_disabled():
+        persona = User.objects.create(
+            event=event,
+            token_id='bulk-mask',
+            show_publicly=True,
+            pretalx_id='SPK1',
+            profile={
+                'display_name': 'Real Stage',
+                'video_public_visibility': VISIBILITY_ANONYMOUS,
+                'avatar': {'url': 'https://example.invalid/real.png'},
+            },
+        )
+        single = persona.serialize_public()
+        bulk = next(row for row in fetch_users(event.id, ids=[persona.id]) if str(row['id']) == str(persona.id))
+        admin = next(
+            row
+            for row in fetch_users(event.id, ids=[persona.id], include_admin_info=True)
+            if str(row['id']) == str(persona.id)
+        )
+    for payload in (single, bulk):
+        assert payload['profile']['display_name'] == 'Anonymous attendee'
+        assert payload['pretalx_id'] is None
+        assert 'Real Stage' not in str(payload)
+        assert 'real.png' not in str(payload)
+    assert admin['profile']['display_name'] == 'Real Stage'
+    assert admin['pretalx_id'] == 'SPK1'
+
+
+@pytest.mark.django_db
+def test_public_persona_without_visibility_key_is_found_by_name(event):
+    with scopes_disabled():
+        persona = _video_user(event, 'legacy-public', 'Findable Legacy', 'legacy-find@example.com', show_publicly=True)
+        found = search_users(event_id=event.id, page=1, page_size=20, search_term='Findable')
+    assert [row['id'] for row in found['results']] == [str(persona.id)]
+    assert found['results'][0]['profile']['display_name'] == 'Findable Legacy'
+
+
+@pytest.mark.django_db
+def test_ticket_only_persona_accepts_the_visibility_enum(event):
+    with scopes_disabled():
+        persona = _video_user(event, 'ticket-only', 'Ticket Name', 'ticket-only@example.com')
+        publish_video_visibility(persona, visibility=VISIBILITY_ANONYMOUS)
+        persona.refresh_from_db()
+    assert persona.profile['video_public_visibility'] == VISIBILITY_ANONYMOUS
+    assert persona.show_publicly is True
+    assert persona.serialize_public()['profile']['display_name'] == 'Anonymous attendee'
+
+
+@pytest.mark.django_db
+def test_cached_call_names_follow_a_later_visibility_change(event):
+    with scopes_disabled():
+        persona = _video_user(event, 'call-name', 'Hand Raiser', 'hand-raiser@example.com', show_publicly=True)
+        assert read_display_names(event.id, [persona.id]) == {str(persona.id): 'Hand Raiser'}
+        publish_video_visibility(persona, visibility=VISIBILITY_ANONYMOUS)
+        assert read_display_names(event.id, [str(persona.id)]) == {str(persona.id): 'Anonymous attendee'}
+        assert read_display_names(event.id, [persona.id], reveal=True) == {str(persona.id): 'Hand Raiser'}
+        assert read_display_names(event.id, ['not-a-number']) == {}
+
+
+@pytest.mark.django_db
+def test_public_profile_change_is_announced_after_commit(event, django_capture_on_commit_callbacks):
+    layer = MagicMock()
+    layer.group_send = AsyncMock()
+    with scopes_disabled():
+        persona = _video_user(event, 'announce', 'Announced', 'announce@example.com', show_publicly=True)
+        with patch('eventyay.base.services.user.get_channel_layer', return_value=layer):
+            with django_capture_on_commit_callbacks() as callbacks:
+                publish_video_visibility(persona, visibility=VISIBILITY_ANONYMOUS)
+            layer.group_send.assert_not_called()
+            for callback in callbacks:
+                if callback.__qualname__.startswith('_schedule_public_profile_invalidation'):
+                    callback()
+    layer.group_send.assert_awaited_once_with(
+        GROUP_EVENT.format(id=event.id),
+        {'type': 'user.public_profile.changed', 'id': str(persona.id)},
+    )
+
+
+@pytest.mark.django_db
+def test_zoom_meeting_uses_the_current_identity(event, user):
+    with scopes_disabled():
+        persona = _video_user(event, 'zoom-later', 'Zoom Name', 'zoom-later@example.com', show_publicly=True)
+        publish_video_visibility(persona, visibility=VISIBILITY_ANONYMOUS)
+    data = signing.dumps(
+        {
+            'mn': 11122233344,
+            'pw': 'pass',
+            'un': 'Zoom Name',
+            'ho': False,
+            'ui': str(persona.pk),
+            'dc': True,
+            'event_id': str(event.id),
+            'client_id': '',
+            'client_secret': '',
+        }
+    )
+    request = RequestFactory().get(f'/zoom/meeting/?data={data}')
+    request.user = user
+    view = MeetingView()
+    view.setup(request)
+    ctx = view.get_context_data()
+    assert ctx['user_name'] == 'Anonymous attendee'
+    assert 'Zoom' not in ctx['zoom_web_url'].split('uname=')[1]
+
+
+@pytest.mark.django_db
+def test_anonymous_jitsi_token_carries_no_email_or_avatar(event):
+    with scopes_disabled():
+        persona = User.objects.create(
+            event=event,
+            token_id='jitsi-anon',
+            email='jitsi-hidden@example.com',
+            profile={
+                'display_name': 'Hidden Caller',
+                'video_public_visibility': VISIBILITY_ANONYMOUS,
+                'avatar': {'url': 'https://example.invalid/caller.png'},
+            },
+        )
+    module = JitsiModule(MagicMock(user=persona))
+    module.module_config = {}
+    secret = 'x' * 32
+    token = module._build_jwt(
+        SimpleNamespace(app_id='app', app_secret=secret, key_id=''),
+        'meet.example.invalid',
+        'room',
+        resolve_join_identity(persona),
+        '',
+        False,
+    )
+    claims = jwt.decode(token, secret, algorithms=['HS256'], audience='jitsi')
+    caller = claims['context']['user']
+    assert caller['name'] == 'Anonymous attendee'
+    assert caller['email'] == ''
+    assert caller['avatar'] == ''
+    assert 'Hidden Caller' not in str(claims)
+
 

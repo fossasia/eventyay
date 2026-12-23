@@ -1158,7 +1158,11 @@ def _schedule_public_profile_invalidation(personas):
     Only ids are sent, so each client reloads the user through ``user.fetch``
     with its own permissions and never receives a stale or unmasked profile.
     """
-    targets = {(user.event_id, user.pk) for user in personas if user.pk and user.event_id}
+    targets = {
+        (user.event_id, user.pk)
+        for user in personas
+        if isinstance(user.pk, int) and isinstance(user.event_id, int)
+    }
     if not targets:
         return
 
