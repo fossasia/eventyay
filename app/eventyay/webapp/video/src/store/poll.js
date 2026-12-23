@@ -1,5 +1,7 @@
 import api from 'lib/api'
 
+const pendingVotes = new Set()
+
 export default {
 	namespaced: true,
 	state: {
@@ -18,69 +20,72 @@ export default {
 				state.polls = await api.call('poll.list', {room: room.id})
 			}
 		},
-		createPoll({state, rootState}, {content, options}) {
+		createPoll({rootState}, {content, options}) {
 			// enumerate poll options order attributes
 			options.forEach((option, index) => option.order = index + 1)
 			return api.call('poll.create', {room: rootState.activeRoom.id, content, options})
 		},
-		updatePoll({state, rootState}, {poll, update}) {
+		updatePoll({rootState}, {poll, update}) {
 			return api.call('poll.update', {room: rootState.activeRoom.id, id: poll.id, ...update})
-			// update handled in create_or_update
-			// TODO error handling
 		},
-		async vote({ state, rootState, dispatch }, { poll, option }) {
+		async vote({ rootState, dispatch }, { poll, option }) {
+			if (pendingVotes.has(poll.id)) return
 			const roomId = rootState.activeRoom.id
-			const run = async () => {
-				await api.call('poll.vote', { room: roomId, id: poll.id, options: [option.id] })
-				poll.answers = [option.id]
+			const previousAnswers = poll.answers
+			pendingVotes.add(poll.id)
+			try {
+				const run = async () => {
+					try {
+						await api.call('poll.vote', { room: roomId, id: poll.id, options: [option.id] })
+						poll.answers = [option.id]
+					} catch (error) {
+						poll.answers = previousAnswers
+						throw error
+					}
+				}
+				const sent = await dispatch('offlineInput/attempt', run, { root: true })
+				if (!sent) return
+			} finally {
+				pendingVotes.delete(poll.id)
 			}
-			const sent = await dispatch('offlineInput/attempt', run, { root: true })
-			if (!sent) return
 		},
-		openPoll({state, rootState}, poll) {
+		openPoll({rootState}, poll) {
 			return api.call('poll.update', {room: rootState.activeRoom.id, id: poll.id, state: 'open'})
-			// update handled in create_or_update
-			// TODO error handling
 		},
-		closePoll({state, rootState}, poll) {
+		closePoll({rootState}, poll) {
 			return api.call('poll.update', {room: rootState.activeRoom.id, id: poll.id, state: 'closed'})
-			// update handled in create_or_update
-			// TODO error handling
 		},
-		redraftPoll({state, rootState}, poll) {
+		redraftPoll({rootState}, poll) {
 			return api.call('poll.update', {room: rootState.activeRoom.id, id: poll.id, state: 'draft'})
-			// update handled in create_or_update
-			// TODO error handling
 		},
-		archivePoll({state, rootState}, poll) {
+		archivePoll({rootState}, poll) {
 			return api.call('poll.update', {room: rootState.activeRoom.id, id: poll.id, state: 'archived', is_pinned: false})
-			// update handled in create_or_update
-			// TODO error handling
 		},
-		unarchivePoll({state, rootState}, poll) {
+		unarchivePoll({rootState}, poll) {
 			return api.call('poll.update', {room: rootState.activeRoom.id, id: poll.id, state: 'open'})
-			// update handled in create_or_update
-			// TODO error handling
 		},
-		archiveAll({state, rootState}) {
-			// just send all updates in parallel
-			for (const poll of state.polls) {
-				api.call('poll.update', {room: rootState.activeRoom.id, id: poll.id, state: 'archived', is_pinned: false})
-			}
+		async archiveAll({state, rootState}) {
+			if (!state.polls?.length) return
+			const roomId = rootState.activeRoom.id
+			const results = await Promise.allSettled(
+				state.polls.map(poll =>
+					api.call('poll.update', {room: roomId, id: poll.id, state: 'archived', is_pinned: false})
+				)
+			)
+			const rejected = results.find(result => result.status === 'rejected')
+			if (rejected) throw rejected.reason
 		},
-		deletePoll({state, rootState}, poll) {
+		deletePoll({rootState}, poll) {
 			return api.call('poll.delete', {room: rootState.activeRoom.id, id: poll.id})
-			// update handled in api::poll.deleted
-			// TODO error handling
 		},
-		pinPoll({state, rootState}, poll) {
+		pinPoll({rootState}, poll) {
 			return api.call('poll.pin', {room: rootState.activeRoom.id, id: poll.id})
 		},
 		// redirect per poll menu unpin to global unpin
 		unpinPoll({dispatch}) {
 			return dispatch('unpinAllPolls')
 		},
-		unpinAllPolls({state, rootState}) {
+		unpinAllPolls({rootState}) {
 			return api.call('poll.unpin', {room: rootState.activeRoom.id})
 		},
 		'api::poll.created_or_updated'({state}, {poll}) {

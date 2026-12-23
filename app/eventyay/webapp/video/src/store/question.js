@@ -1,5 +1,7 @@
 import api from 'lib/api'
 
+const pendingVotes = new Set()
+
 export default {
 	namespaced: true,
 	state: {
@@ -22,6 +24,7 @@ export default {
 			const roomId = rootState.activeRoom.id
 			const run = async () => {
 				const result = await api.call('question.ask', { room: roomId, content: question })
+				if (!state.questions) state.questions = []
 				if (state.questions.some(q => q.id === result.question.id)) return
 				// add own question to the list since we're not getting a broadcast for own questions waiting in mod queue
 				state.questions.push(result.question)
@@ -29,49 +32,60 @@ export default {
 			const sent = await dispatch('offlineInput/attempt', run, { root: true })
 			return sent
 		},
-		async vote({ state, rootState, dispatch }, question) {
+		async vote({ rootState, dispatch }, question) {
+			if (pendingVotes.has(question.id)) return
 			const roomId = rootState.activeRoom.id
+			const previousVoted = question.voted
+			const previousScore = question.score
 			const voted = !question.voted
-			const run = async () => {
-				await api.call('question.vote', { room: roomId, id: question.id, vote: voted })
-				question.voted = voted
+			pendingVotes.add(question.id)
+			try {
+				const run = async () => {
+					try {
+						await api.call('question.vote', { room: roomId, id: question.id, vote: voted })
+						question.voted = voted
+					} catch (error) {
+						question.voted = previousVoted
+						question.score = previousScore
+						throw error
+					}
+				}
+				await dispatch('offlineInput/attempt', run, { root: true })
+			} finally {
+				pendingVotes.delete(question.id)
 			}
-			await dispatch('offlineInput/attempt', run, { root: true })
 		},
-		approveQuestion({state, rootState}, question) {
+		approveQuestion({rootState}, question) {
 			return api.call('question.update', {room: rootState.activeRoom.id, id: question.id, state: 'visible'})
-			// update handled in create_or_update
-			// TODO error handling
 		},
-		archiveQuestion({state, rootState}, question) {
+		archiveQuestion({rootState}, question) {
 			return api.call('question.update', {room: rootState.activeRoom.id, id: question.id, state: 'archived', is_pinned: false})
-			// update handled in create_or_update
-			// TODO error handling
 		},
-		unarchiveQuestion({state, rootState}, question) {
+		unarchiveQuestion({rootState}, question) {
 			return api.call('question.update', {room: rootState.activeRoom.id, id: question.id, state: 'visible'})
-			// update handled in create_or_update
-			// TODO error handling
 		},
-		archiveAll({state, rootState}) {
-			// just send all updates in parallel
-			for (const question of state.questions) {
-				api.call('question.update', {room: rootState.activeRoom.id, id: question.id, state: 'archived', is_pinned: false})
-			}
+		async archiveAll({state, rootState}) {
+			if (!state.questions?.length) return
+			const roomId = rootState.activeRoom.id
+			const results = await Promise.allSettled(
+				state.questions.map(question =>
+					api.call('question.update', {room: roomId, id: question.id, state: 'archived', is_pinned: false})
+				)
+			)
+			const rejected = results.find(result => result.status === 'rejected')
+			if (rejected) throw rejected.reason
 		},
-		deleteQuestion({state, rootState}, question) {
+		deleteQuestion({rootState}, question) {
 			return api.call('question.delete', {room: rootState.activeRoom.id, id: question.id})
-			// update handled in api::question.deleted
-			// TODO error handling
 		},
-		pinQuestion({state, rootState}, question) {
+		pinQuestion({rootState}, question) {
 			return api.call('question.pin', {room: rootState.activeRoom.id, id: question.id})
 		},
 		// redirect per question menu unpin to global unpin
 		unpinQuestion({dispatch}) {
 			return dispatch('unpinAllQuestions')
 		},
-		unpinAllQuestions({state, rootState}) {
+		unpinAllQuestions({rootState}) {
 			return api.call('question.unpin', {room: rootState.activeRoom.id})
 		},
 		'api::question.created_or_updated'({state}, {question}) {

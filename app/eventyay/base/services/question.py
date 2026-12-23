@@ -1,11 +1,36 @@
 from channels.db import database_sync_to_async
 from django.db.models import Exists, OuterRef, Q
 
-from eventyay.base.models.roomquestion import RoomQuestion, QuestionVote
+from eventyay.base.models.roomquestion import QuestionVote, RoomQuestion
+
+
+MAX_QUESTION_LENGTH = 1000
+
+
+class QuestionValidationError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def validate_question_content(content):
+    if not isinstance(content, str):
+        raise QuestionValidationError('question.empty', 'Question cannot be empty.')
+    cleaned = content.strip()
+    if not cleaned:
+        raise QuestionValidationError('question.empty', 'Question cannot be empty.')
+    if len(cleaned) > MAX_QUESTION_LENGTH:
+        raise QuestionValidationError(
+            'question.too_long',
+            f'Question must be at most {MAX_QUESTION_LENGTH} characters.',
+        )
+    return cleaned
 
 
 @database_sync_to_async
 def create_question(**kwargs):
+    kwargs['content'] = validate_question_content(kwargs.get('content'))
     new = RoomQuestion.objects.create(**kwargs)
     return new.serialize_public()
 
@@ -35,18 +60,16 @@ def get_questions(room, add_by_user=None, for_user=None, **kwargs):
     elif kwargs:
         questions = questions.filter(**kwargs)
     if for_user:
-        subquery = QuestionVote.objects.filter(
-            question_id=OuterRef("pk"), sender=for_user
-        )
+        subquery = QuestionVote.objects.filter(question_id=OuterRef('pk'), sender=for_user)
         questions = questions.annotate(_voted=Exists(subquery))
-    return [
-        question.serialize_public(voted_state=bool(for_user)) for question in questions
-    ]
+    return [question.serialize_public(voted_state=bool(for_user)) for question in questions]
 
 
 @database_sync_to_async
 def update_question(**kwargs):
-    question = RoomQuestion.objects.get(pk=kwargs["id"], room=kwargs["room"])
+    if 'content' in kwargs:
+        kwargs['content'] = validate_question_content(kwargs['content'])
+    question = RoomQuestion.objects.get(pk=kwargs['id'], room=kwargs['room'])
     for key, value in kwargs.items():
         setattr(question, key, value)
     question.save()
@@ -55,7 +78,7 @@ def update_question(**kwargs):
 
 @database_sync_to_async
 def delete_question(**kwargs):
-    RoomQuestion.objects.all().filter(pk=kwargs["id"], room=kwargs["room"]).delete()
+    RoomQuestion.objects.all().filter(pk=kwargs['id'], room=kwargs['room']).delete()
     return True
 
 
