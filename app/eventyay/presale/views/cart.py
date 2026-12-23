@@ -599,7 +599,7 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
         context['max_times'] = self.voucher.max_usages - self.voucher.redeemed
 
         # Fetch all products
-        products, display_add_to_cart = get_grouped_products(
+        products, _display_add_to_cart = get_grouped_products(
             self.request.event,
             self.subevent,
             voucher=self.voucher,
@@ -628,7 +628,7 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
         context['seating_available'] = self.request.event.settings.seating_choice and self.voucher.seating_available(
             self.subevent
         )
-        context['display_add_to_cart'] = display_add_to_cart or context['seating_available']
+        context['display_add_to_cart'] = context['options'] > 0 or context['seating_available']
 
         context['new_tab'] = (
             'require_cookie' in self.request.GET and settings.SESSION_COOKIE_NAME not in self.request.COOKIES

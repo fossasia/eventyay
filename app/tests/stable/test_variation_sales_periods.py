@@ -1195,6 +1195,25 @@ def test_voucher_page_no_sale_dates_single_variant_and_quota_bypass(
 
 
 @pytest.mark.django_db
+def test_voucher_quota_excludes_only_active_variant(client, event, variation_cart_setup):
+    with scope(organizer=event.organizer, event=event):
+        blue = variation_cart_setup.shirt_blue
+        blue.available_from = now() + timedelta(days=5)
+        blue.save(update_fields=['available_from'])
+        quota = Quota.objects.create(event=event, name='Blue only', size=5)
+        quota.products.add(variation_cart_setup.shirt)
+        quota.variations.add(blue)
+        voucher = Voucher.objects.create(event=event, code='BLUEONLY', quota=quota)
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher.code}', secure=True)
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert _compact_row_by_name(soup, 'Red') is None
+    assert _compact_row_by_name(soup, 'Blue') is not None
+    assert soup.select_one('#btn-add-to-cart') is None
+
+
+@pytest.mark.django_db
 def test_voucher_page_multidate_subevent_allfree_and_seating(client, event, variation_cart_setup):
     """Multi-date subevent pricing, allfree CTA calculation, and seat selection work on voucher redemption."""
     with scope(organizer=event.organizer, event=event):
