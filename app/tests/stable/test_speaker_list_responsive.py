@@ -186,15 +186,22 @@ def test_speaker_list_css_removes_desktop_horizontal_scroll_and_truncation():
     css = LAYOUT_CSS_PATH.read_text(encoding='utf-8')
     rules = _collect_css_declarations(css)
 
-    assert rules[(None, '#page-content')]['min-width'] == '0'
-    assert rules[(None, '.talk-list-table-scroll')]['overflow-x'] == 'visible'
+    assert 'min-width' not in rules[(None, '#page-content')]
+    assert 'overflow-x' not in rules[(None, '.talk-list-table-scroll')]
     assert rules[(None, '.speaker-list-table thead th')]['white-space'] == 'normal'
     assert rules[(None, '.speaker-list-table thead th')]['overflow-wrap'] == 'break-word'
     assert rules[(None, '.speaker-header-controls')]['white-space'] == 'nowrap'
     assert rules[(None, '.speaker-list-table .speaker-sessions-cell')]['white-space'] == 'normal'
     assert rules[(None, '.speaker-list-table .speaker-sessions-cell')]['overflow-wrap'] == 'anywhere'
+    assert 'word-break' not in rules[(None, '.speaker-list-table .speaker-sessions-cell')]
     assert rules[(None, '.speaker-session-list a')]['white-space'] == 'normal'
     assert rules[(None, '.speaker-session-list a')]['overflow-wrap'] == 'anywhere'
+    assert 'word-break' not in rules[(None, '.speaker-session-list a')]
+    assert rules[(None, '.submission-bulk-form .checkbox-column')]['min-width'] == '3rem'
+    assert rules[(None, '.speaker-list-table .checkbox-column')]['min-width'] == '2.25rem'
+    choices_inner = rules[(None, '#page-content .speaker-list-filters .search-form.filter-form > .form-group .choices__inner')]
+    assert choices_inner['min-height'] == '2.5rem'
+    assert choices_inner['height'] == 'auto'
 
     desktop_media = '(min-width: 769px)'
     desktop_table = rules[(desktop_media, '.speaker-list-table')]
@@ -203,8 +210,9 @@ def test_speaker_list_css_removes_desktop_horizontal_scroll_and_truncation():
     assert 'min-width' not in desktop_table
     assert 'min-width' not in rules.get((desktop_media, '.speaker-list-table--selectable'), {})
     assert not _has_declaration(rules, '.speaker-list-table--selectable', 'min-width')
+    assert rules[(desktop_media, '.talk-list-table-scroll')]['overflow-x'] == 'auto'
 
-    assert rules[(desktop_media, '#page-content .speaker-list-filters .search-form.filter-form')]['display'] == 'flex'
+    assert rules[(desktop_media, '#page-content .speaker-list-filters .search-form.filter-form')]['flex-wrap'] == 'wrap'
     desktop_count_th = rules[(desktop_media, '.speaker-list-table th.speaker-list-count-col')]
     assert desktop_count_th['width'] == '1%'
     assert desktop_count_th['text-align'] == 'center'
@@ -220,6 +228,7 @@ def test_speaker_list_css_removes_desktop_horizontal_scroll_and_truncation():
     desktop_name_link = rules[(desktop_media, '.speaker-list-table td.speaker-list-name-cell a')]
     assert desktop_name_link['white-space'] == 'normal'
     assert desktop_name_link['overflow-wrap'] == 'anywhere'
+    assert 'word-break' not in desktop_name_link
     assert 'text-overflow' not in desktop_name_link
 
     tablet_media = '(min-width: 769px) and (max-width: 1024px)'
@@ -232,7 +241,6 @@ def test_speaker_list_css_removes_desktop_horizontal_scroll_and_truncation():
     assert ('(min-width: 1100px)', '.speaker-list-table th.speaker-list-featured-col') not in rules
     assert rules[('(min-width: 769px) and (max-width: 1400px)', '.speaker-action-label--long')]['display'] == 'none'
     assert rules[('(min-width: 769px) and (max-width: 1400px)', '.speaker-action-label--short')]['display'] == 'inline'
-    assert rules[('(max-width: 768px)', '#page-content .talk-list-table-scroll')]['overflow-x'] == 'visible'
     assert (
         rules[('(max-width: 768px)', '#page-content .speaker-list-filters .search-form.filter-form')]['flex-direction']
         == 'column'
