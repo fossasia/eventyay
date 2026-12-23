@@ -4,6 +4,7 @@ from drf_spectacular.utils import extend_schema_field
 from i18nfield.rest_framework import I18nAwareModelSerializer
 from i18nfield.strings import LazyI18nString
 from rest_framework.serializers import (
+    BooleanField,
     CharField,
     ModelSerializer,
     SerializerMethodField,
@@ -41,6 +42,30 @@ from eventyay.talk_rules.submission import (
     can_see_stored_featured_speaker_flags,
     get_request_team,
 )
+
+
+def reviewer_speaker_privacy(request, event) -> tuple[bool, bool]:
+    """Return cached (hide_names, hide_emails) for an authenticated user on an event."""
+    if not request or not event:
+        return (False, False)
+    user = getattr(request, 'user', None)
+    if not user or not user.is_authenticated:
+        return (False, False)
+    cache = getattr(request, '_legacy_reviewer_speaker_privacy', None)
+    if cache is None:
+        cache = {}
+        request._legacy_reviewer_speaker_privacy = cache
+    cache_key = (user.pk, event.pk)
+    if cache_key not in cache:
+        reviewer_only = is_reviewer_only_for_event(user, event)
+        hide_names = bool(
+            enforces_hide_speaker_names(user, event) or (reviewer_only and not can_view_speaker_names(user, event))
+        )
+        hide_emails = bool(
+            enforces_hide_speaker_emails(user, event) or (reviewer_only and not can_view_speaker_emails(user, event))
+        )
+        cache[cache_key] = (hide_names, hide_emails)
+    return cache[cache_key]
 
 
 class LegacySubmitterSerializer(ModelSerializer):
@@ -119,12 +144,9 @@ class LegacySubmitterOrgaSerializer(LegacySubmitterSerializer):
         data = super().to_representation(instance)
         request = self.context.get('request')
         event = self.event or getattr(instance, 'event', None)
-        if event and request and request.user.is_authenticated:
-            hide_emails = enforces_hide_speaker_emails(request.user, event) or (
-                is_reviewer_only_for_event(request.user, event) and not can_view_speaker_emails(request.user, event)
-            )
-            if hide_emails:
-                data.pop('email', None)
+        _, hide_emails = reviewer_speaker_privacy(request, event)
+        if hide_emails:
+            data.pop('email', None)
         return data
 
     class Meta(LegacySubmitterSerializer.Meta):
@@ -181,10 +203,8 @@ class LegacySpeakerSerializer(ModelSerializer):
             return False
         if not user.has_perm('base.orga_list_submission', event):
             return False
-        return bool(
-            enforces_hide_speaker_names(user, event)
-            or (is_reviewer_only_for_event(user, event) and not can_view_speaker_names(user, event))
-        )
+        hide_names, _ = reviewer_speaker_privacy(request, event)
+        return hide_names
 
     def visible_schedule_talks(self, event):
         return event.current_schedule.talks.filter(is_visible=True)
@@ -290,20 +310,14 @@ class LegacySpeakerReviewerSerializer(LegacySpeakerOrgaSerializer):
         data = super().to_representation(instance)
         request = self.context.get('request')
         event = self.event or getattr(instance, 'event', None)
-        if event and request and request.user.is_authenticated:
-            hide_names = enforces_hide_speaker_names(request.user, event) or (
-                is_reviewer_only_for_event(request.user, event) and not can_view_speaker_names(request.user, event)
-            )
-            hide_emails = enforces_hide_speaker_emails(request.user, event) or (
-                is_reviewer_only_for_event(request.user, event) and not can_view_speaker_emails(request.user, event)
-            )
-            if hide_names:
-                data.pop('name', None)
-                data.pop('email', None)
-                data.pop('biography', None)
-                data.pop('avatar', None)
-            elif hide_emails:
-                data.pop('email', None)
+        hide_names, hide_emails = reviewer_speaker_privacy(request, event)
+        if hide_names:
+            data.pop('name', None)
+            data.pop('email', None)
+            data.pop('biography', None)
+            data.pop('avatar', None)
+        elif hide_emails:
+            data.pop('email', None)
         return data
 
     class Meta(LegacySpeakerOrgaSerializer.Meta):
@@ -384,10 +398,7 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
             and user.is_authenticated
             and event
             and user.has_perm('base.orga_list_submission', event)
-            and (
-                enforces_hide_speaker_names(user, event)
-                or (is_reviewer_only_for_event(user, event) and not can_view_speaker_names(user, event))
-            )
+            and reviewer_speaker_privacy(request, event)[0]
         )
         is_featured_visible = (
             not is_anon
@@ -500,6 +511,7 @@ class LegacySubmissionOrgaSerializer(LegacySubmissionSerializer):
     tags = SerializerMethodField()
     tag_ids = SerializerMethodField()
     created = SerializerMethodField()
+    is_featured = BooleanField(required=False)
 
     speaker_serializer_class = LegacySubmitterOrgaSerializer
 

@@ -391,6 +391,29 @@ def test_organizer_patch_is_featured(organizer_client, featured_setup, team):
 
 
 @pytest.mark.django_db
+def test_legacy_organizer_patch_is_featured(organizer_client, featured_setup, team):
+    """Organizer can update is_featured via PATCH on the legacy submission endpoint."""
+    team.can_change_submissions = True
+    team.save()
+
+    event = featured_setup['event']
+    sub3 = featured_setup['sub3']
+    assert sub3.is_featured is False
+
+    url = f'{event.api_urls.submissions}{sub3.code}/'
+    resp = organizer_client.patch(
+        url,
+        data=json.dumps({'is_featured': True}),
+        content_type='application/json',
+        headers={'eventyay-version': LEGACY},
+    )
+    assert resp.status_code == 200
+    sub3.refresh_from_db()
+    assert sub3.is_featured is True
+    assert json.loads(resp.text)['is_featured'] is True
+
+
+@pytest.mark.django_db
 def test_legacy_biography_and_avatar_privacy(client, organizer_client, featured_setup, team):
     """Legacy speaker list and nested submitter respect public_biography and public_avatar flags."""
     team.can_change_submissions = True
@@ -805,7 +828,8 @@ def test_legacy_nested_speaker_uses_event_display_name(client, featured_setup):
     alice = next(item for item in featured['speakers'] if item['code'] == user1.code)
     assert alice['name'] == 'Alice On Stage'
     hidden = next(item for item in featured['speakers'] if item['code'] == removed.code)
-    assert not hidden.get('name')
+    assert hidden['name'] == 'Removed speaker'
+    assert hidden['name'] != 'Account Name'
     assert not hidden.get('biography')
 
 
