@@ -944,6 +944,8 @@ $(function () {
             reorderMode: 'animate'
         }
     );
+    document.documentElement.dataset.eventyayFormsetsReady = 'true';
+    document.dispatchEvent(new Event('eventyay:formsets-ready'));
     $("[data-formset]").on("formAdded", "div", function (event) {
         form_handlers($(event.target));
     });
