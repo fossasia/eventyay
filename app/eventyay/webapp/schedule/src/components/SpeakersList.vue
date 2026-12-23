@@ -119,9 +119,13 @@
 						span.separator(v-if="s_idx < speaker.sessions.length - 1") ,&nbsp;
 	.speakers-details(v-else-if="filteredSpeakers.length && activeViewMode === 'details'")
 		.featured-speakers-grid(ref="featuredSpeakersGrid", :style="featuredGridStyle")
-			.featured-speaker-row(v-for="(row, rowIndex) in featuredRows", :key="rowIndex")
+			.featured-speaker-row(v-for="(row, rowIndex) in featuredRows", :key="(row[0] && (row[0].code || row[0].id)) || rowIndex")
 				.featured-speaker-column(v-for="speaker in row", :key="speaker.code")
-					details.featured-speaker-card
+					details.featured-speaker-card(
+						:open="isFeaturedSpeakerOpen(speaker)",
+						:data-speaker-code="speaker.code || speaker.id",
+						@toggle="onFeaturedSpeakerToggle(speaker, $event)"
+					)
 						summary.featured-speaker-summary
 							.thumbnail
 								img(
@@ -136,9 +140,9 @@
 										path(fill="currentColor", d="M12,1A5.8,5.8 0 0,1 17.8,6.8A5.8,5.8 0 0,1 12,12.6A5.8,5.8 0 0,1 6.2,6.8A5.8,5.8 0 0,1 12,1M12,15C18.63,15 24,17.67 24,21V23H0V21C0,17.67 5.37,15 12,15Z")
 								.caption.text-center
 									h4.speaker-name-caption
-										span.speaker-clamp {{ speaker.name || t.speaker_fallback }}
+										span.speaker-wrap {{ speaker.name || t.speaker_fallback }}
 									p.speaker-role-caption(v-if="speaker.speaker_role")
-										span.speaker-clamp {{ speaker.speaker_role }}
+										span.speaker-wrap {{ speaker.speaker_role }}
 									markdown-content.featured-speaker-preview-bio(v-if="speaker.biography", :markdown="speaker.biography")
 							.featured-speaker-social-row
 								speaker-social-links(:links="speaker.social_links", alignment="flex-start")
@@ -266,6 +270,7 @@ export default {
 			speakersGridWidth: 0,
 			featuredCardWidth: 360,
 			mobileMoreOpen: false,
+			openFeaturedSpeakers: {},
 			selectedLanguages: [],
 			selectedTracks: [],
 			metaData: null,
@@ -416,12 +421,18 @@ export default {
 			if (available >= 480) return 2
 			return 1
 		},
+		featuredColumnCount() {
+			return Math.min(this.featuredColumnCapacity, Math.max(this.filteredSpeakers.length, 1))
+		},
 		featuredGridStyle() {
-			return {'--speaker-columns': this.featuredColumnCapacity}
+			return {
+				'--speaker-columns': this.featuredColumnCount,
+				'--speaker-capacity': this.featuredColumnCapacity,
+			}
 		},
 		featuredRows() {
 			const speakers = this.filteredSpeakers
-			const count = this.featuredColumnCapacity
+			const count = this.featuredColumnCount
 			const rows = []
 			for (let index = 0; index < speakers.length; index += count) {
 				rows.push(speakers.slice(index, index + count))
@@ -607,12 +618,13 @@ export default {
 				})()
 
 			if (this.$refs.featuredSpeakersGrid) {
-				const openDetails = this.$refs.featuredSpeakersGrid.querySelectorAll('details.featured-speaker-card[open]')
-				openDetails.forEach(details => {
-					if (!path.includes(details)) {
-						details.removeAttribute('open')
-					}
+				const nextOpen = {}
+				Object.keys(this.openFeaturedSpeakers).forEach(key => {
+					const details = Array.from(this.$refs.featuredSpeakersGrid.querySelectorAll('details.featured-speaker-card'))
+						.find(el => el.dataset.speakerCode === key)
+					if (details && path.includes(details)) nextOpen[key] = true
 				})
+				this.openFeaturedSpeakers = nextOpen
 			}
 
 			if (path.includes(this.$el)) return
@@ -804,6 +816,21 @@ export default {
 		toggleView() {
 			this.activeViewMode = this.activeViewMode === 'list' ? 'details' : 'list'
 			this.observeFeaturedSpeakersGrid()
+		},
+		speakerCardKey(speaker) {
+			return speaker?.code || speaker?.id || ''
+		},
+		isFeaturedSpeakerOpen(speaker) {
+			const key = this.speakerCardKey(speaker)
+			return Boolean(key && this.openFeaturedSpeakers[key])
+		},
+		onFeaturedSpeakerToggle(speaker, event) {
+			const key = this.speakerCardKey(speaker)
+			if (!key) return
+			const next = { ...this.openFeaturedSpeakers }
+			if (event?.target?.open) next[key] = true
+			else delete next[key]
+			this.openFeaturedSpeakers = next
 		},
 		syncFeaturedCardWidth() {
 			this.featuredCardWidth = window.matchMedia('(min-width: 768px)').matches ? 360 : 400
@@ -1073,9 +1100,10 @@ export default {
 
 		.featured-speaker-row
 			display: grid
-			grid-template-columns: repeat(var(--speaker-columns, 4), minmax(0, 1fr))
+			grid-template-columns: repeat(var(--speaker-columns, 4), minmax(0, 400px))
 			gap: 18px
 			align-items: stretch
+			justify-content: flex-start
 			width: 100%
 			min-width: 0
 			box-sizing: border-box
@@ -1084,6 +1112,7 @@ export default {
 
 		.featured-speaker-column
 			min-width: 0
+			max-width: 400px
 			display: flex
 
 		.featured-speaker-card
@@ -1094,7 +1123,7 @@ export default {
 			flex-direction: column
 			border-radius: 6px
 			overflow: hidden
-			background: var(--color-bg, $clr-white)
+			background: $clr-white
 			color: var(--color-text, rgb(13, 15, 16))
 			border: 1px solid $clr-grey-300
 
@@ -1131,7 +1160,7 @@ export default {
 						font-size: 14px
 						line-height: 1.3
 						overflow-wrap: anywhere
-					.speaker-clamp
+					.speaker-wrap
 						display: block
 						white-space: normal
 						overflow: visible
@@ -1154,6 +1183,9 @@ export default {
 									margin-top: 0
 								&:last-child
 									margin-bottom: 0
+							pre
+								color: rgb(13, 15, 16)
+								background: #f5f5f5
 
 		.featured-speaker-card[open] .featured-speaker-summary .thumbnail .caption .featured-speaker-preview-bio
 			display: block
@@ -1169,8 +1201,8 @@ export default {
 			display: flex
 			align-items: center
 			justify-content: center
-			background: unquote("color-mix(in srgb, currentColor 8%, var(--color-bg, #f5f5f5))")
-			color: unquote("color-mix(in srgb, currentColor 45%, transparent)")
+			background: $clr-grey-100
+			color: $clr-grey-500
 			svg
 				width: 45%
 				height: 45%
@@ -1178,7 +1210,7 @@ export default {
 		.featured-speaker-details
 			margin-top: 8px
 			padding: 12px
-			background: unquote("color-mix(in srgb, currentColor 5%, var(--color-bg, #ffffff))")
+			background: $clr-grey-100
 			border-top: 1px solid $clr-grey-300
 
 		.featured-speaker-divider
@@ -1266,6 +1298,9 @@ export default {
 			cursor: pointer
 			&:hover
 				text-decoration: underline
+	&:not(.is-embedded)
+		.speakers-details .featured-speaker-column
+			max-width: calc((100% - (18px * (var(--speaker-capacity, 4) - 1))) / var(--speaker-capacity, 4))
 	.speaker-card
 		display: flex
 		align-items: flex-start
@@ -1274,11 +1309,11 @@ export default {
 		border: 1px solid $clr-grey-300
 		border-radius: 6px
 		text-decoration: none
-		background: var(--color-bg, $clr-white)
+		background: $clr-white
 		color: var(--color-text, rgb(13, 15, 16))
 		cursor: pointer
 		&:hover
-			background-color: unquote("color-mix(in srgb, currentColor 5%, var(--color-bg, #ffffff))")
+			background-color: $clr-grey-100
 			.name
 				color: var(--pretalx-clr-primary, var(--clr-primary))
 				text-decoration: underline
@@ -1331,6 +1366,9 @@ export default {
 						margin-top: 0
 					&:last-child
 						margin-bottom: 0
+				pre
+					color: rgb(13, 15, 16)
+					background: #f5f5f5
 		.sessions-list
 			font-size: 13px
 			color: inherit
@@ -1381,8 +1419,13 @@ export default {
 			gap: 12px
 		.speakers-details .featured-speaker-row
 			gap: 12px
+			grid-template-columns: repeat(var(--speaker-columns, 1), minmax(0, 1fr))
+			justify-content: center
 		.speakers-details .featured-speaker-column
 			min-width: 0
+			max-width: 100%
+		&:not(.is-embedded) .speakers-details .featured-speaker-column
+			max-width: 100%
 		.speakers-details .featured-speaker-card
 			min-width: 0
 			max-width: 100%

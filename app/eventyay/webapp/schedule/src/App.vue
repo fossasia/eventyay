@@ -2152,12 +2152,10 @@ export default {
 	color: var(--color-text, inherit)
 
 :host(:fullscreen)
-	background: var(--color-bg, #fff)
-	color: var(--color-text, rgb(13, 15, 16))
+	background: #fff
 	overflow: auto
 :host(:-webkit-full-screen)
-	background: var(--color-bg, #fff)
-	color: var(--color-text, rgb(13, 15, 16))
+	background: #fff
 	overflow: auto
 
 .pretalx-schedule
@@ -2167,8 +2165,7 @@ export default {
 	font-size: 14px
 	--pretalx-clr-text: var(--color-text, rgb(13, 15, 16))
 	fullscreen-root()
-		background: var(--color-bg, #fff)
-		color: var(--color-text, rgb(13, 15, 16))
+		background: #fff
 		padding: 0 8px
 		margin: 0
 		box-sizing: border-box
