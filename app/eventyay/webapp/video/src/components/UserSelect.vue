@@ -21,6 +21,7 @@
 				span.inactive-label(v-if="user.moderation_state === 'banned'") {{ $t('banned') }}
 				span.inactive-label(v-else-if="user.moderation_state === 'silenced'") {{ $t('silenced') }}
 				span.inactive-label(v-else-if="user.inactive") {{ $t('inactive') }}
+		.no-results(v-if="!nextPage && !results.length") {{ $t('No people found. People with a private profile may not be listed.') }}
 		infinite-scroll(v-if="nextPage", :loading="loading", @load="loadPage")
 </template>
 <script>
@@ -32,7 +33,6 @@
 // - rewrite with contenteditable?
 // - debounce search
 // - search placeholder
-// - CtA on empty results and "nothing found"
 import api from 'lib/api'
 import Avatar from 'components/Avatar'
 import InfiniteScroll from './InfiniteScroll'
@@ -178,6 +178,9 @@ export default {
 	.search-results
 		flex: 1
 		min-height: 0
+		.no-results
+			padding: 8px 16px
+			color: $clr-secondary-text-light
 		.user
 			display: flex
 			align-items: center

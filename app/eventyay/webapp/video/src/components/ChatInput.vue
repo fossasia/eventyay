@@ -29,6 +29,7 @@
 				.user(v-for="(option, index) of autocomplete.options", :key="option.id", :class="{selected: index === autocomplete.selected}", :title="option.profile.display_name", @mouseover="selectMention(index)", @click.stop="handleMention")
 					avatar(:user="option", :size="24")
 					.name {{ option.profile.display_name }}
+				.no-results(v-if="!autocomplete.options.length") {{ $t('No people found. People with a private profile may not be listed.') }}
 				button.load-more(v-if="autocomplete.nextPage", type="button", :disabled="autocomplete.loading", @click.stop="loadMoreMentionResults")
 					bunt-progress-circular(v-if="autocomplete.loading", size="small", role="status", :aria-label="$t('Loading')")
 					template(v-else) {{ $t('More') }}
@@ -662,7 +663,7 @@ export default {
 		width: 240px
 		display: flex
 		flex-direction: column
-		height: calc(32px * 20)
+		max-height: calc(32px * 20)
 		overflow-y: auto
 		.user
 			display: flex
@@ -681,6 +682,10 @@ export default {
 				padding: 1px
 			.name
 				ellipsis()
+		.no-results
+			padding: 8px 12px
+			color: $clr-secondary-text-light
+			font-size: 14px
 		.load-more
 			height: 32px
 			flex-shrink: 0
