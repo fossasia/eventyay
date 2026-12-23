@@ -28,7 +28,11 @@ export default {
 			timeUntilStart: 0,
 			countdownInterval: null,
 			fetching: false,
-			applyingStart: false
+			fetchingRoomId: null,
+			applyingStart: false,
+			roomGeneration: 0,
+			requestToken: 0,
+			isUnmounted: false
 		}
 	},
 	computed: {
@@ -56,13 +60,14 @@ export default {
 	},
 	watch: {
 		room: {
-			handler: 'fetchNextStream',
+			handler: 'onRoomChange',
 			immediate: true
 		},
 		upcomingStream() {
 			this.startCountdownTimer()
 		},
 		'room.upcomingStream'(stream) {
+			if (this.isUnmounted) return
 			if (stream === this.upcomingStream) return
 			if (this.isStreamUpcoming(stream)) {
 				this.upcomingStream = stream
@@ -75,37 +80,87 @@ export default {
 	},
 	created() {
 		this.startCountdownTimer()
-		document.addEventListener('visibilitychange', this.onVisibilityChange)
+		if (typeof document !== 'undefined') {
+			document.addEventListener('visibilitychange', this.onVisibilityChange)
+		}
 	},
 	beforeUnmount() {
+		this.isUnmounted = true
+		this.roomGeneration += 1
+		this.requestToken += 1
+		this.fetching = false
+		this.fetchingRoomId = null
+		this.applyingStart = false
 		if (this.countdownInterval) {
 			clearInterval(this.countdownInterval)
+			this.countdownInterval = null
 		}
-		document.removeEventListener('visibilitychange', this.onVisibilityChange)
+		if (typeof document !== 'undefined') {
+			document.removeEventListener('visibilitychange', this.onVisibilityChange)
+		}
 	},
 	methods: {
 		getTickIntervalMs() {
 			if (!this.upcomingStream) return 5000
+			if (typeof document === 'undefined') return 250
 			return document.visibilityState === 'visible' ? 250 : 5000
 		},
 		startCountdownTimer() {
+			if (this.isUnmounted) return
 			const intervalMs = this.getTickIntervalMs()
 			if (this.countdownInterval) {
 				clearInterval(this.countdownInterval)
+				this.countdownInterval = null
 			}
 			this.countdownInterval = setInterval(() => {
 				this.updateCountdown()
 			}, intervalMs)
 		},
 		onVisibilityChange() {
+			if (this.isUnmounted) return
 			this.startCountdownTimer()
 			this.updateCountdown()
+		},
+		isCurrentRoomGeneration(roomGeneration, roomId) {
+			return (
+				!this.isUnmounted &&
+				this.roomGeneration === roomGeneration &&
+				this.room?.id === roomId
+			)
+		},
+		isCurrentRequest(requestToken, roomGeneration, roomId) {
+			return (
+				this.isCurrentRoomGeneration(roomGeneration, roomId) &&
+				this.requestToken === requestToken
+			)
+		},
+		onRoomChange(newRoom, oldRoom) {
+			if (this.isUnmounted) return
+			const nextRoomId = newRoom?.id ?? null
+			const prevRoomId = oldRoom?.id ?? null
+			if (nextRoomId !== prevRoomId || !oldRoom) {
+				this.roomGeneration += 1
+				this.requestToken += 1
+				this.fetching = false
+				this.fetchingRoomId = null
+				this.applyingStart = false
+				const initialStream = newRoom?.upcomingStream
+				if (this.isStreamUpcoming(initialStream)) {
+					this.upcomingStream = initialStream
+					this.updateCountdown()
+				} else {
+					this.upcomingStream = null
+					this.timeUntilStart = 0
+				}
+			}
+			this.fetchNextStream()
 		},
 		isStreamUpcoming(stream) {
 			if (!stream || !stream.start_time) return false
 			return secondsUntilStart(stream.start_time, moment.now()) > 0
 		},
 		syncUpcoming(stream) {
+			if (this.isUnmounted) return
 			this.upcomingStream = stream
 			if (!this.room?.id) return
 			this.$store.commit('setRoomUpcomingStream', {
@@ -116,21 +171,29 @@ export default {
 			this.$store.dispatch('scheduleStreamBoundary', this.room.id)
 		},
 		clearStream() {
+			if (this.isUnmounted) return
 			this.syncUpcoming(null)
 			this.timeUntilStart = 0
 		},
 		async fetchNextStream() {
-			if (!this.room?.id || this.fetching) return
+			const roomId = this.room?.id
+			if (!roomId || this.isUnmounted) return
+			if (this.fetching && this.fetchingRoomId === roomId) return
 
+			const requestToken = ++this.requestToken
+			const roomGeneration = this.roomGeneration
 			this.fetching = true
+			this.fetchingRoomId = roomId
 			try {
 				const { organizer, event } = this.$store.getters.eventRouting
 				if (!organizer || !event) {
-					this.clearStream()
+					if (this.isCurrentRequest(requestToken, roomGeneration, roomId)) {
+						this.clearStream()
+					}
 					return
 				}
 
-				const url = `/api/v1/organizers/${encodeURIComponent(organizer)}/events/${encodeURIComponent(event)}/rooms/${this.room.id}/streams/next`
+				const url = `/api/v1/organizers/${encodeURIComponent(organizer)}/events/${encodeURIComponent(event)}/rooms/${roomId}/streams/next`
 				const authHeader = api._config.token
 					? `Bearer ${api._config.token}`
 					: api._config.clientId
@@ -140,8 +203,11 @@ export default {
 				if (authHeader) headers.Authorization = authHeader
 
 				const response = await fetch(url, { headers, credentials: 'include', cache: 'no-store' })
+				if (!this.isCurrentRequest(requestToken, roomGeneration, roomId)) return
+
 				if (response.ok) {
 					const stream = await response.json()
+					if (!this.isCurrentRequest(requestToken, roomGeneration, roomId)) return
 					if (this.isStreamUpcoming(stream)) {
 						this.syncUpcoming(stream)
 						this.updateCountdown()
@@ -152,15 +218,21 @@ export default {
 					this.clearStream()
 				}
 			} catch (error) {
+				if (!this.isCurrentRequest(requestToken, roomGeneration, roomId)) return
 				console.warn('Failed to load the next scheduled stream', error)
 				this.clearStream()
 			} finally {
-				this.fetching = false
+				if (this.requestToken === requestToken && !this.isUnmounted) {
+					this.fetching = false
+					this.fetchingRoomId = null
+				}
 			}
 		},
 		async updateCountdown() {
-			if (!this.upcomingStream) {
-				this.timeUntilStart = 0
+			if (this.isUnmounted || !this.upcomingStream) {
+				if (!this.isUnmounted) {
+					this.timeUntilStart = 0
+				}
 				return
 			}
 			const nowMs = moment.now()
@@ -173,9 +245,10 @@ export default {
 
 			if (remaining === 0) {
 				if (this.applyingStart) return
+				const roomId = this.room?.id
+				const roomGeneration = this.roomGeneration
 				this.applyingStart = true
 				const started = this.upcomingStream
-				const roomId = this.room?.id
 				const endMs = started?.end_time ? Date.parse(started.end_time) : NaN
 				const stillActive = !Number.isFinite(endMs) || endMs > nowMs
 				this.upcomingStream = null
@@ -185,20 +258,27 @@ export default {
 						try {
 							await this.$store.dispatch('fetchCurrentStream', roomId)
 						} catch (error) {
+							if (!this.isCurrentRoomGeneration(roomGeneration, roomId)) return
 							console.warn('Failed to load the current scheduled stream', error)
 						}
+						if (!this.isCurrentRoomGeneration(roomGeneration, roomId)) return
 						const room = this.$store.state.rooms?.find(item => item.id === roomId)
 						if (!room?.currentStream?.url) {
 							this.$store.commit('setRoomCurrentStream', { roomId, stream: started })
 							this.$store.dispatch('scheduleStreamBoundary', roomId)
 						}
 					}
-					this.clearStream()
+					if (!this.isCurrentRoomGeneration(roomGeneration, roomId)) return
+					if (!this.upcomingStream || this.upcomingStream === started) {
+						this.clearStream()
+					}
 					if (!this.fetching) {
 						this.fetchNextStream()
 					}
 				} finally {
-					this.applyingStart = false
+					if (this.isCurrentRoomGeneration(roomGeneration, roomId)) {
+						this.applyingStart = false
+					}
 				}
 			}
 		}
