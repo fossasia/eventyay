@@ -1,10 +1,14 @@
 import json
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 from django.test import override_settings
 from django.urls import reverse
 from django_scopes import scopes_disabled
 
+import eventyay
 from eventyay.base.models import Team, User
 from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.eventyay_common.utils import suggest_team_api_token_name
@@ -223,3 +227,110 @@ def test_teams_panel_renders_confirmation_metadata_and_dialogs(organizer_client,
     assert 'data-confirm-title="Remove team member"' in html
     assert 'data-confirm-title="Remove invitation"' in html
     assert 'data-confirm-title="Revoke API token"' in html
+
+
+TEAM_PANEL_UPDATE_JS = Path(eventyay.__file__).parent / 'static' / 'eventyay-common' / 'js' / 'teamPanelUpdate.js'
+
+TEAM_PANEL_UPDATE_RUNNER = r"""
+const { applyTeamSectionUpdate, dynamicSectionSelector } = await import(process.argv[1]);
+
+function element(name, children = {}, classes = []) {
+    return {
+        name,
+        replacedBy: null,
+        querySelector: (selector) => children[selector] || null,
+        matches: (selector) => classes.some((cls) => selector === `.${cls}`),
+        replaceWith(next) {
+            this.replacedBy = next.name;
+        },
+    };
+}
+
+function panel(prefix, { withTokenForm = true } = {}) {
+    const parts = {
+        '[data-team-meta]': element(`${prefix}-meta`),
+        '.team-permissions-form': element(`${prefix}-permissions`, {}, ['team-permissions-form']),
+        '#team-members-1': element(`${prefix}-members-collapse`),
+        '.team-members-form': element(`${prefix}-members`, {}, ['team-members-form', 'team-panel-dynamic-form']),
+    };
+    if (withTokenForm) {
+        parts['.team-token-form'] = element(`${prefix}-tokens`, {}, ['team-token-form', 'team-panel-dynamic-form']);
+    }
+    return { root: element(prefix, parts), parts };
+}
+
+const replacements = (parts) =>
+    Object.fromEntries(Object.entries(parts).map(([selector, el]) => [selector, el.replacedBy]));
+
+const live = panel('live');
+const tokenUpdate = applyTeamSectionUpdate(
+    live.root,
+    panel('fresh').root,
+    dynamicSectionSelector(live.parts['.team-token-form']),
+);
+
+const stale = panel('stale');
+const incompleteUpdate = applyTeamSectionUpdate(
+    stale.root,
+    panel('fresh', { withTokenForm: false }).root,
+    dynamicSectionSelector(stale.parts['.team-token-form']),
+);
+
+console.log(JSON.stringify({
+    tokenUpdate,
+    tokenReplacements: replacements(live.parts),
+    incompleteUpdate,
+    incompleteReplacements: replacements(stale.parts),
+    permissionsSelector: dynamicSectionSelector(live.parts['.team-permissions-form']),
+    membersSelector: dynamicSectionSelector(live.parts['.team-members-form']),
+}));
+"""
+
+
+def test_team_section_update_keeps_unsaved_permissions_and_open_section():
+    """An async token response swaps only the token form and counters, never the permission draft."""
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed')
+    proc = subprocess.run(
+        [node, '--input-type=module', '-e', TEAM_PANEL_UPDATE_RUNNER, TEAM_PANEL_UPDATE_JS.as_uri()],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    result = json.loads(proc.stdout)
+
+    assert result['tokenUpdate'] is True
+    assert result['tokenReplacements'] == {
+        '[data-team-meta]': 'fresh-meta',
+        '.team-permissions-form': None,
+        '#team-members-1': None,
+        '.team-members-form': None,
+        '.team-token-form': 'fresh-tokens',
+    }
+    assert result['incompleteUpdate'] is False
+    assert set(result['incompleteReplacements'].values()) == {None}
+    assert result['permissionsSelector'] is None
+    assert result['membersSelector'] == '.team-members-form'
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_teams_panel_fragment_has_one_of_each_partially_updated_section(organizer_client, organizer, team):
+    url = reverse('eventyay_common:organizer.teams', kwargs={'organizer': organizer.slug})
+    response = organizer_client.post(
+        url,
+        {
+            'team_action': 'members',
+            'team_id': team.pk,
+            f'team-{team.pk}-invite-user': 'section-invitee@example.com',
+        },
+        HTTP_X_TEAM_PANEL_UPDATE='1',
+        HTTP_ACCEPT='application/json',
+    )
+    assert response.status_code == 200
+    html = json.loads(response.content)['html']
+    assert html.count('data-team-meta') == 1
+    assert html.count('team-members-form') == 1
+    assert html.count('team-token-form') == 1
+    assert html.count('data-team-panel-root') == 1

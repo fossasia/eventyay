@@ -1,5 +1,6 @@
 import { initEventTrackSelectors } from '../../common/js/eventTrackSelector.js';
 import { cleanupTrackLimits, initAllTrackLimits } from '../../common/js/teamTrackLimits.js';
+import { applyTeamSectionUpdate, dynamicSectionSelector } from './teamPanelUpdate.js';
 
 const PANEL_HEADER = 'X-Team-Panel-Update';
 const teamPendingQueues = new Map();
@@ -89,7 +90,11 @@ function cleanupPanelObservers(root) {
 
 function showPanelMessage(root, message) {
     const flash = root?.querySelector('[data-team-panel-flash]');
-    if (!flash || !message?.text) {
+    if (!flash) {
+        return;
+    }
+    if (!message?.text) {
+        flash.hidden = true;
         return;
     }
     const level = message.level === 'error' ? 'danger' : message.level || 'success';
@@ -112,6 +117,25 @@ function reinitPanelWidgets(root) {
     }
     initAllTrackLimits(root);
     initEventTrackSelectors(root);
+}
+
+function parseTeamPanel(html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    return template.content.querySelector('[data-team-panel-root]');
+}
+
+function updateTeamPanel(root, html, sectionSelector, teamId) {
+    if (applyTeamSectionUpdate(root, parseTeamPanel(html), sectionSelector)) {
+        bindDynamicForms(root);
+        return root;
+    }
+    cleanupPanelObservers(root);
+    cleanupTrackLimits(root);
+    root.outerHTML = html;
+    const refreshed = getTeamPanelRoot(teamId);
+    reinitPanelWidgets(refreshed);
+    return refreshed;
 }
 
 async function confirmDestructiveAction(button) {
@@ -184,11 +208,7 @@ async function submitPanelForm(form, submitter) {
             const root = getTeamPanelRoot(targetTeamId);
             if (root && data.html) {
                 const scrollY = window.scrollY;
-                cleanupPanelObservers(root);
-                cleanupTrackLimits(root);
-                root.outerHTML = data.html;
-                const refreshed = getTeamPanelRoot(targetTeamId);
-                reinitPanelWidgets(refreshed);
+                const refreshed = updateTeamPanel(root, data.html, dynamicSectionSelector(form), targetTeamId);
                 const refreshedBtn = refreshed?.querySelector('[data-team-create-token]');
                 if (refreshedBtn) {
                     refreshedBtn.disabled = tokenCreateInFlight.has(targetTeamId);
