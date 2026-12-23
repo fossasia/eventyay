@@ -305,7 +305,8 @@ def test_reinitialized_group_waits_for_predecessor_save():
                 await tick()
                 await tick()
                 assert.equal(requests.length, 2)
-                assert.deepEqual(requests[1].sent, { previous: ['A', 'B', 'D', 'C'], ids: ['B', 'A', 'C', 'D'] })
+                // Keeps the DOM's own `previous` so the server rejects stale markup instead of reverting D-before-C.
+                assert.deepEqual(requests[1].sent, { previous: ['A', 'B', 'C', 'D'], ids: ['B', 'A', 'C', 'D'] })
 
                 requests[1].resolve({ ok: false, status: 409 })
                 await tick()
@@ -316,6 +317,25 @@ def test_reinitialized_group_waits_for_predecessor_save():
                 assert.equal(live[0].hidden, false)
                 assert.match(live[0].textContent, /previous order has been restored/)
                 assert.equal(submit(), false)
+
+                // A later confirmed save hides the live alert.
+                press(lists[0], 1, 'ArrowUp')
+                await tick()
+                requests[2].resolve({ ok: true, status: 204 })
+                await tick()
+                assert.equal(live[0].hidden, true)
+
+                // Detached root initializes every same-URL list within it.
+                const d1 = makeList(['X', 'Y'])
+                const d2 = makeList(['Z', 'W'])
+                d1.isConnected = false
+                d2.isConnected = false
+                const detachedRoot = { querySelectorAll: () => [d1, d2] }
+                api.initDragAndDropLists(detachedRoot)
+                assert.equal(sortables, 4)
+                assert.ok(d1.events.keydown && d2.events.keydown)
+                api.destroyDragAndDropLists(detachedRoot)
+                assert.equal(sortables, 2)
             }
             test().catch(error => { console.error(error); process.exitCode = 1 })
             """,

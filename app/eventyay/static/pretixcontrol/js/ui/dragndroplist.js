@@ -5,7 +5,6 @@ const DEFAULT_HANDLE_SELECTOR = '.dragsort-handle'
 
 const instances = new WeakMap()
 // Keyed by reorder URL so they survive lists being replaced and initialized again.
-// A pending save resolves to the order the server confirmed, or null if it is unknown.
 const pendingSaves = new Map()
 const failureRegions = new Map()
 const lastSavedAt = new Map()
@@ -130,8 +129,8 @@ function initGroup(lists, options) {
         const completion = new Promise(resolve => { settle = resolve })
         pendingSaves.set(url, completion)
         try {
-            // A list initialized again after a DOM replacement continues from its predecessor's confirmed order.
-            if (pending) previous = (await pending) ?? previous
+            // Serialize saves per URL across DOM replacements without forging `previous` for stale markup.
+            if (pending) await pending
             response = await fetch(url, {
                 method: 'POST',
                 headers: {
@@ -156,6 +155,7 @@ function initGroup(lists, options) {
             }
             previous = confirmedIds
             lastSavedAt.set(url, performance.now())
+            ;(failureRegions.get(url) ?? failure).hidden = true
             if (version) version.value = previous.join(',')
             status.textContent = position + ' ' + (visible.some(item => !item.dataset.dndId)
                 ? gettext('Save the form to keep this order.')
@@ -192,7 +192,7 @@ function initGroup(lists, options) {
             }
         } finally {
             if (pendingSaves.get(url) === completion) pendingSaves.delete(url)
-            settle(needsReload ? null : previous)
+            settle()
             list.removeAttribute('aria-busy')
             if (!needsReload) {
                 for (const sortable of sortables) sortable.option('disabled', false)
@@ -264,15 +264,15 @@ function initGroup(lists, options) {
 
 function initDragAndDropLists(root = document, options = {}) {
     const groups = new Map()
-    for (const list of collectLists(root)) {
+    const rootLists = collectLists(root)
+    for (const list of rootLists) {
         const url = list.dataset.dndUrl
         const key = url || list
         if (groups.has(key)) continue
         // Lists sharing a URL share one saved order, so they are set up and torn down together,
         // even when only some of them are inside `root`.
-        groups.set(key, url && list.isConnected
-            ? [...document.querySelectorAll(LIST_SELECTOR)].filter(other => other.dataset.dndUrl === url)
-            : [list])
+        const candidates = list.isConnected ? [...document.querySelectorAll(LIST_SELECTOR)] : rootLists
+        groups.set(key, url ? candidates.filter(other => other.dataset.dndUrl === url) : [list])
     }
     for (const lists of groups.values()) {
         if (lists.every(list => instances.has(list))) continue
