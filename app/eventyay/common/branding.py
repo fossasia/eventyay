@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import warnings
@@ -11,6 +12,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.db import OperationalError, ProgrammingError
+from django.http import HttpRequest
 from django.templatetags.static import static
 from django.utils import translation
 from django.utils.translation import gettext_lazy as _
@@ -23,16 +25,19 @@ from eventyay.common.urls import get_file_url_path
 
 DEFAULT_PLATFORM_NAME = 'eventyay'
 DEFAULT_PLATFORM_ICON_STATIC = 'pretixbase/img/eventyay-icon.svg'
+DEFAULT_PLATFORM_LOGO_STATIC = 'pretixbase/img/eventyay-logo.svg'
 PLATFORM_NAME_SETTING = 'platform_name'
 PLATFORM_ICON_SETTING = 'platform_icon'
 PLATFORM_ICON_EXTENSIONS = ('.png', '.svg', '.webp')
 MAX_PLATFORM_ICON_DIMENSION = 4096
+REQUEST_BRANDING_CACHE_ATTR = '_eventyay_platform_branding'
 
 
 class PlatformBranding(TypedDict):
     name: str
     names: dict[str, str]
     icon_url: str
+    logo_url: str
     is_custom_icon: bool
 
 FORBIDDEN_SVG_TAGS = frozenset({
@@ -87,18 +92,38 @@ def local_tag_name(tag: str) -> str:
     return tag.lower()
 
 
+def coerce_platform_name_storage(raw_value) -> dict | str | None:
+    """Normalize a stored platform_name value to a dict, string, or None."""
+    if raw_value is None or raw_value == '':
+        return None
+    if isinstance(raw_value, LazyI18nString):
+        data = raw_value.data
+        if isinstance(data, dict):
+            return dict(data)
+        return data
+    if isinstance(raw_value, str):
+        stripped = raw_value.strip()
+        if stripped.startswith('{'):
+            try:
+                parsed = json.loads(stripped)
+            except (json.JSONDecodeError, TypeError):
+                return stripped
+            return parsed
+        return stripped
+    if isinstance(raw_value, dict):
+        return dict(raw_value)
+    return raw_value
+
+
 def resolve_i18n_platform_name(raw_value, locale: str | None = None) -> str:
     """Resolve a localized platform name with fallback to the default platform language."""
-    if not raw_value:
+    data = coerce_platform_name_storage(raw_value)
+    if not data:
         return ''
-    if isinstance(raw_value, str):
-        return raw_value.strip()
-
-    data = raw_value.data if isinstance(raw_value, LazyI18nString) else raw_value
     if isinstance(data, str):
         return data.strip()
     if not isinstance(data, dict):
-        return str(raw_value).strip()
+        return str(data).strip()
 
     normalized = {k.lower(): (v or '').strip() for k, v in data.items() if isinstance(k, str)}
 
@@ -166,9 +191,7 @@ def get_platform_name_map(global_settings=None) -> dict[str, str]:
         raw_name = gs.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
     except (OperationalError, ProgrammingError):
         return {}
-    if not raw_name:
-        return {}
-    data = raw_name.data if isinstance(raw_name, LazyI18nString) else raw_name
+    data = coerce_platform_name_storage(raw_name)
     if isinstance(data, dict):
         return {
             k.lower(): (v or '').strip()
@@ -182,6 +205,7 @@ def get_platform_name_map(global_settings=None) -> dict[str, str]:
 
 
 def get_platform_branding(locale: str | None = None, global_settings=None) -> PlatformBranding:
+    default_logo_url = static(DEFAULT_PLATFORM_LOGO_STATIC)
     try:
         gs = global_settings if global_settings is not None else GlobalSettingsObject().settings
     except (OperationalError, ProgrammingError):
@@ -189,15 +213,18 @@ def get_platform_branding(locale: str | None = None, global_settings=None) -> Pl
             'name': get_default_platform_name(),
             'names': {},
             'icon_url': static(DEFAULT_PLATFORM_ICON_STATIC),
+            'logo_url': default_logo_url,
             'is_custom_icon': False,
         }
     default_icon_url = static(DEFAULT_PLATFORM_ICON_STATIC)
     icon_path = get_platform_icon_path(global_settings=gs)
     icon_url = default_icon_url
+    logo_url = default_logo_url
     is_custom_icon = False
     if icon_path:
         try:
             icon_url = default_storage.url(icon_path)
+            logo_url = icon_url
             is_custom_icon = True
         except (OSError, ValueError, NotImplementedError):
             pass
@@ -205,8 +232,21 @@ def get_platform_branding(locale: str | None = None, global_settings=None) -> Pl
         'name': get_platform_name(locale=locale, global_settings=gs),
         'names': get_platform_name_map(global_settings=gs),
         'icon_url': icon_url,
+        'logo_url': logo_url,
         'is_custom_icon': is_custom_icon,
     }
+
+
+def get_platform_branding_for_request(request: HttpRequest, locale: str | None = None) -> PlatformBranding:
+    """Return branding for this request, reusing a cached lookup when the locale matches."""
+    resolved_locale = locale if locale is not None else getattr(request, 'LANGUAGE_CODE', None)
+    cache_key = resolved_locale or ''
+    cached = getattr(request, REQUEST_BRANDING_CACHE_ATTR, None)
+    if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == cache_key:
+        return cached[1]
+    branding = get_platform_branding(locale=resolved_locale)
+    setattr(request, REQUEST_BRANDING_CACHE_ATTR, (cache_key, branding))
+    return branding
 
 
 def validate_svg_content(raw_bytes: bytes) -> None:

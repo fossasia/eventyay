@@ -4,7 +4,7 @@ from urllib.parse import urljoin
 from django.conf import settings
 from django.utils.module_loading import import_string
 
-from eventyay.common.branding import get_platform_name
+from eventyay.common.branding import get_platform_branding_for_request
 from eventyay.common.text.phrases import CALL_FOR_SPEAKER_LOGIN_BTN_LABELS
 from eventyay.eventyay_common.permissions import get_cached_event_dashboard_access
 from eventyay.orga.signals import html_head, nav_event, nav_event_settings, nav_global
@@ -30,7 +30,7 @@ def orga_events(request):
     # Extract site specific values from individual settings attributes and add them to the context
     # so that templates can use simple context variables instead of accessing the settings object
     # directly.
-    platform_name = get_platform_name(locale=getattr(request, 'LANGUAGE_CODE', None))
+    platform_name = get_platform_branding_for_request(request)['name']
     context['site_name'] = platform_name
     context['base_path'] = settings.BASE_PATH
     context['common_path'] = urljoin(settings.BASE_PATH, '/common')

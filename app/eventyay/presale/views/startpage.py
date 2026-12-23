@@ -13,7 +13,7 @@ from i18nfield.strings import LazyI18nString
 from eventyay.base.models import Event, Organizer, OrganizerFollower
 from eventyay.base.models.page import Page
 from eventyay.base.settings import GlobalSettingsObject
-from eventyay.common.branding import get_platform_name
+from eventyay.common.branding import get_platform_branding_for_request
 from eventyay.common.permissions import is_admin_mode_active
 from eventyay.eventyay_common.navigation import get_global_navigation
 from eventyay.multidomain.urlreverse import eventreverse
@@ -122,10 +122,7 @@ class StartPageView(TemplateView):
 def _common_base_context(request):
     """Return shared context variables for the three dedicated event-list views."""
     settings_obj = GlobalSettingsObject().settings
-    platform_name = get_platform_name(
-        locale=getattr(request, 'LANGUAGE_CODE', None),
-        global_settings=settings_obj,
-    )
+    platform_name = get_platform_branding_for_request(request)['name']
     ctx = {
         'site_name': platform_name,
         'staff_session': is_admin_mode_active(request),

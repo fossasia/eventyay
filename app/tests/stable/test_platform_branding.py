@@ -1,12 +1,14 @@
 import json
 import re
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from django.conf import settings as django_settings
 from django.contrib.auth.models import AnonymousUser
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -16,19 +18,23 @@ from django.test import Client, RequestFactory, override_settings
 from django.urls import reverse
 from django.utils import translation
 from django_scopes import scope
+from hierarkey.proxy import dirty_cache_keys
 from i18nfield.strings import LazyI18nString
 from jinja2 import FileSystemLoader
 from PIL import Image
 
+from eventyay.base.forms import SettingsForm
 from eventyay.base.models import User
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.common.branding import (
     DEFAULT_PLATFORM_ICON_STATIC,
+    DEFAULT_PLATFORM_LOGO_STATIC,
     DEFAULT_PLATFORM_NAME,
     PLATFORM_ICON_SETTING,
     PLATFORM_NAME_SETTING,
     get_platform_branding,
+    get_platform_branding_for_request,
     get_platform_icon_url,
     get_platform_name,
     validate_platform_icon,
@@ -161,7 +167,9 @@ def test_platform_icon_upload_and_reset_via_global_settings_form():
     gs = GlobalSettingsObject().settings
     gs.delete(PLATFORM_ICON_SETTING)
     assert DEFAULT_PLATFORM_ICON_STATIC in get_platform_icon_url(global_settings=gs)
-    assert get_platform_branding(global_settings=gs)['is_custom_icon'] is False
+    default_branding = get_platform_branding(global_settings=gs)
+    assert default_branding['is_custom_icon'] is False
+    assert DEFAULT_PLATFORM_LOGO_STATIC in default_branding['logo_url']
 
     # Upload a custom PNG icon through GlobalSettingsForm.
     png_file = make_raster_icon('PNG', 'custom-brand.png')
@@ -180,6 +188,7 @@ def test_platform_icon_upload_and_reset_via_global_settings_form():
     branding = get_platform_branding(global_settings=gs)
     assert branding['is_custom_icon'] is True
     assert stored_path in branding['icon_url']
+    assert stored_path in branding['logo_url']
 
     # Rendered settings page must show the Reset to default icon control after upload.
     admin_client = create_admin_client()
@@ -236,7 +245,7 @@ def test_platform_branding_renders_across_components_and_video_spa(organizer, ev
     assert navbar_brand_re.search(jinja_html)
 
     # Common auth base renders configured platform branding
-    auth_req = RequestFactory().get('/common/login/')
+    auth_req = RequestFactory().get('/login/')
     auth_req.user = AnonymousUser()
     auth_html = render_to_string('eventyay_common/auth/base.html', request=auth_req)
     assert navbar_brand_re.search(auth_html)
@@ -328,6 +337,62 @@ def test_platform_icon_storage_and_persistence_error_handling():
 
 
 @pytest.mark.django_db
+@override_settings(
+    CACHES={
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'platform-branding-cache-flush',
+        }
+    }
+)
+def test_global_settings_save_flushes_cache_after_failed_write():
+    gs_obj = GlobalSettingsObject()
+    gs_obj.settings.set(PLATFORM_NAME_SETTING, LazyI18nString({'en': 'Cached Old Name'}))
+    gs_obj.settings.flush()
+    cache.clear()
+    assert get_platform_name(locale='en') == 'Cached Old Name'
+
+    failing_form = GlobalSettingsForm(
+        data={
+            'anti_abuse_provider': 'disabled',
+            'email_vendor': 'smtp',
+            f'{PLATFORM_NAME_SETTING}_0': 'Should Not Persist',
+        },
+    )
+    assert failing_form.is_valid(), failing_form.errors
+    original_save = SettingsForm.save
+
+    def save_then_fail(self):
+        original_save(self)
+        raise OperationalError('db down after write')
+
+    with patch('eventyay.base.forms.SettingsForm.save', save_then_fail):
+        with pytest.raises(OperationalError):
+            failing_form.save()
+
+    # Populate the shared cache as another worker would, then restore the leftover dirty marker.
+    dirty_cache_keys.set(set())
+    assert get_platform_name(locale='en') == 'Cached Old Name'
+    assert cache.get(gs_obj.settings._cache_key) is not None
+    dirty_cache_keys.set({gs_obj.settings._cache_key})
+    success_form = GlobalSettingsForm(
+        data={
+            'anti_abuse_provider': 'disabled',
+            'email_vendor': 'smtp',
+            f'{PLATFORM_NAME_SETTING}_0': 'Fresh Saved Name',
+        },
+    )
+    assert success_form.is_valid(), success_form.errors
+    success_form.save()
+
+    # Another worker does not share this thread's dirty marker and must read the new value from cache/DB.
+    dirty_cache_keys.set(set())
+    fresh_settings = GlobalSettingsObject().settings
+    fresh_settings._cached_obj = None
+    assert get_platform_name(locale='en', global_settings=fresh_settings) == 'Fresh Saved Name'
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize('exc_cls', [OperationalError, ProgrammingError])
 def test_branding_database_error_fallbacks_and_recovery(exc_cls):
     gs = GlobalSettingsObject().settings
@@ -343,6 +408,7 @@ def test_branding_database_error_fallbacks_and_recovery(exc_cls):
             assert branding['names'] == {}
             assert branding['is_custom_icon'] is False
             assert DEFAULT_PLATFORM_ICON_STATIC in branding['icon_url']
+            assert DEFAULT_PLATFORM_LOGO_STATIC in branding['logo_url']
 
     # Error during gs.get()
     failing_gs = SimpleNamespace(get=lambda *args, **kwargs: (_ for _ in ()).throw(exc_cls('query failed')))
@@ -506,3 +572,94 @@ def test_platform_icon_clear_checkbox_stays_checked_on_invalid_submit():
     assert not invalid_form.is_valid()
     rendered = str(invalid_form[PLATFORM_ICON_SETTING])
     assert 'checked' in rendered
+
+
+@pytest.mark.django_db
+def test_auth_logo_uses_default_wordmark_unless_custom_icon():
+    gs = GlobalSettingsObject().settings
+    gs.delete(PLATFORM_ICON_SETTING)
+
+    client = Client()
+    login_resp = client.get(reverse('auth.login'))
+    assert login_resp.status_code == 200
+    login_body = login_resp.content.decode('utf-8')
+    logo_match = re.search(r"<img[^>]*class=['\"]logo['\"][^>]*>", login_body)
+    assert logo_match, 'Auth logo image missing'
+    assert DEFAULT_PLATFORM_LOGO_STATIC in logo_match.group(0)
+    assert DEFAULT_PLATFORM_ICON_STATIC not in logo_match.group(0)
+
+    upload_form = GlobalSettingsForm(
+        data={'anti_abuse_provider': 'disabled', 'email_vendor': 'smtp'},
+        files={PLATFORM_ICON_SETTING: make_raster_icon('PNG', 'auth-logo.png')},
+    )
+    assert upload_form.is_valid(), upload_form.errors
+    upload_form.save()
+    stored_path = GlobalSettingsObject().settings.get(PLATFORM_ICON_SETTING, as_type=str).removeprefix('file://')
+
+    custom_resp = client.get(reverse('auth.login'))
+    custom_body = custom_resp.content.decode('utf-8')
+    custom_logo = re.search(r"<img[^>]*class=['\"]logo['\"][^>]*>", custom_body)
+    assert custom_logo, 'Auth logo image missing after custom upload'
+    assert stored_path in custom_logo.group(0)
+    default_storage.delete(stored_path)
+    GlobalSettingsObject().settings.delete(PLATFORM_ICON_SETTING)
+
+
+@pytest.mark.django_db
+def test_orga_meta_quotes_configurable_platform_name(organizer, event):
+    gs = GlobalSettingsObject().settings
+    gs.set(PLATFORM_NAME_SETTING, LazyI18nString({'en': 'Open Conference'}))
+
+    client = create_admin_client()
+    with scope(organizer=organizer, event=event):
+        orga_url = reverse('orga:event.dashboard', kwargs={'organizer': organizer.slug, 'event': event.slug})
+    response = client.get(orga_url)
+    assert response.status_code == 200
+    body = response.content.decode('utf-8')
+    assert 'content="Open Conference"' in body
+    assert 'content=Open Conference' not in body
+
+
+@pytest.mark.django_db
+def test_platform_name_locales_default_follows_language_code():
+    gs = GlobalSettingsObject().settings
+    gs.delete(PLATFORM_NAME_SETTING)
+    gs.delete('platform_name_locales')
+
+    with override_settings(LANGUAGE_CODE='de'):
+        active_codes = [code for code, _name in GlobalSettingsForm().platform_locale_choices]
+    assert active_codes == ['de']
+
+
+@pytest.mark.django_db
+def test_platform_branding_is_cached_on_request():
+    request = RequestFactory().get('/')
+    request.LANGUAGE_CODE = 'en'
+    first = get_platform_branding_for_request(request)
+    second = get_platform_branding_for_request(request)
+    assert first is second
+
+
+@pytest.mark.django_db
+def test_platform_icon_keeps_localized_file_wrapper():
+    client = create_admin_client()
+    response = client.get(reverse('eventyay_admin:admin.global.settings'))
+    assert response.status_code == 200
+    body = response.content.decode('utf-8')
+    icon_input = re.search(r"<input[^>]*name=['\"]platform_icon['\"][^>]*>", body)
+    social_input = re.search(r"<input[^>]*name=['\"]seo_social_image['\"][^>]*>", body)
+    assert icon_input, 'Platform icon input missing'
+    assert social_input, 'Social image input missing'
+    assert 'data-choose-file-label' in icon_input.group(0)
+    assert 'data-eventyay-file-wrapper' not in icon_input.group(0)
+    assert 'data-eventyay-file-wrapper' in social_input.group(0)
+
+
+def test_video_app_bar_resolves_localized_platform_name_from_injected_map():
+    source = (
+        Path(__file__).resolve().parents[2] / 'eventyay' / 'webapp' / 'video' / 'src' / 'components' / 'AppBar.vue'
+    ).read_text(encoding='utf-8')
+    assert 'window.eventyay.platformNames' in source
+    assert 'currentLanguage.value' in source
+    assert 'Object.values(names).find(Boolean)' in source
+    assert 'window.eventyay.platformDefaultLocale' in source

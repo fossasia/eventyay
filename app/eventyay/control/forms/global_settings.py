@@ -22,6 +22,7 @@ from eventyay.common.branding import (
     PLATFORM_ICON_EXTENSIONS,
     PLATFORM_ICON_SETTING,
     PLATFORM_NAME_SETTING,
+    coerce_platform_name_storage,
     get_default_platform_name,
     validate_platform_icon,
 )
@@ -57,16 +58,7 @@ def get_platform_name_locales(global_settings) -> list[str]:
 
     locales = [code for code in locales if code in valid] or [default_locale]
 
-    existing_name = global_settings.get(PLATFORM_NAME_SETTING)
-    if isinstance(existing_name, LazyI18nString):
-        existing_data = existing_name.data
-    elif isinstance(existing_name, str):
-        try:
-            existing_data = json.loads(existing_name)
-        except (json.JSONDecodeError, TypeError):
-            existing_data = {}
-    else:
-        existing_data = existing_name
+    existing_data = coerce_platform_name_storage(global_settings.get(PLATFORM_NAME_SETTING))
     if isinstance(existing_data, dict):
         for lang, text in existing_data.items():
             if text and lang in valid and lang not in locales:
@@ -838,8 +830,9 @@ class GlobalSettingsForm(SettingsForm):
         # Preserve any stored platform_name translations for locales omitted from this form
         # (including locales disabled in settings.LANGUAGES or added concurrently in another tab).
         if PLATFORM_NAME_SETTING in self.cleaned_data:
-            existing_name = self.obj.settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
-            existing_data = existing_name.data if isinstance(existing_name, LazyI18nString) else existing_name
+            existing_data = coerce_platform_name_storage(
+                self.obj.settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+            )
             if isinstance(existing_data, dict):
                 rendered_locales = set(self._platform_locales)
                 preserved_entries = {
@@ -889,8 +882,10 @@ class GlobalSettingsForm(SettingsForm):
                 result = super().save()
             saved = True
         finally:
+            # Drop the shared cache after commit or rollback so a leftover dirty
+            # marker cannot skip invalidation on the next save in this thread.
+            self.obj.settings.flush()
             if not saved:
-                self.obj.settings.flush()
                 for stored_path in newly_saved_files:
                     try:
                         default_storage.delete(stored_path)

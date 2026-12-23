@@ -31,7 +31,11 @@ from eventyay.base.services.turnstile import test_turnstile_connection
 from eventyay.base.services.update_check import check_result_table, update_check
 from eventyay.base.models.privacy import ThirdPartyService, enabled_consent_categories
 from eventyay.base.settings import GlobalSettingsObject
-from eventyay.common.branding import PLATFORM_NAME_SETTING, get_platform_branding
+from eventyay.common.branding import (
+    PLATFORM_NAME_SETTING,
+    coerce_platform_name_storage,
+    get_platform_branding_for_request,
+)
 from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.control.forms.global_settings import (
     PLATFORM_NAME_LOCALES_SETTING,
@@ -105,10 +109,7 @@ class GlobalSettingsView(AdministratorPermissionRequiredMixin, FormView):
         context['test_turnstile_feedback'] = self.request.session.pop('admin_test_turnstile_feedback', None)
         context['business_settings_url'] = business_settings_url()
         context['gs'] = GlobalSettingsObject()
-        context['platform_branding'] = get_platform_branding(
-            locale=getattr(self.request, 'LANGUAGE_CODE', None),
-            global_settings=context['gs'].settings,
-        )
+        context['platform_branding'] = get_platform_branding_for_request(self.request)
         context['gs'].settings.set('update_check_ack', True)
         context['tbl'] = check_result_table()
         return context
@@ -155,20 +156,10 @@ class PlatformBrandingLocaleRemoveView(AdministratorPermissionRequiredMixin, Vie
             messages.error(request, _('You must keep at least one language.'))
             return redirect(fallback_url)
 
-        raw_val = gs.get(PLATFORM_NAME_SETTING)
-        if raw_val is not None:
-            if isinstance(raw_val, LazyI18nString):
-                data = dict(raw_val.data) if isinstance(raw_val.data, dict) else raw_val.data
-            elif isinstance(raw_val, str):
-                try:
-                    data = json.loads(raw_val)
-                except (json.JSONDecodeError, TypeError):
-                    data = raw_val
-            else:
-                data = dict(raw_val) if isinstance(raw_val, dict) else raw_val
-            if isinstance(data, dict) and canonical_locale in data:
-                del data[canonical_locale]
-                gs.set(PLATFORM_NAME_SETTING, LazyI18nString(data))
+        data = coerce_platform_name_storage(gs.get(PLATFORM_NAME_SETTING))
+        if isinstance(data, dict) and canonical_locale in data:
+            del data[canonical_locale]
+            gs.set(PLATFORM_NAME_SETTING, LazyI18nString(data))
 
         locales = [code for code in locales if code != canonical_locale]
         gs.set(PLATFORM_NAME_LOCALES_SETTING, locales)

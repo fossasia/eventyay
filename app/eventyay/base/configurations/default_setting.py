@@ -2771,7 +2771,7 @@ Your {event} team"""
         ),
     },
     'platform_name_locales': {
-        'default': ['en'],
+        'default': [],
         'type': list,
     },
     'platform_name': {
