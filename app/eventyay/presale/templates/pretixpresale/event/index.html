@@ -427,8 +427,9 @@
                              data-shadow="{% static 'leaflet/images/marker-shadow.png' %}"
                              data-address="{{ ev.location|event_localize }}"
                              data-view-url="{{ venue_map_links.view }}"
-                             data-view-label="{% trans 'Open in OpenStreetMap' %}">
-                            <div class="public-geodata-map" aria-hidden="true"></div>
+                             data-view-label="{% trans 'Open in OpenStreetMap' %}"
+                             data-marker-label="{% trans 'Venue location' %}">
+                            <div class="public-geodata-map"></div>
                         </div>
                         <a class="venue-map-open" href="{{ venue_map_links.view }}" target="_blank" rel="noopener noreferrer">
                             <span class="fa fa-external-link" aria-hidden="true"></span>
@@ -437,10 +438,12 @@
                         </a>
                     </div>
                 {% endif %}
-                {% if ev.location %}
+                {% if venue_map_links %}
                     <div class="venue-map-details{% if not venue_map_location %} venue-map-details-only{% endif %}">
-                        <h3 class="venue-map-heading">{% trans "Address" %}</h3>
-                        <p>{% include 'pretixpresale/event/fragment_venue_address.html' %}</p>
+                        {% if ev.location %}
+                            <h3 class="venue-map-heading">{% trans "Address" %}</h3>
+                            <p>{% include 'pretixpresale/event/fragment_venue_address.html' %}</p>
+                        {% endif %}
                         {% if not venue_map_location %}
                             <p class="venue-map-unavailable">{% trans "This address isn't pinned on a map yet. Open the address to search for it on OpenStreetMap." %}</p>
                         {% endif %}

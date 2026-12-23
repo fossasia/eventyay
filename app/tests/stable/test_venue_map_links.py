@@ -24,8 +24,7 @@ def test_links_fall_back_to_address_search():
     view = urlsplit(links['view'])
     assert view.path == '/search'
     query = parse_qs(view.query)['query'][0]
-    assert 'Example Street 1 & 2 #3' in query
-    assert '\n' not in query
+    assert query == 'Main Hall, Example Street 1 & 2 #3, Berlin'
     assert view.fragment == ''
 
     directions = urlsplit(links['directions'])
@@ -36,3 +35,18 @@ def test_links_fall_back_to_address_search():
 @pytest.mark.parametrize('address', [None, '', '   \n  '])
 def test_no_links_without_coordinates_or_address(address):
     assert build_venue_map_links(None, address) is None
+
+
+@pytest.mark.django_db
+def test_event_page_shows_directions_for_coordinates_without_address(client, organizer, event):
+    event.location = None
+    event.geo_lat = 13.6852
+    event.geo_lon = 100.6097
+    event.save()
+
+    response = client.get(f'/{organizer.slug}/{event.slug}/')
+
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert 'https://www.openstreetmap.org/directions?route=%3B13.6852%2C100.6097' in content
+    assert 'venue-copy-address' not in content

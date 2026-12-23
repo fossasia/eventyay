@@ -58,30 +58,28 @@ function fadeCardWhileInteracting(map, grp) {
   const layout = grp.closest(".venue-map-layout");
   if (!layout || !layout.querySelector(".venue-map-details")) return;
 
-  let pressed = false;
+  // Every finger or mouse button pressed on the map; the card comes back once all are lifted.
+  const activePointers = new Set();
   const fade = () => layout.classList.add("venue-map-interacting");
   const restore = () => layout.classList.remove("venue-map-interacting");
 
   const container = map.getContainer();
-  container.addEventListener("pointerdown", () => {
-    pressed = true;
+  container.addEventListener("pointerdown", (event) => {
+    activePointers.add(event.pointerId);
     fade();
   });
   // Listen on the whole document so a release outside the map also counts.
-  document.addEventListener("pointerup", () => {
-    if (!pressed) return;
-    pressed = false;
-    restore();
-  });
-  document.addEventListener("pointercancel", () => {
-    pressed = false;
-    restore();
-  });
+  const release = (event) => {
+    if (!activePointers.delete(event.pointerId)) return;
+    if (activePointers.size === 0) restore();
+  };
+  document.addEventListener("pointerup", release);
+  document.addEventListener("pointercancel", release);
 
   // Zooming with the wheel or the +/- buttons has no press to release.
   map.on("zoomstart", fade);
   map.on("zoomend", () => {
-    if (!pressed) restore();
+    if (activePointers.size === 0) restore();
   });
 }
 
@@ -109,7 +107,8 @@ function initMap(grp) {
     maxZoom: 18,
   }).addTo(map);
 
-  const markerOptions = {};
+  // The pin can be focused with the keyboard, so give it a name screen readers can read.
+  const markerOptions = { alt: grp.dataset.address || grp.dataset.markerLabel || "" };
   if (grp.dataset.icon) {
     markerOptions.icon = L.icon({
       iconUrl: grp.dataset.icon,

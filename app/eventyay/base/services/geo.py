@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import math
+from typing import TypedDict
 from urllib.parse import urlencode
 
 import requests
@@ -17,6 +18,11 @@ logger = logging.getLogger(__name__)
 NULL_ISLAND_EPSILON = 1e-6
 OPENSTREETMAP_URL = 'https://www.openstreetmap.org/'
 OPENSTREETMAP_VENUE_ZOOM = 17
+
+
+class VenueMapLinks(TypedDict):
+    view: str
+    directions: str
 
 
 def clean_address_query(address: str) -> str:
@@ -258,7 +264,7 @@ def resolve_venue_map_coordinates(venue, *, allow_remote_geocoding: bool = True)
     return _coordinates_from_geocode_results(results)
 
 
-def build_venue_map_links(coordinates: dict[str, float] | None, address: str | None) -> dict[str, str] | None:
+def build_venue_map_links(coordinates: dict[str, float] | None, address: str | None) -> VenueMapLinks | None:
     """Return OpenStreetMap links for showing the venue and getting directions to it.
 
     Coordinates are preferred; the address text is used when no coordinates are known.
@@ -276,7 +282,7 @@ def build_venue_map_links(coordinates: dict[str, float] | None, address: str | N
         directions_url = f'{OPENSTREETMAP_URL}directions?{urlencode({"to": destination})}'
     else:
         return None
-    return {'view': view_url, 'directions': directions_url}
+    return VenueMapLinks(view=view_url, directions=directions_url)
 
 
 def _geocode_with_opencage(query: str, api_key: str) -> list[dict]:
