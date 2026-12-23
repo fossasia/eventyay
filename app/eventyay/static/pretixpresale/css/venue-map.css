@@ -1,14 +1,14 @@
 .venue-map-layout {
+    --venue-map-height: 400px;
+    position: relative;
     display: flex;
+    flex-direction: column;
     padding: 20px 0;
-    gap: 40px;
-    align-items: flex-start;
-    flex-wrap: wrap;
+    gap: 20px;
 }
 
 .venue-map-main {
-    flex: 45 1 300px;
-    max-width: 650px;
+    width: 100%;
 }
 
 .public-geodata-group {
@@ -16,14 +16,13 @@
     border: 1px solid #ddd;
     border-radius: 4px;
     width: 100%;
-    height: 400px;
+    height: var(--venue-map-height, 400px);
     position: relative;
     overflow: hidden;
 }
 
-.venue-map-details {
-    flex: 55 1 200px;
-    padding-top: 20px;
+.venue-map-details > p {
+    margin-bottom: 0;
 }
 
 .venue-map-heading {
@@ -33,14 +32,129 @@
     font-weight: bold;
 }
 
-.venue-map-details-only {
-    flex: 1 1 100%;
-    padding-top: 0;
-}
-
 .venue-map-unavailable {
     margin-top: 12px;
     color: #666;
+}
+
+.venue-address-link {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.venue-map-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 15px;
+}
+
+/* When there is a map, the address card floats on it: along the bottom on phones and
+   tablets, in the top right corner on wider screens. */
+.venue-map-main + .venue-map-details {
+    position: absolute;
+    /* Sit on the bottom of the map: 20px layout padding + map height, minus room for the
+       OpenStreetMap credit line, which must stay visible. */
+    top: calc(20px + var(--venue-map-height) - 26px);
+    right: 12px;
+    left: 12px;
+    transform: translateY(-100%);
+    z-index: 1000;
+    padding: 12px 14px;
+    background-color: #fff;
+    border-radius: 6px;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2);
+    transition: opacity 0.2s ease;
+}
+
+.venue-map-main + .venue-map-details .venue-map-heading {
+    margin-bottom: 4px;
+    font-size: 16px;
+}
+
+.venue-map-main + .venue-map-details .venue-map-actions {
+    margin-top: 10px;
+}
+
+.venue-map-interacting .venue-map-main + .venue-map-details {
+    opacity: 0.25;
+}
+
+.venue-map-interacting .venue-map-main + .venue-map-details:hover,
+.venue-map-interacting .venue-map-main + .venue-map-details:focus-within {
+    opacity: 1;
+}
+
+@media (min-width: 769px) {
+    .venue-map-main + .venue-map-details {
+        top: 36px;
+        right: 16px;
+        left: auto;
+        transform: none;
+        width: 320px;
+        max-width: 40%;
+        padding: 16px 18px;
+    }
+
+    .venue-map-main + .venue-map-details .venue-map-heading {
+        margin-bottom: 6px;
+        font-size: 20px;
+    }
+
+    .venue-map-main + .venue-map-details .venue-map-actions {
+        margin-top: 15px;
+    }
+}
+
+.venue-map-actions .btn-primary .fa {
+    margin-right: 5px;
+}
+
+.venue-map-actions .venue-copy-address {
+    align-self: stretch;
+    min-width: 38px;
+    color: #2185d0;
+    background-color: #fff;
+    border: 1px solid #2185d0;
+}
+
+.venue-map-actions .venue-copy-address:hover,
+.venue-map-actions .venue-copy-address:focus,
+.venue-map-actions .venue-copy-address:active {
+    color: #fff;
+    background-color: #2185d0;
+    border-color: #2185d0;
+}
+
+.venue-map-actions .venue-copy-address.venue-copy-address-done {
+    color: #fff;
+    background-color: #3c763d;
+    border-color: #3c763d;
+}
+
+.venue-copy-status {
+    color: #3c763d;
+    font-size: 14px;
+}
+
+.venue-copy-status-error {
+    color: #a94442;
+}
+
+.venue-map-open {
+    display: inline-block;
+    margin-top: 8px;
+    font-size: 14px;
+}
+
+.venue-map-open .fa {
+    margin-right: 4px;
+}
+
+.venue-map-popup-address {
+    margin: 0 0 6px;
+    white-space: pre-line;
 }
 
 .venue-map #venue {
@@ -66,14 +180,19 @@
     line-height: 1;
 }
 
+/* Taller on small screens so the pin stays visible above the floating address card. */
 @media (max-width: 768px) {
+    .venue-map-layout {
+        --venue-map-height: 440px;
+    }
+
     .public-geodata-group {
-        height: 250px;
+        height: var(--venue-map-height, 250px);
     }
 }
 
-@media (min-width: 769px) {
-    .venue-map-layout .venue-map-details {
-        padding-top: 0;
+@media (prefers-reduced-motion: reduce) {
+    .venue-map-main + .venue-map-details {
+        transition: none;
     }
 }

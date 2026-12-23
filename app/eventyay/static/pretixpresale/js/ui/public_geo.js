@@ -30,6 +30,61 @@ function isValidCoordinatePair(lat, lon) {
   return true;
 }
 
+function buildPopup({ address, viewUrl, viewLabel }) {
+  if (!address && !viewUrl) return null;
+
+  const content = document.createElement("div");
+  content.className = "venue-map-popup";
+  if (address) {
+    const text = document.createElement("p");
+    text.className = "venue-map-popup-address";
+    text.textContent = address;
+    content.appendChild(text);
+  }
+  if (viewUrl && viewLabel) {
+    const link = document.createElement("a");
+    link.href = viewUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = viewLabel;
+    content.appendChild(link);
+  }
+  return content;
+}
+
+// Fade the floating address card while the visitor presses, drags or zooms the map,
+// and show it again as soon as they let go.
+function fadeCardWhileInteracting(map, grp) {
+  const layout = grp.closest(".venue-map-layout");
+  if (!layout || !layout.querySelector(".venue-map-details")) return;
+
+  let pressed = false;
+  const fade = () => layout.classList.add("venue-map-interacting");
+  const restore = () => layout.classList.remove("venue-map-interacting");
+
+  const container = map.getContainer();
+  container.addEventListener("pointerdown", () => {
+    pressed = true;
+    fade();
+  });
+  // Listen on the whole document so a release outside the map also counts.
+  document.addEventListener("pointerup", () => {
+    if (!pressed) return;
+    pressed = false;
+    restore();
+  });
+  document.addEventListener("pointercancel", () => {
+    pressed = false;
+    restore();
+  });
+
+  // Zooming with the wheel or the +/- buttons has no press to release.
+  map.on("zoomstart", fade);
+  map.on("zoomend", () => {
+    if (!pressed) restore();
+  });
+}
+
 function initMap(grp) {
   const lat = parseCoordinate(grp.dataset.lat);
   const lon = parseCoordinate(grp.dataset.lon);
@@ -67,7 +122,13 @@ function initMap(grp) {
     });
   }
 
-  L.marker([lat, lon], markerOptions).addTo(map);
+  const marker = L.marker([lat, lon], markerOptions).addTo(map);
+  const popup = buildPopup(grp.dataset);
+  if (popup) {
+    marker.bindPopup(popup);
+  }
+
+  fadeCardWhileInteracting(map, grp);
 
   requestAnimationFrame(() => map.invalidateSize());
   maps.push(map);

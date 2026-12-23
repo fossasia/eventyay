@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import math
+from urllib.parse import urlencode
 
 import requests
 from django.conf import settings as django_settings
@@ -14,6 +15,8 @@ from eventyay.common.utils.language import localize_event_text
 logger = logging.getLogger(__name__)
 
 NULL_ISLAND_EPSILON = 1e-6
+OPENSTREETMAP_URL = 'https://www.openstreetmap.org/'
+OPENSTREETMAP_VENUE_ZOOM = 17
 
 
 def clean_address_query(address: str) -> str:
@@ -253,6 +256,27 @@ def resolve_venue_map_coordinates(venue, *, allow_remote_geocoding: bool = True)
         return None
 
     return _coordinates_from_geocode_results(results)
+
+
+def build_venue_map_links(coordinates: dict[str, float] | None, address: str | None) -> dict[str, str] | None:
+    """Return OpenStreetMap links for showing the venue and getting directions to it.
+
+    Coordinates are preferred; the address text is used when no coordinates are known.
+    The directions link only sets the destination, so visitors choose where they start.
+    Returns None when there is neither.
+    """
+    if coordinates:
+        lat, lon = coordinates['lat'], coordinates['lon']
+        query = urlencode({'mlat': lat, 'mlon': lon})
+        view_url = f'{OPENSTREETMAP_URL}?{query}#map={OPENSTREETMAP_VENUE_ZOOM}/{lat}/{lon}'
+        directions_url = f'{OPENSTREETMAP_URL}directions?{urlencode({"route": f";{lat},{lon}"})}'
+    elif address and address.strip():
+        destination = clean_address_query(address)
+        view_url = f'{OPENSTREETMAP_URL}search?{urlencode({"query": destination})}'
+        directions_url = f'{OPENSTREETMAP_URL}directions?{urlencode({"to": destination})}'
+    else:
+        return None
+    return {'view': view_url, 'directions': directions_url}
 
 
 def _geocode_with_opencage(query: str, api_key: str) -> list[dict]:

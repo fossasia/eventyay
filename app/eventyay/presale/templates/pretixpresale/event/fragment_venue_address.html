@@ -1,0 +1,7 @@
+{% load i18n %}
+{% load presale_locale %}
+{% if venue_map_links %}
+  <a class='venue-address-link' href='{{ venue_map_links.view }}' target='_blank' rel='noopener noreferrer'>{{ ev.location|event_localize|linebreaksbr }}<span class='sr-only'> {% translate '(opens OpenStreetMap in a new tab)' %}</span></a>
+{% else %}
+  {{ ev.location|event_localize|linebreaksbr }}
+{% endif %}
