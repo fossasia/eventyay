@@ -33,10 +33,11 @@ from eventyay.base.public_profile import (
     show_publicly_for_visibility,
     stored_visibility,
     visibility_for_show_flag,
+    visible_display_name,
 )
 from eventyay.core.permissions import Permission
 from eventyay.eventyay_common.utils import encode_email
-from eventyay.features.live.channels import GROUP_ROOM_VIEWERS, GROUP_USER
+from eventyay.features.live.channels import GROUP_EVENT, GROUP_ROOM_VIEWERS, GROUP_USER
 from eventyay.features.live.exceptions import ConsumerException
 
 
@@ -691,6 +692,23 @@ def get_public_user(event_id, id, include_admin_info=False, trait_badges_map=Non
 
 
 @database_sync_to_async
+def public_display_names(event_id, user_ids, *, reveal=False) -> dict[str, str]:
+    """Current display names for these personas, masked for anonymous ones unless ``reveal``.
+
+    Callers that cache a user id (raised hands, waiting rooms) resolve the name
+    at read time so a later visibility change is respected.
+    """
+    ids = {int(user_id) for user_id in user_ids if str(user_id).isdigit()}
+    if not ids:
+        return {}
+    rows = User.objects.filter(event_id=event_id, id__in=ids).values_list("id", "profile")
+    return {
+        str(pk): visible_display_name(profile, pk, reveal=reveal)
+        for pk, profile in rows
+    }
+
+
+@database_sync_to_async
 def get_public_users(
     event_id,
     *,
@@ -1134,18 +1152,43 @@ def _schedule_persona_refresh(user, account_name, revision=None):
     on_commit(send)
 
 
+def _schedule_public_profile_invalidation(personas):
+    """After commit, tell everyone in each persona's event to refetch that persona.
+
+    Only ids are sent, so each client reloads the user through ``user.fetch``
+    with its own permissions and never receives a stale or unmasked profile.
+    """
+    targets = {(user.event_id, user.pk) for user in personas if user.pk and user.event_id}
+    if not targets:
+        return
+
+    def send():
+        layer = get_channel_layer()
+        if layer is None:
+            return
+        for event_id, user_pk in targets:
+            try:
+                async_to_sync(layer.group_send)(
+                    GROUP_EVENT.format(id=event_id),
+                    {"type": "user.public_profile.changed", "id": str(user_pk)},
+                )
+            except (RedisError, ChannelFull, OSError):
+                logger.warning("Could not notify event %s of a public profile change", event_id)
+
+    on_commit(send)
+
+
 def _fanout_public_identity(platform_user, identity, current=None, personas=None, notify_all=False):
     ordered = list(personas) if personas is not None else _account_personas(platform_user, current)
-    changed = False
-    for user in ordered:
-        if _apply_public_identity(user, identity):
-            changed = True
-    if changed or notify_all:
+    changed_personas = [user for user in ordered if _apply_public_identity(user, identity)]
+    if changed_personas or notify_all:
         account_name = (platform_user.fullname or "").strip()
         stored = platform_user.profile if isinstance(platform_user.profile, dict) else {}
         revision = int(stored.get("video_profile_revision") or 0)
         for user in ordered:
             _schedule_persona_refresh(user, account_name, revision=revision)
+    if changed_personas:
+        _schedule_public_profile_invalidation(changed_personas)
     return ordered
 
 
@@ -1272,7 +1315,8 @@ def publish_video_visibility(video_user, visibility=None):
             desired = visibility or visibility_for_show_flag(show, stored_visibility(video_user.profile))
             locked = _locked_persona(video_user)
             if locked is not None:
-                _store_persona_visibility(locked, desired)
+                if _store_persona_visibility(locked, desired):
+                    _schedule_public_profile_invalidation([locked])
                 video_user.profile = locked.profile
                 video_user.show_publicly = locked.show_publicly
             return video_user
@@ -1291,18 +1335,22 @@ def publish_video_visibility(video_user, visibility=None):
         video_user._account_fullname = account_name
         revision = int(stored.get("video_profile_revision") or 0)
         changed_personas = []
+        updated_personas = []
         for user in _account_personas(platform_user, video_user):
             # Lock order matches update_user: account row first, then the persona.
             locked = _locked_persona(user)
             if locked is None:
                 continue
             fields = _store_persona_visibility(locked, desired)
+            if fields:
+                updated_personas.append(locked)
             if locked.id == video_user.id:
                 video_user.profile = locked.profile
                 video_user.show_publicly = locked.show_publicly
             elif "show_publicly" in fields:
                 changed_personas.append(locked)
             _schedule_persona_refresh(locked, account_name, revision=revision)
+        _schedule_public_profile_invalidation(updated_personas)
         video_user._visibility_changed_personas = changed_personas
     return video_user
 
@@ -1411,22 +1459,31 @@ def save_account_public_profile(platform_user, *, display_name, visibility, avat
             personas=personas,
             notify_all=True,
         )
-        on_commit(lambda: _notify_public_profile_rooms(ordered, previous_show))
+        persona_ids = [user.pk for user in ordered]
+        on_commit(lambda: _notify_public_profile_rooms(persona_ids, previous_show))
     return platform_user
 
 
-def _notify_public_profile_rooms(personas, previous_show):
-    """Refresh attendee room lists after an account public-profile save."""
+def _notify_public_profile_rooms(persona_ids, previous_show):
+    """Refresh attendee room lists after an account public-profile save.
+
+    Personas are reloaded here, after commit, so a later save that committed
+    first is not overwritten by the state this save captured.
+    """
     layer = get_channel_layer()
-    if layer is None:
+    if layer is None or not persona_ids:
         return
+    with scopes_disabled():
+        personas = list(User.objects.filter(pk__in=persona_ids).select_related("event"))
+        open_rooms = {}
+        for user_id, room_id in (
+            RoomView.objects.filter(user_id__in=persona_ids, end__isnull=True)
+            .values_list("user_id", "room_id")
+            .distinct()
+        ):
+            open_rooms.setdefault(user_id, []).append(room_id)
     for persona in personas:
-        with scopes_disabled():
-            room_ids = list(
-                RoomView.objects.filter(user=persona, end__isnull=True)
-                .values_list("room_id", flat=True)
-                .distinct()
-            )
+        room_ids = open_rooms.get(persona.id)
         if not room_ids:
             continue
         currently_shown = bool(persona.show_publicly)
@@ -1794,6 +1851,8 @@ def update_user(
 
         if save_fields:
             user.save(update_fields=save_fields)
+        if "profile" in save_fields:
+            _schedule_public_profile_invalidation([user])
         # Event moderators may edit this persona only. Account-wide publication
         # is the person's own profile save.
         if "profile" in save_fields and not is_admin:

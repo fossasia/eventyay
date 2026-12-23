@@ -56,7 +56,7 @@ from eventyay.base.settings import (
     is_video_provider_enabled_for_organizer,
 )
 from eventyay.base.services.video_entitlements import check_video_entitlements
-from eventyay.base.public_profile import attendee_visible_join_identity
+from eventyay.base.public_profile import visible_display_name
 from eventyay.core.permissions import Permission
 from eventyay.core.utils.redis import aredis
 from eventyay.features.live.channels import (
@@ -544,7 +544,9 @@ class RoomModule(BaseModule):
                     "room": str(body["room"]),
                     "context": "januscall",
                     "user": str(self.consumer.user.id),
-                    "display_name": attendee_visible_join_identity(self.consumer.user)[0] or "",
+                    "display_name": visible_display_name(
+                        self.consumer.user.profile, self.consumer.user.id
+                    ),
                 },
             )
             return

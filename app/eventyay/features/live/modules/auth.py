@@ -57,7 +57,7 @@ from eventyay.core.utils.redis import aredis
 from eventyay.core.utils.statsd import statsd
 from eventyay.features.importers.tasks import conftool_update_schedule
 from eventyay.features.live.channels import GROUP_USER, GROUP_EVENT
-from eventyay.features.live.decorators import command, require_event_permission
+from eventyay.features.live.decorators import command, event, require_event_permission
 from eventyay.features.live.modules.base import BaseModule
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 
@@ -391,6 +391,11 @@ class AuthModule(BaseModule):
         )
         await self.consumer.user.refresh_from_db_if_outdated(allowed_age=0)
         await ChatService(self.consumer.event).enforce_forced_joins(self.consumer.user)
+
+    @event("public_profile.changed")
+    async def push_public_profile_changed(self, body):
+        # Only the id is sent; clients refetch with their own permissions applied.
+        await self.consumer.send_json(["user.public_profile.changed", {"id": body["id"]}])
 
     @command("set_publicly_visible")
     @require_event_permission(Permission.EVENT_VIEW)

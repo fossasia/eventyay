@@ -20,8 +20,12 @@ from eventyay.base.services.janus import (
     videoroom_kick,
     videoroom_moderate,
 )
-from eventyay.base.services.user import get_public_user
-from eventyay.base.public_profile import attendee_visible_join_identity
+from eventyay.base.public_profile import (
+    ensure_profile_display_name,
+    resolve_join_identity,
+    visible_display_name,
+)
+from eventyay.base.services.user import get_public_user, public_display_names
 from eventyay.core.permissions import Permission
 from eventyay.core.utils.redis import aredis
 from eventyay.features.live.channels import GROUP_ROOM, GROUP_USER
@@ -608,11 +612,16 @@ class JanusCallModule(BaseModule):
         room_data = await self._get_or_create_janus_room(f"channel:{channel_id}")
         await self.consumer.send_success(room_data)
 
+    async def _can_identify_users(self):
+        return await self.consumer.event.has_permission_async(
+            user=self.consumer.user,
+            permission=Permission.EVENT_USERS_MANAGE,
+        )
+
     async def _add_pending_admission(self):
-        display_name, _, anonymous = attendee_visible_join_identity(self.consumer.user)
+        # Only the id is stored; names are resolved when read so visibility changes apply.
         pending_user = {
             "id": str(self.consumer.user.pk),
-            "display_name": display_name or ("Anonymous attendee" if anonymous else ""),
             "joined_at": int(time.time()),
         }
         async with aredis(self._waiting_room_key(self.room.pk)) as redis:
@@ -625,17 +634,21 @@ class JanusCallModule(BaseModule):
                 self._waiting_room_key(self.room.pk), self.WAITING_ROOM_TTL
             )
 
+        visible_user = {
+            **pending_user,
+            "display_name": visible_display_name(self.consumer.user.profile, self.consumer.user.pk),
+        }
         await self.consumer.channel_layer.group_send(
             GROUP_ROOM.format(id=self.room.pk),
             {
                 "type": "januscall.waiting_room_updated",
                 "room": str(self.room.pk),
                 "action": "pending",
-                "user": pending_user,
+                "user": visible_user,
             },
         )
         self.waiting_admission_rooms[str(self.room.pk)] = self.room
-        return pending_user
+        return visible_user
 
     async def _pending_admissions(self):
         async with aredis(self._waiting_room_key(self.room.pk)) as redis:
@@ -644,10 +657,20 @@ class JanusCallModule(BaseModule):
         users = []
         for raw_user in raw_users:
             try:
-                users.append(json.loads(raw_user.decode()))
+                stored = json.loads(raw_user.decode())
             except (json.JSONDecodeError, AttributeError, UnicodeDecodeError):
                 continue
-        return sorted(users, key=lambda user: user.get("joined_at", 0))
+            if not isinstance(stored, dict) or not stored.get("id"):
+                continue
+            users.append({"id": str(stored["id"]), "joined_at": stored.get("joined_at", 0)})
+        names = await public_display_names(
+            self.consumer.event.id,
+            [user["id"] for user in users],
+            reveal=await self._can_identify_users(),
+        )
+        for user in users:
+            user["display_name"] = names.get(user["id"], "")
+        return sorted(users, key=lambda user: user.get("joined_at") or 0)
 
     async def _is_hand_raised(self, room_id, user_id):
         async with aredis(self._raise_hands_key(room_id)) as redis:
@@ -668,28 +691,19 @@ class JanusCallModule(BaseModule):
                         state = None
                 else:
                     state = None
-                display_name, _, anonymous = attendee_visible_join_identity(user)
-                visible_name = display_name or ("Anonymous attendee" if anonymous else "")
-                if not state:
-                    state = {
-                        "raised": True,
-                        "raised_at": int(time.time()),
-                        "display_name": visible_name,
-                    }
-                else:
-                    state["raised"] = True
-                    state["display_name"] = visible_name
-                await redis.hset(redis_key, user_id, json.dumps(state))
+                raised_at = state.get("raised_at") if isinstance(state, dict) else None
+                # Only the timestamp is stored; names are resolved when read.
+                stored = {"raised": True, "raised_at": raised_at or int(time.time())}
+                await redis.hset(redis_key, user_id, json.dumps(stored))
                 await redis.expire(redis_key, 3600 * 24)
-                return state
+                return {**stored, "display_name": visible_display_name(user.profile, user.pk)}
 
             await redis.hdel(redis_key, user_id)
             await redis.expire(redis_key, 3600 * 24)
-            display_name, _, anonymous = attendee_visible_join_identity(user)
             return {
                 "raised": False,
                 "raised_at": None,
-                "display_name": display_name or ("Anonymous attendee" if anonymous else ""),
+                "display_name": visible_display_name(user.profile, user.pk),
             }
 
     async def _raised_hands(self, room_id):
@@ -702,16 +716,22 @@ class JanusCallModule(BaseModule):
                 state = json.loads(raw_state.decode())
             except (json.JSONDecodeError, AttributeError, UnicodeDecodeError):
                 continue
-            if not state.get("raised"):
+            if not isinstance(state, dict) or not state.get("raised"):
                 continue
             hands.append(
                 {
                     "user": raw_user_id.decode(),
                     "raised": True,
                     "raised_at": state.get("raised_at"),
-                    "display_name": state.get("display_name") or "",
                 }
             )
+        names = await public_display_names(
+            self.consumer.event.id,
+            [hand["user"] for hand in hands],
+            reveal=await self._can_identify_users(),
+        )
+        for hand in hands:
+            hand["display_name"] = names.get(hand["user"], "")
         return sorted(hands, key=lambda hand: hand.get("raised_at") or 0)
 
     async def _get_raise_hand_target(self, user_id):
@@ -781,21 +801,7 @@ class JanusCallModule(BaseModule):
 
     async def _get_or_create_janus_room(self, redis_key, audiobridge=False, user=None):
         user = user or self.consumer.user
-        display_name, _, anonymous = attendee_visible_join_identity(user)
-        if not display_name and not anonymous:
-            display_name = (
-                getattr(user, "fullname", None)
-                or (user.email.split("@")[0] if getattr(user, "email", None) else None)
-                or "Attendee"
-            )
-        if not display_name:
-            display_name = "Anonymous attendee" if anonymous else "Attendee"
-        if not anonymous:
-            if hasattr(user, "profile") and isinstance(user.profile, dict):
-                if not user.profile.get("display_name"):
-                    user.profile["display_name"] = display_name
-            elif not getattr(user, "profile", None):
-                user.profile = {"display_name": display_name}
+        ensure_profile_display_name(user, resolve_join_identity(user))
 
         cache_key = f"januscall:{redis_key}"
         user_secret_token = hashlib.sha256(

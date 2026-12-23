@@ -28,7 +28,7 @@ from eventyay.base.services.user import (
 from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
 from eventyay.base.public_profile import (
     VISIBILITY_ANONYMOUS,
-    attendee_visible_join_identity,
+    resolve_join_identity,
 )
 from eventyay.common.signals import user_dashboard_links
 from eventyay.common.templatetags.event_tags import short_user_label
@@ -997,10 +997,11 @@ def test_anonymous_profile_is_masked_in_attendee_search_and_join_identity(event)
         admin_profile = next(row['profile'] for row in admin_found['results'] if row['id'] == str(persona.id))
         assert admin_profile['display_name'] == 'Hidden Stage Name'
 
-        join_name, avatar_url, anonymous = attendee_visible_join_identity(persona)
-        assert anonymous is True
-        assert join_name == 'Anonymous attendee'
-        assert avatar_url == ''
+        identity = resolve_join_identity(persona)
+        assert identity.anonymous is True
+        assert identity.name == 'Anonymous attendee'
+        assert identity.avatar_url == ''
+        assert identity.email == ''
 
 
 @pytest.mark.django_db

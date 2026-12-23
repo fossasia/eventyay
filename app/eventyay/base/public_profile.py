@@ -72,6 +72,15 @@ def profile_for_public_display(profile, user_id, *, include_admin_info=False, in
     return public_profile(profile)
 
 
+def visible_display_name(profile, user_id, *, reveal=False) -> str:
+    """The display name other attendees see, or the stored one when ``reveal`` is set."""
+    if not reveal and is_anonymous(profile):
+        return str(ANONYMOUS_DISPLAY_NAME)
+    if not isinstance(profile, dict):
+        return ''
+    return str(profile.get('display_name') or '')
+
+
 def public_identity_fields(profile, user_id, pretalx_id, *, include_admin_info=False, include_personal_data=False):
     """The ``profile`` and ``pretalx_id`` entries of a public video user payload.
 
@@ -131,12 +140,6 @@ def resolve_join_identity(user) -> JoinIdentity:
         or DEFAULT_JOIN_NAME
     )
     return JoinIdentity(name, _profile_avatar_url(profile), email, False, bool(profile_name))
-
-
-def attendee_visible_join_identity(user) -> tuple[str, str, bool]:
-    identity = resolve_join_identity(user)
-    name = identity.name if identity.anonymous or identity.has_profile_name else ''
-    return name, identity.avatar_url, identity.anonymous
 
 
 def ensure_profile_display_name(user, identity: JoinIdentity) -> None:

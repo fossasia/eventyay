@@ -12,7 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from requests.adapters import HTTPAdapter
 
 from eventyay.base.models import LoungeMeshServer
-from eventyay.base.public_profile import attendee_visible_join_identity
+from eventyay.base.public_profile import resolve_join_identity
 
 from .video_server_routing import filter_servers_for_event, is_server_available_for_event
 
@@ -430,21 +430,9 @@ def issue_signed_grant(
 
     now_ts = int(time.time())
     auth_user = user if user and getattr(user, "is_authenticated", False) else None
-    display_name = "Attendee"
-    avatar = ""
-    if auth_user:
-        visible_name, visible_avatar, anonymous = attendee_visible_join_identity(auth_user)
-        if anonymous:
-            display_name = visible_name or "Anonymous attendee"
-            avatar = ""
-        else:
-            display_name = visible_name or getattr(auth_user, "name", "") or getattr(auth_user, "fullname", "")
-            if hasattr(auth_user, "profile") and isinstance(auth_user.profile, dict):
-                avatar = visible_avatar or auth_user.profile.get("avatar_url", "")
-            elif visible_avatar:
-                avatar = visible_avatar
-            if not display_name:
-                display_name = str(getattr(auth_user, "email", "Attendee")).split("@")[0]
+    identity = resolve_join_identity(auth_user)
+    display_name = identity.name
+    avatar = identity.avatar_url
 
     room_id = getattr(room, "pk", room)
     jitsi_room = f"lms-{event.slug}-{room_id}"
