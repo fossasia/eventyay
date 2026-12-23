@@ -1,6 +1,8 @@
+import base64
 import json
 import time
 from unittest.mock import patch
+from urllib.parse import urlparse
 
 import pytest
 from django.urls import reverse
@@ -15,7 +17,15 @@ from eventyay.helpers.u2f import websafe_encode
 
 pytestmark = pytest.mark.django_db
 
-MALFORMED_WEBAUTHN_INPUTS = ['{', ' {', '{not json}', '{"id": ']
+MALFORMED_WEBAUTHN_INPUTS = [
+    '{',
+    ' {',
+    '{not json}',
+    '{"id": ',
+    '{"id": ' + '1' * 5000 + '}',
+    '{"a":' * 2000 + '1' + '}' * 2000,
+    '{"id": "\\u0000"}',
+]
 
 
 def _start_2fa_login_session(client, user):
@@ -86,7 +96,7 @@ def test_login_2fa_allows_valid_totp_after_malformed_json_attempt(client, user):
     assert int(client.session['_auth_user_id']) == user.pk
 
 
-def test_login_2fa_valid_webauthn_assertion_still_succeeds(client, user):
+def test_login_2fa_valid_webauthn_assertion_still_succeeds(client, user, settings):
     device = WebAuthnDevice.objects.create(
         user=user,
         name='Security key',
@@ -96,16 +106,27 @@ def test_login_2fa_valid_webauthn_assertion_still_succeeds(client, user):
         sign_count=1,
     )
     url = _start_2fa_login_session(client, user)
+    challenge = base64.b64decode(client.session['webauthn_challenge'])
+    payload = {'id': 'cred-123'}
 
     with patch(
         'webauthn.verify_authentication_response',
         return_value=VerifiedAuthentication(b'cred-123', 2, CredentialDeviceType.SINGLE_DEVICE, True, True),
-    ):
-        response = client.post(url, {'token': json.dumps({'id': 'cred-123'})})
+    ) as mock_verify:
+        response = client.post(url, {'token': json.dumps(payload)})
 
+    mock_verify.assert_called_once_with(
+        credential=payload,
+        expected_challenge=challenge,
+        expected_rp_id=urlparse(settings.SITE_URL).hostname,
+        expected_origin=settings.SITE_URL,
+        credential_public_key=b'public-key',
+        credential_current_sign_count=1,
+    )
     assert response.status_code == 302
     assert response.url == reverse('eventyay_common:dashboard')
     assert int(client.session['_auth_user_id']) == user.pk
+    assert 'webauthn_challenge' not in client.session
     device.refresh_from_db()
     assert device.sign_count == 2
 
@@ -132,7 +153,7 @@ def test_reauth_rejects_malformed_webauthn_even_with_valid_password(authenticate
     assert 'eventyay_auth_login_time' not in authenticated_client.session
 
 
-def test_reauth_valid_webauthn_assertion_still_succeeds(authenticated_client, user):
+def test_reauth_valid_webauthn_assertion_still_succeeds(authenticated_client, user, settings):
     device = WebAuthnDevice.objects.create(
         user=user,
         name='Security key',
@@ -143,15 +164,26 @@ def test_reauth_valid_webauthn_assertion_still_succeeds(authenticated_client, us
     )
     url = reverse('control:user.reauth')
     assert authenticated_client.get(url).status_code == 200
+    challenge = base64.b64decode(authenticated_client.session['webauthn_challenge'])
+    payload = {'id': 'cred-456'}
 
     with patch(
         'webauthn.verify_authentication_response',
         return_value=VerifiedAuthentication(b'cred-456', 5, CredentialDeviceType.SINGLE_DEVICE, True, True),
-    ):
-        response = authenticated_client.post(url, {'webauthn': json.dumps({'id': 'cred-456'})})
+    ) as mock_verify:
+        response = authenticated_client.post(url, {'webauthn': json.dumps(payload)})
 
+    mock_verify.assert_called_once_with(
+        credential=payload,
+        expected_challenge=challenge,
+        expected_rp_id=urlparse(settings.SITE_URL).hostname,
+        expected_origin=settings.SITE_URL,
+        credential_public_key=b'public-key',
+        credential_current_sign_count=4,
+    )
     assert response.status_code == 302
     assert response.url == reverse('control:index')
     assert 'eventyay_auth_login_time' in authenticated_client.session
+    assert 'webauthn_challenge' not in authenticated_client.session
     device.refresh_from_db()
     assert device.sign_count == 5

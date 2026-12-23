@@ -464,7 +464,7 @@ def verify_webauthn_login(request: HttpRequest, user: User, raw_response: str) -
 
     try:
         resp = json.loads(raw_response)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, ValueError, RecursionError):
         return False
 
     if not isinstance(resp, dict):
@@ -474,7 +474,7 @@ def verify_webauthn_login(request: HttpRequest, user: User, raw_response: str) -
     cred_id = resp.get('id')
     device = (
         WebAuthnDevice.objects.filter(user=user, credential_id=cred_id).first()
-        if isinstance(cred_id, str) and cred_id
+        if isinstance(cred_id, str) and cred_id and '\x00' not in cred_id
         else None
     )
     devices = [device] if device is not None else U2FDevice.objects.filter(user=user)
@@ -509,6 +509,7 @@ def verify_webauthn_login(request: HttpRequest, user: User, raw_response: str) -
                 except Exception:
                     logger.exception('U2F login failed')
                 else:
+                    request.session.pop('webauthn_challenge', None)
                     return True
             else:
                 logger.exception('Webauthn login failed')
@@ -516,6 +517,7 @@ def verify_webauthn_login(request: HttpRequest, user: User, raw_response: str) -
             if isinstance(d, WebAuthnDevice):
                 d.sign_count = sign_count
                 d.save()
+            request.session.pop('webauthn_challenge', None)
             return True
 
     return False
