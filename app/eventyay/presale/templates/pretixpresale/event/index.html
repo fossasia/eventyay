@@ -425,7 +425,7 @@
                              data-attrib="{{ global_settings.leaflet_tiles_attribution }}"
                              data-icon="{% static 'leaflet/images/marker-icon.png' %}"
                              data-shadow="{% static 'leaflet/images/marker-shadow.png' %}"
-                             data-address="{{ ev.location|event_localize }}"
+                             data-address="{{ ev.location|event_localize|default:'' }}"
                              data-view-url="{{ venue_map_links.view }}"
                              data-view-label="{% trans 'Open in OpenStreetMap' %}"
                              data-marker-label="{% trans 'Venue location' %}">

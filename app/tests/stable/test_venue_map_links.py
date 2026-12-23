@@ -50,3 +50,4 @@ def test_event_page_shows_directions_for_coordinates_without_address(client, org
     content = response.content.decode()
     assert 'https://www.openstreetmap.org/directions?route=%3B13.6852%2C100.6097' in content
     assert 'venue-copy-address' not in content
+    assert 'data-address=""' in content
