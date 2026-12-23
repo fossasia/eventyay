@@ -387,15 +387,19 @@ def public_speakers_nav_available(user, event):
 def agenda_speakers_page_reachable(user, event):
     """Whether the speakers list view may run and show schedule-style redirects.
 
-    A public released schedule opens the page. Otherwise the view still runs so
-    it can redirect to the info page, also while talk pages are unpublished, as
-    long as the schedule is meant to be public. Featured speakers do not open
-    this page on their own.
+    A public released schedule opens the page, and so does the setting that
+    opens it early. Otherwise the view may still run so it can redirect, as long
+    as the schedule is meant to be public. Featured speakers do not open this
+    page on their own.
     """
     event_obj = getattr(event, 'event', event)
     if event_obj and is_early_speakers_page_open(event_obj):
         return True
-    return bool(event_obj and event_obj.get_feature_flag('show_schedule'))
+    if not event_obj or not event_obj.get_feature_flag('show_schedule'):
+        return False
+    if can_list_released_schedule_speakers(user, event):
+        return True
+    return bool(event_obj.current_schedule or event_obj.talks_published)
 
 
 def should_hide_public_speaker_sessions(user, event, *, wip_preview=False):

@@ -104,10 +104,27 @@ def test_setting_is_off_by_default_and_keeps_page_closed(client, event, talks_pu
     event.save()
     assert event.get_feature_flag(FLAG) is False
     response = client.get(url(event, 'speakers'), follow=True)
-    assert response.redirect_chain == [(event.urls.base, 302)]
-    assert [str(message) for message in response.context['messages']] == ['No published schedule.']
+    if talks_published:
+        assert response.redirect_chain == [(event.urls.base, 302)]
+        assert [str(message) for message in response.context['messages']] == ['No published schedule.']
+    else:
+        assert response.status_code == 404
+        assert response.redirect_chain == []
     assert client.get(url(event, 'speaker', code=user.code)).status_code == 404
     assert url(event, 'speakers') not in client.get(event.urls.base).text
+
+
+@pytest.mark.parametrize('params', ({}, {'format': 'json'}))
+def test_setting_off_keeps_redirect_for_released_unpublished_schedule(client, event, params):
+    _user, submission = add_speaker(event, 'Ada')
+    place_and_release(event, submission)
+    event.talks_published = False
+    event.save()
+    with scope(event=event):
+        assert event.speakers.exists()
+    response = client.get(url(event, 'speakers'), params)
+    assert response.status_code == 302
+    assert response.headers['Location'] == event.urls.base
 
 
 @pytest.mark.parametrize('talks_published', (True, False))

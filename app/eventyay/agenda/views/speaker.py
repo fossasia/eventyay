@@ -139,8 +139,6 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
         if is_public_speakers_list_empty(request):
             return redirect_to_presale_with_warning(request, _('No published speakers.'))
         if not can_open_speakers_page(request.user, request.event):
-            if request.GET.get('format') == 'json' and not request.event.talks_published:
-                raise Http404()
             return redirect_when_public_speakers_unavailable(request)
         return super().dispatch(request, *args, **kwargs)
 
