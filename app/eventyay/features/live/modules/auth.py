@@ -19,6 +19,7 @@ from eventyay.base.models import User
 from eventyay.base.models.auth import ShortToken
 from eventyay.base.public_profile import (
     VISIBILITY_VALUES,
+    profile_for_public_display,
     resolve_visibility,
     show_publicly_for_visibility,
 )
@@ -376,7 +377,10 @@ class AuthModule(BaseModule):
             by_user=self.consumer.user,
         )
         self.consumer.user = user
-        await self.consumer.send_success()
+        # Other tabs get user.updated below; this socket is skipped, so it learns its masked view here.
+        await self.consumer.send_success(
+            {"public_preview": profile_for_public_display(user.profile, user.id)}
+        )
         await user_broadcast(
             "user.updated",
             video_broadcast_payload(
@@ -463,6 +467,9 @@ class AuthModule(BaseModule):
             {
                 "show_publicly": show_publicly,
                 "visibility": resolve_visibility(self.consumer.user.profile),
+                "public_preview": profile_for_public_display(
+                    self.consumer.user.profile, self.consumer.user.id
+                ),
             }
         )
 

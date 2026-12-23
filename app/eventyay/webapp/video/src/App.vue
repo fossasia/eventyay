@@ -32,7 +32,8 @@
 			#media-source-iframes
 			notifications(:hasBackgroundMedia="isStreamInBackground")
 			transition(name="prompt")
-				greeting-prompt(v-if="showGreetingPrompt", @close="dismissGreetingPrompt")
+				greeting-prompt(v-if="showProfileEditor", mode="edit", @close="closeProfileEditor")
+				greeting-prompt(v-else-if="showGreetingPrompt", @close="dismissGreetingPrompt")
 		organiser-sidebar(v-if="isAdminRoute", :collapsed="sidebarCollapsed", :show-mobile="showMobileSidebar", @close="showMobileSidebar = false")
 		rooms-sidebar(v-else, :collapsed="sidebarCollapsed", :show-mobile="showMobileSidebar", @close="showMobileSidebar = false")
 	.fatal-error(v-if="currentFatalError") {{ currentFatalError.message || currentFatalError.code }}
@@ -50,6 +51,8 @@ import MediaSource from 'components/MediaSource'
 import Notifications from 'components/notifications'
 import GreetingPrompt from 'components/profile/GreetingPrompt'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
+import { ACCOUNT_PUBLIC_PROFILE_PATH, platformUrl } from 'lib/urls'
+import config from 'config'
 
 const mediaModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.bigbluebutton', 'call.janus', 'call.zoom', 'call.jitsi', 'call.loungemesh']
 const stageToolModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.janus']
@@ -299,6 +302,9 @@ export default {
 			if (this.user?.type === 'kiosk') return false
 			if (this.$route?.name?.startsWith?.('standalone:')) return false
 			return !this.isUserGreeted
+		},
+		showProfileEditor() {
+			return Boolean(this.$store.state.profileEditorOpen && this.user?.profile && this.user.has_account === false)
 		}
 	},
 	created() {
@@ -320,6 +326,8 @@ export default {
 			},
 			flush: 'sync'
 		},
+		'$store.state.profileEditorOpen': 'openAccountProfileIfLinked',
+		'user.has_account': 'openAccountProfileIfLinked',
 		world: 'worldChange',
 		rooms: 'roomListChange',
 		room: 'roomChange',
@@ -353,6 +361,15 @@ export default {
 		window.removeEventListener('keydown', this.onKeydown, true)
 	},
 	methods: {
+		closeProfileEditor() {
+			this.$store.commit('setProfileEditorOpen', false)
+		},
+		// An old preferences link can be opened before the user is loaded; linked accounts edit on the account page.
+		openAccountProfileIfLinked() {
+			if (!this.$store.state.profileEditorOpen || !this.user?.has_account) return
+			this.closeProfileEditor()
+			window.location.assign(platformUrl(ACCOUNT_PUBLIC_PROFILE_PATH, config.basePath))
+		},
 		dismissGreetingPrompt() {
 			this.greetingDismissed = true
 			const worldKey = this.world?.id || this.world?.slug

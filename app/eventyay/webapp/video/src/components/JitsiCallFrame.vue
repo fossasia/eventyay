@@ -42,6 +42,23 @@ export default {
 			admitted: false
 		}
 	},
+	computed: {
+		publicPreview() {
+			return this.$store.state.user?.public_preview || null
+		}
+	},
+	watch: {
+		// Keep the in-call name and photo in step with a profile or visibility change made elsewhere.
+		publicPreview(preview) {
+			if (!preview || !this.jitsiApi || !this.conferenceJoined) return
+			try {
+				if (preview.display_name) this.jitsiApi.executeCommand('displayName', String(preview.display_name))
+				this.jitsiApi.executeCommand('avatarUrl', preview.avatar?.url || '')
+			} catch (error) {
+				console.warn('Could not update the Jitsi display name', error)
+			}
+		}
+	},
 	async mounted() {
 		await this.joinJitsi()
 	},

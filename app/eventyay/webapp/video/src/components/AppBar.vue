@@ -61,6 +61,7 @@
 						:class="{active: option.code === currentLanguage}"
 						@click="selectLanguage(option.code)"
 					) {{ option.nativeLabel }}
+		notification-settings-menu(v-if="showUser")
 		.user-section(v-if="showUser")
 			.user-menu(ref="userMenuEl")
 				button.user-profile(
@@ -92,6 +93,8 @@ import { useRouter } from 'vue-router'
 import config from 'config'
 import i18n from 'i18n'
 import { resolveLanguageOptions } from 'locales'
+import { platformBaseUrl } from 'lib/urls'
+import NotificationSettingsMenu from 'components/notifications/NotificationSettingsMenu'
 
 const props = defineProps({
 	showActions: {
@@ -111,7 +114,7 @@ const PROFILE_MENU_ITEM_DEFS = [
 	{ key: 'events', icon: 'fa fa-calendar', externalPath: 'common/events/' },
 	{ key: 'organizers', icon: 'fa fa-users', externalPath: 'common/organizers/' },
 	{ key: 'account', icon: 'fa fa-user-circle', externalPath: 'common/account/', separatorBefore: true },
-	{ key: 'preferences', icon: 'fa fa-sliders', route: { name: 'preferences' } },
+	{ key: 'editProfile', icon: 'fa fa-id-card-o', action: 'editProfile', ticketOnly: true },
 	{ key: 'adminMode', icon: 'fa fa-id-card', action: 'startAdminSession', adminModeInactiveOnly: true },
 	{ key: 'admin', icon: 'fa fa-cog', externalPath: 'admin/', staffSessionOnly: true },
 	{ key: 'logout', icon: 'fa fa-sign-out', action: 'logout', separatorBefore: true }
@@ -217,6 +220,8 @@ const showAdminModeEnd = computed(() => {
 })
 
 const isAnonymous = computed(() => Object.keys(user.value.profile || {}).length === 0)
+// Personas not linked to an account cannot use Account > Public profile, so they edit it inside Video.
+const isTicketOnlyAttendee = computed(() => user.value?.has_account === false)
 const isPlatformAuthenticated = computed(() => {
 	if (typeof window !== 'undefined' && window.eventyay?.isAuthenticated != null) {
 		return Boolean(window.eventyay.isAuthenticated)
@@ -289,9 +294,8 @@ const menuItems = computed(() => {
 		sessions: i18n.t('My Sessions'),
 		events: i18n.t('My Events'),
 		organizers: i18n.t('Organizers'),
-		profile: i18n.t('Profile'),
 		account: i18n.t('Account'),
-		preferences: i18n.t('Preferences'),
+		editProfile: i18n.t('Edit profile'),
 		adminMode: i18n.t('Admin mode'),
 		admin: i18n.t('Admin'),
 		logout: i18n.t('Logout'),
@@ -301,6 +305,7 @@ const menuItems = computed(() => {
 		if (item.staffSessionOnly && !showDjangoAdmin.value) continue
 		if (item.adminOnly && !isAdminMode.value) continue
 		if (item.adminModeInactiveOnly && !showAdminModeStart.value) continue
+		if (item.ticketOnly && !isTicketOnlyAttendee.value) continue
 		if (item.key === 'organizers') {
 			pluginLinks.value.forEach((link, index) => {
 				if (!link || !link.href || !link.label) return
@@ -426,23 +431,7 @@ function endAdminSession() {
 }
 
 function buildBaseSansVideo() {
-	const { protocol, host } = window.location
-	const basePath = config?.basePath ?? ''
-	if (!basePath) {
-		return `${protocol}//${host}/`
-	}
-	const segments = basePath.split('/').filter(Boolean)
-	const videoIndex = segments.lastIndexOf('video')
-	if (videoIndex === -1) {
-		return `${protocol}//${host}/`
-	}
-	const prefixEnd = Math.max(0, videoIndex - 2)
-	const prefixSegments = segments.slice(0, prefixEnd)
-	const prefix =
-		prefixSegments.length > 0
-			? `/${prefixSegments.join('/')}/`
-			: '/'
-	return `${protocol}//${host}${prefix}`
+	return platformBaseUrl(config?.basePath)
 }
 function toggleProfileMenu() {
 	profileMenuOpen.value = !profileMenuOpen.value
@@ -467,15 +456,23 @@ async function selectLanguage(locale) {
 		console.error('Failed to change interface language', error)
 	}
 }
+function logoutUrl() {
+	const back = window.location.pathname + window.location.search
+	return `${buildBaseSansVideo()}common/logout/?back=${encodeURIComponent(back)}`
+}
 function logout() {
 	localStorage.removeItem('token')
 	localStorage.removeItem('clientId')
-	const logoutUrl = buildBaseSansVideo() + 'common/logout/'
-	window.location.href = logoutUrl
+	window.location.href = logoutUrl()
 }
 function onMenuItem(item) {
 	if (item.action === 'logout') {
 		logout()
+		closeProfileMenu()
+		return
+	}
+	if (item.action === 'editProfile') {
+		store.commit('setProfileEditorOpen', true)
 		closeProfileMenu()
 		return
 	}
@@ -513,7 +510,8 @@ function onMenuItem(item) {
 }
 
 function getItemHref(item) {
-	if (item.action === 'logout') return '#logout'
+	if (item.action === 'logout') return logoutUrl()
+	if (item.action === 'editProfile') return '#edit-profile'
 	if (item.action === 'startAdminSession') return '#admin-mode'
 	if (item.href) return item.href
 	if (item.route) return router.resolve(item.route).href

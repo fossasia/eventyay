@@ -2,6 +2,7 @@
 .c-bbb-call-frame(:class="[`size-${size}`]")
 	call-connection-state(v-if="loading && !error", mode="connecting", :size="size")
 	call-connection-state(v-else-if="error", mode="error", :detail="errorMsg || ''", :size="size", @retry="joinBBB")
+	profile-rejoin-notice(v-if="joinUrl && !error", @rejoin="rejoin")
 	.bbb-viewport(v-show="!error && joinUrl")
 		iframe.bbb-iframe(
 			ref="iframeEl",
@@ -19,10 +20,11 @@ import api from 'lib/api'
 import {logOperational} from 'lib/operationalLog'
 import { isIframeShowingBrowserError } from 'lib/iframeEmbed'
 import CallConnectionState from 'components/CallConnectionState'
+import ProfileRejoinNotice from 'components/ProfileRejoinNotice'
 
 export default {
 	name: 'BBBCallFrame',
-	components: { CallConnectionState },
+	components: { CallConnectionState, ProfileRejoinNotice },
 	props: {
 		room: {
 			type: Object,
@@ -123,6 +125,10 @@ export default {
 		hangup() {
 			this.cleanupMedia()
 			this.$emit('hangup')
+		},
+		async rejoin() {
+			this.cleanupMedia()
+			await this.joinBBB()
 		}
 	}
 }
