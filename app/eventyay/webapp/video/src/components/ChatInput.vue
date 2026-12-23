@@ -33,6 +33,7 @@
 				button.load-more(v-if="autocomplete.nextPage", type="button", :disabled="autocomplete.loading", @click.stop="loadMoreMentionResults")
 					bunt-progress-circular(v-if="autocomplete.loading", size="small", role="status", :aria-label="$t('Loading')")
 					template(v-else) {{ $t('More') }}
+			.no-results(v-else-if="autocomplete.failed", role="alert") {{ $t('An error occurred. Please try again.') }}
 			bunt-progress-circular(v-else, size="small", role="status", :aria-label="$t('Loading')")
 </template>
 <script>
@@ -346,6 +347,7 @@ export default {
 						options: null,
 						selected: 0,
 						loading: false,
+						failed: false,
 						nextPage: null,
 					}
 				} else {
@@ -361,6 +363,7 @@ export default {
 			window.clearTimeout(this.autocompleteSearchTimeout)
 			// Show the spinner instead of the previous "No people found" while searching again
 			if (!this.autocomplete.options?.length) this.autocomplete.options = null
+			this.autocomplete.failed = false
 			const sequence = ++this.autocompleteSearchSequence
 			this.autocompleteSearchTimeout = window.setTimeout(() => {
 				this.loadMentionResults(search, 1, sequence)
@@ -380,6 +383,11 @@ export default {
 					this.autocomplete.selected = 0
 				}
 				this.autocomplete.nextPage = newPage.isLastPage ? null : page + 1
+			} catch (error) {
+				console.error('Failed to search for people to mention', error)
+				if (this.autocomplete && sequence === this.autocompleteSearchSequence) {
+					this.autocomplete.failed = true
+				}
 			} finally {
 				if (this.autocomplete && sequence === this.autocompleteSearchSequence) {
 					this.autocomplete.loading = false
