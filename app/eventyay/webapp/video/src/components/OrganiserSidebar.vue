@@ -34,12 +34,16 @@ aside.c-organiser-sidebar(
 
 				//- 2. Rooms & Stages (collapsible)
 				li.nav-fold(v-if="hasPermission('room:update') || hasPermission('world:rooms.create.stage') || isAdminMode")
-					.has-children
-						span.nav-link.nav-link-inner(@click="toggleFold('rooms')")
-							span.fa.mdi.mdi-door-open(aria-hidden="true")
-							span.sidebar-text {{ $t('Rooms & Stages') }}
-						button.arrow-btn(type="button", :aria-expanded="String(openFolds.rooms)", @click.stop="toggleFold('rooms')")
-							i.fa.fa-angle-down(aria-hidden="true")
+					button.nav-link.nav-link-inner(
+						type="button",
+						:aria-expanded="String(openFolds.rooms)",
+						:aria-label="$t('Rooms & Stages')",
+						@click="toggleFold('rooms')"
+					)
+						span.fa.mdi.mdi-door-open(aria-hidden="true")
+						span.sidebar-text {{ $t('Rooms & Stages') }}
+						span.fold-arrow(aria-hidden="true")
+							i.fa.fa-angle-down
 					transition(name="fold")
 						.nav-sub-list(v-show="openFolds.rooms")
 							router-link.nav-link.nav-link-second-level.nav-link-overview(
@@ -72,12 +76,16 @@ aside.c-organiser-sidebar(
 
 				//- 3. Chat rooms (collapsible, hidden if chat_rooms is disabled)
 				li.nav-fold(v-if="(hasPermission('room:update') || hasPermission('world:rooms.create.chat') || isAdminMode) && liveFeatures.chat_rooms")
-					.has-children
-						span.nav-link.nav-link-inner(@click="toggleFold('chat')")
-							span.fa.mdi.mdi-chat-processing-outline(aria-hidden="true")
-							span.sidebar-text {{ $t('Chat rooms') }}
-						button.arrow-btn(type="button", :aria-expanded="String(openFolds.chat)", @click.stop="toggleFold('chat')")
-							i.fa.fa-angle-down(aria-hidden="true")
+					button.nav-link.nav-link-inner(
+						type="button",
+						:aria-expanded="String(openFolds.chat)",
+						:aria-label="$t('Chat rooms')",
+						@click="toggleFold('chat')"
+					)
+						span.fa.mdi.mdi-chat-processing-outline(aria-hidden="true")
+						span.sidebar-text {{ $t('Chat rooms') }}
+						span.fold-arrow(aria-hidden="true")
+							i.fa.fa-angle-down
 					transition(name="fold")
 						.nav-sub-list(v-show="openFolds.chat")
 							router-link.nav-link.nav-link-second-level.nav-link-overview(
@@ -101,12 +109,16 @@ aside.c-organiser-sidebar(
 
 				//- 4. Kiosks (collapsible, hidden if kiosks is disabled)
 				li.nav-fold(v-if="(hasPermission('world:kiosks.manage') || isAdminMode) && liveFeatures.kiosks")
-					.has-children
-						span.nav-link.nav-link-inner(@click="toggleFold('kiosks')")
-							span.fa.mdi.mdi-monitor-dashboard(aria-hidden="true")
-							span.sidebar-text {{ $t('Kiosks') }}
-						button.arrow-btn(type="button", :aria-expanded="String(openFolds.kiosks)", @click.stop="toggleFold('kiosks')")
-							i.fa.fa-angle-down(aria-hidden="true")
+					button.nav-link.nav-link-inner(
+						type="button",
+						:aria-expanded="String(openFolds.kiosks)",
+						:aria-label="$t('Kiosks')",
+						@click="toggleFold('kiosks')"
+					)
+						span.fa.mdi.mdi-monitor-dashboard(aria-hidden="true")
+						span.sidebar-text {{ $t('Kiosks') }}
+						span.fold-arrow(aria-hidden="true")
+							i.fa.fa-angle-down
 					transition(name="fold")
 						.nav-sub-list(v-show="openFolds.kiosks")
 							router-link.nav-link.nav-link-second-level.nav-link-overview(
@@ -130,12 +142,16 @@ aside.c-organiser-sidebar(
 
 				//- 5. Direct Messages (collapsible, hidden if direct_messaging is disabled)
 				li.nav-fold(v-if="(hasPermission('world:chat.direct') || isAdminMode) && liveFeatures.direct_messaging")
-					.has-children
-						span.nav-link.nav-link-inner(@click="toggleFold('dms')")
-							span.fa.mdi.mdi-account-multiple-outline(aria-hidden="true")
-							span.sidebar-text {{ $t('Direct Messages') }}
-						button.arrow-btn(type="button", :aria-expanded="String(openFolds.dms)", @click.stop="toggleFold('dms')")
-							i.fa.fa-angle-down(aria-hidden="true")
+					button.nav-link.nav-link-inner(
+						type="button",
+						:aria-expanded="String(openFolds.dms)",
+						:aria-label="$t('Direct Messages')",
+						@click="toggleFold('dms')"
+					)
+						span.fa.mdi.mdi-account-multiple-outline(aria-hidden="true")
+						span.sidebar-text {{ $t('Direct Messages') }}
+						span.fold-arrow(aria-hidden="true")
+							i.fa.fa-angle-down
 					transition(name="fold")
 						.nav-sub-list(v-show="openFolds.dms")
 							router-link.nav-link.nav-link-second-level.nav-link-dm(
@@ -414,7 +430,7 @@ export default {
 		transform: translateX(0)
 		box-shadow: none
 
-		&.sidebar-collapsed:not(:hover)
+		&.sidebar-collapsed:not(:hover):not(:focus-within)
 			width: 45px
 
 			.startpage-sidebar-context
@@ -428,10 +444,11 @@ export default {
 				.notifications
 					display: none
 				.nav-fold
-					.arrow-btn,
+					.fold-arrow,
 					.nav-sub-list
 						display: none
 
+		&.sidebar-collapsed:focus-within,
 		&.sidebar-collapsed:hover
 			width: 250px
 			box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15)
@@ -444,8 +461,8 @@ export default {
 			.sidebar-text
 				display: inline-block
 
-			.arrow-btn
-				display: flex
+			.fold-arrow
+				display: inline-flex
 
 			.nav-sub-list
 				display: flex
@@ -599,8 +616,14 @@ export default {
 				color: var(--color-primary-text-dark, #145a8c)
 				text-decoration: none
 
-			&:focus, &:focus-visible
+			&:focus
 				outline: none
+
+			&:focus-visible
+				background-color: var(--color-grey-pale, #eeeeee)
+				color: var(--color-primary-text-dark, #145a8c)
+				outline: 2px solid var(--color-primary-text-dark, #145a8c)
+				outline-offset: -2px
 
 			&.active, &.router-link-exact-active
 				background-color: var(--color-grey-pale, #eeeeee)
@@ -612,64 +635,30 @@ export default {
 			display: flex
 			flex-direction: column
 
-			.has-children
-				display: flex
-				flex-direction: row
-				align-items: stretch
-				width: 100%
-				min-width: 0
+			.nav-link-inner
+				appearance: none
+				cursor: pointer
+				font-family: inherit
+				text-align: left
 
-				.nav-link-inner
-					flex: 1 1 0
-					min-width: 0
-					width: auto
-					border: none
-					border-radius: 0
-					cursor: pointer
-
-					&:focus, &:focus-visible,
-					&.active, &.router-link-exact-active, &.router-link-active
-						background-color: transparent
-						color: var(--color-primary, #2185d0)
-						font-weight: normal
-						outline: none
-
-				.arrow-btn
-					appearance: none
-					background: transparent
-					border: none
-					border-radius: 0
-					color: var(--color-primary, #2185d0)
-					cursor: pointer
-					display: flex
+				.fold-arrow
+					display: inline-flex
 					align-items: center
 					justify-content: center
-					width: 40px
-					min-height: 41px
-					height: 41px
-					padding: 0
-					margin: 0
-					outline: none
+					margin-left: auto
 					flex-shrink: 0
+					width: 20px
 
 					i, .fa
 						font-size: 14px
+						margin: 0
 						color: inherit
 						transform: rotate(90deg)
 						transition: transform 0.2s
 
-					&[aria-expanded="true"] i, &[aria-expanded="true"] .fa
+				&[aria-expanded="true"] .fold-arrow
+					i, .fa
 						transform: rotate(0)
-
-					&:hover
-						background-color: var(--color-grey-pale, #eeeeee)
-						color: var(--color-primary-text-dark, #145a8c)
-
-					&:focus-visible
-						color: var(--color-primary-text-dark, #145a8c)
-						background-color: var(--color-grey-pale, #eeeeee)
-						outline: 2px solid var(--color-primary-text-dark, #145a8c)
-						outline-offset: -2px
 
 			.nav-sub-list
 				display: flex
