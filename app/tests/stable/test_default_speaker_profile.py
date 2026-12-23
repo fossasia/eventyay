@@ -25,7 +25,7 @@ from eventyay.person.forms.profile import SpeakerProfileForm
 from eventyay.person.tasks import process_user_profile_picture
 
 
-def _png_bytes(color='red', side=16):
+def _png_bytes(color='red', side=600):
     buffer = io.BytesIO()
     Image.new('RGB', (side, side), color=color).save(buffer, format='PNG')
     return buffer.getvalue()
@@ -306,8 +306,9 @@ def test_new_event_form_prefills_from_defaults_and_copies_photo_file(
     assert profile.photo.name != user_with_defaults.profile_picture.name
     assert default_storage.exists(profile.photo.name)
     assert default_storage.exists(user_with_defaults.profile_picture.name)
-    with profile.photo.open('rb') as copied, user_with_defaults.profile_picture.open('rb') as original:
-        assert copied.read() == original.read()
+    with profile.photo.open('rb') as copied, Image.open(copied) as image:
+        assert image.format == 'WEBP'
+        assert image.size == (600, 600)
 
     # Re-opening the form previews the copied event photo rather than the account file.
     with scope(event=event):
@@ -338,8 +339,8 @@ def test_profile_picture_takes_precedence_over_legacy_avatar(user, event, profil
     profile = profile_for(user, event)
     assert profile.photo.name
     assert profile.photo.name != user.profile_picture.name
-    with profile.photo.open('rb') as fh:
-        assert fh.read() == default_bytes
+    with profile.photo.open('rb') as fh, Image.open(fh) as image:
+        assert image.convert('RGB').getpixel((0, 0)) == (0, 0, 255)
 
 
 @pytest.mark.django_db

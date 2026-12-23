@@ -3,6 +3,7 @@ import re
 from functools import partial
 from pathlib import Path
 
+from django.core.exceptions import SuspiciousFileOperation, ValidationError
 from django.core.files import File
 from django.db import DatabaseError, models, transaction
 from django.db.models.signals import post_delete, post_save
@@ -18,6 +19,7 @@ from eventyay.common.social_links import SOCIAL_LINK_CHOICES, get_social_link_sp
 from eventyay.common.text.path import path_with_hash
 from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import EventUrls
+from eventyay.person.photos import prepare_speaker_photo
 from eventyay.talk_rules.agenda import can_view_schedule, is_speaker_viewable
 from eventyay.talk_rules.orga import (
     can_view_speaker_names,
@@ -269,16 +271,25 @@ class SpeakerProfile(PretalxModel):
                 self.photo_license = user.avatar_license
 
     def copy_photo_from_user(self, source_name, source_field_name='avatar'):
-        """Give this profile its own copy of the account photo file ``source_name``.
+        """Give this profile a processed copy of the account photo file ``source_name``.
 
-        Does nothing when the profile already has a photo or was removed.
+        Does nothing when the profile already has a photo or was removed. Account
+        photos that do not meet the speaker photo rules are skipped.
         """
         if self.removed_at or getattr(self, '_skip_photo_copy', False) or self.photo or not source_name:
             return
         source_field = User._meta.get_field(source_field_name)
         source = source_field.attr_class(self.user, source_field, source_name)
-        if not copy_image_file(source, self.photo):
+        try:
+            with source.storage.open(source.name, 'rb') as handle:
+                photo = prepare_speaker_photo(handle)
+        except ValidationError:
+            logger.info('Not copying account photo %s: it does not meet the speaker photo rules', source.name)
             return
+        except (OSError, SuspiciousFileOperation):
+            logger.warning('Could not copy speaker photo %s: file is missing', source.name)
+            return
+        self.photo.save(photo.name, photo, save=False)
         try:
             with scope(event=self.event):
                 updated = SpeakerProfile.objects.filter(pk=self.pk, removed_at__isnull=True).filter(

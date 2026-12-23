@@ -43,7 +43,7 @@ from eventyay.person.tasks import ensure_speaker_photo_thumbnails, process_speak
 from eventyay.schedule.exporters import FrabJsonExporter, FrabXmlExporter
 
 
-def _png_bytes(color='red', side=8):
+def _png_bytes(color='red', side=600):
     buffer = io.BytesIO()
     Image.new('RGB', (side, side), color=color).save(buffer, format='PNG')
     return buffer.getvalue()
@@ -634,6 +634,10 @@ def test_new_photo_is_compressed_before_its_thumbnails_are_made(speaker, event, 
 @pytest.mark.django_db
 def test_photo_compression_keeps_a_photo_edited_meanwhile(speaker, event, profile_for, media_root, monkeypatch):
     profile = profile_for(speaker, event)
+    uncompressed = default_storage.save('speaker_photos/uncompressed.png', ContentFile(_png_bytes()))
+    with scope(event=event):
+        SpeakerProfile.objects.filter(pk=profile.pk).update(photo=uncompressed)
+    profile.refresh_from_db()
     compressed_stem = Path(profile.photo.name).stem
     newer = default_storage.save('speaker_photos/newer.png', ContentFile(_png_bytes('blue')))
 
@@ -824,6 +828,9 @@ def test_photo_rename_bumps_schedule_cache_even_if_thumbnail_creation_fails(
     speaker, event, profile_for, monkeypatch
 ):
     profile = profile_for(speaker, event)
+    uncompressed = default_storage.save('speaker_photos/uncompressed.png', ContentFile(_png_bytes()))
+    with scope(event=event):
+        SpeakerProfile.objects.filter(pk=profile.pk).update(photo=uncompressed)
     bumped = []
 
     def fail_thumbnail(*args, **kwargs):
