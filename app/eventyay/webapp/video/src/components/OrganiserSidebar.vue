@@ -757,7 +757,7 @@ export default {
 
 					.notifications
 						margin-left: 6px
-						background-color: #2185d0
+						background-color: var(--color-primary-text-dark, #145a8c)
 						color: #ffffff
 						border-radius: 9999px
 						padding: 1px 7px
