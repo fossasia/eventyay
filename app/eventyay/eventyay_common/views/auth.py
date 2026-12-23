@@ -495,11 +495,17 @@ class Login2FAView(TemplateView):
         if 'webauthn_challenge' in self.request.session and token.startswith('{'):
             challenge = self.request.session['webauthn_challenge']
 
-            resp = json.loads(self.request.POST.get('token'))
             try:
-                devices = [WebAuthnDevice.objects.get(user=self.user, credential_id=resp.get('id'))]
-            except WebAuthnDevice.DoesNotExist:
-                devices = U2FDevice.objects.filter(user=self.user)
+                resp = json.loads(self.request.POST.get('token'))
+            except (json.JSONDecodeError, TypeError):
+                resp = None
+            if isinstance(resp, dict):
+                try:
+                    devices = [WebAuthnDevice.objects.get(user=self.user, credential_id=resp.get('id'))]
+                except WebAuthnDevice.DoesNotExist:
+                    devices = U2FDevice.objects.filter(user=self.user)
+            else:
+                devices = []
 
             for d in devices:
                 credential_current_sign_count = d.sign_count if isinstance(d, WebAuthnDevice) else 0

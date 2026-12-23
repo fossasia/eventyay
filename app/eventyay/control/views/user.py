@@ -60,11 +60,17 @@ class ReauthView(TemplateView):
         if 'webauthn_challenge' in self.request.session and r.startswith('{'):
             challenge = self.request.session['webauthn_challenge']
 
-            resp = json.loads(r)
             try:
-                devices = [WebAuthnDevice.objects.get(user=self.request.user, credential_id=resp.get('id'))]
-            except WebAuthnDevice.DoesNotExist:
-                devices = U2FDevice.objects.filter(user=self.request.user)
+                resp = json.loads(r)
+            except (json.JSONDecodeError, TypeError):
+                resp = None
+            if isinstance(resp, dict):
+                try:
+                    devices = [WebAuthnDevice.objects.get(user=self.request.user, credential_id=resp.get('id'))]
+                except WebAuthnDevice.DoesNotExist:
+                    devices = U2FDevice.objects.filter(user=self.request.user)
+            else:
+                devices = []
 
             for d in devices:
                 credential_current_sign_count = d.sign_count if isinstance(d, WebAuthnDevice) else 0
