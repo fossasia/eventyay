@@ -1,8 +1,9 @@
 import moment from 'moment-timezone'
 import {translate} from './i18n.js'
 import { getVideoEmbedUrl } from './videoEmbed.js'
+import { daysOccupiedBySession } from './gridSlice.js'
 
-export { getVideoEmbedUrl }
+export { getVideoEmbedUrl, daysOccupiedBySession }
 
 export function getLocalizedString (string) {
 	if (!string) return ''
@@ -619,28 +620,6 @@ export function mergeCompactScheduleDay (schedule, payload) {
 	if (payload.content_locales?.length) schedule.content_locales = payload.content_locales
 	if (payload.date) schedule.date = payload.date
 	return schedule
-}
-
-/**
- * Calendar days a session or break actually occupies.
- * An end that falls exactly on local midnight does not occupy that next day.
- */
-export function daysOccupiedBySession (session, timezone) {
-	if (!session?.start) return []
-	const start = timezone ? session.start.clone().tz(timezone) : session.start.clone()
-	const end = (session.end || session.start).clone()
-	const zonedEnd = timezone ? end.tz(timezone) : end
-	let last = zonedEnd
-	const midnight = zonedEnd.clone().startOf('day')
-	if (zonedEnd.isAfter(start) && zonedEnd.isSame(midnight)) {
-		last = zonedEnd.clone().subtract(1, 'millisecond')
-	}
-	const days = []
-	for (let day = start.clone().startOf('day'); day.isSameOrBefore(last); day.add(1, 'day')) {
-		days.push(day.format('YYYY-MM-DD'))
-		if (days.length > 14) break
-	}
-	return days
 }
 
 export function sessionIntersectsDay (session, day, timezone) {

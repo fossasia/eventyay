@@ -109,24 +109,9 @@ import TalkSession from './Session'
 import ShiftSession from '../teamshifts-adapter/Session.vue'
 import GridBreak from './GridBreak'
 import { getLocalizedString, daysOccupiedBySession, isDocumentScroller, readScrollOffset, writeScrollOffset, runWithoutSmoothScroll, bindPassiveScroll, shouldAutoScrollSchedule } from '../utils'
-import { buildPrintChunks, chunkSessionStyle, getSliceName } from '../schedulePrint'
+import { buildPrintChunks, chunkSessionStyle } from '../schedulePrint'
+import { buildGridTemplateRows, buildTimeslices, getSessionGridRow, getSliceLabel, getVisibleTimeslices, scheduleDayShowsCurrentTime } from '../gridSlice'
 import { isShiftSchedule, computeShiftOverlapPlacement, computeShiftColumnLayout, buildShiftGridTemplateColumns } from '../teamshifts-adapter'
-
-const sliceDayKey = function (date, timezone) {
-	const zoned = timezone ? date.clone().tz(timezone) : date.clone()
-	return zoned.format('YYYY-MM-DD')
-}
-
-const keepScheduleSlice = function (slice, occupiedDays, timezone) {
-	if (!slice || !occupiedDays?.size) return true
-	if (occupiedDays.has(sliceDayKey(slice.date, timezone))) return true
-	return Boolean(slice.hasEnd)
-}
-
-const scheduleDayShowsCurrentTime = function (now, occupiedDays, timezone) {
-	if (!now || !occupiedDays?.size) return true
-	return occupiedDays.has(sliceDayKey(now, timezone))
-}
 
 export default {
 	components: { TalkSession, ShiftSession, GridBreak },
@@ -296,150 +281,22 @@ export default {
 			})
 		},
 		timeslices () {
-			const minimumSliceMins = this.timeDensityMinutes || 30
-			const slices = []
-			const slicesLookup = {}
-			const pushSlice = function (date, {hasSession = false, hasBreak = false, hasStart = false, hasEnd = false} = {}) {
-				const name = getSliceName(date)
-				let slice = slicesLookup[name]
-				if (slice) {
-					slice.hasSession = slice.hasSession || hasSession
-					slice.hasBreak = slice.hasBreak || hasBreak
-					slice.hasStart = slice.hasStart || hasStart
-					slice.hasEnd = slice.hasEnd || hasEnd
-				} else {
-					slice = {
-						date,
-						name,
-						hasSession,
-						hasBreak,
-						hasStart,
-						hasEnd,
-						datebreak: date.valueOf() === date.clone().startOf('day').valueOf()
-					}
-					slices.push(slice)
-					slicesLookup[name] = slice
-				}
-			}
-			const fillHalfHours = function (start, end, {hasSession, hasBreak} = {}) {
-				// fill to the nearest half hour, then each half hour, then fill to end
-				let mins = end.diff(start, 'minutes')
-				const startingMins = minimumSliceMins - start.minute() % minimumSliceMins
-				// buffer slices because we need to remove hasSession from the last one
-				const halfHourSlices = []
-				if (startingMins) {
-					halfHourSlices.push(start.clone().add(startingMins, 'minutes'))
-					mins -= startingMins
-				}
-				const endingMins = end.minute() % minimumSliceMins
-				for (let i = 1; i <= mins / minimumSliceMins; i++) {
-					halfHourSlices.push(start.clone().add(startingMins + minimumSliceMins * i, 'minutes'))
-				}
-
-				if (endingMins) {
-					halfHourSlices.push(end.clone().subtract(endingMins, 'minutes'))
-				}
-
-				// last slice is actually just after the end of the session and has no session
-				const lastSlice = halfHourSlices.pop()
-				halfHourSlices.forEach(slice => pushSlice(slice, {hasSession, hasBreak}))
-				pushSlice(lastSlice)
-			}
-			for (const session of this.sessions) {
-				const lastSlice = slices[slices.length - 1]
-				// gap to last slice
-				if (!lastSlice) {
-					pushSlice(session.start.clone().startOf('day'))
-				} else if (session.start.isAfter(lastSlice.date)) {
-					fillHalfHours(lastSlice.date, session.start)
-				}
-
-				const isProper = this.isProperSession(session)
-				// add start and end slices for the session itself
-				pushSlice(session.start, {hasSession: isProper, hasBreak: !isProper, hasStart: true})
-				pushSlice(session.end, {hasEnd: true})
-				// add half hour slices between a session
-				fillHalfHours(session.start, session.end, {hasSession: isProper, hasBreak: !isProper})
-			}
-
-			const sliceIsFraction = function (slice) {
-				if (!slice) return
-				return slice.date.minute() % minimumSliceMins !== 0
-			}
-
-			const sliceShouldDisplay = function (slice, index) {
-				if (!slice) return
-				// keep slices with sessions or when changing dates, or when sessions start or immediately after they end
-				if (slice.hasSession || slice.datebreak || slice.hasStart || slice.hasEnd) return true
-				const prevSlice = slices[index - 1]
-				const nextSlice = slices[index + 1]
-
-				// keep non-whole slices
-				if (sliceIsFraction(slice)) return true
-				// keep slices before and after non-whole slices, if by session or break
-				if (
-					((prevSlice?.hasSession || prevSlice?.hasBreak || prevSlice?.hasEnd) && sliceIsFraction(prevSlice)) ||
-					((nextSlice?.hasSession || nextSlice?.hasBreak) && sliceIsFraction(nextSlice)) ||
-					((!nextSlice?.hasSession || !nextSlice?.hasBreak) && (slice.hasSession || slice.hasBreak) && sliceIsFraction(nextSlice))
-				) return true
-				// but drop slices inside breaks
-				if (prevSlice?.hasBreak && slice.hasBreak) return false
-				return false
-			}
-
-			slices.sort((a, b) => a.date.diff(b.date))
-			// remove empty gaps in slices
-			const compactedSlices = []
-			for (const [index, slice] of slices.entries()) {
-				if (sliceShouldDisplay(slice, index)) {
-					compactedSlices.push(slice)
-					continue
-				}
-				// make the previous slice a gap slice if this one would be the first to be removed
-				// but only if it isn't the start of the day
-				const prevSlice = slices[index - 1]
-				if (sliceShouldDisplay(prevSlice, index - 1) && !prevSlice.datebreak) {
-					prevSlice.gap = true
-				}
-			}
-			// Only count slice as gap if it is longer than the base interval
-			compactedSlices.forEach((slice, index) => {
-				if (slice.gap && index < compactedSlices.length - 1) {
-					if (compactedSlices[index + 1].date.diff(slice.date, 'minutes') <= minimumSliceMins) slice.gap = false
-				}
+			return buildTimeslices({
+				sessions: this.sessions,
+				timeDensityMinutes: this.timeDensityMinutes,
+				occupiedDays: this.occupiedDayKeys,
+				timezone: this.timezone,
+				isProperSession: session => this.isProperSession(session),
 			})
-			// remove gap at the end of the schedule
-			if (compactedSlices[compactedSlices.length - 1]?.gap) compactedSlices.pop()
-			const occupiedDays = this.occupiedDayKeys
-			const visibleSlices = compactedSlices.filter(slice => keepScheduleSlice(slice, occupiedDays, this.timezone))
-			for (let i = 0; i < visibleSlices.length; i++) {
-				const next = visibleSlices[i + 1]
-				visibleSlices[i].dayEnd = Boolean(next?.datebreak || !next)
-			}
-			return visibleSlices
 		},
 		visibleTimeslices () {
-			const minimumSliceMins = this.timeDensityMinutes || 30
-			return this.timeslices.filter(slice => slice.date.minute() % minimumSliceMins === 0)
+			return getVisibleTimeslices(this.timeslices, this.timeDensityMinutes, this.timezone)
 		},
 		gridStyle () {
-			const scale = this.density === 'compact' ? 0.65 : this.density === 'comfortable' ? 1.4 : 1
-			const minimumSliceMins = this.timeDensityMinutes || 30
-			const baseSliceHeight = 60 * (minimumSliceMins / 30)
-			let rows = ''
-			rows += this.timeslices.map((slice, index) => {
-				const next = this.timeslices[index + 1]
-				let height = baseSliceHeight
-				if (slice.gap) {
-					height = 56 * (minimumSliceMins / 30)
-				} else if (slice.datebreak) {
-					height = 36 * (minimumSliceMins / 30)
-				} else if (next) {
-					height = Math.min(baseSliceHeight, next.date.diff(slice.date, 'minutes') * 2)
-				}
-				height = Math.round(height * scale)
-				return `[${slice.name}] minmax(${height}px, auto)`
-			}).join(' ')
+			const rows = buildGridTemplateRows(this.timeslices, {
+				density: this.density,
+				timeDensityMinutes: this.timeDensityMinutes,
+			})
 			if (this.isShiftMode) {
 				return {
 					'grid-template-columns': buildShiftGridTemplateColumns(this.rooms, this.sessions, this.shiftMinColWidth, this.shiftTimeColWidth),
@@ -578,12 +435,12 @@ export default {
 				const layout = this.shiftColumnLayout.get(session.room?.id ?? session.room)
 				const col = layout ? layout.colStart : (roomIndex > -1 ? roomIndex + 2 : null)
 				return {
-					'grid-row': `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
+					'grid-row': getSessionGridRow(session),
 					'grid-column': col,
 				}
 			}
 			return {
-				'grid-row': `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
+				'grid-row': getSessionGridRow(session),
 				'grid-column': roomIndex > -1 ? roomIndex + 2 : null
 			}
 		},
@@ -641,11 +498,7 @@ export default {
 			}
 		},
 		getSliceLabel (slice) {
-			if (slice.datebreak) {
-				const date = slice.date
-				return date.format('ddd') + '\n' + date.format('D MMM')
-			}
-			return slice.date.clone().tz(this.timezone).format('h:mm A')
+			return getSliceLabel(slice, this.timezone)
 		},
 		changeDay (day) {
 			this._initialAutoScrollActive = false

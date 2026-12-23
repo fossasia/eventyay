@@ -1,3 +1,5 @@
+import { getSessionGridRow } from '../gridSlice.js'
+
 /**
  * TeamShifts adapter for the public schedule web component.
  *
@@ -317,11 +319,7 @@ export function computeShiftOverlapPlacement (session, allSessions, columnLayout
 
 	const subCol = roomLayout.colStart + track
 	return {
-		gridRow: `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
+		gridRow: getSessionGridRow(session),
 		gridColumn: `${subCol} / ${subCol + 1}`,
 	}
-}
-
-function getSliceName (date) {
-	return `slice-${date.format('MM-DD-HH-mm')}`
 }

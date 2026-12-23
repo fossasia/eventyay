@@ -1,9 +1,7 @@
 import moment from 'moment-timezone'
-import { daysOccupiedBySession } from './utils'
+import { daysOccupiedBySession, getSessionGridRow, getSliceName } from './gridSlice.js'
 
-export function getSliceName (date) {
-	return `slice-${date.format('MM-DD-HH-mm')}`
-}
+export { getSliceName }
 
 // Empty gaps may start a new print row. A break that still holds a session stays with its start row.
 export function splitSlicesOnEmptyGaps (slices) {
@@ -99,7 +97,7 @@ export function chunkSessionStyle (session, chunkRooms) {
 	if (roomIndex < 0 && session.room?.id != null) {
 		roomIndex = chunkRooms.findIndex(room => room?.id === session.room.id)
 	}
-	const gridRow = `${getSliceName(session.start)} / ${getSliceName(session.end)}`
+	const gridRow = getSessionGridRow(session)
 	if (roomIndex > -1) {
 		return { 'grid-row': gridRow, 'grid-column': roomIndex + 2 }
 	}
