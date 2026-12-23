@@ -443,6 +443,9 @@ def test_queued_ticket_mail_pairs_order_with_selected_position(event, user):
         ('Re: {{attendee_name}}', 'Re: {attendee_name}'),
         ('Mix {attendee_name} and {{attendee_name}}', 'Mix John Doe and {attendee_name}'),
         ('Braces "{" x "}"', 'Braces "{" x "}"'),
+        ('R&D briefing', 'R&D briefing'),
+        ('Reminder <tomorrow>', 'Reminder <tomorrow>'),
+        ('R&D <briefing> for {attendee_name}', 'R&D <briefing> for John Doe'),
     ],
 )
 def test_ticket_mail_test_email_subject_keeps_escaped_braces_literal(mail_client, event, subject, sent_subject):

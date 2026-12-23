@@ -1,4 +1,5 @@
 import logging
+from html import unescape as html_unescape
 from urllib.parse import urlencode
 
 import nh3
@@ -27,7 +28,7 @@ from eventyay.base.models.event import Event
 from eventyay.base.models.organizer import Organizer
 from eventyay.base.models.orders import OrderPosition
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
-from eventyay.base.services.mail import expand_email_variable_chips, mail
+from eventyay.base.services.mail import TolerantDict, expand_email_variable_chips, mail
 from eventyay.base.services.teams import (
     TEAM_INVITATION_MAIL_TEMPLATES,
     get_team_invitation_mail_template,
@@ -296,11 +297,15 @@ class SenderView(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin,
                 )
 
                 # Preview samples are wrapped in <span class="placeholder"> markup for the
-                # HTML preview. Subjects are plain text, so strip that markup here.
+                # HTML preview. Subjects are plain text, so strip markup only from the sample
+                # values without sanitizing the user's subject string as HTML.
                 locale = self.request.event.settings.locale
                 subject_val = form.cleaned_data['subject']
                 subject_text = subject_val.localize(locale) if subject_val else ''
-                test_subject = nh3.clean(escape_stray_braces(str(subject_text)).format_map(context_dict), tags=set())
+                subject_context = TolerantDict(
+                    {k: html_unescape(nh3.clean(str(v), tags=set())) for k, v in context_dict.items()}
+                )
+                test_subject = escape_stray_braces(str(subject_text)).format_map(subject_context)
                 # mail() formats the subject again, so double any braces left after rendering (for example
                 # the literal {attendee_name} produced by an escaped {{attendee_name}}) to keep them literal.
                 test_subject = test_subject.replace('{', '{{').replace('}', '}}')
