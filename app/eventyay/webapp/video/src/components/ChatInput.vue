@@ -33,8 +33,8 @@
 				button.load-more(v-if="autocomplete.nextPage", type="button", :disabled="autocomplete.loading", @click.stop="loadMoreMentionResults")
 					bunt-progress-circular(v-if="autocomplete.loading", size="small", role="status", :aria-label="$t('Loading')")
 					template(v-else) {{ $t('More') }}
-			.no-results(v-else-if="autocomplete.failed", role="alert") {{ $t('An error occurred. Please try again.') }}
-			bunt-progress-circular(v-else, size="small", role="status", :aria-label="$t('Loading')")
+			.no-results(v-if="autocomplete.failed", role="alert") {{ $t('An error occurred. Please try again.') }}
+			bunt-progress-circular(v-else-if="!autocomplete.options", size="small", role="status", :aria-label="$t('Loading')")
 </template>
 <script>
 /* global ENV_DEVELOPMENT */
@@ -373,6 +373,7 @@ export default {
 		async loadMentionResults (search, page, sequence = ++this.autocompleteSearchSequence) {
 			if (!this.autocomplete || this.autocomplete.type !== 'mention' || this.autocomplete.search !== search) return
 			this.autocomplete.loading = true
+			this.autocomplete.failed = false
 			try {
 				const newPage = await api.call('user.list.search', { search_term: search, page, include_banned: false })
 				if (sequence !== this.autocompleteSearchSequence || !this.autocomplete || this.autocomplete.search !== search) return
@@ -387,6 +388,8 @@ export default {
 				console.error('Failed to search for people to mention', error)
 				if (this.autocomplete && sequence === this.autocompleteSearchSequence) {
 					this.autocomplete.failed = true
+					// The people listed so far belong to the previous search, unless only "More" failed
+					if (page === 1) this.autocomplete.options = null
 				}
 			} finally {
 				if (this.autocomplete && sequence === this.autocompleteSearchSequence) {
