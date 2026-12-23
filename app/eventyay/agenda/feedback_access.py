@@ -5,7 +5,7 @@ from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import Event, Order, OrderPosition, User
-from eventyay.talk_rules.agenda import is_agenda_submission_visible
+from eventyay.talk_rules.agenda import is_agenda_slot_visible
 
 
 class TicketCheckResult(StrEnum):
@@ -68,7 +68,7 @@ def feedback_period_open(submission) -> bool:
 
     enable_time = event.get_feature_flag('feedback_enable_time') or 'finished'
     if enable_time == 'published':
-        if not is_agenda_submission_visible(None, submission):
+        if not is_agenda_slot_visible(None, submission):
             return False
     elif not _session_end(slot) or _session_end(slot) >= now():
         return False

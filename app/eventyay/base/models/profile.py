@@ -553,12 +553,23 @@ def speaker_profile_has_released_slot(event, user_id) -> bool:
         ).exists()
 
 
+def speaker_profile_has_confirmed_session(event, user_id) -> bool:
+    from eventyay.base.models.submission import Submission
+
+    with scope(event=event):
+        return Submission.objects.filter(
+            event=event, speakers=user_id, state=SubmissionStates.CONFIRMED
+        ).exists()
+
+
 def should_bump_schedule_cache_for_speaker_profile(instance, **kwargs) -> bool:
     event = instance.event
     user_id = instance.user_id
     if not event or not user_id:
         return False
     if speaker_profile_has_released_slot(event, user_id) or instance.is_featured:
+        return True
+    if event.get_feature_flag('show_speakers_before_release') and speaker_profile_has_confirmed_session(event, user_id):
         return True
     if kwargs.get('created'):
         return False

@@ -74,7 +74,7 @@ class EventForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18nModelForm):
         label=_('Publish speakers page before schedule release'),
         help_text=_(
             'Opens the Speakers page before the schedule is released and lists speakers with a confirmed session. '
-            'After release, only speakers on the schedule are shown.'
+            'Once the schedule is released and published, only speakers on the schedule are shown.'
         ),
         required=False,
     )

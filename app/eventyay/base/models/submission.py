@@ -36,6 +36,7 @@ from eventyay.submission.constants import AUTO_DRAFT_TITLE
 from eventyay.submission.signals import submission_state_change
 from eventyay.talk_rules.agenda import (
     event_uses_feedback,
+    is_agenda_slot_visible,
     is_agenda_submission_visible,
     is_agenda_visible,
 )
@@ -366,9 +367,11 @@ class Submission(GenerateCode, PretalxModel):
             'confirm': can_be_confirmed & (is_speaker | orga_can_change_submissions),
             'cancel': can_be_canceled & orga_can_change_submissions,
             'remove': can_be_removed & orga_can_change_submissions,
-            'view_feedback_page': event_uses_feedback & is_agenda_submission_visible,
+            # Feedback follows the public schedule only; sessions shown early on the
+            # speakers page stay closed for feedback until the schedule is public.
+            'view_feedback_page': event_uses_feedback & is_agenda_slot_visible,
             'view_feedback': is_speaker | has_reviewer_access | orga_can_change_submissions,
-            'give_feedback': is_agenda_submission_visible & is_feedback_ready,
+            'give_feedback': is_agenda_slot_visible & is_feedback_ready,
             'is_speaker': is_speaker,
             'add_speaker': can_be_edited & can_request_speakers,
         }

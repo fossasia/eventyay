@@ -308,6 +308,35 @@ def test_published_schedule_lists_only_scheduled_speakers(client, early_event):
     assert client.get(url(early_event, 'speaker', code=bob.code)).status_code == 404
 
 
+def test_early_sessions_stay_closed_for_feedback(client, early_event):
+    _ada, submission = add_speaker(early_event, 'Ada')
+    early_event.talks_published = True
+    early_event.feature_flags['show_schedule'] = False
+    early_event.feature_flags['use_feedback'] = True
+    early_event.feature_flags['feedback_enable_time'] = 'published'
+    early_event.save()
+    place_and_release(early_event, submission)
+
+    assert client.get(url(early_event, 'talk.detail', slug=submission.code)).status_code == 200
+    with scope(event=early_event):
+        submission.refresh_from_db()
+        assert not AnonymousUser().has_perm('base.view_feedback_page_submission', submission)
+        assert not AnonymousUser().has_perm('base.give_feedback_submission', submission)
+    assert client.get(url(early_event, 'feedback', slug=submission.code)).status_code != 200
+
+
+def test_profile_edit_shows_on_early_speakers_page(client, early_event):
+    ada, _submission = add_speaker(early_event, 'Ada')
+    assert listed(client, early_event)[0]['biography'] == 'Ada bio'
+
+    with scope(event=early_event):
+        profile = SpeakerProfile.objects.get(event=early_event, user=ada)
+        profile.biography = 'Updated bio'
+        profile.save(update_fields=['biography'])
+
+    assert listed(client, early_event)[0]['biography'] == 'Updated bio'
+
+
 def test_settings_form_saves_flag(event):
     with scope(event=event):
         data = {'show_featured': 'never', 'show_featured_speakers': 'never', FLAG: 'on'}
