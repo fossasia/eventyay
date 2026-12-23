@@ -187,6 +187,7 @@
 <script>
 import moment from 'moment-timezone'
 import { getLocalizedString, compareFeaturedSpeakers, isFeaturedSpeakersSortAvailable, isTalkSchedulePending, sessionsForSpeaker, tentativeSessionText, visiblePageItems, pageStatusRange } from '../utils'
+import { chunkIntoRows } from '../speakerCards.js'
 import ListPagination from './ListPagination.vue'
 import MarkdownContent from './MarkdownContent'
 import SpeakerSocialLinks from './SpeakerSocialLinks.vue'
@@ -420,13 +421,7 @@ export default {
 			return {'--speaker-columns': this.featuredColumnCapacity}
 		},
 		featuredRows() {
-			const speakers = this.filteredSpeakers
-			const count = this.featuredColumnCapacity
-			const rows = []
-			for (let index = 0; index < speakers.length; index += count) {
-				rows.push(speakers.slice(index, index + count))
-			}
-			return rows
+			return chunkIntoRows(this.filteredSpeakers, this.featuredColumnCapacity)
 		},
 		pageStatusLabel() {
 			if (!this.resolvedTotalCount || this.resolvedTotalPages <= 1) return ''
@@ -1094,7 +1089,8 @@ export default {
 			flex-direction: column
 			border-radius: 6px
 			overflow: hidden
-			background: $clr-white
+			background: var(--color-bg, $clr-white)
+			color: var(--color-text, rgb(13, 15, 16))
 			border: 1px solid $clr-grey-300
 
 		.featured-speaker-summary
@@ -1168,8 +1164,8 @@ export default {
 			display: flex
 			align-items: center
 			justify-content: center
-			background: $clr-grey-100
-			color: $clr-grey-500
+			background: unquote("color-mix(in srgb, currentColor 8%, var(--color-bg, #f5f5f5))")
+			color: unquote("color-mix(in srgb, currentColor 45%, transparent)")
 			svg
 				width: 45%
 				height: 45%
@@ -1177,7 +1173,7 @@ export default {
 		.featured-speaker-details
 			margin-top: 8px
 			padding: 12px
-			background: $clr-grey-100
+			background: unquote("color-mix(in srgb, currentColor 5%, var(--color-bg, #ffffff))")
 			border-top: 1px solid $clr-grey-300
 
 		.featured-speaker-divider
@@ -1273,10 +1269,11 @@ export default {
 		border: 1px solid $clr-grey-300
 		border-radius: 6px
 		text-decoration: none
-		color: inherit
+		background: var(--color-bg, $clr-white)
+		color: var(--color-text, rgb(13, 15, 16))
 		cursor: pointer
 		&:hover
-			background-color: $clr-grey-100
+			background-color: unquote("color-mix(in srgb, currentColor 5%, var(--color-bg, #ffffff))")
 			.name
 				color: var(--pretalx-clr-primary, var(--clr-primary))
 				text-decoration: underline

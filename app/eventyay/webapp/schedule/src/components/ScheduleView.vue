@@ -770,13 +770,14 @@ export default {
 	min-height: 0
 	min-width: 0
 	font-size: 14px
-	color: rgb(13, 15, 16)
-	--pretalx-clr-text: rgb(13, 15, 16)
+	color: var(--color-text, inherit)
+	--pretalx-clr-text: var(--color-text, rgb(13, 15, 16))
 	overflow: hidden
 	&:fullscreen,
 	&.is-fullscreen,
 	&.is-printing-fullscreen
-		background: #fff
+		background: var(--color-bg, #fff)
+		color: var(--color-text, rgb(13, 15, 16))
 		padding: 0 8px
 		@media (max-width: 768px)
 			padding: 0 6px

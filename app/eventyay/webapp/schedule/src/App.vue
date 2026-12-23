@@ -2149,13 +2149,15 @@ export default {
 		line-height: 1.5
 
 .pretalx-schedule, dialog.pretalx-modal
-	color: inherit
+	color: var(--color-text, inherit)
 
 :host(:fullscreen)
-	background: #fff
+	background: var(--color-bg, #fff)
+	color: var(--color-text, rgb(13, 15, 16))
 	overflow: auto
 :host(:-webkit-full-screen)
-	background: #fff
+	background: var(--color-bg, #fff)
+	color: var(--color-text, rgb(13, 15, 16))
 	overflow: auto
 
 .pretalx-schedule
@@ -2165,7 +2167,8 @@ export default {
 	font-size: 14px
 	--pretalx-clr-text: var(--color-text, rgb(13, 15, 16))
 	fullscreen-root()
-		background: #fff
+		background: var(--color-bg, #fff)
+		color: var(--color-text, rgb(13, 15, 16))
 		padding: 0 8px
 		margin: 0
 		box-sizing: border-box
