@@ -40,7 +40,15 @@ from eventyay.agenda.views.utils import (
     encode_email,
     is_email_like,
 )
-from eventyay.base.models.auth import list_avatar_urls, needs_avatar_thumbnails
+from eventyay.base.models.auth import needs_avatar_thumbnails
+from eventyay.base.public_profile import (
+    VISIBILITY_ANONYMOUS,
+    account_public_name,
+    is_anonymous,
+    public_avatar_url,
+    public_avatar_urls,
+    public_display_name,
+)
 from eventyay.person.tasks import enqueue_missing_avatar_thumbnails
 from eventyay.base.models import (
     Event,
@@ -170,19 +178,32 @@ def talk_starrers(request, event, slug, **kwargs):
     with scope(event=request.event):
         qs = SubmissionFavourite.objects.filter(submission=submission)
         total = qs.count()
-        public_total = qs.filter(user__show_publicly=True, user__deleted=False).count()
+        public_total = (
+            qs.filter(user__show_publicly=True, user__deleted=False)
+            .filter(
+                Q(user__profile__video_public_visibility__isnull=True)
+                | ~Q(user__profile__video_public_visibility=VISIBILITY_ANONYMOUS)
+            )
+            .count()
+        )
 
         base_url = str(request.event.urls.base)
         items = []
         missing_thumb_user_ids = []
         for fav in qs.select_related('user').order_by('-id')[offset:offset + limit]:
             user = fav.user
-            display_name = user.get_display_name() if user else ''
+            display_name = account_public_name(user) if user else ''
             is_public_user = bool(
-                user and user.show_publicly and not user.deleted and user.code and not is_email_like(display_name)
+                user
+                and user.show_publicly
+                and not user.deleted
+                and user.code
+                and display_name
+                and not is_anonymous(user.profile)
+                and not is_email_like(display_name)
             )
             if is_public_user:
-                avatars = list_avatar_urls(user, request.event)
+                avatars = public_avatar_urls(user, request.event)
                 items.append(
                     {
                         'code': user.code,
@@ -308,7 +329,10 @@ class TalkView(TalkMixin, TemplateView):
         # Add public feedback and form to context
         if self.request.event.get_feature_flag('use_feedback'):
             from django.db.models import Count, Q
-            
+
+            can_moderate_feedback = self.request.user.is_authenticated and self.request.user.has_perm(
+                'base.orga_update_submission', self.submission
+            )
             if self.request.event.get_feature_flag('feedback_show_public'):
                 all_published = Feedback.objects.filter(
                     is_public=True, status='published', talk=self.submission
@@ -332,6 +356,9 @@ class TalkView(TalkMixin, TemplateView):
                 for fb in all_published:
                     fb.cached_replies = []
                     fb.user_vote = user_reactions.get(fb.id)
+                    fb.author_public_name = (
+                        public_display_name(fb.author, reveal=can_moderate_feedback) if fb.author else ''
+                    )
                     
                 for fb in all_published:
                     if fb.parent_id:
@@ -359,11 +386,8 @@ class TalkView(TalkMixin, TemplateView):
                 self.request.user.is_authenticated
                 and user_can_give_feedback(self.request.user, self.submission)
             )
-            ctx['can_moderate_feedback'] = (
-                self.request.user.is_authenticated
-                and self.request.user.has_perm('base.orga_update_submission', self.submission)
-            )
-            if ctx['can_moderate_feedback']:
+            ctx['can_moderate_feedback'] = can_moderate_feedback
+            if can_moderate_feedback:
                 ctx['banned_user_ids'] = list(self.request.event.banned_users.values_list('id', flat=True))
             else:
                 ctx['banned_user_ids'] = []
@@ -764,13 +788,14 @@ class OnlineVideoJoin(EventPermissionRequired, View):
         iat = dt.datetime.now(dt.UTC)
         exp = iat + dt.timedelta(days=30)
         profile = {
-            'display_name': request.user.fullname,
+            'display_name': account_public_name(request.user),
             'fields': {
                 'pretalx_id': request.user.code,
             },
         }
-        if request.user.avatar_url:
-            profile['profile_picture'] = request.user.get_avatar_url(request.event)
+        avatar_url = public_avatar_url(request.user, request.event, reveal=True)
+        if avatar_url:
+            profile['profile_picture'] = avatar_url
 
         payload = {
             'iss': event.settings.venueless_issuer,

@@ -8,7 +8,18 @@ from django_scopes import scope
 
 from eventyay.agenda.views.utils import build_public_starred_schedule_json, is_email_like
 from eventyay.base.models import SubmissionFavourite, User
+from eventyay.base.public_profile import account_public_name, is_anonymous
 from eventyay.talk_rules.agenda import can_view_schedule
+
+
+def shareable_public_name(user) -> str | None:
+    """Public name for a starred-sessions page, or None when it must stay hidden."""
+    if is_anonymous(user.profile):
+        return None
+    name = account_public_name(user)
+    if not name or is_email_like(name):
+        return None
+    return name
 
 
 def starred_submission_codes(request, user) -> list[str]:
@@ -46,7 +57,7 @@ class PublicStarredScheduleView(TemplateView):
                 deleted=False,
                 show_publicly=True,
             )
-            .only('id', 'code', 'fullname', 'nick', 'avatar', 'show_publicly', 'deleted')
+            .only('id', 'code', 'fullname', 'nick', 'avatar', 'profile', 'show_publicly', 'deleted')
             .first()
         )
         if not user:
@@ -77,9 +88,7 @@ class PublicStarredScheduleView(TemplateView):
     def page_title(self) -> str:
         if not can_view_schedule(self.request.user, self.request.event):
             return _('Starred sessions')
-        display_name = self.public_user.get_display_name()
-        if is_email_like(display_name):
-            display_name = _('Anonymous (name not shared)')
+        display_name = shareable_public_name(self.public_user) or _('Anonymous (name not shared)')
         return _('%(name)s’s starred sessions') % {'name': display_name}
 
 
@@ -92,7 +101,7 @@ class PublicStarredScheduleDataView(View):
                 deleted=False,
                 show_publicly=True,
             )
-            .only('id', 'code', 'show_publicly', 'deleted')
+            .only('id', 'code', 'fullname', 'profile', 'show_publicly', 'deleted')
             .first()
         )
         if not user:
@@ -108,8 +117,4 @@ class PublicStarredScheduleDataView(View):
         if not can_view_schedule(request.user, request.event):
             return JsonResponse({'name': None, 'favs': favs, 'show_starred_by': False})
 
-        user = self.public_user
-        display_name = user.get_display_name() or user.code
-        if is_email_like(display_name):
-            display_name = None  # don't leak email
-        return JsonResponse({'name': display_name, 'favs': favs})
+        return JsonResponse({'name': shareable_public_name(self.public_user), 'favs': favs})

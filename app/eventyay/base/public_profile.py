@@ -6,7 +6,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.utils.translation import gettext_lazy as _
 
-from eventyay.base.models.auth import public_profile, public_url_for_path
+from eventyay.base.models.auth import list_avatar_urls, public_profile, public_url_for_path
 
 
 logger = logging.getLogger(__name__)
@@ -176,25 +176,36 @@ def ensure_profile_display_name(user, identity: JoinIdentity) -> None:
         user.profile = {'display_name': identity.name}
 
 
+def account_public_name(user) -> str:
+    """The account's chosen public name, falling back to its full name but never its email."""
+    profile = user.profile if isinstance(user.profile, dict) else {}
+    return str(profile.get('display_name') or '').strip() or str(user.fullname or '').strip()
+
+
 def public_display_name(user, *, reveal=False) -> str:
     """Name shown for an account on public talk pages."""
-    profile = user.profile if isinstance(user.profile, dict) else {}
-    if not reveal and is_anonymous(profile):
+    if not reveal and is_anonymous(user.profile):
         return str(ANONYMOUS_DISPLAY_NAME)
-    name = str(profile.get('display_name') or '').strip()
-    return name or user.get_display_name()
+    name = account_public_name(user)
+    if name:
+        return name
+    return user.get_display_name() if reveal else str(ANONYMOUS_DISPLAY_NAME)
+
+
+def public_avatar_urls(user, event=None, *, reveal=False) -> dict:
+    """Avatar URLs for public talk lists, preferring the public profile photo."""
+    if not reveal and is_anonymous(user.profile):
+        return list_avatar_urls(user, event, include=False)
+    external = user.external_avatar_url
+    if external:
+        url = external if external.startswith(('http://', 'https://')) else public_url_for_path(external, event)
+        return {'avatar': url, 'avatar_thumbnail_default': url, 'avatar_thumbnail_tiny': url}
+    return list_avatar_urls(user, event)
 
 
 def public_avatar_url(user, event=None, *, reveal=False) -> str:
     """Avatar shown for an account on public talk pages, preferring the public profile photo."""
-    if not reveal and is_anonymous(user.profile):
-        return ''
-    external = user.external_avatar_url
-    if external:
-        if external.startswith(('http://', 'https://')):
-            return external
-        return public_url_for_path(external, event)
-    return user.get_avatar_url(event=event, generate_missing=False) or ''
+    return public_avatar_urls(user, event, reveal=reveal)['avatar'] or ''
 
 
 def _public_avatar_directory(user) -> str:
