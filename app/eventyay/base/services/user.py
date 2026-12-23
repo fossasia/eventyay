@@ -1870,11 +1870,13 @@ def _chat_contacts_q(user):
     """
     event = user.event
     with scope(event=event):
-        # Memberships are kept when someone loses access to a room, so check it again here
+        # Memberships are kept when someone loses access to a room or its chat is removed,
+        # so check both again here
         readable_room_ids = [
             room.pk
             for room in event.rooms.filter(deleted=False, channel__members__user=user)
-            if event.has_permission(user=user, permission=Permission.ROOM_CHAT_READ, room=room)
+            if any(module["type"] == "chat.native" for module in room.module_config or [])
+            and event.has_permission(user=user, permission=Permission.ROOM_CHAT_READ, room=room)
         ]
         channel_ids = Membership.objects.filter(
             Q(channel__room__isnull=True) | Q(channel__room__in=readable_room_ids),

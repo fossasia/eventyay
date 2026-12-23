@@ -1457,7 +1457,8 @@ the eventyay team"""
 
         roles = self._grant_cache["event"]
         if room:
-            roles |= self._grant_cache.get(room.id, set())
+            # Build a new set, updating the cached one would grant these roles in every room
+            return roles | self._grant_cache.get(room.id, set())
         return roles
 
     async def get_role_grants_async(self, room=None):
@@ -1466,7 +1467,8 @@ the eventyay team"""
 
         roles = self._grant_cache["event"]
         if room:
-            roles |= self._grant_cache.get(room.id, set())
+            # Build a new set, updating the cached one would grant these roles in every room
+            return roles | self._grant_cache.get(room.id, set())
         return roles
 
     def _update_membership_cache(self):
