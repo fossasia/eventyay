@@ -26,7 +26,13 @@ from eventyay.base.models.room import AnonymousInvite, RoomView
 from eventyay.base.operational_logging import OUTCOME_FAILURE, is_safe_identifier, log_event
 from eventyay.base.public_profile import (
     VISIBILITY_ANONYMOUS,
+    VISIBILITY_PRIVATE,
+    VISIBILITY_PUBLIC,
     public_identity_fields,
+    resolve_visibility,
+    show_publicly_for_visibility,
+    stored_visibility,
+    visibility_for_show_flag,
 )
 from eventyay.core.permissions import Permission
 from eventyay.eventyay_common.utils import encode_email
@@ -907,12 +913,6 @@ def account_video_users(platform_user):
 
 
 def _canonical_public_identity(platform_user):
-    from eventyay.base.public_profile import (
-        VISIBILITY_ANONYMOUS,
-        VISIBILITY_PRIVATE,
-        VISIBILITY_PUBLIC,
-    )
-
     profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
     name = video_display_name_from_profile(profile)
     if not name:
@@ -923,9 +923,11 @@ def _canonical_public_identity(platform_user):
         "display_name": name,
         "avatar": avatar,
         "show_publicly": show if isinstance(show, bool) else None,
+        # Only an explicit avatar change replaces a persona's existing avatar.
+        "avatar_fill_only": True,
     }
-    visibility = profile.get("video_public_visibility")
-    if visibility in (VISIBILITY_PUBLIC, VISIBILITY_ANONYMOUS, VISIBILITY_PRIVATE):
+    visibility = stored_visibility(profile)
+    if visibility is not None:
         identity["video_public_visibility"] = visibility
     return identity
 
@@ -990,6 +992,8 @@ def _promote_public_identity(platform_user, siblings):
         "display_name": display_name,
         "avatar": avatar,
         "show_publicly": show_publicly,
+        # Personas that already have their own avatar keep it.
+        "avatar_fill_only": True,
     }
 
 
@@ -1001,15 +1005,18 @@ def _profile_dict(profile):
 
 
 def _store_canonical_public_identity(platform_user, identity):
-    from eventyay.base.public_profile import show_publicly_for_visibility
-
     profile = _profile_dict(platform_user.profile)
     profile["display_name"] = identity["display_name"]
     if identity.get("video_public_visibility") is not None:
         profile["video_public_visibility"] = identity["video_public_visibility"]
         profile["video_show_publicly"] = show_publicly_for_visibility(identity["video_public_visibility"])
     elif identity.get("show_publicly") is not None:
-        profile["video_show_publicly"] = bool(identity["show_publicly"])
+        show = bool(identity["show_publicly"])
+        profile["video_show_publicly"] = show
+        if stored_visibility(profile) is not None:
+            profile["video_public_visibility"] = visibility_for_show_flag(
+                show, profile["video_public_visibility"]
+            )
     if identity.get("avatar") is not None:
         profile["avatar"] = identity["avatar"]
     stored = _profile_dict(platform_user.profile)
@@ -1035,12 +1042,15 @@ def _apply_public_identity(user, identity):
     avatar = identity.get("avatar")
     show = identity.get("show_publicly")
     visibility = identity.get("video_public_visibility")
+    if visibility is None and show is not None and stored_visibility(profile) is not None:
+        visibility = visibility_for_show_flag(bool(show), profile["video_public_visibility"])
     # An organizer rename belongs to this event until the person saves their own profile.
     keep_name = bool(profile.get("video_display_name_override"))
     changed = False if keep_name else video_display_name_from_profile(profile) != name
     if changed:
         profile["display_name"] = name
-    if avatar is not None and profile.get("avatar") != avatar:
+    keep_avatar = identity.get("avatar_fill_only") and isinstance(profile.get("avatar"), dict)
+    if avatar is not None and not keep_avatar and profile.get("avatar") != avatar:
         profile["avatar"] = avatar
         changed = True
     if visibility is not None and profile.get("video_public_visibility") != visibility:
@@ -1207,32 +1217,67 @@ def sync_video_user_with_account_profile(video_user, platform_user=None):
     return video_user
 
 
-def publish_video_visibility(video_user):
-    """Copy this persona's visibility flag without writing name or avatar.
+def _store_persona_visibility(user, visibility):
+    """Write the visibility enum and flag onto one persona row it has locked."""
+    show = show_publicly_for_visibility(visibility)
+    profile = _profile_dict(user.profile)
+    fields = []
+    if profile.get("video_public_visibility") != visibility:
+        profile["video_public_visibility"] = visibility
+        user.profile = profile
+        fields.append("profile")
+    if bool(user.show_publicly) != show:
+        user.show_publicly = show
+        fields.append("show_publicly")
+    if fields:
+        user.save(update_fields=fields)
+    return fields
 
-    The caller has already stored the requested flag. Connected clients are
-    notified so another open video area does not keep the previous flag.
+
+def _locked_persona(user):
+    with scopes_disabled():
+        return (
+            User.objects.select_for_update(of=("self",))
+            .filter(pk=user.pk)
+            .select_related("event")
+            .first()
+        )
+
+
+def publish_video_visibility(video_user, visibility=None):
+    """Store this persona's visibility on the account and every linked persona.
+
+    Name and avatar are not written. ``visibility`` is the Public, Anonymous or
+    Private choice. Without it, the legacy ``show_publicly`` flag the caller set
+    is mapped onto the enum, so a hide and show cycle keeps Anonymous only when
+    it was already chosen. Connected clients are notified so another open video
+    area does not keep the previous state.
     """
     if video_user is None:
         return video_user
+    if visibility is not None:
+        video_user.show_publicly = show_publicly_for_visibility(visibility)
+    show = bool(video_user.show_publicly)
     if video_user.type != User.UserType.PERSON or not video_user.event_id:
         if video_user.pk:
             video_user.save(update_fields=["show_publicly"])
         return video_user
     with atomic():
         platform_user = platform_user_for_video_user(video_user)
-        if platform_user is None or _persona_contact_conflicts(video_user, platform_user.email):
-            video_user.save(update_fields=["show_publicly"])
-            return video_user
-        platform_user = _lock_platform_account(platform_user)
-        video_user.save(update_fields=["show_publicly"])
+        if platform_user is not None and not _persona_contact_conflicts(video_user, platform_user.email):
+            platform_user = _lock_platform_account(platform_user)
+        else:
+            platform_user = None
         if platform_user is None:
+            desired = visibility or visibility_for_show_flag(show, stored_visibility(video_user.profile))
+            locked = _locked_persona(video_user)
+            if locked is not None:
+                _store_persona_visibility(locked, desired)
+                video_user.profile = locked.profile
+                video_user.show_publicly = locked.show_publicly
             return video_user
-        from eventyay.base.public_profile import visibility_for_show_flag
-
-        show = bool(video_user.show_publicly)
         stored = _profile_dict(platform_user.profile)
-        desired = visibility_for_show_flag(show, stored.get("video_public_visibility"))
+        desired = visibility or visibility_for_show_flag(show, stored.get("video_public_visibility"))
         if (
             stored.get("video_show_publicly") is not show
             or stored.get("video_public_visibility") != desired
@@ -1247,21 +1292,17 @@ def publish_video_visibility(video_user):
         revision = int(stored.get("video_profile_revision") or 0)
         changed_personas = []
         for user in _account_personas(platform_user, video_user):
-            profile = _profile_dict(user.profile)
-            fields = []
-            if profile.get("video_public_visibility") != desired:
-                profile["video_public_visibility"] = desired
-                user.profile = profile
-                fields.append("profile")
-            if user.id != video_user.id and bool(user.show_publicly) != show:
-                user.show_publicly = show
-                fields.append("show_publicly")
-                changed_personas.append(user)
-            elif user.id == video_user.id:
-                video_user.profile = user.profile
-            if fields:
-                user.save(update_fields=fields)
-            _schedule_persona_refresh(user, account_name, revision=revision)
+            # Lock order matches update_user: account row first, then the persona.
+            locked = _locked_persona(user)
+            if locked is None:
+                continue
+            fields = _store_persona_visibility(locked, desired)
+            if locked.id == video_user.id:
+                video_user.profile = locked.profile
+                video_user.show_publicly = locked.show_publicly
+            elif "show_publicly" in fields:
+                changed_personas.append(locked)
+            _schedule_persona_refresh(locked, account_name, revision=revision)
         video_user._visibility_changed_personas = changed_personas
     return video_user
 
@@ -1312,21 +1353,11 @@ def account_public_profile_defaults(platform_user):
     When the account has no stored public identity yet, this reads linked video
     personas so the form does not offer the account full name and Private.
     """
-    from eventyay.base.public_profile import (
-        VISIBILITY_ANONYMOUS,
-        VISIBILITY_PRIVATE,
-        VISIBILITY_PUBLIC,
-        resolve_visibility,
-    )
-
     profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
     name = video_display_name_from_profile(profile)
-    stored_visibility = profile.get("video_public_visibility")
-    has_visibility = stored_visibility in (
-        VISIBILITY_PUBLIC,
-        VISIBILITY_ANONYMOUS,
-        VISIBILITY_PRIVATE,
-    ) or isinstance(profile.get("video_show_publicly"), bool)
+    has_visibility = stored_visibility(profile) is not None or isinstance(
+        profile.get("video_show_publicly"), bool
+    )
     promoted = None
     if not name or not has_visibility:
         personas = account_video_users(platform_user)
@@ -1345,10 +1376,13 @@ def account_public_profile_defaults(platform_user):
     return name, visibility
 
 
-def save_account_public_profile(platform_user, *, display_name, visibility):
-    """Store public profile settings on the account and sync linked video personas."""
-    from eventyay.base.public_profile import show_publicly_for_visibility
+def save_account_public_profile(platform_user, *, display_name, visibility, avatar=None):
+    """Store public profile settings on the account and sync linked video personas.
 
+    ``avatar`` is an explicit choice from the settings form and replaces every
+    persona avatar. Without one, the account avatar (or one promoted from a
+    persona) only fills personas that have none.
+    """
     identity = {
         "display_name": display_name,
         "video_public_visibility": visibility,
@@ -1358,12 +1392,15 @@ def save_account_public_profile(platform_user, *, display_name, visibility):
         platform_user = _lock_platform_account(platform_user)
         if platform_user is None:
             return platform_user
-        profile = _profile_dict(platform_user.profile)
-        avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
         personas = _account_personas(platform_user)
-        if avatar is None and personas:
-            promoted = _promote_public_identity(platform_user, personas)
-            avatar = promoted.get("avatar") if isinstance(promoted.get("avatar"), dict) else None
+        if avatar is None:
+            # Read under the lock so a concurrent avatar edit is not reverted.
+            profile = _profile_dict(platform_user.profile)
+            avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
+            if avatar is None and personas:
+                promoted = _promote_public_identity(platform_user, personas)
+                avatar = promoted.get("avatar") if isinstance(promoted.get("avatar"), dict) else None
+            identity["avatar_fill_only"] = True
         if avatar is not None:
             identity["avatar"] = avatar
         previous_show = {user.id: bool(user.show_publicly) for user in personas}
@@ -2059,7 +2096,12 @@ def list_users(
     if search_term:
         conditions = [(Q(profile__display_name__icontains=search_term))]
         if not include_admin_info:
-            qs = qs.exclude(profile__video_public_visibility=VISIBILITY_ANONYMOUS)
+            # A plain exclude() also drops rows without the key, because the
+            # JSON comparison is NULL for them.
+            qs = qs.filter(
+                Q(profile__video_public_visibility__isnull=True)
+                | ~Q(profile__video_public_visibility=VISIBILITY_ANONYMOUS)
+            )
         search_fields = search_fields or []
         for field in search_fields:
             conditions.append(

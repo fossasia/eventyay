@@ -1386,7 +1386,7 @@ the eventyay team"""
         # Important: If this is updated, eventyay.base.services.user.get_public_users also needs to be updated!
         # For performance reasons, it does not use this method directly.
         # Local import: public_profile imports this module.
-        from eventyay.base.public_profile import public_identity_fields
+        from eventyay.base.public_profile import profile_for_public_display, public_identity_fields
 
         d = {
             "id": str(self.id),
@@ -1440,6 +1440,10 @@ the eventyay team"""
             revision = account_profile_revision_for_video_user(self)
             if revision is not None:
                 d["profile_revision"] = revision
+            # Ticket-only attendees have no account settings page to edit their profile on.
+            d["has_account"] = revision is not None
+            # What other attendees see, so meeting clients can rename this user live.
+            d["public_preview"] = profile_for_public_display(self.profile, self.id)
         return d
 
     @property
