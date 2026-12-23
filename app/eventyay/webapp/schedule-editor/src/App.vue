@@ -439,7 +439,8 @@ const hasAutoRolePlaceholder = ref<boolean>(false)
 const EDITOR_REOPEN_GUARD_MS = 400
 let lastModalClosedAt = 0
 let editorDeleteConfirming = false
-let activeSaveToken = 0
+// Saves outlive the modal, so a reopened editor must not start a second PATCH for the same record.
+const pendingSaveIds = new Set<string>()
 let scheduleRefreshSeq = 0
 const assigningSession = ref<SessionData | null>(null)
 const assigningWaiting = ref<boolean>(false)
@@ -1303,7 +1304,7 @@ function removeEditorRole(index: number): void {
 function editorStart(session: SessionData | Talk): void {
   if (editorSession.value || Date.now() - lastModalClosedAt < EDITOR_REOPEN_GUARD_MS) return
   if (String(session.id).startsWith('temp-')) return
-  editorSessionWaiting.value = false
+  editorSessionWaiting.value = pendingSaveIds.has(String(session.id))
   editorSessionError.value = ''
   const newEditorSession = { ...session } as SessionData
   if (newEditorSession.title && typeof newEditorSession.title === 'object') {
@@ -1367,6 +1368,8 @@ function editorSubmit(event: KeyboardEvent): void {
 async function editorSave(): Promise<void> {
   const activeEditor = editorSession.value
   if (!activeEditor || editorSessionWaiting.value) return
+  const recordKey = String(activeEditor.id)
+  if (pendingSaveIds.has(recordKey)) return
 
   const form = document.getElementById('session-editor') as HTMLFormElement | null
   if (form && !form.checkValidity()) {
@@ -1374,7 +1377,7 @@ async function editorSave(): Promise<void> {
     return
   }
 
-  const saveToken = ++activeSaveToken
+  pendingSaveIds.add(recordKey)
   editorSessionWaiting.value = true
 
   try {
@@ -1420,7 +1423,14 @@ async function editorSave(): Promise<void> {
     }
     // Invalidate any earlier refresh started before this save committed.
     scheduleRefreshSeq += 1
-    if (editorSession.value === activeEditor) closeEditorModal()
+    const reopenedEditor = editorSession.value
+    if (reopenedEditor === activeEditor) {
+      closeEditorModal()
+    } else if (reopenedEditor && String(reopenedEditor.id) === recordKey) {
+      reopenedEditor.end = talk.end
+      reopenedEditor.duration = talk.duration
+      if (!reopenedEditor.code) reopenedEditor.title = { ...talk.title } as Record<string, string>
+    }
   } catch {
     if (editorSession.value === activeEditor) {
       editorSessionError.value = $t('Failed to save. Please try again.')
@@ -1429,7 +1439,8 @@ async function editorSave(): Promise<void> {
     }
     return
   } finally {
-    if (saveToken === activeSaveToken) {
+    pendingSaveIds.delete(recordKey)
+    if (editorSession.value && String(editorSession.value.id) === recordKey) {
       editorSessionWaiting.value = false
     }
   }
