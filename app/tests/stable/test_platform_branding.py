@@ -133,6 +133,7 @@ def test_platform_icon_validation_accepts_png_webp_and_safe_svg():
         b'<circle cx="16" cy="16" r="14" fill="url(#g)"/></svg>'
     )
     validate_platform_icon(make_svg_icon(safe_svg))
+    validate_platform_icon(make_svg_icon(b'\xef\xbb\xbf<?xml version="1.0" encoding="UTF-8"?>' + safe_svg))
 
 
 @pytest.mark.django_db
@@ -150,6 +151,9 @@ def test_platform_icon_validation_accepts_png_webp_and_safe_svg():
         ('fill-escaped-url.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(https://example.invalid/x.svg#g)"/></svg>'),
         ('fill-comment-url.svg', b'<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(/*x*/https://example.invalid/x.svg#g)"/></svg>'),
         ('xml-stylesheet.svg', b'<?xml-stylesheet type="text/css" href="https://example.invalid/x.css"?><svg xmlns="http://www.w3.org/2000/svg"/>'),
+        ('utf16-stylesheet.svg', '<?xml-stylesheet type="text/css" href="https://example.invalid/x.css"?><svg xmlns="http://www.w3.org/2000/svg"/>'.encode('utf-16')),
+        ('utf16le-stylesheet.svg', '<?xml-stylesheet type="text/css" href="https://example.invalid/x.css"?><svg xmlns="http://www.w3.org/2000/svg"/>'.encode('utf-16-le')),
+        ('latin1-declared.svg', b'<?xml version="1.0" encoding="ISO-8859-1"?><svg xmlns="http://www.w3.org/2000/svg"/>'),
         ('xxe.svg', b'<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg>&xxe;</svg>'),
         ('not-svg.svg', b'<html><body>not an svg</body></html>'),
         ('fake.png', b'not-really-a-png'),

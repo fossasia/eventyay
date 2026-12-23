@@ -54,6 +54,8 @@ FORBIDDEN_SVG_TAGS = frozenset({
     'animatetransform',
     'set',
 })
+SVG_DECLARED_ENCODING_RE = re.compile(r'\s*<\?xml\b[^>]*?\bencoding\s*=\s*["\']([^"\']*)["\']', re.IGNORECASE)
+SVG_ALLOWED_ENCODINGS = frozenset({'utf-8', 'utf8', 'us-ascii', 'ascii'})
 CSS_COMMENT_PATTERN = re.compile(r'/\*.*?\*/', re.DOTALL)
 CSS_URL_PATTERN = re.compile(r'url\s*\(\s*[\'"]?([^\'"()\s]+)', re.IGNORECASE)
 CSS_DANGEROUS_PATTERN = re.compile(r'expression\s*\(|@import', re.IGNORECASE)
@@ -251,11 +253,20 @@ def get_platform_branding_for_request(request: HttpRequest, locale: str | None =
 
 def validate_svg_content(raw_bytes: bytes) -> None:
     """Reject malformed SVGs, XXE/entity declarations, scripts, event handlers, and unsafe URIs."""
-    if re.search(rb'<\?\s*xml-stylesheet\b', raw_bytes, re.IGNORECASE):
+    # XML parsers also accept UTF-16 and other declared encodings, which would hide
+    # markup from the text checks below; only UTF-8 is scanned, parsed and stored.
+    try:
+        text = raw_bytes.decode('utf-8-sig')
+    except UnicodeDecodeError as exc:
+        raise ValidationError(_('The uploaded SVG file must be UTF-8 encoded.')) from exc
+    declared = SVG_DECLARED_ENCODING_RE.match(text)
+    if '\x00' in text or (declared and declared.group(1).lower() not in SVG_ALLOWED_ENCODINGS):
+        raise ValidationError(_('The uploaded SVG file must be UTF-8 encoded.'))
+    if re.search(r'<\?\s*xml-stylesheet\b', text, re.IGNORECASE):
         raise ValidationError(_('The uploaded SVG file contains disallowed stylesheet processing instructions.'))
 
     try:
-        root = DefusedET.fromstring(raw_bytes)
+        root = DefusedET.fromstring(text)
     except (DefusedXmlException, DefusedET.ParseError, ValueError) as exc:
         raise ValidationError(_('The uploaded SVG file is invalid or contains unsafe XML constructs.')) from exc
 
