@@ -1,45 +1,82 @@
 {% extends 'eventyay_common/base.html' %}
 {% load i18n %}
 {% load bootstrap3 %}
-{% block title %}{% translate "Public profile" %}{% endblock %}
-
-{% block nav_top_header %}
-  <a href='{% url "eventyay_common:account" %}' class='dropdown-toggle'>
-    <span class='fa-stack fa-lg'>
-      <i class='fa fa-circle fa-stack-2x'></i>
-      <i class='fa fa-user fa-stack-1x fa-inverse'></i>
-    </span>
-    <div class='context-indicator'>
-      <span class='context-name'>{% translate "Account" %}</span>
-    </div>
-  </a>
-{% endblock nav_top_header %}
+{% load static %}
+{% block title %}{% translate 'Public profile' %}{% endblock %}
 
 {% block content %}
-  <h1>{% translate "Public profile" %}</h1>
-  <form method="post" class="form-horizontal">
+  <h1>{% translate 'Public profile' %}</h1>
+  <p class='text-muted'>
+    {% blocktranslate trimmed %}
+      This profile is used for every event you join, wherever your name or photo is shown to other participants.
+      Speaker biographies and photos are set separately for each event.
+    {% endblocktranslate %}
+  </p>
+  <form method='post' enctype='multipart/form-data' class='form-horizontal' data-public-profile-form>
     {% csrf_token %}
-    {% bootstrap_form form layout='horizontal' %}
-    <div class="panel panel-default">
-      <div class="panel-heading">
-        <strong>{% translate "Public display preview" %}</strong>
+    {% bootstrap_form_errors form type='non_fields' %}
+    {% bootstrap_field form.display_name layout='horizontal' %}
+    {% bootstrap_field form.avatar layout='horizontal' %}
+    {% bootstrap_field form.use_generated_avatar layout='horizontal' %}
+    <div class='form-group{% if form.visibility.errors %} has-error{% endif %}'>
+      <div class='col-md-3 control-label'>
+        <strong>{{ form.visibility.label }}</strong>
       </div>
-      <div class="panel-body">
-        {% if preview_is_anonymous %}
-          <strong>{% translate "Anonymous attendee" %}</strong>
-          <p class="text-muted">{% translate "Profile information hidden" %}</p>
-        {% else %}
-          <p class="text-muted">{% translate "Other participants see your display name and avatar in video and attendee lists when your profile is public." %}</p>
-        {% endif %}
+      <div class='col-md-9'>
+        {% for option in form.visibility_options %}
+          <div class='radio'>
+            <label for='{{ option.id }}'>
+              <input type='radio' name='{{ form.visibility.html_name }}' id='{{ option.id }}' value='{{ option.value }}' required {% if option.checked %}checked{% endif %}>
+              <strong>{{ option.label }}</strong>
+            </label>
+            <p class='help-block'>{{ option.help_text }}</p>
+          </div>
+        {% endfor %}
+        {% for error in form.visibility.errors %}
+          <p class='help-block'>{{ error }}</p>
+        {% endfor %}
+        <p class='help-block'>
+          {% blocktranslate trimmed %}
+            Event organizers can still identify your account for event administration and moderation purposes.
+          {% endblocktranslate %}
+        </p>
       </div>
     </div>
-    <p class="help-block">
-      {% blocktranslate trimmed %}
-        Event organizers can still identify your account for administration and moderation even when you participate anonymously.
-      {% endblocktranslate %}
-    </p>
-    <div class="form-group submit-group">
-      <button type="submit" class="btn btn-primary">{% translate "Save" %}</button>
+    <div class='form-group'>
+      <div class='col-md-9 col-md-offset-3'>
+        <div
+          class='panel panel-default'
+          data-public-profile-preview
+          data-avatar-url='{{ preview.avatar_url }}'
+          data-anonymous-value='{{ preview.anonymous_value }}'
+          data-anonymous-name='{{ preview.anonymous_name }}'
+          data-note-public='{{ preview.notes.public }}'
+          data-note-anonymous='{{ preview.notes.anonymous }}'
+          data-note-private='{{ preview.notes.private }}'
+        >
+          <div class='panel-heading'>
+            <strong>{% translate 'Public display preview' %}</strong>
+          </div>
+          <div class='panel-body media'>
+            <div class='media-left'>
+              <img class='img-circle' data-preview-avatar alt='' width='48' height='48' {% if preview.avatar_url %}src='{{ preview.avatar_url }}'{% endif %} {% if not preview.show_avatar %}hidden{% endif %}>
+              <span class='fa fa-user-circle fa-3x text-muted' data-preview-placeholder aria-hidden='true' {% if preview.show_avatar %}hidden{% endif %}></span>
+            </div>
+            <div class='media-body'>
+              <strong data-preview-name>{{ preview.name }}</strong>
+              <p class='text-muted' data-preview-note>{{ preview.note }}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class='form-group submit-group'>
+      <button type='submit' class='btn btn-primary'>{% translate 'Save' %}</button>
     </div>
   </form>
+{% endblock %}
+
+{% block custom_header %}
+  {{ block.super }}
+  <script type="module" src="{% static 'eventyay-common/js/public-profile-preview.js' %}"></script>
 {% endblock %}

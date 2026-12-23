@@ -1,8 +1,15 @@
+import logging
+import uuid
 from dataclasses import dataclass
 
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models.auth import public_profile, public_url_for_path
+
+
+logger = logging.getLogger(__name__)
 
 
 VISIBILITY_PUBLIC = 'public'
@@ -15,6 +22,19 @@ VISIBILITY_CHOICES = (
     (VISIBILITY_ANONYMOUS, _('Anonymous')),
     (VISIBILITY_PRIVATE, _('Private')),
 )
+
+VISIBILITY_HELP_TEXTS = {
+    VISIBILITY_PUBLIC: _('Display your public profile information to other participants.'),
+    VISIBILITY_ANONYMOUS: _(
+        'Participate without displaying your name, photo or other identifying profile information publicly.'
+    ),
+    VISIBILITY_PRIVATE: _(
+        'Do not appear in attendee lists. Your name and photo are still shown next to your own '
+        'contributions, such as chat messages.'
+    ),
+}
+
+PUBLIC_AVATAR_PREFIX = 'public_profiles'
 
 ANONYMOUS_DISPLAY_NAME = _('Anonymous attendee')
 # Meeting backends have always used this untranslated fallback.
@@ -110,7 +130,9 @@ class JoinIdentity:
     has_profile_name: bool
 
 
-def _profile_avatar_url(profile) -> str:
+def profile_avatar_url(profile) -> str:
+    if not isinstance(profile, dict):
+        return ''
     avatar = profile.get('avatar')
     if isinstance(avatar, dict):
         url = avatar.get('url')
@@ -139,7 +161,7 @@ def resolve_join_identity(user) -> JoinIdentity:
         or (email.split('@')[0] if email else '')
         or DEFAULT_JOIN_NAME
     )
-    return JoinIdentity(name, _profile_avatar_url(profile), email, False, bool(profile_name))
+    return JoinIdentity(name, profile_avatar_url(profile), email, False, bool(profile_name))
 
 
 def ensure_profile_display_name(user, identity: JoinIdentity) -> None:
@@ -173,3 +195,30 @@ def public_avatar_url(user, event=None, *, reveal=False) -> str:
             return external
         return public_url_for_path(external, event)
     return user.get_avatar_url(event=event, generate_missing=False) or ''
+
+
+def _public_avatar_directory(user) -> str:
+    return f'{PUBLIC_AVATAR_PREFIX}/{user.code or f"u{user.pk}"}'
+
+
+def store_public_avatar(user, content: bytes, ext: str) -> dict:
+    """Save an uploaded public profile photo, separate from the speaker photo."""
+    path = default_storage.save(f'{_public_avatar_directory(user)}/{uuid.uuid4().hex}.{ext}', ContentFile(content))
+    return {'url': default_storage.url(path)}
+
+
+def delete_public_avatars(user, keep_url='') -> None:
+    """Remove this account's earlier public profile photos, keeping ``keep_url``."""
+    directory = _public_avatar_directory(user)
+    try:
+        _, files = default_storage.listdir(directory)
+    except (FileNotFoundError, NotImplementedError):
+        return
+    for name in files:
+        path = f'{directory}/{name}'
+        if keep_url and default_storage.url(path) == keep_url:
+            continue
+        try:
+            default_storage.delete(path)
+        except OSError:
+            logger.warning('Could not delete old public profile photo %s', path)

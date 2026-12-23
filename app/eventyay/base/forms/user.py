@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from typing import NamedTuple
 
 from django import forms
 from django.conf import settings
@@ -14,10 +15,11 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models import User
-from eventyay.base.public_profile import VISIBILITY_CHOICES
+from eventyay.base.public_profile import VISIBILITY_CHOICES, VISIBILITY_HELP_TEXTS
 from eventyay.common.forms.widgets import RichTextWidget
 from eventyay.common.image import validate_image
 from eventyay.common.text.rich_text import is_empty_rich_text
+from eventyay.consts import SizeKey
 from eventyay.control.forms import SingleLanguageWidget
 from eventyay.helpers.image_optimize import optimize_uploaded_image
 from eventyay.helpers.timezone import format_timezone_name
@@ -250,8 +252,29 @@ class UserSettingsForm(forms.ModelForm):
         return cleaned_data
 
 
+class ProcessedAvatar(NamedTuple):
+    content: bytes
+    ext: str
+
+
 class PublicProfileSettingsForm(forms.Form):
+    AVATAR_EXTENSIONS = ('png', 'jpg', 'jpeg', 'webp', 'gif')
+
     display_name = forms.CharField(label=_('Display name'), max_length=200)
+    avatar = forms.ImageField(
+        required=False,
+        label=_('Profile photo'),
+        validators=[validate_image],
+        widget=forms.FileInput(attrs={'accept': 'image/png,image/jpeg,image/webp,image/gif'}),
+        help_text=_(
+            'Shown next to your name in video, chat and attendee lists. '
+            'Your speaker photo is managed separately.'
+        ),
+    )
+    use_generated_avatar = forms.BooleanField(
+        required=False,
+        label=_('Use a generated avatar instead of a photo'),
+    )
     visibility = forms.ChoiceField(
         label=_('Profile visibility'),
         choices=VISIBILITY_CHOICES,
@@ -268,6 +291,44 @@ class PublicProfileSettingsForm(forms.Form):
             name, visibility = account_public_profile_defaults(user)
             self.fields['display_name'].initial = name
             self.fields['visibility'].initial = visibility
+
+    def visibility_options(self):
+        """Radio options with the help text shown under each choice."""
+        selected = self['visibility'].value()
+        return [
+            {
+                'value': value,
+                'label': label,
+                'help_text': VISIBILITY_HELP_TEXTS[value],
+                'checked': value == selected,
+                'id': f'id_visibility_{index}',
+            }
+            for index, (value, label) in enumerate(VISIBILITY_CHOICES)
+        ]
+
+    def clean_avatar(self):
+        upload = self.cleaned_data.get('avatar')
+        if not upload or not isinstance(upload, UploadedFile):
+            return None
+        ext = os.path.splitext(upload.name or '')[1].lstrip('.').lower()
+        if ext not in self.AVATAR_EXTENSIONS:
+            raise forms.ValidationError(_('Please upload a PNG, JPEG, WebP or GIF image.'))
+        if upload.size > settings.MAX_SIZE_CONFIG[SizeKey.UPLOAD_SIZE_IMAGE]:
+            raise forms.ValidationError(_('The uploaded image is too large.'))
+        try:
+            result = optimize_uploaded_image(upload, 'avatar')
+        except (OSError, ValueError):
+            logging.getLogger(__name__).exception('Failed to process public profile photo')
+            raise forms.ValidationError(_('Failed to process image.'))
+        if result.optimized_ext not in self.AVATAR_EXTENSIONS:
+            raise forms.ValidationError(_('Please upload a PNG, JPEG, WebP or GIF image.'))
+        return ProcessedAvatar(result.optimized.read(), result.optimized_ext)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get('avatar') and cleaned_data.get('use_generated_avatar'):
+            raise forms.ValidationError(_('Upload a photo or choose a generated avatar, not both.'))
+        return cleaned_data
 
 
 class User2FADeviceAddForm(forms.Form):

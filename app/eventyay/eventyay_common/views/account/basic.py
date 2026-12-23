@@ -1,4 +1,5 @@
 import datetime as dt
+import uuid
 from collections import defaultdict
 from logging import getLogger
 
@@ -24,10 +25,15 @@ from django_scopes import scopes_disabled
 from eventyay.base.forms.user import PublicProfileSettingsForm, SPEAKER_DEFAULT_FIELDS, UserSettingsForm
 from eventyay.base.services.user import save_account_public_profile
 from eventyay.base.public_profile import (
+    ANONYMOUS_DISPLAY_NAME,
     VISIBILITY_ANONYMOUS,
     VISIBILITY_PRIVATE,
     VISIBILITY_PUBLIC,
+    VISIBILITY_VALUES,
+    delete_public_avatars,
+    profile_avatar_url,
     resolve_visibility,
+    store_public_avatar,
 )
 from eventyay.base.models import Event, LogEntry, NotificationSetting, User
 from eventyay.base.models.profile import preserve_profile_display_names
@@ -232,20 +238,45 @@ class PublicProfileSettingsView(LoginRequiredMixin, AccountMenuMixIn, FormView):
         visibility = None
         if form is not None:
             visibility = form['visibility'].value() or form.fields['visibility'].initial
-        if visibility not in (VISIBILITY_PUBLIC, VISIBILITY_ANONYMOUS, VISIBILITY_PRIVATE):
+        if visibility not in VISIBILITY_VALUES:
             visibility = resolve_visibility(self.request.user.profile)
-        ctx['preview_is_anonymous'] = visibility == VISIBILITY_ANONYMOUS
-        ctx['visibility_public'] = VISIBILITY_PUBLIC
-        ctx['visibility_anonymous'] = VISIBILITY_ANONYMOUS
-        ctx['visibility_private'] = VISIBILITY_PRIVATE
+        anonymous = visibility == VISIBILITY_ANONYMOUS
+        avatar_url = profile_avatar_url(self.request.user.profile)
+        notes = {
+            VISIBILITY_PUBLIC: _('Shown in video and attendee lists'),
+            VISIBILITY_ANONYMOUS: _('Profile information hidden'),
+            VISIBILITY_PRIVATE: _('Not listed in attendee lists'),
+        }
+        ctx['preview'] = {
+            'visibility': visibility,
+            'avatar_url': avatar_url,
+            'show_avatar': bool(avatar_url) and not anonymous,
+            'name': ANONYMOUS_DISPLAY_NAME if anonymous else (form['display_name'].value() if form else ''),
+            'note': notes[visibility],
+            'notes': notes,
+            'anonymous_name': ANONYMOUS_DISPLAY_NAME,
+            'anonymous_value': VISIBILITY_ANONYMOUS,
+        }
         return ctx
 
     def form_valid(self, form):
+        user = self.request.user
+        avatar = None
+        upload = form.cleaned_data.get('avatar')
+        if upload is not None:
+            avatar = store_public_avatar(user, upload.content, upload.ext)
+        elif form.cleaned_data.get('use_generated_avatar'):
+            avatar = {'identicon': uuid.uuid4().hex}
         save_account_public_profile(
-            self.request.user,
+            user,
             display_name=form.cleaned_data['display_name'],
             visibility=form.cleaned_data['visibility'],
+            avatar=avatar,
         )
+        if avatar is not None:
+            # An explicit choice replaced every persona avatar, so earlier uploads are unused.
+            keep_url = avatar.get('url', '')
+            transaction.on_commit(lambda: delete_public_avatars(user, keep_url=keep_url))
         messages.success(self.request, _('Your public profile has been saved.'))
         return super().form_valid(form)
 
