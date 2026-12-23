@@ -66,8 +66,8 @@ class ReauthView(TemplateView):
                 devices = [WebAuthnDevice.objects.get(user=self.request.user, credential_id=resp.get('id'))]
             except WebAuthnDevice.DoesNotExist:
                 devices = U2FDevice.objects.filter(user=self.request.user)
-            except (ValueError, RecursionError, DataError):
-                # The response can't be read, so treat it as a failed key.
+            except (ValueError, RecursionError, DataError, WebAuthnDevice.MultipleObjectsReturned):
+                # The response can't be read or matched to one key, so treat it as a failed key.
                 devices = []
 
             for d in devices:
