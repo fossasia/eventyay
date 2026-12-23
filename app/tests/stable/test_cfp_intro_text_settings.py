@@ -578,3 +578,14 @@ def test_regional_locale_preserves_blank_base_locale_intro(organizer_client, eve
     assert get_flow_step_texts(event, 'info', 'de-formal')[1] == ''
     step = InfoStep(event)
     assert 'de-formal' not in step.text.data
+
+
+def test_cfp_editor_heading_and_title(organizer_client, event):
+    kwargs = {'organizer': event.organizer.slug, 'event': event.slug}
+    url = reverse('orga:cfp.flow', kwargs=kwargs)
+    with override('en'):
+        response = organizer_client.get(url, HTTP_ACCEPT_LANGUAGE='en')
+    assert response.status_code == 200
+    html = response.content.decode()
+    assert '<title>Call for Proposals Editor ::' in html
+    assert re.search(r'<h2[^>]*>\s*Call for Proposals Editor', html)
