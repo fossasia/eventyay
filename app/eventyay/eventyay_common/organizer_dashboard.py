@@ -523,13 +523,10 @@ def build_event_action_cards(
                 event_obj = events_by_id[eid]
                 review_counts[eid] = len(combined_pks)
                 can_open_reviews = admin_mode or eid in reviewer_or_manager_event_ids
-                extra_manager_pks = mgr_pks - rev_pks
-                if rev_pks and extra_manager_pks:
-                    review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted&pending_reviews=1'
-                elif rev_pks:
+                if rev_pks and not (mgr_pks - rev_pks):
                     review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted&missing_reviews=1'
-                elif can_open_reviews and eid in active_phase_by_event:
-                    review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted&review-count=0,0'
+                elif rev_pks or (can_open_reviews and eid in active_phase_by_event):
+                    review_urls[eid] = f'{event_obj.orga_urls.reviews}?state=submitted&pending_reviews=1'
                 else:
                     review_urls[eid] = f'{event_obj.orga_urls.submissions}?state=submitted&unreviewed=1'
 

@@ -4,7 +4,7 @@ from django.db.models import Q
 from django_scopes import scope
 
 
-def applicable_talk_teams(event, user, *, reviewers_only=False, prefetch_tracks=True):
+def applicable_talk_teams(event, user, *, reviewers_only=False, managers_only=False, prefetch_tracks=True):
     """Return teams that grant talk access to *user* for *event*.
 
     ``prefetch_tracks`` loads track limits. Callers that only need the team
@@ -18,18 +18,21 @@ def applicable_talk_teams(event, user, *, reviewers_only=False, prefetch_tracks=
         teams = teams.prefetch_related('limit_tracks')
     if reviewers_only:
         teams = teams.filter(is_reviewer=True)
+    elif managers_only:
+        teams = teams.filter(can_change_submissions=True)
     else:
         teams = teams.filter(Q(is_reviewer=True) | Q(can_change_submissions=True))
     # ``event.teams`` already limits this to the organizer and this event.
     return list(teams)
 
 
-def get_allowed_tracks(event, user, *, reviewers_only=False):
+def get_allowed_tracks(event, user, *, reviewers_only=False, managers_only=False):
     """Return track access for a user on an event.
 
     * ``None`` — unlimited track access for the requested scope (including
       anonymous/public consumers).
     * ``set()`` — track limits apply but none match this event (no access).
+      With ``managers_only``, also returned when no team lets the user change submissions.
     * non-empty ``set`` — allowed :class:`~eventyay.base.models.track.Track` instances.
     """
     if not user or user.is_anonymous:
@@ -37,9 +40,9 @@ def get_allowed_tracks(event, user, *, reviewers_only=False):
     if getattr(user, 'admin_mode_active', False):
         return None
 
-    teams = applicable_talk_teams(event, user, reviewers_only=reviewers_only)
+    teams = applicable_talk_teams(event, user, reviewers_only=reviewers_only, managers_only=managers_only)
     if not teams:
-        return None
+        return set() if managers_only else None
 
     if any(not team.limit_tracks.all() for team in teams):
         return None
@@ -65,8 +68,8 @@ def user_has_track_limits(event, user, *, reviewers_only=False):
     return get_allowed_tracks(event, user, reviewers_only=reviewers_only) is not None
 
 
-def apply_track_limit(queryset, event, user, *, track_field='track', reviewers_only=False):
-    allowed = get_allowed_tracks(event, user, reviewers_only=reviewers_only)
+def apply_track_limit(queryset, event, user, *, track_field='track', reviewers_only=False, managers_only=False):
+    allowed = get_allowed_tracks(event, user, reviewers_only=reviewers_only, managers_only=managers_only)
     if allowed is None:
         return queryset
     if not allowed:

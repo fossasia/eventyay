@@ -1190,7 +1190,9 @@ class BaseSubmissionList(Sortable, ReviewerSubmissionFilter, PaginationMixin, Li
             return qs.exclude(state=SubmissionStates.DELETED)
         qs = self.filter_form.filter_queryset(qs)
         if self.request.GET.get('unreviewed') == '1':
-            qs = qs.filter(reviews__isnull=True)
+            qs = apply_track_limit(
+                qs.filter(reviews__isnull=True), self.request.event, self.request.user, managers_only=True
+            )
         return qs
 
     def get_queryset(self):
