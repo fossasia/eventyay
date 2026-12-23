@@ -39,6 +39,7 @@ from eventyay.base.services.user import (
     get_public_users,
     get_user_by_id,
     list_users,
+    list_users_table,
     login,
     publish_video_visibility,
     set_user_banned,
@@ -704,6 +705,28 @@ class AuthModule(BaseModule):
                     user=self.consumer.user,
                 ),
             )
+        await self.consumer.send_success(result)
+
+    @command("list.table")
+    @require_event_permission(Permission.EVENT_USERS_LIST)
+    async def user_table(self, body):
+        body = body if isinstance(body, dict) else {}
+        result = await list_users_table(
+            self.consumer.event.id,
+            page=body.get("page", 1),
+            page_size=body.get("page_size"),
+            search=str(body.get("search") or "").strip(),
+            order_by=body.get("order_by"),
+            order=body.get("order", "desc"),
+            trait_badges_map=self._event_config().get("trait_badges_map"),
+            include_banned=await self.consumer.event.has_permission_async(
+                user=self.consumer.user,
+                permission=Permission.EVENT_USERS_MANAGE,
+            ),
+            include_private=await self.consumer.event.has_organizer_role_async(
+                user=self.consumer.user,
+            ),
+        )
         await self.consumer.send_success(result)
 
     @command("delete")
