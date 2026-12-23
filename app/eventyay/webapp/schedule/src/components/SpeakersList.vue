@@ -187,7 +187,6 @@
 <script>
 import moment from 'moment-timezone'
 import { getLocalizedString, compareFeaturedSpeakers, isFeaturedSpeakersSortAvailable, isTalkSchedulePending, sessionsForSpeaker, tentativeSessionText, visiblePageItems, pageStatusRange } from '../utils'
-import { chunkIntoRows } from '../speakerCards.js'
 import ListPagination from './ListPagination.vue'
 import MarkdownContent from './MarkdownContent'
 import SpeakerSocialLinks from './SpeakerSocialLinks.vue'
@@ -421,7 +420,13 @@ export default {
 			return {'--speaker-columns': this.featuredColumnCapacity}
 		},
 		featuredRows() {
-			return chunkIntoRows(this.filteredSpeakers, this.featuredColumnCapacity)
+			const speakers = this.filteredSpeakers
+			const count = this.featuredColumnCapacity
+			const rows = []
+			for (let index = 0; index < speakers.length; index += count) {
+				rows.push(speakers.slice(index, index + count))
+			}
+			return rows
 		},
 		pageStatusLabel() {
 			if (!this.resolvedTotalCount || this.resolvedTotalPages <= 1) return ''
