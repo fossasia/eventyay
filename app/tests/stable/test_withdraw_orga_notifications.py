@@ -37,9 +37,12 @@ def _assert_session_link_is_overview(message, submission):
     # such as .../edit or .../speakers/ cannot satisfy the check.
     assert re.search(overview_url + r'(?![\w/-])', message.body), message.body
     assert submission.orga_urls.edit.full() not in message.body
-    # HTML part: the anchor must point exactly at the overview URL.
+    # HTML part: the overview URL must appear as a complete URL here too. The URL is
+    # only wrapped in an anchor when the site host has a known TLD, so hosts such as
+    # localhost leave it as plain text; accept either form, but not a sub-page URL.
     html = next(content for content, mimetype in message.alternatives if mimetype == 'text/html')
-    assert f'href="{submission.orga_urls.base.full()}"' in html
+    assert re.search(overview_url + r'(?![\w/-])', html), html
+    assert submission.orga_urls.edit.full() not in html
 
 
 @pytest.mark.django_db
