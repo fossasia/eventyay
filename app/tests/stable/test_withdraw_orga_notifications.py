@@ -32,16 +32,26 @@ def _submission(event, user, *, state, title='Talk title'):
 
 def _assert_session_link_is_overview(message, submission):
     """The organizer withdrawal notice links to the submission overview, not a sub-page."""
-    overview_url = re.escape(submission.orga_urls.base.full())
+    overview_full = submission.orga_urls.base.full()
+    overview_url = re.escape(overview_full)
     # Plain-text part: the overview URL must appear as a complete URL, so sub-pages
     # such as .../edit or .../speakers/ cannot satisfy the check.
     assert re.search(overview_url + r'(?![\w/-])', message.body), message.body
     assert submission.orga_urls.edit.full() not in message.body
-    # HTML part: the overview URL must appear as a complete URL here too. The URL is
-    # only wrapped in an anchor when the site host has a known TLD, so hosts such as
-    # localhost leave it as plain text; accept either form, but not a sub-page URL.
+    # HTML part: when the email renderer auto-links the URL into an anchor, verify the
+    # anchor href points to the exact overview URL rather than a sub-page. Hosts without
+    # a known TLD (such as localhost in CI) leave the URL as plain text.
     html = next(content for content, mimetype in message.alternatives if mimetype == 'text/html')
-    assert re.search(overview_url + r'(?![\w/-])', html), html
+    anchors = re.findall(
+        r'<a\b[^>]*\bhref=["\']([^"\']+)["\'][^>]*>(.*?)</a>',
+        html,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    submission_anchors = [(href, body) for href, body in anchors if overview_full in href or overview_full in body]
+    if submission_anchors:
+        assert all(href == overview_full for href, _ in submission_anchors), submission_anchors
+    else:
+        assert re.search(overview_url + r'(?![\w/-])', html), html
     assert submission.orga_urls.edit.full() not in html
 
 
