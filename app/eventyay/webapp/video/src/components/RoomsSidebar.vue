@@ -727,6 +727,9 @@ export default {
 							.mdi
 								margin-left: 2.6em
 
+					&.nav-sub-link--dm.unread > span:last-child
+						font-weight: 600
+
 					&:hover, &:focus
 						background-color: #eeeeee
 						color: #23527c

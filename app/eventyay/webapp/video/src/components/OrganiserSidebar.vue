@@ -742,6 +742,9 @@ export default {
 						text-overflow: ellipsis
 						white-space: nowrap
 
+				&.nav-link-dm.unread > span:last-child
+					font-weight: 600
+
 				&.nav-link-add
 					font-style: italic
 
