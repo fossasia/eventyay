@@ -15,7 +15,7 @@ from eventyay.base.services.video_entitlements import (
     not_in_room_decision,
     release_jitsi_room,
 )
-from eventyay.base.video_public_profile import attendee_visible_join_identity
+from eventyay.base.public_profile import attendee_visible_join_identity
 from eventyay.core.permissions import Permission
 from eventyay.features.live.decorators import command, room_action
 from eventyay.features.live.exceptions import ConsumerException

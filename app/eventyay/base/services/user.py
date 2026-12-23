@@ -24,9 +24,9 @@ from eventyay.base.models.event import EventView
 from eventyay.base.models.orders import Order, OrderPosition
 from eventyay.base.models.room import AnonymousInvite, RoomView
 from eventyay.base.operational_logging import OUTCOME_FAILURE, is_safe_identifier, log_event
-from eventyay.base.video_public_profile import (
+from eventyay.base.public_profile import (
     VISIBILITY_ANONYMOUS,
-    profile_for_public_display,
+    public_identity_fields,
 )
 from eventyay.core.permissions import Permission
 from eventyay.eventyay_common.utils import encode_email
@@ -740,12 +740,12 @@ def get_public_users(
     return [
         dict(
             id=str(u["id"]),
-            profile=profile_for_public_display(
+            **public_identity_fields(
                 u["profile"],
                 u["id"],
+                u["pretalx_id"],
                 include_admin_info=include_admin_info,
             ),
-            pretalx_id=u["pretalx_id"],
             deleted=u["deleted"],
             inactive=(
                 u["last_login"] is None or u["last_login"] < now() - timedelta(hours=36)
@@ -907,7 +907,7 @@ def account_video_users(platform_user):
 
 
 def _canonical_public_identity(platform_user):
-    from eventyay.base.video_public_profile import (
+    from eventyay.base.public_profile import (
         VISIBILITY_ANONYMOUS,
         VISIBILITY_PRIVATE,
         VISIBILITY_PUBLIC,
@@ -1001,7 +1001,7 @@ def _profile_dict(profile):
 
 
 def _store_canonical_public_identity(platform_user, identity):
-    from eventyay.base.video_public_profile import show_publicly_for_visibility
+    from eventyay.base.public_profile import show_publicly_for_visibility
 
     profile = _profile_dict(platform_user.profile)
     profile["display_name"] = identity["display_name"]
@@ -1228,7 +1228,7 @@ def publish_video_visibility(video_user):
         video_user.save(update_fields=["show_publicly"])
         if platform_user is None:
             return video_user
-        from eventyay.base.video_public_profile import visibility_for_show_flag
+        from eventyay.base.public_profile import visibility_for_show_flag
 
         show = bool(video_user.show_publicly)
         stored = _profile_dict(platform_user.profile)
@@ -1312,11 +1312,11 @@ def account_public_profile_defaults(platform_user):
     When the account has no stored public identity yet, this reads linked video
     personas so the form does not offer the account full name and Private.
     """
-    from eventyay.base.video_public_profile import (
+    from eventyay.base.public_profile import (
         VISIBILITY_ANONYMOUS,
         VISIBILITY_PRIVATE,
         VISIBILITY_PUBLIC,
-        resolve_video_public_visibility,
+        resolve_visibility,
     )
 
     profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
@@ -1337,7 +1337,7 @@ def account_public_profile_defaults(platform_user):
     if not name:
         name = (platform_user.fullname or "").strip()
     if has_visibility:
-        visibility = resolve_video_public_visibility(profile)
+        visibility = resolve_visibility(profile)
     elif promoted and promoted.get("show_publicly"):
         visibility = VISIBILITY_PUBLIC
     else:
@@ -1347,7 +1347,7 @@ def account_public_profile_defaults(platform_user):
 
 def save_account_public_profile(platform_user, *, display_name, visibility):
     """Store public profile settings on the account and sync linked video personas."""
-    from eventyay.base.video_public_profile import show_publicly_for_visibility
+    from eventyay.base.public_profile import show_publicly_for_visibility
 
     identity = {
         "display_name": display_name,
@@ -2120,12 +2120,12 @@ def list_users(
                 (
                     dict(
                         id=str(u["id"]),
-                        profile=profile_for_public_display(
+                        **public_identity_fields(
                             u["profile"],
                             u["id"],
+                            u["pretalx_id"],
                             include_admin_info=include_admin_info,
                         ),
-                        pretalx_id=u["pretalx_id"],
                         inactive=u["last_login"] is None
                         or u["last_login"] < now() - timedelta(hours=36),
                         badges=(

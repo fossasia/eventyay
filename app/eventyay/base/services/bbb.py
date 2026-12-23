@@ -20,7 +20,7 @@ from yarl import URL
 
 from eventyay.base.models import BBBCall, BBBServer
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
-from eventyay.base.video_public_profile import attendee_visible_join_identity
+from eventyay.base.public_profile import attendee_visible_join_identity
 
 from .video_server_routing import filter_servers_for_event, is_server_available_for_event
 

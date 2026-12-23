@@ -21,7 +21,7 @@ from eventyay.base.services.janus import (
     videoroom_moderate,
 )
 from eventyay.base.services.user import get_public_user
-from eventyay.base.video_public_profile import attendee_visible_join_identity
+from eventyay.base.public_profile import attendee_visible_join_identity
 from eventyay.core.permissions import Permission
 from eventyay.core.utils.redis import aredis
 from eventyay.features.live.channels import GROUP_ROOM, GROUP_USER

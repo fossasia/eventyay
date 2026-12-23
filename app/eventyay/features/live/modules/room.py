@@ -56,7 +56,7 @@ from eventyay.base.settings import (
     is_video_provider_enabled_for_organizer,
 )
 from eventyay.base.services.video_entitlements import check_video_entitlements
-from eventyay.base.video_public_profile import attendee_visible_join_identity
+from eventyay.base.public_profile import attendee_visible_join_identity
 from eventyay.core.permissions import Permission
 from eventyay.core.utils.redis import aredis
 from eventyay.features.live.channels import (

@@ -1385,17 +1385,18 @@ the eventyay team"""
         """Serialize user for public display in video/event context"""
         # Important: If this is updated, eventyay.base.services.user.get_public_users also needs to be updated!
         # For performance reasons, it does not use this method directly.
-        from eventyay.base.video_public_profile import profile_for_public_display
+        # Local import: public_profile imports this module.
+        from eventyay.base.public_profile import public_identity_fields
 
         d = {
             "id": str(self.id),
-            "profile": profile_for_public_display(
+            **public_identity_fields(
                 self.profile,
                 self.id,
+                self.pretalx_id,
                 include_admin_info=include_admin_info,
                 include_personal_data=include_personal_data,
             ),
-            "pretalx_id": self.pretalx_id,
             "deleted": self.deleted,
             "badges": (
                 sorted(

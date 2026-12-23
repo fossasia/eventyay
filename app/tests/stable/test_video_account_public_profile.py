@@ -26,7 +26,7 @@ from eventyay.base.services.user import (
     video_visibility_room_targets,
 )
 from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
-from eventyay.base.video_public_profile import (
+from eventyay.base.public_profile import (
     VISIBILITY_ANONYMOUS,
     attendee_visible_join_identity,
 )

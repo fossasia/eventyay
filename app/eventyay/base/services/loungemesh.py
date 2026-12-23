@@ -12,7 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from requests.adapters import HTTPAdapter
 
 from eventyay.base.models import LoungeMeshServer
-from eventyay.base.video_public_profile import attendee_visible_join_identity
+from eventyay.base.public_profile import attendee_visible_join_identity
 
 from .video_server_routing import filter_servers_for_event, is_server_available_for_event
 

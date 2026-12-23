@@ -1,0 +1,172 @@
+from dataclasses import dataclass
+
+from django.utils.translation import gettext_lazy as _
+
+from eventyay.base.models.auth import public_profile, public_url_for_path
+
+
+VISIBILITY_PUBLIC = 'public'
+VISIBILITY_ANONYMOUS = 'anonymous'
+VISIBILITY_PRIVATE = 'private'
+VISIBILITY_VALUES = frozenset({VISIBILITY_PUBLIC, VISIBILITY_ANONYMOUS, VISIBILITY_PRIVATE})
+
+VISIBILITY_CHOICES = (
+    (VISIBILITY_PUBLIC, _('Public profile')),
+    (VISIBILITY_ANONYMOUS, _('Anonymous')),
+    (VISIBILITY_PRIVATE, _('Private')),
+)
+
+ANONYMOUS_DISPLAY_NAME = _('Anonymous attendee')
+# Meeting backends have always used this untranslated fallback.
+DEFAULT_JOIN_NAME = 'Attendee'
+
+
+def resolve_visibility(profile) -> str:
+    if not isinstance(profile, dict):
+        return VISIBILITY_PRIVATE
+    stored = profile.get('video_public_visibility')
+    if stored in VISIBILITY_VALUES:
+        return stored
+    if bool(profile.get('video_show_publicly')):
+        return VISIBILITY_PUBLIC
+    return VISIBILITY_PRIVATE
+
+
+def stored_visibility(profile) -> str | None:
+    """The explicit visibility choice, or None when only the legacy flag exists."""
+    if not isinstance(profile, dict):
+        return None
+    stored = profile.get('video_public_visibility')
+    return stored if stored in VISIBILITY_VALUES else None
+
+
+def is_anonymous(profile) -> bool:
+    return stored_visibility(profile) == VISIBILITY_ANONYMOUS
+
+
+def show_publicly_for_visibility(visibility: str) -> bool:
+    return visibility in (VISIBILITY_PUBLIC, VISIBILITY_ANONYMOUS)
+
+
+def visibility_for_show_flag(show: bool, current: str | None) -> str:
+    """Map the legacy boolean onto the visibility enum without dropping anonymous."""
+    if show:
+        if current == VISIBILITY_ANONYMOUS:
+            return VISIBILITY_ANONYMOUS
+        return VISIBILITY_PUBLIC
+    return VISIBILITY_PRIVATE
+
+
+def anonymous_attendee_profile(user_id) -> dict:
+    return {
+        'display_name': str(ANONYMOUS_DISPLAY_NAME),
+        'avatar': {'identicon': str(user_id)},
+    }
+
+
+def profile_for_public_display(profile, user_id, *, include_admin_info=False, include_personal_data=False):
+    if include_admin_info or include_personal_data:
+        return public_profile(profile)
+    if is_anonymous(profile):
+        return anonymous_attendee_profile(user_id)
+    return public_profile(profile)
+
+
+def public_identity_fields(profile, user_id, pretalx_id, *, include_admin_info=False, include_personal_data=False):
+    """The ``profile`` and ``pretalx_id`` entries of a public video user payload.
+
+    ``serialize_public`` and the bulk ``values()`` paths in services.user share
+    this so anonymous masking cannot drift between them. A speaker code would
+    identify an anonymous attendee, so it is withheld as well.
+    """
+    reveal = include_admin_info or include_personal_data
+    return {
+        'profile': profile_for_public_display(
+            profile,
+            user_id,
+            include_admin_info=include_admin_info,
+            include_personal_data=include_personal_data,
+        ),
+        'pretalx_id': pretalx_id if reveal or not is_anonymous(profile) else None,
+    }
+
+
+@dataclass(frozen=True)
+class JoinIdentity:
+    name: str
+    avatar_url: str
+    email: str
+    anonymous: bool
+    # Whether the name came from the stored profile rather than a fallback.
+    has_profile_name: bool
+
+
+def _profile_avatar_url(profile) -> str:
+    avatar = profile.get('avatar')
+    if isinstance(avatar, dict):
+        url = avatar.get('url')
+        if isinstance(url, str) and url.strip():
+            return url.strip()
+    url = profile.get('avatar_url')
+    return url.strip() if isinstance(url, str) else ''
+
+
+def resolve_join_identity(user) -> JoinIdentity:
+    """Name, avatar and email that meeting backends may show to other participants.
+
+    Anonymous attendees get the generic name with no avatar or email, so no
+    fallback can expose the account behind them.
+    """
+    if user is None:
+        return JoinIdentity(DEFAULT_JOIN_NAME, '', '', False, False)
+    profile = user.profile if isinstance(getattr(user, 'profile', None), dict) else {}
+    if is_anonymous(profile):
+        return JoinIdentity(str(ANONYMOUS_DISPLAY_NAME), '', '', True, True)
+    profile_name = str(profile.get('display_name') or '').strip()
+    email = str(getattr(user, 'email', '') or profile.get('email') or '').strip()
+    name = (
+        profile_name
+        or str(getattr(user, 'fullname', '') or '').strip()
+        or (email.split('@')[0] if email else '')
+        or DEFAULT_JOIN_NAME
+    )
+    return JoinIdentity(name, _profile_avatar_url(profile), email, False, bool(profile_name))
+
+
+def attendee_visible_join_identity(user) -> tuple[str, str, bool]:
+    identity = resolve_join_identity(user)
+    name = identity.name if identity.anonymous or identity.has_profile_name else ''
+    return name, identity.avatar_url, identity.anonymous
+
+
+def ensure_profile_display_name(user, identity: JoinIdentity) -> None:
+    """Keep the in-memory profile name filled for code that reads it after a join."""
+    if identity.anonymous or user is None:
+        return
+    profile = getattr(user, 'profile', None)
+    if isinstance(profile, dict):
+        if not profile.get('display_name'):
+            profile['display_name'] = identity.name
+    elif not profile:
+        user.profile = {'display_name': identity.name}
+
+
+def public_display_name(user, *, reveal=False) -> str:
+    """Name shown for an account on public talk pages."""
+    profile = user.profile if isinstance(user.profile, dict) else {}
+    if not reveal and is_anonymous(profile):
+        return str(ANONYMOUS_DISPLAY_NAME)
+    name = str(profile.get('display_name') or '').strip()
+    return name or user.get_display_name()
+
+
+def public_avatar_url(user, event=None, *, reveal=False) -> str:
+    """Avatar shown for an account on public talk pages, preferring the public profile photo."""
+    if not reveal and is_anonymous(user.profile):
+        return ''
+    external = user.external_avatar_url
+    if external:
+        if external.startswith(('http://', 'https://')):
+            return external
+        return public_url_for_path(external, event)
+    return user.get_avatar_url(event=event, generate_missing=False) or ''

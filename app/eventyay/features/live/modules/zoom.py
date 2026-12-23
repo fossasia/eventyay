@@ -4,7 +4,7 @@ from django.core import signing
 from django.urls import reverse
 
 from eventyay.base.operational_logging import OUTCOME_SUCCESS, log_event
-from eventyay.base.video_public_profile import attendee_visible_join_identity
+from eventyay.base.public_profile import attendee_visible_join_identity
 from eventyay.core.permissions import Permission
 from eventyay.features.live.decorators import command, room_action
 from eventyay.features.live.exceptions import ConsumerException

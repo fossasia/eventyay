@@ -23,11 +23,11 @@ from django_scopes import scopes_disabled
 
 from eventyay.base.forms.user import PublicProfileSettingsForm, SPEAKER_DEFAULT_FIELDS, UserSettingsForm
 from eventyay.base.services.user import save_account_public_profile
-from eventyay.base.video_public_profile import (
+from eventyay.base.public_profile import (
     VISIBILITY_ANONYMOUS,
     VISIBILITY_PRIVATE,
     VISIBILITY_PUBLIC,
-    resolve_video_public_visibility,
+    resolve_visibility,
 )
 from eventyay.base.models import Event, LogEntry, NotificationSetting, User
 from eventyay.base.models.profile import preserve_profile_display_names
@@ -233,7 +233,7 @@ class PublicProfileSettingsView(LoginRequiredMixin, AccountMenuMixIn, FormView):
         if form is not None:
             visibility = form['visibility'].value() or form.fields['visibility'].initial
         if visibility not in (VISIBILITY_PUBLIC, VISIBILITY_ANONYMOUS, VISIBILITY_PRIVATE):
-            visibility = resolve_video_public_visibility(self.request.user.profile)
+            visibility = resolve_visibility(self.request.user.profile)
         ctx['preview_is_anonymous'] = visibility == VISIBILITY_ANONYMOUS
         ctx['visibility_public'] = VISIBILITY_PUBLIC
         ctx['visibility_anonymous'] = VISIBILITY_ANONYMOUS

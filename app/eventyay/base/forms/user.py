@@ -14,7 +14,7 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models import User
-from eventyay.base.video_public_profile import VISIBILITY_CHOICES
+from eventyay.base.public_profile import VISIBILITY_CHOICES
 from eventyay.common.forms.widgets import RichTextWidget
 from eventyay.common.image import validate_image
 from eventyay.common.text.rich_text import is_empty_rich_text
