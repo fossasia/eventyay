@@ -54,7 +54,7 @@ from eventyay.common.social_links import parse_social_links_from_csv
 from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.consts import SizeKey
 from eventyay.helpers.countries import CachedCountries
-from eventyay.person.photos import MAX_BYTES, TOO_LARGE, prepare_speaker_photo
+from eventyay.person.photos import MAX_BYTES, prepare_speaker_photo
 
 
 class AmbiguousTimeError(ValueError):
@@ -1051,7 +1051,7 @@ def _set_external_avatar_url(profile: SpeakerProfile, avatar_url: str) -> list[s
         for chunk in response.iter_content(chunk_size=65536):
             total += len(chunk)
             if total > MAX_BYTES:
-                raise ImportExecutionError(TOO_LARGE)
+                raise ValueError('Avatar image exceeds 10 MB limit')
             chunks.append(chunk)
         content = b''.join(chunks)
     except (requests.exceptions.RequestException, ValueError):
@@ -1074,8 +1074,11 @@ def _set_external_avatar_url(profile: SpeakerProfile, avatar_url: str) -> list[s
 
     try:
         photo = prepare_speaker_photo(ContentFile(content))
-    except ValidationError as exc:
-        raise ImportExecutionError(exc.messages[0]) from exc
+    except ValidationError:
+        # A photo that fails the speaker photo rules is skipped like a failed
+        # download; the speaker row itself is still imported.
+        logger.warning('Skipping avatar for user %s: photo does not meet the speaker photo rules', user.pk)
+        return []
     # Both callers save these fields inside the same transaction. Lock only
     # after downloading, so a photo saved during the request takes precedence.
     with scope(event=profile.event):

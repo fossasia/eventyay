@@ -1013,6 +1013,32 @@ def test_import_keeps_photo_added_during_download(event, user, profile_for):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    'chunks',
+    (
+        [_png_bytes('green', side=120)],
+        [b'GIF89a not a supported photo'],
+        [b'x' * (10 * 1024 * 1024 + 1)],
+    ),
+    ids=('too-small', 'unsupported-format', 'too-large'),
+)
+def test_import_keeps_speaker_row_when_photo_url_is_unusable(event, user, chunks):
+    account = User.objects.create_user(email='no-photo@example.com', password='x', fullname='Account Name')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=account, display_name='Old Name')
+    response = MagicMock(is_redirect=False)
+    response.iter_content.return_value = iter(chunks)
+
+    result = _import_with_photo_url(event, user, account.email, 'Imported Name', return_value=response)
+
+    assert result['errors'] == []
+    assert result['skipped'] == 0
+    profile.refresh_from_db()
+    assert profile.display_name == 'Imported Name'
+    assert not profile.has_own_photo
+
+
+@pytest.mark.django_db
 def test_import_invalidates_stale_thumbnails(event, user, profile_for, django_capture_on_commit_callbacks):
     profile = profile_for(user, event)
     with scope(event=event):
