@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
+from django.test.utils import override_settings
 from django.urls import reverse
 from django_scopes import scope
 
@@ -360,3 +361,28 @@ def test_talk_page_uses_the_same_profile_as_the_speakers_list(client, early_even
     assert response.status_code == 200
     data = json.loads(response.context['schedule_json'])
     assert data['speakers'][0]['biography'] == 'Featured bio'
+
+
+@override_settings(
+    CACHES={
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'early-speakers-reenable',
+        }
+    }
+)
+def test_reenabling_the_setting_lists_speakers_confirmed_while_it_was_off(client, early_event):
+    cache.clear()
+    add_speaker(early_event, 'Ada')
+    assert names(client, early_event) == ['Ada']
+
+    _bob, submission = add_speaker(early_event, 'Bob', state=SubmissionStates.ACCEPTED)
+    assert names(client, early_event) == ['Ada']
+
+    early_event.feature_flags[FLAG] = False
+    early_event.save()
+    with scope(event=early_event):
+        submission.confirm()
+    early_event.feature_flags[FLAG] = True
+    early_event.save()
+    assert names(client, early_event) == ['Ada', 'Bob']
