@@ -56,6 +56,7 @@ def test_pending_move_uses_submitted_order_and_failed_move_rolls_back():
                 },
                 before(...messages) { feedback.push(...messages) },
                 addEventListener(type, fn) { events[type] = fn },
+                removeEventListener(type, fn) { if (events[type] === fn) delete events[type] },
                 hasAttribute(name) { return name === 'data-formset-body' },
                 setAttribute() {},
                 removeAttribute() {},
@@ -71,14 +72,19 @@ def test_pending_move_uses_submitted_order_and_failed_move_rolls_back():
                 addEventListener() {},
                 querySelectorAll() { return [list] },
                 querySelector() { return { value: 'csrf' } },
-                createElement() { return { setAttribute() {}, scrollIntoView() {} } },
+                createElement() { return { setAttribute() {}, scrollIntoView() {}, remove() {} } },
             }
             globalThis.gettext = text => text
             globalThis.interpolate = text => text
             let disabled = false
-            globalThis.Sortable = { create: () => ({
-                option(name, value) { assert.equal(name, 'disabled'); disabled = value },
-            }) }
+            let sortables = 0
+            globalThis.Sortable = { create: () => {
+                sortables++
+                return {
+                    option(name, value) { assert.equal(name, 'disabled'); disabled = value },
+                    destroy() { sortables-- },
+                }
+            } }
             globalThis.window = { location: { href: '/products' } }
             globalThis.DOMParser = class {
                 parseFromString(order) {
@@ -104,6 +110,8 @@ def test_pending_move_uses_submitted_order_and_failed_move_rolls_back():
 
                 list.dataset.dndUrl = '/reorder'
                 initDragAndDropLists()
+                window.EventyayDragAndDrop.initDragAndDropLists()
+                assert.equal(sortables, 1)
                 press(a, 'Home')
                 assert.equal(disabled, true)
                 press(b, 'End')
@@ -142,8 +150,12 @@ def test_pending_move_uses_submitted_order_and_failed_move_rolls_back():
                 assert.match(feedback[1].textContent, /Reload the page/)
 
                 version = { value: 'A,C,B' }
+                window.EventyayDragAndDrop.destroyDragAndDropLists()
+                assert.equal(sortables, 0)
+                assert.equal(events.keydown, undefined)
                 initDragAndDropLists()
                 press(b, 'Home')
+                assert.ok(window.EventyayDragAndDrop.getLastSavedAt('/reorder') > 0)
                 assert.deepEqual(requests[5].sent, { previous: ['A', 'C', 'B'], ids: ['B', 'A', 'C'] })
                 requests[5].resolve({ ok: true, status: 200, json: async () => ({ ids: ['X', 'A', 'C'] }) })
                 await tick()

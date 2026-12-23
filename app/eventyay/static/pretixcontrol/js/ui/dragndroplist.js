@@ -1,5 +1,27 @@
 /* global Sortable, gettext, interpolate */
 
+const LIST_SELECTOR = '[data-dnd-url]'
+const DEFAULT_HANDLE_SELECTOR = '.dragsort-handle'
+
+const instances = new WeakMap()
+// Keyed by reorder URL so they survive lists being replaced and initialized again.
+const pendingSaves = new Map()
+const lastSavedAt = new Map()
+
+function csrfToken() {
+    const input = document.querySelector('[name=csrfmiddlewaretoken]')
+    if (input?.value) return input.value
+    const cookie = document.cookie.split('; ').find(part => part.startsWith('eventyay_csrftoken='))
+    return cookie ? decodeURIComponent(cookie.slice('eventyay_csrftoken='.length)) : ''
+}
+
+function collectLists(root) {
+    if (typeof root?.querySelectorAll !== 'function') return []
+    const lists = [...root.querySelectorAll(LIST_SELECTOR)]
+    if (root.matches?.(LIST_SELECTOR)) lists.unshift(root)
+    return lists
+}
+
 function rows(list) {
     return [...list.querySelectorAll(':scope > [data-dnd-id]')]
 }
@@ -52,9 +74,10 @@ async function readSavedOrder(list, url) {
     }
 }
 
-function initGroup(lists) {
+function initGroup(lists, options) {
     // Customer and attendee questions share one endpoint and one order.
     const url = lists[0].dataset.dndUrl
+    const handleSelector = options.handleSelector || DEFAULT_HANDLE_SELECTOR
     const savedRows = () => lists.flatMap(rows).filter(row => row.dataset.dndId)
     const savedIds = () => savedRows().map(row => row.dataset.dndId)
     const version = lists[0].closest('[data-formset]')?.querySelector('[data-dnd-version]')
@@ -62,13 +85,14 @@ function initGroup(lists) {
     let saving = false
     let needsReload = false
     const form = lists[0].closest('form')
-    form?.addEventListener('submit', event => {
+    const onSubmit = event => {
         if (saving || needsReload) {
             event.preventDefault()
             return
         }
         for (const list of lists) syncFormOrder(list)
-    })
+    }
+    form?.addEventListener('submit', onSubmit)
     const status = document.createElement('div')
     status.className = 'sr-only'
     status.setAttribute('role', 'status')
@@ -83,7 +107,8 @@ function initGroup(lists) {
     async function moved(list, row, next) {
         syncFormOrder(list)
         const ids = savedIds()
-        const handle = row.querySelector('.dragsort-handle')
+        const previousIds = previous
+        const handle = row.querySelector(handleSelector)
         const visible = activeRows(list)
         const position = interpolate(gettext('Position %s of %s.'), [visible.indexOf(row) + 1, visible.length])
         // A new form has no database identity until the parent form is submitted.
@@ -97,17 +122,22 @@ function initGroup(lists) {
         for (const sortable of sortables) sortable.option('disabled', true)
         list.setAttribute('aria-busy', 'true')
         let response
+        // A list initialized again after a DOM replacement must not race a save from its predecessor.
+        const request = () => fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': csrfToken(),
+            },
+            body: JSON.stringify({ ids, previous }),
+            signal: AbortSignal.timeout(30000),
+            redirect: 'error',
+        })
+        const pending = pendingSaves.get(url)
+        const save = pending ? pending.catch(() => {}).then(request) : request()
+        pendingSaves.set(url, save)
         try {
-            response = await fetch(url, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]')?.value ?? '',
-                },
-                body: JSON.stringify({ ids, previous }),
-                signal: AbortSignal.timeout(30000),
-                redirect: 'error',
-            })
+            response = await save
             if (!response.ok) throw new Error(`HTTP ${response.status}`)
             let confirmedIds = ids
             if (version && response.status === 200) {
@@ -121,10 +151,16 @@ function initGroup(lists) {
                 savedRows().forEach((item, index) => { item.dataset.dndId = canonical[index] })
             }
             previous = confirmedIds
+            lastSavedAt.set(url, performance.now())
             if (version) version.value = previous.join(',')
             status.textContent = position + ' ' + (visible.some(item => !item.dataset.dndId)
                 ? gettext('Save the form to keep this order.')
                 : gettext('Order saved.'))
+            try {
+                options.onSaveSuccess?.({ list, url, ids: confirmedIds, response })
+            } catch (callbackError) {
+                console.error('Drag-and-drop onSaveSuccess callback failed', url, callbackError)
+            }
         } catch (error) {
             console.error('Could not save the order', url, error)
             list.insertBefore(row, next)
@@ -143,7 +179,13 @@ function initGroup(lists) {
             handle.focus()
             failure.hidden = false
             failure.scrollIntoView({ block: 'center' })
+            try {
+                options.onSaveError?.({ list, url, ids, previousIds, error })
+            } catch (callbackError) {
+                console.error('Drag-and-drop onSaveError callback failed', url, callbackError)
+            }
         } finally {
+            if (pendingSaves.get(url) === save) pendingSaves.delete(url)
             list.removeAttribute('aria-busy')
             if (!needsReload) {
                 for (const sortable of sortables) sortable.option('disabled', false)
@@ -152,33 +194,36 @@ function initGroup(lists) {
         }
     }
 
+    const listeners = []
     for (const list of lists) {
         let next
-        list.addEventListener('focusin', event => {
-            if (event.target.matches('.dragsort-handle')) {
+        const onFocusIn = event => {
+            if (event.target.matches(handleSelector)) {
                 event.target.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown Home End')
             }
-        })
+        }
         sortables.push(Sortable.create(list, {
-            handle: '.dragsort-handle',
+            handle: handleSelector,
             draggable: '[data-dnd-id]',
             ghostClass: 'reorder-placeholder',
+            animation: options.animation ?? 0,
             onChoose({ item }) {
                 // Let Sortable drag the entire row, including dynamically added forms.
-                item.querySelector('.dragsort-handle').draggable = false
+                item.querySelector(handleSelector).draggable = false
                 next = item.nextSibling
             },
             onUpdate: ({ item }) => moved(list, item, next),
         }))
 
-        list.addEventListener('keydown', event => {
-            const handle = event.target.closest('.dragsort-handle')
+        const onKeyDown = event => {
+            const handle = event.target.closest(handleSelector)
             if (!handle || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-            event.preventDefault()
-            if (saving || needsReload) return
             const row = handle.closest('[data-dnd-id]')
             const active = activeRows(list)
             const index = active.indexOf(row)
+            if (index === -1) return
+            event.preventDefault()
+            if (saving || needsReload) return
             const target = {
                 ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: active.length - 1,
             }[event.key]
@@ -187,22 +232,52 @@ function initGroup(lists) {
             active[target].insertAdjacentElement(target < index ? 'beforebegin' : 'afterend', row)
             handle.focus()
             moved(list, row, originalNext)
-        })
+        }
+        list.addEventListener('focusin', onFocusIn)
+        list.addEventListener('keydown', onKeyDown)
+        listeners.push([list, onFocusIn, onKeyDown])
     }
+
+    const group = {
+        destroy() {
+            for (const [list, onFocusIn, onKeyDown] of listeners) {
+                list.removeEventListener('focusin', onFocusIn)
+                list.removeEventListener('keydown', onKeyDown)
+                instances.delete(list)
+            }
+            for (const sortable of sortables) sortable.destroy()
+            form?.removeEventListener('submit', onSubmit)
+            status.remove()
+            failure.remove()
+        },
+    }
+    for (const list of lists) instances.set(list, group)
 }
 
-function initDragAndDropLists() {
+function initDragAndDropLists(root = document, options = {}) {
     const groups = new Map()
-    for (const list of document.querySelectorAll('[data-dnd-url]')) {
+    for (const list of collectLists(root)) {
+        if (instances.has(list)) continue
         const key = list.dataset.dndUrl || list
         if (!groups.has(key)) groups.set(key, [])
         groups.get(key).push(list)
     }
-    for (const lists of groups.values()) initGroup(lists)
+    for (const lists of groups.values()) initGroup(lists, options)
 }
 
+function destroyDragAndDropLists(root = document) {
+    for (const list of collectLists(root)) instances.get(list)?.destroy()
+}
+
+function getLastSavedAt(url) {
+    return lastSavedAt.get(url) ?? 0
+}
+
+window.EventyayDragAndDrop = { initDragAndDropLists, destroyDragAndDropLists, getLastSavedAt }
+
+// django-compressor can drop module deferral in production, so wait for the DOM when needed.
 if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initDragAndDropLists)
+    document.addEventListener('DOMContentLoaded', () => initDragAndDropLists())
 } else {
     initDragAndDropLists()
 }
