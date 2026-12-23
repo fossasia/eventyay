@@ -126,6 +126,33 @@ def test_multi_ticket_order_banner_separates_text_and_actions_with_valid_html(au
 
 
 @pytest.mark.django_db
+def test_multi_ticket_order_banner_lists_pdf_and_badge_buttons_together(authenticated_client, user, event):
+    setup_ticket_event(event)
+    event.plugins += ',eventyay.plugins.badges'
+    event.save(update_fields=['plugins'])
+    event.settings.ticketoutput_badge__enabled = True
+    with scope(organizer=event.organizer, event=event):
+        event.badge_layouts.create(name='Default Badge', default=True)
+    order, _positions = create_paid_order(event, user.email, code='BADGE8300', count=2)
+
+    url = f'/{event.organizer.slug}/{event.slug}/order/{order.code}/{order.secret}/'
+    response = authenticated_client.get(url)
+    assert response.status_code == 200
+
+    soup = BeautifulSoup(response.content, 'html.parser')
+    banner = soup.select_one('.alert.alert-info.info-download')
+    assert banner is not None
+    assert banner.select('p form') == []
+
+    # Both combined-download buttons share one actions row, so they line up.
+    actions = banner.select('div.info-download-actions')
+    assert len(actions) == 1
+    forms = actions[0].select('form.download-btn-form')
+    assert sorted(form['action'].rsplit('/', 1)[-1] for form in forms) == ['badge', 'pdf']
+    assert all(form.parent is actions[0] for form in forms)
+
+
+@pytest.mark.django_db
 def test_single_ticket_order_and_position_page_banners_use_valid_html(authenticated_client, user, event):
     setup_ticket_event(event)
     order, positions = create_paid_order(event, user.email, code='SINGLE8300', count=1)
@@ -191,28 +218,29 @@ def test_future_download_date_banner_renders_clean_text_paragraph(authenticated_
     assert f'You will be able to download your tickets here starting on {expected_date}.' in intro_text
 
 
+def css_declarations(block: str) -> dict[str, str]:
+    declarations = {}
+    for declaration in block.split(';'):
+        if ':' in declaration:
+            name, value = declaration.split(':', 1)
+            declarations[name.strip()] = ' '.join(value.split())
+    return declarations
+
+
 def test_presale_main_scss_compiles_with_download_banner_layout_rules():
     scss_path = Path(settings.BASE_DIR) / 'static' / 'pretixpresale' / 'scss' / 'main.scss'
     compiled = sass.compile(filename=str(scss_path))
 
-    # Keep .alert's horizontal flex flow intact so .alert::before stays in the left gutter.
+    # The banner keeps the shared .alert layout, including the icon in the left gutter.
     assert re.search(r'(?:^|[}\s])\.alert\.info-download\s*\{', compiled, re.MULTILINE) is None
+    assert re.search(r'(?:^|[}\s])\.alert\.info-download::?before\s*\{', compiled, re.MULTILINE) is None
 
-    before_block = extract_css_block(compiled, '.alert.info-download::before')
-    assert 'margin: 0' in before_block
-    assert 'display: flex' in before_block
-    assert 'align-items: center' in before_block
-    assert 'justify-content: center' in before_block
-    assert 'padding: 0' in before_block
+    row_layout = {'display': 'flex', 'flex-wrap': 'wrap', 'align-items': 'center', 'gap': '8px 12px'}
+    content = css_declarations(extract_css_block(compiled, '.alert.info-download .info-download-content'))
+    assert content == {**row_layout}
+    assert css_declarations(extract_css_block(compiled, '.alert.info-download .info-download-text')) == {'margin': '0'}
 
-    content_block = extract_css_block(compiled, '.alert.info-download .info-download-content')
-    assert 'display: flex' in content_block
-    assert 'flex-wrap: wrap' in content_block
-    assert 'align-items: center' in content_block
-    assert 'gap: 8px 12px' in content_block
-
-    actions_block = extract_css_block(compiled, '.alert.info-download .info-download-actions')
-    assert 'display: flex' in actions_block
-    assert 'flex-wrap: wrap' in actions_block
-    assert 'align-items: center' in actions_block
-    assert 'gap: 8px 12px' in actions_block
+    actions = css_declarations(extract_css_block(compiled, '.alert.info-download .info-download-actions'))
+    assert actions == {**row_layout, 'margin': '0'}
+    form = extract_css_block(compiled, '.alert.info-download .info-download-actions .download-btn-form')
+    assert css_declarations(form) == {'display': 'inline-flex', 'margin': '0'}
