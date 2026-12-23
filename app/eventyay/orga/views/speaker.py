@@ -1,10 +1,11 @@
 from collections import defaultdict
 from urllib.parse import urlencode
+from uuid import uuid4
 
 from django import forms
 from django.conf import settings
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Case, Count, Exists, F, IntegerField, OuterRef, Prefetch, Q, Value, When
 from django.db.models.expressions import OrderBy
@@ -21,10 +22,11 @@ from django_context_decorator import context
 from django_scopes import scope, scopes_disabled
 
 from eventyay.agenda.views.utils import clear_schedule_caches
-from eventyay.base.models import Answer, SpeakerProfile, User, Voucher
+from eventyay.base.models import Answer, SpeakerProfile, Submission, User, Voucher
 from eventyay.base.models.base import CachedFile
 from eventyay.base.models.information import SpeakerInformation
 from eventyay.base.models.mail import MailTemplateRoles
+from eventyay.base.models.profile import REMOVED_SPEAKER_NAME
 from eventyay.base.models.speaker_voucher import (
     SpeakerVoucher,
     SpeakerVoucherSettings,
@@ -45,6 +47,7 @@ from eventyay.base.services.speaker_vouchers import (
     validate_batch_voucher_creation,
     voucher_redeem_url,
 )
+from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 from eventyay.base.services.talkimport import import_speakers
 from eventyay.base.templatetags.rich_text import compile_email_body
 from eventyay.base.views.tasks import AsyncAction
@@ -86,8 +89,11 @@ from eventyay.talk_rules.submission import (
 from eventyay.talk_rules.tracks import apply_track_limit, get_allowed_tracks
 
 
-# The name a speaker profile shows: its event name, else the account name.
-SPEAKER_NAME = Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname'))
+def speaker_name_expression() -> Case:
+    return Case(
+        When(removed_at__isnull=False, then=Value(str(REMOVED_SPEAKER_NAME))),
+        default=Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname')),
+    )
 
 
 class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin, ListView):
@@ -163,11 +169,33 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
 
     def get_queryset(self):
         with scope(event=self.request.event):
+            allowed_all_submissions = apply_track_limit(
+                Submission.all_objects.filter(event=self.request.event),
+                self.request.event,
+                self.request.user,
+            )
+            hidden_sessions = (
+                Value(False)
+                if is_admin_mode_active(self.request)
+                else Exists(
+                    Submission.all_objects.filter(
+                        event=self.request.event,
+                        speakers=OuterRef('user_id'),
+                    ).exclude(pk__in=allowed_all_submissions)
+                )
+            )
             qs = (
                 speaker_profiles_for_user(self.request.event, self.request.user)
                 .select_related('event', 'user')
                 .annotate(
-                    speaker_name=SPEAKER_NAME,
+                    speaker_name=speaker_name_expression(),
+                    has_hidden_sessions=hidden_sessions,
+                    has_any_sessions=Exists(
+                        Submission.all_objects.filter(
+                            event=self.request.event,
+                            speakers=OuterRef('user_id'),
+                        )
+                    ),
                     submission_count=Count(
                         'user__submissions',
                         filter=Q(user__submissions__event=self.request.event)
@@ -312,7 +340,7 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
                 self._sort_queryset(
                     speaker_profiles_for_user(self.request.event, self.request.user)
                     .select_related('user')
-                    .annotate(speaker_name=SPEAKER_NAME),
+                    .annotate(speaker_name=speaker_name_expression()),
                     list(self._speaker_list_ordering()),
                 )
             )
@@ -434,6 +462,42 @@ class SpeakerViewMixin(PermissionRequired):
     @cached_property
     def permission_object(self):
         return self.get_permission_object()
+
+    def _has_remove_permission_for(self, profile, *, submission_ids=None) -> bool:
+        if is_admin_mode_active(self.request):
+            return True
+        if not self.request.user.has_perm('base.orga_update_submission', self.request.event):
+            return False
+        if not self.request.user.has_perm('base.update_speakerprofile', profile):
+            return False
+        with scope(event=self.request.event):
+            allowed = apply_track_limit(
+                Submission.all_objects.filter(event=self.request.event),
+                self.request.event,
+                self.request.user,
+            )
+            qs = (
+                Submission.all_objects.filter(pk__in=submission_ids)
+                if submission_ids is not None
+                else Submission.all_objects.filter(event=self.request.event, speakers=profile.user)
+            )
+            return not qs.exclude(pk__in=allowed).exists()
+
+    def has_remove_speaker_details_permission(self) -> bool:
+        return self._has_remove_permission_for(self.profile)
+
+    @context
+    @cached_property
+    def can_remove_speaker_details(self) -> bool:
+        if not self.has_remove_speaker_details_permission():
+            return False
+        if not self.profile.removed_at:
+            return True
+        with scope(event=self.request.event):
+            return not Submission.all_objects.filter(
+                event=self.request.event,
+                speakers=self.profile.user,
+            ).exists()
 
 
 class SpeakerSessionMixin:
@@ -600,6 +664,27 @@ class SpeakerCreate(
             if session_options is None:
                 return self.form_invalid(form)
             add_session, existing_sessions = session_options
+
+            email = form.cleaned_data.get('email')
+            if email and not form.cleaned_data.get('no_email'):
+                existing_user = User.objects.filter(email__iexact=email).first()
+                if existing_user:
+                    # Lock User before SpeakerProfile (same order as delete_event_profile and add_speaker).
+                    User.objects.select_for_update().filter(pk=existing_user.pk).first()
+                    existing_profile = (
+                        SpeakerProfile.objects.select_for_update()
+                        .filter(event=self.request.event, user=existing_user)
+                        .order_by('-pk')
+                        .first()
+                    )
+                    if existing_profile and existing_profile.removed_at:
+                        form.add_error(
+                            'email',
+                            forms.ValidationError(
+                                _('This speaker profile was removed and can no longer be edited.')
+                            ),
+                        )
+                        return self.form_invalid(form)
 
             try:
                 # Nested atomic creates a savepoint so IntegrityError does not abort
@@ -783,6 +868,14 @@ class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMix
         if not self.social_media_formset_is_valid():
             return self.get(self.request, *self.args, **self.kwargs)
         with scope(event=self.request.event):
+            # Lock User before SpeakerProfile (same order as delete_event_profile and add_speaker).
+            User.objects.select_for_update().filter(pk=self.profile.user_id).first()
+            try:
+                profile = SpeakerProfile.objects.select_for_update().get(pk=self.profile.pk)
+            except SpeakerProfile.DoesNotExist as exc:
+                raise Http404 from exc
+            if profile.removed_at:
+                raise PermissionDenied
             session_options = self.clean_session_options(form)
             if session_options is None:
                 return self.form_invalid(form)
@@ -861,6 +954,198 @@ class SpeakerPasswordReset(SpeakerViewMixin, ActionConfirmMixin, DetailView):
         return redirect(user.event_profile(self.request.event).orga_urls.base)
 
 
+class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
+    permission_required = 'base.update_speakerprofile'
+    model = User
+    context_object_name = 'speaker'
+    template_name = 'orga/speaker/remove.html'
+
+    @cached_property
+    def profile(self):
+        with scope(event=self.request.event):
+            profile = SpeakerProfile.objects.filter(event=self.request.event, user=self.object).order_by('-pk').first()
+        if profile is None:
+            raise Http404
+        return profile
+
+    def has_permission(self):
+        return self.has_remove_speaker_details_permission()
+
+    def handle_no_permission(self):
+        raise PermissionDenied
+
+    def dispatch(self, request, *args, **kwargs):
+        try:
+            return super().dispatch(request, *args, **kwargs)
+        except Http404:
+            if request.method == 'POST' and request.user.has_perm('base.orga_update_submission', request.event):
+                messages.warning(request, _('This speaker was already removed from this event.'))
+                return redirect(request.event.orga_urls.speakers)
+            raise
+
+    @cached_property
+    def linked_sessions(self):
+        event = self.request.event
+        event_tz = event.tz
+        current_schedule = event.current_schedule
+        current_schedule_id = current_schedule.pk if current_schedule else None
+        with scope(event=event):
+            submissions = list(
+                event.submissions.filter(speakers=self.profile.user)
+                .select_related('submission_type')
+                .prefetch_related('slots__room', 'slots__schedule', 'speakers')
+                .order_by('code')
+            )
+            speaker_ids = {
+                speaker.pk
+                for submission in submissions
+                for speaker in submission.speakers.all()
+            }
+            speaker_event_names = load_speaker_event_names(event, speaker_ids)
+            result = []
+            for submission in submissions:
+                slot = None
+                if current_schedule_id is not None:
+                    matching_slots = [
+                        s for s in submission.slots.all() if s.schedule_id == current_schedule_id
+                    ]
+                    if matching_slots:
+                        # Match TalkSlot.Meta.ordering = ('start',) with nulls last.
+                        slot = min(
+                            matching_slots,
+                            key=lambda s: (0, s.start, s.pk) if s.start is not None else (1, s.pk, 0),
+                        )
+                when = ''
+                if slot and slot.start:
+                    start = slot.start.astimezone(event_tz)
+                    if slot.end:
+                        end = slot.end.astimezone(event_tz)
+                        if start.date() == end.date():
+                            when = f'{start:%Y-%m-%d} · {start:%H:%M}–{end:%H:%M}'
+                        else:
+                            when = f'{start:%Y-%m-%d %H:%M} – {end:%Y-%m-%d %H:%M}'
+                    else:
+                        when = f'{start:%Y-%m-%d %H:%M}'
+                speaker_names = (
+                    speaker_event_names[speaker.pk]
+                    if speaker.pk in speaker_event_names
+                    else speaker.get_display_name()
+                    for speaker in submission.speakers.all()
+                )
+                result.append(
+                    {
+                        'title': submission.title,
+                        'code': submission.code,
+                        'state': submission.state,
+                        'speakers': ', '.join(str(name) for name in speaker_names if name),
+                        'when': when,
+                        'submission_url': submission.orga_urls.base,
+                    }
+                )
+        return result
+
+    @cached_property
+    def has_any_sessions(self) -> bool:
+        with scope(event=self.request.event):
+            return Submission.all_objects.filter(event=self.request.event, speakers=self.profile.user).exists()
+
+    def get_back_url(self) -> str:
+        if self.request.GET.get('from') == 'list':
+            return str(self.request.event.orga_urls.speakers)
+        return str(self.profile.orga_urls.base)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['profile'] = self.profile
+        context['speaker_name'] = self.profile.get_display_name()
+        context['linked_sessions'] = self.linked_sessions
+        context['has_linked_sessions'] = bool(self.linked_sessions)
+        context['has_any_sessions'] = self.has_any_sessions
+        context['back_url'] = self.get_back_url()
+        return context
+
+    def post(self, request, *args, **kwargs):
+        action = request.POST.get('action')
+        if action not in ('delete_profile', 'remove_details'):
+            messages.error(request, _('Please choose a valid confirmation action.'))
+            return redirect(request.get_full_path())
+
+        submitted_profile_id = request.POST.get('profile_id')
+        speaker_user = self.profile.user
+        has_sessions = False
+        mutated = False
+
+        with transaction.atomic(), scope(event=request.event):
+            # Lock User -> SpeakerProfile -> linked Submissions in deterministic order.
+            User.objects.select_for_update().filter(pk=speaker_user.pk).first()
+            locked_profile = (
+                SpeakerProfile.objects.select_for_update()
+                .filter(event=request.event, user=speaker_user)
+                .order_by('-pk')
+                .first()
+            )
+            if locked_profile is None:
+                messages.warning(request, _('This speaker was already removed from this event.'))
+                return redirect(request.event.orga_urls.speakers)
+            if str(locked_profile.pk) != str(submitted_profile_id or ''):
+                messages.warning(
+                    request,
+                    _('This speaker profile changed before confirmation. Please review the current details below.'),
+                )
+                return redirect(request.get_full_path())
+
+            locked_submission_ids = list(
+                Submission.all_objects.select_for_update()
+                .filter(
+                    event=request.event,
+                    pk__in=Submission.all_objects.filter(
+                        event=request.event,
+                        speakers=speaker_user,
+                    ).values('pk'),
+                )
+                .order_by('pk')
+                .values_list('pk', flat=True)
+            )
+            if not self._has_remove_permission_for(locked_profile, submission_ids=locked_submission_ids):
+                raise PermissionDenied
+
+            has_sessions = bool(locked_submission_ids)
+            if action == 'delete_profile':
+                mutated = locked_profile.delete_event_profile(actor=request.user)
+            else:
+                mutated = locked_profile.remove_event_details(actor=request.user)
+
+            if mutated:
+                request.event.settings.set('schedule_export_rebuild_pending', uuid4().hex)
+                bump_schedule_cache_version_on_commit(request.event.pk)
+                transaction.on_commit(
+                    lambda: clear_schedule_caches(request.event, speaker=speaker_user),
+                    robust=True,
+                )
+                transaction.on_commit(
+                    lambda: request.event.cache.set('rebuild_schedule_export', True, None),
+                    robust=True,
+                )
+
+        if action == 'delete_profile':
+            if mutated:
+                messages.success(request, _('The speaker was removed from this event.'))
+                return redirect(request.event.orga_urls.speakers)
+            if has_sessions:
+                messages.warning(
+                    request,
+                    _(
+                        'This speaker has linked sessions and cannot be deleted completely. '
+                        'Review the options below.'
+                    ),
+                )
+            return redirect(request.get_full_path())
+
+        if mutated:
+            messages.success(request, _('The speaker details were removed for this event.'))
+        return redirect(request.event.orga_urls.speakers)
+
+
 class SpeakerToggleArrived(SpeakerViewMixin, View):
     permission_required = 'base.mark_arrived_speakerprofile'
 
@@ -890,18 +1175,26 @@ class SpeakerToggleArrived(SpeakerViewMixin, View):
 class SpeakerToggleFeatured(SpeakerViewMixin, View):
     permission_required = 'base.update_speakerprofile'
 
-    def post(self, request, *args, **kwargs):
-        self.profile.is_featured = not self.profile.is_featured
-        self.profile.save(update_fields=['is_featured'])
-        action = 'eventyay.speaker.featured' if self.profile.is_featured else 'eventyay.speaker.unfeatured'
-        self.object.log_action(
-            action,
-            data={'event': self.request.event.slug},
-            user=self.request.user,
-        )
-        from eventyay.agenda.views.utils import clear_schedule_caches
+    @cached_property
+    def profile(self):
+        # User.event_profile would recreate a concurrently deleted profile.
+        with scope(event=self.request.event):
+            return get_object_or_404(SpeakerProfile, event=self.request.event, user=self.object)
 
-        clear_schedule_caches(self.request.event)
+    def post(self, request, *args, **kwargs):
+        with transaction.atomic(), scope(event=request.event):
+            get_object_or_404(User.objects.select_for_update(), pk=self.object.pk)
+            profile = get_object_or_404(
+                SpeakerProfile.objects.select_for_update(), pk=self.profile.pk, event=request.event, user=self.object
+            )
+            if profile.removed_at:
+                raise PermissionDenied
+            profile.is_featured = not profile.is_featured
+            profile.save(update_fields=['is_featured'])
+            action = 'eventyay.speaker.featured' if profile.is_featured else 'eventyay.speaker.unfeatured'
+            self.object.log_action(action, data={'event': request.event.slug}, user=request.user)
+
+        clear_schedule_caches(request.event)
         return HttpResponse()
 
 
