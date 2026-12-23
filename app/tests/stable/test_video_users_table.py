@@ -1,20 +1,23 @@
 from datetime import timedelta
 from decimal import Decimal
+from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from django.core.cache import cache
+from django.core.management import call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
 
-from eventyay.base.models import Event, Order, OrderPosition, Product, User
+from eventyay.base.models import Event, EventView, Order, OrderPosition, Product, User
 from eventyay.base.services.user import (
     latest_paid_ticket_rows_by_email,
     list_users,
     list_users_table,
+    list_users_table_activity,
     update_user,
 )
 from eventyay.core.permissions import Permission
@@ -24,6 +27,7 @@ from eventyay.features.live.modules.auth import AuthModule
 
 
 fetch_table = getattr(list_users_table, 'func', list_users_table)
+fetch_activity = getattr(list_users_table_activity, 'func', list_users_table_activity)
 search_users = getattr(list_users, 'func', list_users)
 
 
@@ -91,6 +95,7 @@ def three_users(event):
     [
         ('name', ['alice', 'bob']),
         ('organization', ['bob', 'alice']),
+        ('email', ['bob', 'alice']),
         ('last_active', ['alice', 'bob']),
     ],
 )
@@ -110,10 +115,130 @@ def test_sort_by_id_and_moderation_state(event, three_users):
 
 
 @pytest.mark.django_db
+def test_sort_by_currently_active(event):
+    connected = make_video_user(event, 'connected')
+    left = make_video_user(event, 'left')
+    never = make_video_user(event, 'never joined')
+    EventView.objects.create(event=event, user=connected)
+    EventView.objects.create(event=event, user=left, end=now())
+
+    result = table(event, order_by='currently_active', order='desc')
+    assert ids(result) == [connected.pk, never.pk, left.pk]
+    assert [row['is_online'] for row in result['results']] == [True, False, False]
+    assert ids(table(event, order_by='currently_active', order='asc')) == [left.pk, never.pk, connected.pk]
+
+
+@pytest.mark.django_db
+def test_activity_is_unknown_when_event_views_are_not_tracked(event):
+    user = make_video_user(event, 'connected')
+    EventView.objects.create(event=event, user=user)
+
+    (row,) = table(event, track_event_views=False)['results']
+    assert row['is_online'] is None
+
+
+def set_ticket_code(position, code):
+    OrderPosition.objects.filter(pk=position.pk).update(secret=code)
+
+
+@pytest.mark.django_db
+def test_sort_by_the_ticket_code_the_row_shows(event):
+    by_pseudonym = make_paid_ticket(event, 'ann@example.invalid', 'ANN1')
+    set_ticket_code(by_pseudonym, 'bbb')
+    by_email = make_paid_ticket(event, 'Bob@example.invalid', 'BOB1')
+    set_ticket_code(by_email, 'aaa')
+    ann = make_video_user(event, 'Ann', token_id=by_pseudonym.pseudonymization_id.lower())
+    bob = make_video_user(event, 'Bob', email='bob@example.invalid', token_id=encode_email('bob@example.invalid'))
+    without = make_video_user(event, 'No ticket')
+
+    result = table(event, order_by='ticket', order='asc')
+    assert ids(result) == [bob.pk, ann.pk, without.pk]
+    assert [row['ticket_code'] for row in result['results']] == ['aaa', 'bbb', None]
+    assert ids(table(event, order_by='ticket', order='desc')) == [ann.pk, bob.pk, without.pk]
+
+
+@pytest.mark.django_db
+def test_ticket_sort_does_not_use_the_email_of_a_user_whose_ticket_was_canceled(event):
+    """The row shows no ticket, as only email-hash tokens fall back to the latest ticket of their email."""
+    canceled = make_paid_ticket(event, 'ann@example.invalid', 'ANN1')
+    OrderPosition.objects.filter(pk=canceled.pk).update(canceled=True)
+    set_ticket_code(make_paid_ticket(event, 'ann@example.invalid', 'ANN2'), 'aaa')
+    set_ticket_code(make_paid_ticket(event, 'zed@example.invalid', 'ZED1'), 'zzz')
+    ann = make_video_user(event, 'Ann', email='ann@example.invalid', token_id=canceled.pseudonymization_id)
+    zed = make_video_user(event, 'Zed', email='zed@example.invalid', token_id=encode_email('zed@example.invalid'))
+
+    result = table(event, order_by='ticket', order='asc')
+    assert ids(result) == [zed.pk, ann.pk]
+    assert result['results'][1]['ticket_code'] is None
+
+
+@pytest.mark.django_db
+def test_email_sort_places_older_users_after_their_email_is_stored(event):
+    """Older users show an email from their ticket or account, which the backfill command stores."""
+    for i in range(24):
+        make_video_user(event, f'user {i}', email=f'm{i:02}@example.invalid')
+    make_paid_ticket(event, 'A1@example.invalid', 'LEGACY')
+    by_ticket = make_video_user(event, 'by ticket', token_id=encode_email('A1@example.invalid'))
+    User.objects.create_user(email='a2@example.invalid', password='x')
+    by_account = make_video_user(event, 'by account', token_id=encode_email('a2@example.invalid'))
+
+    call_command('backfill_video_contact_emails', stdout=StringIO())
+
+    pages = [table(event, page=n, order_by='email', order='asc')['results'] for n in (1, 2)]
+    assert [int(row['id']) for row in pages[0][:2]] == [by_ticket.pk, by_account.pk]
+    emails = [row['email'].lower() for page in pages for row in page]
+    assert len(emails) == 26
+    assert emails == sorted(emails)
+
+
+@pytest.mark.django_db
+def test_backfill_command_stores_the_email_the_row_shows_once(event):
+    make_paid_ticket(event, 'Grace@example.invalid', 'GRACE1')
+    legacy = make_video_user(event, 'Grace', token_id=encode_email('Grace@example.invalid'))
+    stored = make_video_user(event, 'Ann', email='ann@example.invalid', token_id=encode_email('Grace@example.invalid'))
+    make_video_user(event, 'No email', token_id='no-ticket')
+
+    out = StringIO()
+    call_command('backfill_video_contact_emails', '--dry-run', stdout=out)
+    assert 'would store the email of 1 user(s)' in out.getvalue()
+    legacy.refresh_from_db()
+    assert 'contact_email' not in legacy.profile
+
+    call_command('backfill_video_contact_emails', stdout=StringIO())
+    legacy.refresh_from_db()
+    stored.refresh_from_db()
+    assert legacy.profile == {'display_name': 'Grace', 'fields': {}, 'contact_email': 'grace@example.invalid'}
+    assert stored.profile['contact_email'] == 'ann@example.invalid'
+
+    out = StringIO()
+    call_command('backfill_video_contact_emails', stdout=out)
+    assert 'Stored the email of 0 user(s)' in out.getvalue()
+
+
+@pytest.mark.django_db
+def test_activity_refresh_returns_only_the_visible_requested_users(event, organizer):
+    connected = make_video_user(event, 'connected', show_publicly=True, last_login=now())
+    EventView.objects.create(event=event, user=connected)
+    offline = make_video_user(event, 'offline', show_publicly=True)
+    private = make_video_user(event, 'private')
+    other_event = Event.objects.create(organizer=organizer, name='Other', slug='other', date_from=now())
+    elsewhere = make_video_user(other_event, 'elsewhere', show_publicly=True)
+    make_video_user(event, 'not requested', show_publicly=True)
+
+    requested = [str(connected.pk), offline.pk, str(private.pk), str(elsewhere.pk), 'x', '9' * 30, None]
+    result = fetch_activity(event.id, requested, include_banned=True, include_private=False)
+    assert sorted(result['results'], key=lambda row: row['id']) == [
+        {'id': str(connected.pk), 'last_login': connected.last_login.isoformat(), 'is_online': True},
+        {'id': str(offline.pk), 'last_login': None, 'is_online': False},
+    ]
+    assert fetch_activity(event.id, 'not a list') == {'results': []}
+
+
+@pytest.mark.django_db
 def test_defaults_to_most_recently_active_first(event, three_users):
     expected = [three_users.bob, three_users.alice, three_users.blank]
     assert ids(table(event)) == expected
-    for invalid in ('password', 'email', None, ['name'], {'name': 'asc'}):
+    for invalid in ('password', 'token_id', None, ['name'], {'name': 'asc'}):
         assert ids(table(event, order_by=invalid)) == expected
 
 
@@ -454,3 +579,27 @@ async def test_command_shows_banned_users_only_to_moderators(can_manage):
     assert kwargs['include_private'] is False
     assert (kwargs['search'], kwargs['page_size']) == ('ann', 50)
     module.consumer.send_success.assert_awaited_once_with({})
+
+
+@pytest.mark.asyncio
+async def test_command_refreshes_activity_with_the_same_visibility():
+    module = make_module(Permission.EVENT_USERS_LIST, organizer_role=False)
+    module.consumer.event.config = {'track_event_views': False}
+
+    with (
+        patch('eventyay.features.live.modules.auth.list_users_table', new=AsyncMock()) as fetch_page,
+        patch(
+            'eventyay.features.live.modules.auth.list_users_table_activity',
+            new=AsyncMock(return_value={'results': []}),
+        ) as fetch_activity,
+    ):
+        await module.user_table({'ids': ['1', '2']})
+
+    fetch_page.assert_not_called()
+    assert fetch_activity.await_args.args == (1, ['1', '2'])
+    assert fetch_activity.await_args.kwargs == {
+        'include_banned': False,
+        'include_private': False,
+        'track_event_views': False,
+    }
+    module.consumer.send_success.assert_awaited_once_with({'results': []})
