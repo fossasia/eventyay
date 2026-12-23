@@ -127,6 +127,9 @@
                     {% if ev.location %}
                         <div class="meetup-location-address">
                             <p>{% include 'pretixpresale/event/fragment_venue_address.html' %}</p>
+                            {% if not venue_map_location %}
+                                <p class="venue-map-unavailable">{% trans "This address isn't pinned on a map yet. Open the address to search for it on OpenStreetMap." %}</p>
+                            {% endif %}
                         </div>
                     {% endif %}
                     {% if venue_map_location %}

@@ -2,6 +2,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from eventyay.base.meetup import EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE
 from eventyay.base.services.geo import build_venue_map_links
 
 
@@ -51,3 +52,20 @@ def test_event_page_shows_directions_for_coordinates_without_address(client, org
     assert 'https://www.openstreetmap.org/directions?route=%3B13.6852%2C100.6097' in content
     assert 'venue-copy-address' not in content
     assert 'data-address=""' in content
+
+
+@pytest.mark.django_db
+def test_meetup_page_explains_an_address_without_a_pin(client, organizer, event):
+    event.settings.set(EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE)
+    event.location = 'Main Hall\nBerlin'
+    event.geo_lat = None
+    event.geo_lon = None
+    event.save()
+
+    response = client.get(f'/{organizer.slug}/{event.slug}/')
+
+    assert response.status_code == 200
+    content = response.content.decode()
+    assert 'meetup-location-address' in content
+    assert 'venue-map-unavailable' in content
+    assert 'https://www.openstreetmap.org/search?query=Main+Hall%2C+Berlin' in content
