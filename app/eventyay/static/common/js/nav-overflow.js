@@ -120,18 +120,24 @@ const initNavOverflow = () => {
     void scrollContainer.offsetWidth;
 
     overflowMenu.hidden = false;
-    const moreWidth = overflowMenu.offsetWidth + horizontalMargin(overflowMenu);
+    // Exact widths: offsetWidth rounds, and the rounding adds up across tabs.
+    const moreWidth = overflowMenu.getBoundingClientRect().width + horizontalMargin(overflowMenu);
     overflowMenu.hidden = true;
 
-    const tabWidths = allTabs.map(
-      (tab) => tab.offsetWidth + horizontalMargin(tab)
-    );
+    // A flex gap follows each shown tab ("normal" parses to NaN, so 0). Hidden
+    // tabs get no gap, and the last tab has none unless More comes after it.
+    const gap = parseFloat(getComputedStyle(scrollContainer).columnGap) || 0;
+    const tabWidths = allTabs.map((tab) => {
+      const width = tab.getBoundingClientRect().width + horizontalMargin(tab);
+      return tab.offsetWidth > 0 ? width + gap : width;
+    });
+    const totalTabsWidth = tabWidths.reduce((sum, width) => sum + width, 0);
 
     return {
       containerWidth: scrollContainer.clientWidth,
       moreWidth,
       tabWidths,
-      totalTabsWidth: tabWidths.reduce((sum, width) => sum + width, 0),
+      totalTabsWidth: totalTabsWidth > 0 ? totalTabsWidth - gap : 0,
     };
   };
 
