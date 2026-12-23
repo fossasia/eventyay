@@ -186,23 +186,12 @@
 
 <script>
 import moment from 'moment-timezone'
-import { getLocalizedString, compareFeaturedSpeakers, isFeaturedSpeakersSortAvailable, isTalkSchedulePending, sessionsForSpeaker, tentativeSessionText, visiblePageItems, pageStatusRange } from '../utils'
+import { getLocalizedString, compareFeaturedSpeakers, isFeaturedSpeakersSortAvailable, isTalkSchedulePending, sessionsForSpeaker, tentativeSessionText, visiblePageItems, pageStatusRange, localesMatch } from '../utils'
 import ListPagination from './ListPagination.vue'
 import MarkdownContent from './MarkdownContent'
 import SpeakerSocialLinks from './SpeakerSocialLinks.vue'
 import { logOperational } from '../operationalLog.js'
 import { getLanguageNativeLabel } from '../../../i18n/index.js'
-
-function normalizeLocaleCode (code) {
-	if (!code || typeof code !== 'string') return null
-	return code.replace(/_/g, '-').trim().toLowerCase()
-}
-
-function localePrimary (code) {
-	const normalized = normalizeLocaleCode(code)
-	if (!normalized) return null
-	return normalized.split('-')[0] || null
-}
 
 export default {
 	name: 'SpeakersList',
@@ -529,21 +518,11 @@ export default {
 		languageFilteredSpeakers() {
 			if (!this.selectedLanguages.length) return this.trackFilteredSpeakers
 			const fallbackLocale = this.scheduleData?.schedule?.content_locales?.[0] || null
-			const selectedExact = new Set(this.selectedLanguages.map(normalizeLocaleCode).filter(Boolean))
-			const selectedPrimary = new Set(
-				this.selectedLanguages
-					.map(localePrimary)
-					.filter(Boolean)
-			)
 			return this.trackFilteredSpeakers.filter(speaker => {
 				for (const s of (speaker.sessions || [])) {
 					const sessionLocale = s?.content_locale || fallbackLocale
 					if (!sessionLocale) continue
-					const normalized = normalizeLocaleCode(sessionLocale)
-					if (!normalized) continue
-					if (selectedExact.has(normalized)) return true
-					const primary = localePrimary(normalized)
-					if (primary && selectedPrimary.has(primary)) return true
+					if (this.selectedLanguages.some(sel => localesMatch(sel, sessionLocale))) return true
 				}
 				return false
 			})

@@ -41,6 +41,14 @@ def test_matching_content_locales_normalizes_region():
     assert set(matching_content_locales(['en-US'], ['en', 'en-us', 'de'])) == {'en-US', 'en', 'en-us'}
 
 
+def test_matching_content_locales_keeps_distinct_scripts_and_regions_separate():
+    available = ['zh-hans', 'zh-hant', 'zh-hans-cn', 'en-us', 'en-gb', 'pt-br', 'pt-pt']
+    assert set(matching_content_locales(['zh-hans'], available)) == {'zh-hans', 'zh-hans-cn'}
+    assert set(matching_content_locales(['zh-hant'], available)) == {'zh-hant'}
+    assert set(matching_content_locales(['en-us'], available)) == {'en-us'}
+    assert set(matching_content_locales(['pt-br'], available)) == {'pt-br'}
+
+
 def test_speakers_list_query_digest_keeps_scalar_and_multi_value_semantics():
     factory = RequestFactory()
     last_b = factory.get('/speakers/', {'q': ['a', 'b']})

@@ -166,7 +166,7 @@ import FavButton from '~/components/FavButton'
 import Session from '~/components/Session'
 import SessionModal from '~/components/SessionModal'
 import ListPagination from '~/components/ListPagination.vue'
-import { findScrollParent, isDocumentScroller, readScrollOffset, writeScrollOffset, runWithoutSmoothScroll, getLocalizedString, getSessionTime, getSessionTypeLabel, isProperSession, isPopularityFeatureEnabled, isPopularitySortAvailable, isPopularityVisibleOnSchedule, normalizePopularityCount, computeTalkExporters, areScheduleExportsDisabled, resolveScheduleApiBase, talksToScheduleSessions, buildSessionsBySpeaker, talkToSession, sortSessionsByStart, isTalkSchedulePending, visiblePageItems, pageStatusRange, getCsrfToken, loadStarredSharingPreference, updateStarredSharingPreference, fetchWidgetScheduleData, fetchTalkScheduleDetail, mergeCompactScheduleDay, sessionIntersectsDay, serializeScheduleFiltersToUrl, parseScheduleFiltersFromUrl, normalizeLocaleCode, localePrimary, localesMatch, shouldAutoScrollSchedule } from '~/utils'
+import { findScrollParent, isDocumentScroller, readScrollOffset, writeScrollOffset, runWithoutSmoothScroll, getLocalizedString, getSessionTime, getSessionTypeLabel, isProperSession, isPopularityFeatureEnabled, isPopularitySortAvailable, isPopularityVisibleOnSchedule, normalizePopularityCount, computeTalkExporters, areScheduleExportsDisabled, resolveScheduleApiBase, talksToScheduleSessions, buildSessionsBySpeaker, talkToSession, sortSessionsByStart, isTalkSchedulePending, visiblePageItems, pageStatusRange, getCsrfToken, loadStarredSharingPreference, updateStarredSharingPreference, fetchWidgetScheduleData, fetchTalkScheduleDetail, mergeCompactScheduleDay, sessionIntersectsDay, serializeScheduleFiltersToUrl, parseScheduleFiltersFromUrl, normalizeLocaleCode, localesMatch, shouldAutoScrollSchedule } from '~/utils'
 const SpeakersList = defineAsyncComponent(() => import('~/components/SpeakersList'))
 const FeaturedSpeakers = defineAsyncComponent(() => import('~/components/FeaturedSpeakers'))
 const SpeakerDetail = defineAsyncComponent(() => import('~/components/SpeakerDetail'))
@@ -517,17 +517,9 @@ export default {
 			const filteredTypeValues = this.filteredTypes.length ? new Set(this.filteredTypes.map(t => t.value)) : null
 			const favSet = this.onlyFavs ? this.favSet : null
 			const displayDateSet = this.displayDates.length ? new Set(this.displayDates) : null
-			let langExact = null
-			let langPrimary = null
-			if (this.filteredLanguages.length) {
-				langExact = new Set(this.filteredLanguages.map(l => normalizeLocaleCode(l.value)))
-				langPrimary = new Set(
-					this.filteredLanguages
-						.map(l => normalizeLocaleCode(l.value))
-						.map((code) => localePrimary(code))
-						.filter(Boolean)
-				)
-			}
+			const selectedLanguages = this.filteredLanguages.length
+				? this.filteredLanguages.map(l => normalizeLocaleCode(l.value)).filter(Boolean)
+				: null
 			const sessionContext = {
 				timezone: this.currentTimezone,
 				speakersLookup: this.speakersLookup,
@@ -546,13 +538,11 @@ export default {
 				if (filteredTrackIds && !filteredTrackIds.has(talk.track)) continue
 				if (filteredRoomIds && !filteredRoomIds.has(talk.room)) continue
 				if (filteredTypeValues && !filteredTypeValues.has(getSessionTypeLabel(talk.session_type))) continue
-				if (langExact) {
+				if (selectedLanguages) {
 					const fallbackLocale = this.schedule?.content_locales?.[0] || null
 					const sessionLocale = talk.content_locale || fallbackLocale
-					const normalized = normalizeLocaleCode(sessionLocale)
-					if (!normalized) continue
-					const primary = localePrimary(normalized)
-					if (!langExact.has(normalized) && !(primary && langPrimary.has(primary))) continue
+					if (!sessionLocale) continue
+					if (!selectedLanguages.some(sel => localesMatch(sel, sessionLocale))) continue
 				}
 				if (isTalkSchedulePending(talk)) {
 					if (this.selectedDay) continue

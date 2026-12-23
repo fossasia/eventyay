@@ -244,18 +244,26 @@ def normalize_locale_code(code: str | None) -> str:
     return str(code).strip().lower().replace('_', '-')
 
 
+def locales_match(filter_value: str | None, candidate_value: str | None) -> bool:
+    """Match normalized locales by exact tag or subtag prefix (e.g. ``en`` <-> ``en-us``)."""
+    a = normalize_locale_code(filter_value)
+    b = normalize_locale_code(candidate_value)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    return b.startswith(f'{a}-') or a.startswith(f'{b}-')
+
+
 def matching_content_locales(selected: Sequence[str], available: Iterable[str]) -> list[str]:
-    """Expand language filters so ``en`` also matches ``en-us`` (and vice versa)."""
-    selected_norm = {normalize_locale_code(code) for code in selected if code}
-    selected_primary = {code.split('-', 1)[0] for code in selected_norm if code}
+    """Expand language filters so ``en`` matches ``en-us`` without conflating distinct scripts/regions."""
+    selected_codes = [code for code in selected if normalize_locale_code(code)]
     matches: list[str] = []
     seen: set[str] = set()
     for code in list(selected) + list(available):
         if not code or code in seen:
             continue
-        normalized = normalize_locale_code(code)
-        primary = normalized.split('-', 1)[0]
-        if normalized in selected_norm or primary in selected_primary:
+        if any(locales_match(sel, code) for sel in selected_codes):
             matches.append(code)
             seen.add(code)
     return matches

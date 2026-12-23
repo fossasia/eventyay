@@ -13,7 +13,8 @@ export function localesMatch (filterValue, sessionValue) {
 	const b = normalizeLocaleCode(sessionValue)
 	if (!a || !b) return false
 	if (a === b) return true
-	return localePrimary(a) === localePrimary(b)
+	// Allow base-language fallback (e.g. "en" <-> "en-us") without conflating distinct subtags (e.g. "zh-hans" vs "zh-hant").
+	return b.startsWith(`${a}-`) || a.startsWith(`${b}-`)
 }
 
 export function slugify (text) {
@@ -86,16 +87,34 @@ export function matchesFilterItem (item, val, allItems = []) {
 	return false
 }
 
-export function matchesLanguageItem (item, val) {
+function hasExactLanguageMatch (item, lowerVal, slugVal, normalizedVal) {
+	if (item.value !== undefined && item.value !== null) {
+		const strVal = String(item.value)
+		if (normalizeLocaleCode(strVal) === normalizedVal || strVal.toLowerCase() === lowerVal) return true
+	}
+	if (item.label) {
+		const strLabel = item.label.toString()
+		if (strLabel.toLowerCase() === lowerVal) return true
+		if (slugVal && slugify(strLabel) === slugVal) return true
+	}
+	return false
+}
+
+export function matchesLanguageItem (item, val, allItems = []) {
 	if (!item || val === undefined || val === null) return false
 	const cleanVal = val.toString().trim()
 	if (!cleanVal) return false
-	if (localesMatch(cleanVal, item.value)) return true
-	if (item.value && item.value.toLowerCase() === cleanVal.toLowerCase()) return true
-	if (item.label) {
-		if (slugify(item.label) === slugify(cleanVal) || item.label.toLowerCase() === cleanVal.toLowerCase()) return true
+	const lowerVal = cleanVal.toLowerCase()
+	const slugVal = slugify(cleanVal)
+	const normalizedVal = normalizeLocaleCode(cleanVal)
+
+	if (hasExactLanguageMatch(item, lowerVal, slugVal, normalizedVal)) return true
+
+	if (Array.isArray(allItems) && allItems.some(other => other && other !== item && hasExactLanguageMatch(other, lowerVal, slugVal, normalizedVal))) {
+		return false
 	}
-	return false
+
+	return localesMatch(cleanVal, item.value)
 }
 
 export function getFilterItemSlug (item, allItems = []) {
@@ -273,7 +292,7 @@ export function parseScheduleFiltersFromUrl (currentHref, {
 		// Apply to languages
 		if (langVals.length) {
 			for (const l of allLanguages) {
-				l.selected = langVals.some(v => matchesLanguageItem(l, v))
+				l.selected = langVals.some(v => matchesLanguageItem(l, v, allLanguages))
 			}
 		} else {
 			for (const l of allLanguages) l.selected = false
