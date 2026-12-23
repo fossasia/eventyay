@@ -328,6 +328,67 @@ def test_event_filter_form_supports_standardized_statuses(organizer, user, team)
     assert _filtered_slugs(['live']) == {'filter-on-sale', 'filter-cfp'}
 
 
+def _status_filter_slugs(organizer, user, status_values):
+    req = RequestFactory().get('/', {'status': status_values})
+    req.user = user
+    req.session = type('S', (), {'session_key': ''})()
+    form = EventFilterForm(data=req.GET, request=req, organizer=organizer)
+    assert form.is_valid(), form.errors
+    return set(form.filter_qs(organizer.events.all()).values_list('slug', flat=True))
+
+
+@pytest.mark.django_db
+def test_draft_filter_matches_draft_badge_for_past_events(organizer, user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        past_draft = Event.objects.create(
+            organizer=organizer,
+            name='Past Draft',
+            slug='filter-past-draft',
+            date_from=now_dt - timedelta(days=2),
+            date_to=now_dt - timedelta(days=1),
+            live=False,
+        )
+
+    assert [status['key'] for status in past_draft.get_overview_statuses(now_dt)] == ['draft']
+    assert _status_filter_slugs(organizer, user, ['draft']) == {'filter-past-draft'}
+    assert _status_filter_slugs(organizer, user, ['past']) == {'filter-past-draft'}
+
+
+@pytest.mark.django_db
+def test_ticket_availability_requires_room_for_minimum_order_quantity(organizer, user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Pairs Only',
+            slug='filter-pairs-only',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+    with scope(organizer=organizer, event=event):
+        product = Product.objects.create(event=event, name='Pair', default_price=Decimal('10.00'), min_per_order=2)
+        quota = Quota.objects.create(event=event, name='Main', size=1)
+        quota.products.add(product)
+
+    def badge_keys():
+        event.refresh_from_db()
+        return [status['key'] for status in event.get_overview_statuses(timezone.now())]
+
+    assert 'on_sale' not in badge_keys()
+    assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+
+    with scope(organizer=organizer, event=event):
+        quota.size = 2
+        quota.save()
+        if settings.HAS_REDIS:
+            get_redis_connection('redis').hdel(f'quotas:{event.pk}:availabilitycache', str(quota.pk))
+    assert 'on_sale' in badge_keys()
+    assert _status_filter_slugs(organizer, user, ['on_sale']) == {'filter-pairs-only'}
+
+
 @pytest.mark.django_db
 def test_event_filter_form_on_sale_matches_badge_eligibility(organizer, user):
     now_dt = timezone.now()

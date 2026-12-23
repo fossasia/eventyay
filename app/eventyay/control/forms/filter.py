@@ -1439,7 +1439,7 @@ class EventFilterForm(FilterForm):
                     )
                 )
                 q_live = Q(live=True) & ~q_past
-                q_draft = Q(live=False) & ~q_past
+                q_draft = Q(live=False)
 
                 ticket_statuses = {'on_sale', 'presale_not_started', 'presale_over'}
                 requested_ticket_statuses = ticket_statuses.intersection(statuses)

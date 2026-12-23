@@ -277,6 +277,8 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
 
     def _candidate_subevents(quotas_iter, event_obj, product_obj, variation_id=None):
         by_subevent = _group_quotas_by_subevent(quotas_iter, event_obj)
+        # Checkout rejects orders below min_per_order, so that many units must fit.
+        min_units = max(product_obj.min_per_order or 1, 1)
         bundles = list(product_obj.bundles.all())
         bundled_items_with_quotas = [
             (
@@ -296,13 +298,13 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
                 return False
             quotacounter = Counter()
             for q in own_quotas:
-                quotacounter[q] += 1
+                quotacounter[q] += min_units
             for count, bundled_by_subevent in bundled_items_with_quotas:
                 bundled_quotas = bundled_by_subevent.get(subevent_id, ())
                 if not bundled_quotas:
                     return False
                 for q in bundled_quotas:
-                    quotacounter[q] += count
+                    quotacounter[q] += count * min_units
             return _quotas_ok(quotacounter)
 
         if not event_obj.has_subevents:
