@@ -34,25 +34,25 @@ aside.c-organiser-sidebar(
 
 				//- 2. Rooms & Stages (collapsible)
 				li.nav-fold(v-if="hasPermission('room:update') || hasPermission('world:rooms.create.stage') || isAdminMode")
-					button.nav-link.nav-link-inner(
-						type="button",
-						:aria-expanded="String(openFolds.rooms)",
-						:aria-label="$t('Rooms & Stages')",
-						@click="toggleFold('rooms')"
-					)
-						span.fa.mdi.mdi-door-open(aria-hidden="true")
-						span.sidebar-text {{ $t('Rooms & Stages') }}
-						span.fold-arrow(aria-hidden="true")
-							i.fa.fa-angle-down
+					.has-children
+						router-link.nav-link.nav-link-inner(
+							:to="{name: 'admin:rooms:index'}",
+							active-class="nav-link-parent",
+							exact-active-class="nav-link-parent",
+							:class="{active: $route.name === 'admin:rooms:index'}",
+							@click="onNavClick"
+						)
+							span.fa.mdi.mdi-door-open(aria-hidden="true")
+							span.sidebar-text {{ $t('Rooms & Stages') }}
+						button.arrow-btn(
+							type="button",
+							:aria-expanded="String(openFolds.rooms)",
+							:aria-label="$t('Rooms & Stages')",
+							@click.stop="toggleFold('rooms')"
+						)
+							i.fa.fa-angle-down(aria-hidden="true")
 					transition(name="fold")
 						.nav-sub-list(v-show="openFolds.rooms")
-							router-link.nav-link.nav-link-second-level.nav-link-overview(
-								:to="{name: 'admin:rooms:index'}",
-								:class="{active: $route.name === 'admin:rooms:index'}",
-								@click="onNavClick"
-							)
-								span.mdi.mdi-format-list-bulleted(aria-hidden="true")
-								span {{ $t('All Rooms') }}
 							router-link.nav-link.nav-link-second-level(
 								v-for="room of individualRooms",
 								:key="room.id",
@@ -76,25 +76,25 @@ aside.c-organiser-sidebar(
 
 				//- 3. Chat rooms (collapsible, hidden if chat_rooms is disabled)
 				li.nav-fold(v-if="(hasPermission('room:update') || hasPermission('world:rooms.create.chat') || isAdminMode) && liveFeatures.chat_rooms")
-					button.nav-link.nav-link-inner(
-						type="button",
-						:aria-expanded="String(openFolds.chat)",
-						:aria-label="$t('Chat rooms')",
-						@click="toggleFold('chat')"
-					)
-						span.fa.mdi.mdi-chat-processing-outline(aria-hidden="true")
-						span.sidebar-text {{ $t('Chat rooms') }}
-						span.fold-arrow(aria-hidden="true")
-							i.fa.fa-angle-down
+					.has-children
+						router-link.nav-link.nav-link-inner(
+							:to="{name: 'admin:chat:index'}",
+							active-class="nav-link-parent",
+							exact-active-class="nav-link-parent",
+							:class="{active: $route.name === 'admin:chat:index'}",
+							@click="onNavClick"
+						)
+							span.fa.mdi.mdi-chat-processing-outline(aria-hidden="true")
+							span.sidebar-text {{ $t('Chat rooms') }}
+						button.arrow-btn(
+							type="button",
+							:aria-expanded="String(openFolds.chat)",
+							:aria-label="$t('Chat rooms')",
+							@click.stop="toggleFold('chat')"
+						)
+							i.fa.fa-angle-down(aria-hidden="true")
 					transition(name="fold")
 						.nav-sub-list(v-show="openFolds.chat")
-							router-link.nav-link.nav-link-second-level.nav-link-overview(
-								:to="{name: 'admin:chat:index'}",
-								:class="{active: $route.name === 'admin:chat:index'}",
-								@click="onNavClick"
-							)
-								span.mdi.mdi-format-list-bulleted(aria-hidden="true")
-								span {{ $t('All Channels') }}
 							router-link.nav-link.nav-link-second-level(
 								v-for="channel of individualChannels",
 								:key="channel.id",
@@ -109,25 +109,25 @@ aside.c-organiser-sidebar(
 
 				//- 4. Kiosks (collapsible, hidden if kiosks is disabled)
 				li.nav-fold(v-if="(hasPermission('world:kiosks.manage') || isAdminMode) && liveFeatures.kiosks")
-					button.nav-link.nav-link-inner(
-						type="button",
-						:aria-expanded="String(openFolds.kiosks)",
-						:aria-label="$t('Kiosks')",
-						@click="toggleFold('kiosks')"
-					)
-						span.fa.mdi.mdi-monitor-dashboard(aria-hidden="true")
-						span.sidebar-text {{ $t('Kiosks') }}
-						span.fold-arrow(aria-hidden="true")
-							i.fa.fa-angle-down
+					.has-children
+						router-link.nav-link.nav-link-inner(
+							:to="{name: 'admin:kiosks:index'}",
+							active-class="nav-link-parent",
+							exact-active-class="nav-link-parent",
+							:class="{active: $route.name === 'admin:kiosks:index'}",
+							@click="onNavClick"
+						)
+							span.fa.mdi.mdi-monitor-dashboard(aria-hidden="true")
+							span.sidebar-text {{ $t('Kiosks') }}
+						button.arrow-btn(
+							type="button",
+							:aria-expanded="String(openFolds.kiosks)",
+							:aria-label="$t('Kiosks')",
+							@click.stop="toggleFold('kiosks')"
+						)
+							i.fa.fa-angle-down(aria-hidden="true")
 					transition(name="fold")
 						.nav-sub-list(v-show="openFolds.kiosks")
-							router-link.nav-link.nav-link-second-level.nav-link-overview(
-								:to="{name: 'admin:kiosks:index'}",
-								:class="{active: $route.name === 'admin:kiosks:index'}",
-								@click="onNavClick"
-							)
-								span.mdi.mdi-format-list-bulleted(aria-hidden="true")
-								span {{ $t('All Kiosks') }}
 							router-link.nav-link.nav-link-second-level(
 								v-for="kiosk of individualKiosks",
 								:key="kiosk.id",
@@ -444,6 +444,7 @@ export default {
 				.notifications
 					display: none
 				.nav-fold
+					.arrow-btn,
 					.fold-arrow,
 					.nav-sub-list
 						display: none
@@ -460,6 +461,9 @@ export default {
 
 			.sidebar-text
 				display: inline-block
+
+			.arrow-btn
+				display: flex
 
 			.fold-arrow
 				display: inline-flex
@@ -635,6 +639,62 @@ export default {
 			display: flex
 			flex-direction: column
 
+			.has-children
+				display: flex
+				flex-direction: row
+				align-items: stretch
+				width: 100%
+				min-width: 0
+
+				.nav-link-inner
+					flex: 1 1 0
+					min-width: 0
+					width: auto
+					border: none
+					border-radius: 0
+
+					&.nav-link-parent:not(.active)
+						background-color: transparent
+						color: var(--color-primary, #2185d0)
+						font-weight: normal
+
+				.arrow-btn
+					appearance: none
+					background: transparent
+					border: none
+					border-radius: 0
+					color: var(--color-primary, #2185d0)
+					cursor: pointer
+					display: flex
+					align-items: center
+					justify-content: center
+					width: 40px
+					min-height: 41px
+					height: 41px
+					padding: 0
+					margin: 0
+					outline: none
+					flex-shrink: 0
+
+					i, .fa
+						font-size: 14px
+						color: inherit
+						transform: rotate(90deg)
+						transition: transform 0.2s
+
+					&[aria-expanded="true"] i, &[aria-expanded="true"] .fa
+						transform: rotate(0)
+
+					&:hover
+						background-color: var(--color-grey-pale, #eeeeee)
+						color: var(--color-primary-text-dark, #145a8c)
+
+					&:focus-visible
+						color: var(--color-primary-text-dark, #145a8c)
+						background-color: var(--color-grey-pale, #eeeeee)
+						outline: 2px solid var(--color-primary-text-dark, #145a8c)
+						outline-offset: -2px
+
 			.nav-link-inner
 				appearance: none
 				cursor: pointer
@@ -678,7 +738,7 @@ export default {
 				> .room-name, > span:first-child:not(.mdi)
 					display: block
 					box-sizing: border-box
-					padding-left: 2.4em
+					padding-left: 1.6em
 					flex: 1 1 0
 					min-width: 0
 					overflow: hidden
@@ -701,7 +761,7 @@ export default {
 						font-size: 14px
 						line-height: 1
 
-				&.nav-link-overview, &.nav-link-add, &.nav-link-dm
+				&.nav-link-add, &.nav-link-dm
 					.mdi
 						font-size: 14px
 						padding-left: 0
@@ -719,9 +779,6 @@ export default {
 						overflow: hidden
 						text-overflow: ellipsis
 						white-space: nowrap
-
-				&.nav-link-overview
-					border-bottom: 1px solid #e7e7e7
 
 				&.nav-link-add
 					font-style: italic
