@@ -3,7 +3,7 @@ prompt.c-create-dm-prompt(:scrollable="false", @close="$emit('close')")
 	.content
 		h1 {{ $t('Chat with another person') }}
 		p {{ $t('Start typing the name of one or more persons you want to talk to!') }}
-		user-select(:button-label="$t('Start chat')", @selected="create", :exclude="[user.id]")
+		user-select(:button-label="$t('Start chat')", :placeholder="$t('Search users')", @selected="create", :exclude="[user.id]")
 </template>
 <script>
 import {mapGetters, mapState} from 'vuex'
@@ -32,6 +32,7 @@ export default {
 	},
 	methods: {
 		async create(users) {
+			if (!users?.length) return
 			// Check permission and feature flag before creating direct message
 			if (!this.hasPermission('world:chat.direct') || !this.liveFeatures.direct_messaging) {
 				this.$emit('close')

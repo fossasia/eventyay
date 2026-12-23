@@ -24,15 +24,17 @@
 					bunt-icon-button#btn-remove-attachment(@click="removeFile(file)") close-circle
 		bunt-progress-circular(size="small", v-if="uploading", role="status", :aria-label="$t('Loading')")
 	.ui-background-blocker(v-if="autocompleteCoordinates", @click="closeAutocomplete")
-		.autocomplete-dropdown(:style="autocompleteCoordinates")
-			template(v-if="autocomplete.options")
-				.user(v-for="(option, index) of autocomplete.options", :key="option.id", :class="{selected: index === autocomplete.selected}", :title="option.profile.display_name", @mouseover="selectMention(index)", @click.stop="handleMention")
+		.autocomplete-dropdown(:style="autocompleteCoordinates", role="listbox", :aria-label="$t('Mention a user')")
+			template(v-if="autocomplete.options && autocomplete.options.length")
+				.user(v-for="(option, index) of autocomplete.options", :key="option.id", role="option", :aria-selected="index === autocomplete.selected", :class="{selected: index === autocomplete.selected}", :title="option.profile.display_name", @mouseover="selectMention(index)", @click.stop="handleMention")
 					avatar(:user="option", :size="24")
 					.name {{ option.profile.display_name }}
 				button.load-more(v-if="autocomplete.nextPage", type="button", :disabled="autocomplete.loading", @click.stop="loadMoreMentionResults")
 					bunt-progress-circular(v-if="autocomplete.loading", size="small", role="status", :aria-label="$t('Loading')")
 					template(v-else) {{ $t('More') }}
-			bunt-progress-circular(v-else, size="small", role="status", :aria-label="$t('Loading')")
+			.loading-state(v-else-if="autocomplete.loading || autocomplete.options === null")
+				bunt-progress-circular(size="small", role="status", :aria-label="$t('Loading')")
+			.empty-state(v-else) {{ $t('No users found.') }}
 </template>
 <script>
 /* global ENV_DEVELOPMENT */
@@ -48,6 +50,7 @@ import Text from '@tiptap/extension-text'
 import { Placeholder, UndoRedo } from '@tiptap/extensions'
 import EmojiRegex from 'emoji-regex'
 import api from 'lib/api'
+import { filterMentionCandidates, getMentionMatch, mergeMentionCandidates } from 'lib/chat-mentions'
 import { nativeToUrl } from 'lib/emoji'
 import Avatar from 'components/Avatar'
 import EmojiPickerButton from 'components/EmojiPickerButton'
@@ -109,23 +112,8 @@ const MentionNode = Node.create({
 	},
 })
 
-// ─── Autocomplete-aware mention boundary detection ─────────────────────────
-const MENTION_BOUNDARIES = new Set([' ', '\n', '\t', '(', '[', '{', '<', '.', ',', ';', ':', '!', '?', '\'', '"', '`'])
-const MENTION_SEARCH_STOP_CHARS = new Set(['(', '[', '{', '<', '.', ',', ';', ':', '!', '?', '\'', '"', '`', '@'])
+// ─── Autocomplete-aware mention search debounce ────────────────────────────
 const MENTION_SEARCH_DEBOUNCE_MS = 250
-
-function getMentionMatch (text) {
-	let index = text.length - 1
-	while (index >= 0 && !MENTION_SEARCH_STOP_CHARS.has(text[index])) {
-		index -= 1
-	}
-	if (index < 0 || text[index] !== '@') return null
-	if (index > 0 && !MENTION_BOUNDARIES.has(text[index - 1])) return null
-	return {
-		index,
-		search: text.slice(index + 1),
-	}
-}
 
 export default {
 	components: { Avatar, EmojiPickerButton, UploadButton },
@@ -145,26 +133,24 @@ export default {
 		}
 	},
 	computed: {
+		chatMembers () {
+			return this.$store?.state?.chat?.members || []
+		},
 		autocompleteCoordinates () {
 			if (!this.autocomplete?.fromPos) return null
 			try {
 				const coords = this.editor.view.coordsAtPos(this.autocomplete.fromPos)
 				const editorRect = this.$refs.editorRef.getBoundingClientRect()
+				const dropdownWidth = 240
+				const rawLeft = coords.left - Math.max(0, dropdownWidth - (editorRect.width + 60 - (coords.left - editorRect.x)))
+				const maxLeft = Math.max(8, window.innerWidth - dropdownWidth - 8)
 				return {
-					left: coords.left - Math.max(0, 240 - (editorRect.width + 60 - (coords.left - editorRect.x))) + 'px',
+					left: Math.min(Math.max(8, rawLeft), maxLeft) + 'px',
 					bottom: window.innerHeight - coords.top + 8 + 'px',
 				}
 			} catch (error) {
 				console.warn('ChatInput: mention dropdown position failed', error)
 				return null
-			}
-		},
-	},
-	watch: {
-		'autocomplete.search' (search) {
-			if (!this.autocomplete) return
-			if (this.autocomplete.type === 'mention') {
-				this.scheduleMentionSearch(search)
 			}
 		},
 	},
@@ -337,21 +323,31 @@ export default {
 			const mentionMatch = getMentionMatch(textBeforeCaret)
 			if (mentionMatch) {
 				const atDocPos = posMap[mentionMatch.index] ?? from
+				const localMatches = filterMentionCandidates(this.chatMembers, mentionMatch.search)
 				if (!this.autocomplete || this.autocomplete.type !== 'mention') {
 					this.autocomplete = {
 						type: 'mention',
 						search: mentionMatch.search,
 						fromPos: atDocPos,
-						options: null,
+						options: localMatches.length ? localMatches : null,
 						selected: 0,
 						loading: false,
 						nextPage: null,
 					}
-				} else {
+					this.scheduleMentionSearch(mentionMatch.search)
+				} else if (this.autocomplete.search !== mentionMatch.search) {
 					this.autocomplete.search = mentionMatch.search
 					this.autocomplete.fromPos = atDocPos
+					this.autocomplete.options = localMatches.length ? localMatches : null
+					this.autocomplete.selected = 0
+					this.autocomplete.nextPage = null
+					this.scheduleMentionSearch(mentionMatch.search)
+				} else {
+					this.autocomplete.fromPos = atDocPos
 				}
-			} else {
+			} else if (this.autocomplete) {
+				window.clearTimeout(this.autocompleteSearchTimeout)
+				this.autocompleteSearchSequence++
 				this.autocomplete = null
 			}
 		},
@@ -367,16 +363,26 @@ export default {
 		async loadMentionResults (search, page, sequence = ++this.autocompleteSearchSequence) {
 			if (!this.autocomplete || this.autocomplete.type !== 'mention' || this.autocomplete.search !== search) return
 			this.autocomplete.loading = true
+			const localMatches = filterMentionCandidates(this.chatMembers, search)
 			try {
 				const newPage = await api.call('user.list.search', { search_term: search, page, include_banned: false })
 				if (sequence !== this.autocompleteSearchSequence || !this.autocomplete || this.autocomplete.search !== search) return
+				const remoteResults = Array.isArray(newPage?.results) ? newPage.results : []
 				this.autocomplete.options = page > 1
-					? [...(this.autocomplete.options || []), ...newPage.results]
-					: newPage.results
+					? mergeMentionCandidates(this.autocomplete.options || [], remoteResults)
+					: mergeMentionCandidates(localMatches, remoteResults)
 				if (page === 1) {
 					this.autocomplete.selected = 0
 				}
-				this.autocomplete.nextPage = newPage.isLastPage ? null : page + 1
+				this.autocomplete.nextPage = newPage?.isLastPage ? null : page + 1
+			} catch (error) {
+				if (sequence !== this.autocompleteSearchSequence || !this.autocomplete || this.autocomplete.search !== search) return
+				console.error('ChatInput: failed to search users for mention', error)
+				if (page === 1) {
+					this.autocomplete.options = localMatches
+					this.autocomplete.selected = 0
+				}
+				this.autocomplete.nextPage = null
 			} finally {
 				if (this.autocomplete && sequence === this.autocompleteSearchSequence) {
 					this.autocomplete.loading = false
@@ -662,8 +668,16 @@ export default {
 		width: 240px
 		display: flex
 		flex-direction: column
-		height: calc(32px * 20)
+		max-height: min(calc(32px * 10), 45vh)
 		overflow-y: auto
+		.loading-state, .empty-state
+			display: flex
+			align-items: center
+			justify-content: center
+			min-height: 44px
+			padding: 8px 12px
+			font-size: 13px
+			color: var(--clr-text-secondary, #64748b)
 		.user
 			display: flex
 			height: 32px
