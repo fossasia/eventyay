@@ -2956,19 +2956,13 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
     top: var(--navbar-height);
     margin-top: 0;
     height: calc(100vh - var(--navbar-height));
-    width: min(260px, 85vw);
+    width: 250px;
     box-shadow: 2px 0 5px rgba(0, 0, 0, 0.2);
     z-index: 600;
     /* Off-canvas drawer: slides in like the Video sidebar. Hidden
        links stay out of the tab order while it is closed. */
     transform: translateX(-100%);
     visibility: hidden;
-  }
-
-  /* Override desktop open and focus width (250px) on phones. */
-  aside.sidebar.sidebar-uncollapsed,
-  aside.sidebar:focus-within {
-    width: min(260px, 85vw);
   }
 
   aside.sidebar-uncollapsed {
@@ -3023,12 +3017,6 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
     opacity: 1;
     visibility: visible;
     pointer-events: auto;
-  }
-}
-
-@media (max-width: 768px) and (hover: hover) {
-  aside.sidebar:hover {
-    width: min(260px, 85vw);
   }
 }
 
