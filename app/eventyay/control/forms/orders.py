@@ -648,7 +648,7 @@ class OrderRefundForm(forms.Form):
         if val is not None and val <= 0:
             raise ValidationError(_('You entered an invalid number.'))
         if val is not None and val > max_amount:
-            raise ValidationError(_('The refund amount needs to be positive and less than {}.').format(max_amount))
+            raise ValidationError(_('The refund amount needs to be positive and no more than {}.').format(max_amount))
         return val
 
     def clean(self):
