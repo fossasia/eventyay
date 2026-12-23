@@ -15,7 +15,7 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Lower
 from django.db.transaction import atomic, on_commit
 from django.utils.timezone import now
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from redis.exceptions import RedisError
 
 from eventyay.base.models import AuditLog
@@ -1859,33 +1859,46 @@ def unblock_user(event, blocking_user: User, blocked_user_id) -> bool:
     return True
 
 
-def _chat_contacts_q(event_id, user_id):
+def _chat_contacts_q(user):
     """
-    Match the users whose names ``user_id`` already sees in their own chats.
+    Match the users whose names ``user`` already sees in chats they can still read.
 
-    These are the listed members of their direct messages and channels, and everyone who
-    wrote a message there. People who only opened a stage chat are volatile members and
-    are not listed anywhere, so they are not matched.
+    These are the members of their direct messages and channels, and everyone with a
+    visible message there. People who only opened a stage chat or were added to a room by
+    a forced join did not choose to take part, so they are only matched once they write.
     """
-    channel_ids = Membership.objects.filter(
-        channel__event_id=event_id,
-        user_id=user_id,
-        hidden=False,
-    ).values("channel_id")
-    member_ids = Membership.objects.filter(
-        channel_id__in=channel_ids,
-        volatile=False,
-    ).values("user_id")
-    sender_ids = (
-        ChatEvent.objects.filter(
-            channel_id__in=channel_ids,
-            event_type="channel.message",
-            sender__isnull=False,
+    event = user.event
+    with scope(event=event):
+        # Memberships are kept when someone loses access to a room, so check it again here
+        readable_room_ids = [
+            room.pk
+            for room in event.rooms.filter(deleted=False, channel__members__user=user)
+            if event.has_permission(user=user, permission=Permission.ROOM_CHAT_READ, room=room)
+        ]
+        channel_ids = Membership.objects.filter(
+            Q(channel__room__isnull=True) | Q(channel__room__in=readable_room_ids),
+            channel__event=event,
+            user=user,
+            hidden=False,
+        ).values("channel_id")
+        member_ids = (
+            Membership.objects.filter(channel_id__in=channel_ids, volatile=False)
+            .exclude(channel__room__force_join=True)
+            .values("user_id")
         )
-        .exclude(content__type="deleted")
-        .values("sender_id")
-    )
-    return (Q(id__in=member_ids) | Q(id__in=sender_ids)) & ~Q(id=user_id)
+        # An edit is stored as an extra event pointing to the original message. Only the
+        # original is shown, so the copy must not count after the message is deleted.
+        sender_ids = (
+            ChatEvent.objects.filter(
+                channel_id__in=channel_ids,
+                event_type="channel.message",
+                replaces__isnull=True,
+                sender__isnull=False,
+            )
+            .exclude(content__type="deleted")
+            .values("sender_id")
+        )
+    return (Q(id__in=member_ids) | Q(id__in=sender_ids)) & ~Q(id=user.id)
 
 
 @database_sync_to_async
@@ -1900,7 +1913,7 @@ def list_users(
     include_banned=True,
     include_admin_info=False,
     include_private=False,
-    requesting_user_id=None,
+    requesting_user=None,
 ) -> object:
     qs = (
         User.objects.filter(
@@ -1913,8 +1926,8 @@ def list_users(
     )
     if not include_private:
         visible = Q(show_publicly=True)
-        if requesting_user_id:
-            visible |= _chat_contacts_q(event_id, requesting_user_id)
+        if requesting_user:
+            visible |= _chat_contacts_q(requesting_user)
         qs = qs.filter(visible)
     if not include_banned:
         qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
