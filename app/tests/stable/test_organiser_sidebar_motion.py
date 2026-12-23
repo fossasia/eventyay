@@ -17,6 +17,8 @@ TICKETS_HOVER = ROOT / 'static/pretixcontrol/css/sidebar-hover.css'
 TICKETS_JS = ROOT / 'static/pretixcontrol/js/sb-admin-2.js'
 TALKS_CSS = ROOT / 'static/orga/css/_layout.css'
 TALKS_JS = ROOT / 'static/orga/js/sidebar.js'
+STARTPAGE_SCSS = ROOT / 'static/pretixpresale/scss/startpage.scss'
+STARTPAGE_JS = ROOT / 'static/pretixpresale/js/startpage-sidebar.js'
 
 
 def rule_body(css, selector):
@@ -140,3 +142,10 @@ def test_phone_drawers_have_dimmed_backdrop(css_path, script_path):
     assert 'background-color: rgba(0, 0, 0, 0.4);' in css
     assert 'display: none !important;' in css
     assert 'sidebar-backdrop' in script_path.read_text()
+
+
+def test_startpage_backdrop_matches_tint_and_fade():
+    scss = STARTPAGE_SCSS.read_text()
+    assert 'background-color: rgba(0, 0, 0, 0.4);' in rule_body(scss, '.startpage-sidebar-backdrop')
+    assert 'opacity 0.2s' in scss
+    assert 'backdrop.hidden' not in STARTPAGE_JS.read_text()

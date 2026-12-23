@@ -13,7 +13,6 @@ function initStartpageSidebar() {
     toggleButton.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
     sidebar.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
     sidebar.toggleAttribute('inert', !isOpen);
-    backdrop.hidden = !isOpen;
   }
 
   setSidebarOpen(false);
