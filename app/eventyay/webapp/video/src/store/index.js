@@ -89,6 +89,8 @@ export default new Vuex.Store({
 				.filter(Boolean)
 		),
 		interpretationStreamsByRoom: {},
+		// Rooms whose chosen interpreter is not on air, so the original sound plays
+		interpretationWaitingByRoom: {},
 		youtubeTranslationsByRoom: {},
 		activeRoomSidebarTab: null,
 		roomSidebarCollapsedByRoom: {},
@@ -188,6 +190,10 @@ export default new Vuex.Store({
 				[roomId]: interpretation
 			}
 			state.youtubeTranslationsByRoom = state.interpretationStreamsByRoom
+		},
+		setInterpretationWaiting(state, {roomId, waiting}) {
+			if (!roomId || Boolean(state.interpretationWaitingByRoom[roomId]) === waiting) return
+			state.interpretationWaitingByRoom = {...state.interpretationWaitingByRoom, [roomId]: waiting}
 		},
 		updateYoutubeTransAudio(state, {roomId, youtubeTranslation}) {
 			if (!roomId) return
