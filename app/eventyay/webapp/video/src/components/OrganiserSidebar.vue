@@ -200,7 +200,6 @@ import api from 'lib/api'
 import { inferRoomType, isChatManagedRoom } from 'lib/room-types'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
 import CreateDmPrompt from 'components/CreateDmPrompt'
-import { formatUnreadCount } from 'lib/unread-count'
 
 export default {
 	name: 'OrganiserSidebar',
@@ -371,7 +370,8 @@ export default {
 			return this.notificationCount ? this.notificationCount(channelId) : 0
 		},
 		getUnreadBadge(channelId) {
-			return formatUnreadCount(this.getUnreadCount(channelId))
+			const count = this.getUnreadCount(channelId)
+			return count > 99 ? '99+' : count
 		},
 		hasUnreadMessages(channelId) {
 			return this.getUnreadCount(channelId) > 0

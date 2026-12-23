@@ -161,7 +161,6 @@ import Avatar from 'components/Avatar'
 import ChannelBrowser from 'components/ChannelBrowser'
 import CreateDmPrompt from 'components/CreateDmPrompt'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
-import { formatUnreadCount } from 'lib/unread-count'
 
 export default {
 	name: 'RoomsSidebar',
@@ -349,7 +348,8 @@ export default {
 			return this.notificationCount ? this.notificationCount(channelId) : 0
 		},
 		getUnreadBadge(channelId) {
-			return formatUnreadCount(this.getUnreadCount(channelId))
+			const count = this.getUnreadCount(channelId)
+			return count > 99 ? '99+' : count
 		},
 		hasUnreadMessages(channelId) {
 			return this.getUnreadCount(channelId) > 0
