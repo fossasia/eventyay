@@ -433,3 +433,34 @@ def test_queued_ticket_mail_pairs_order_with_selected_position(event, user):
         assert f'/order/{order_b.code}/{order_b.secret}/' in body
         assert f'/order/{order_a.code}/' not in body
         assert f'/ticket/{order_b.code}/{position_b.positionid}/' in body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('subject', 'sent_subject'),
+    [
+        ('Hello {attendee_name}', 'Hello John Doe'),
+        ('Re: {{attendee_name}}', 'Re: {attendee_name}'),
+        ('Mix {attendee_name} and {{attendee_name}}', 'Mix John Doe and {attendee_name}'),
+        ('Braces "{" x "}"', 'Braces "{" x "}"'),
+    ],
+)
+def test_ticket_mail_test_email_subject_keeps_escaped_braces_literal(mail_client, event, subject, sent_subject):
+    djmail.outbox.clear()
+    response = mail_client.post(
+        event_url(event, 'sendmail/'),
+        {
+            'order_status': 'na',
+            'recipients': 'orders',
+            'subject_0': subject,
+            'text_0': 'Your ticket: {ticket_url}',
+            'action': 'test',
+            'test_email': 'test@example.org',
+        },
+        secure=True,
+    )
+    assert response.status_code == 200
+    assert len(djmail.outbox) == 1
+    sent = djmail.outbox[0]
+    assert sent.subject == sent_subject
+    assert '<span' not in sent.subject

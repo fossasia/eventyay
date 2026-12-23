@@ -301,6 +301,9 @@ class SenderView(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin,
                 subject_val = form.cleaned_data['subject']
                 subject_text = subject_val.localize(locale) if subject_val else ''
                 test_subject = nh3.clean(escape_stray_braces(str(subject_text)).format_map(context_dict), tags=set())
+                # mail() formats the subject again, so double any braces left after rendering (for example
+                # the literal {attendee_name} produced by an escaped {{attendee_name}}) to keep them literal.
+                test_subject = test_subject.replace('{', '{{').replace('}', '}}')
 
                 mail(
                     email=test_email,
