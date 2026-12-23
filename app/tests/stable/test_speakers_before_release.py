@@ -346,3 +346,17 @@ def test_settings_form_saves_flag(event):
         event.refresh_from_db()
         assert event.feature_flags[FLAG] is True
         assert 'confirmed session' in str(form.fields[FLAG].help_text)
+
+
+def test_talk_page_uses_the_same_profile_as_the_speakers_list(client, early_event):
+    bob, submission = add_speaker(early_event, 'Bob', biography='Removed bio', removed_at=early_event.datetime_from)
+    with scope(event=early_event):
+        SpeakerProfile.objects.create(event=early_event, user=bob, biography='Featured bio', is_featured=True)
+        SpeakerProfile.objects.create(event=early_event, user=bob, biography='Older bio')
+
+    [card] = listed(client, early_event)
+    assert card['biography'] == 'Featured bio'
+    response = client.get(url(early_event, 'talk.detail', slug=submission.code))
+    assert response.status_code == 200
+    data = json.loads(response.context['schedule_json'])
+    assert data['speakers'][0]['biography'] == 'Featured bio'

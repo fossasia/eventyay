@@ -1345,10 +1345,13 @@ def _ensure_schedule_speakers(data, event, include_featured_speaker_metadata):
         return
 
     users = User.objects.filter(code__in=needed_codes)
-    profiles = {
-        profile.user_id: profile
-        for profile in SpeakerProfile.objects.filter(event=event, user__in=users).select_related('user', 'event')
-    }
+    profiles = {}
+    for profile in (
+        SpeakerProfile.objects.filter(event=event, user__in=users)
+        .select_related('user', 'event')
+        .order_by(*public_speaker_profile_order())
+    ):
+        profiles.setdefault(profile.user_id, profile)
     include_avatar, include_biography = speaker_public_field_flags(event)
     missing_thumb_profile_ids = []
 
