@@ -246,7 +246,7 @@ def get_grouped_products(
             quotac__gt=0,
             subevent_disabled=False,
         )
-        .order_by('category__position', 'category_id', 'position', 'name')
+        .order_by('category__position', 'category_id', 'position', 'name', 'pk')
     )
     if require_seat:
         products = products.filter(requires_seat__gt=0)
