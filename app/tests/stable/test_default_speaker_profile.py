@@ -10,6 +10,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError, transaction
+from django.db.models.fields.files import FieldFile
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -17,7 +18,6 @@ from django_scopes import scope, scopes_disabled
 from PIL import Image
 
 from eventyay.base.models import Event, LogEntry, SpeakerProfile, Submission, SubmissionType, User
-from eventyay.base.models.profile import copy_image_file
 from eventyay.cfp.flow import CfPFlow
 from eventyay.cfp.views.user import ProfileView
 from eventyay.common.image import create_thumbnail, process_image
@@ -74,7 +74,7 @@ def user_with_defaults(user):
     user.default_job_title = 'Staff Engineer'
     user.default_organization = 'Open Org'
     user.save()
-    user.profile_picture.save('default_pic.png', ContentFile(_png_bytes('green')), save=True)
+    user.profile_picture.save('default_pic.png', ContentFile(_png_bytes('green', side=600)), save=True)
     return user
 
 
@@ -728,7 +728,8 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     assert profile.photo.name not in (account_photo_name, custom_name)
     assert user_with_defaults.profile_picture.name == account_photo_name
     with profile.photo.open('rb') as image, user_with_defaults.profile_picture.open('rb') as default:
-        assert image.read() == default.read()
+        assert Image.open(image).size == (600, 600)
+        assert default.read() == _png_bytes('green', side=600)
 
     # Delete affects the event copy only.
     response = authenticated_client.post(url, {**base_data, 'avatar-clear': 'on'})
@@ -738,6 +739,38 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     assert not profile.photo
     assert other_profile.photo.name == other_photo_name
     assert default_storage.exists(account_photo_name)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize('size', [(16, 16), (900, 1600)])
+def test_cfp_account_photo_validation(authenticated_client, user_with_defaults, event, profile_for, size):
+    open_cfp(event)
+    profile = profile_for(user_with_defaults, event)
+    original = profile.photo.name
+    assert original
+    data = io.BytesIO()
+    Image.new('RGB', size, 'blue').save(data, 'PNG')
+    user_with_defaults.profile_picture.save('account.png', ContentFile(data.getvalue()))
+    account_name = user_with_defaults.profile_picture.name
+    url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    response = authenticated_client.post(
+        url, {'form': 'profile', 'fullname': 'Ana Speaker', 'biography': 'Bio', 'use_default_profile_photo': 'on'}
+    )
+    profile.refresh_from_db()
+    user_with_defaults.refresh_from_db()
+    assert user_with_defaults.profile_picture.name == account_name
+    with user_with_defaults.profile_picture.open('rb') as account:
+        assert account.read() == data.getvalue()
+    if size == (16, 16):
+        assert '16 × 16' in response.content.decode()
+        assert profile.photo.name == original
+        assert default_storage.exists(original)
+    else:
+        assert response.status_code == 302
+        assert profile.photo.name not in (original, account_name)
+        with Image.open(profile.photo) as photo:
+            assert photo.size == (900, 900)
 
 
 @pytest.mark.django_db
@@ -796,7 +829,10 @@ def test_cfp_wizard_can_use_default_photo_for_a_required_speaker_photo(
         'action': 'submit',
     }
     with monkeypatch.context() as patch:
-        patch.setattr('eventyay.person.forms.profile.copy_image_file', lambda source, target: False)
+        def fail_save(*args, **kwargs):
+            raise OSError
+
+        patch.setattr(profile.photo.storage, 'save', fail_save)
         failed = authenticated_client.post(url, data, follow=True)
     assert failed.redirect_chain[-1][0].endswith('/profile/')
     assert 'The default profile photo could not be copied.' in failed.content.decode()
@@ -812,7 +848,8 @@ def test_cfp_wizard_can_use_default_photo_for_a_required_speaker_photo(
     assert profile.photo.name and profile.photo.name != user_with_defaults.profile_picture.name
     assert profile.photo_source == 'The speaker'
     with profile.photo.open('rb') as image, user_with_defaults.profile_picture.open('rb') as default:
-        assert image.read() == default.read()
+        assert Image.open(image).size == (600, 600)
+        assert default.read() == _png_bytes('green', side=600)
 
 
 @pytest.mark.django_db
@@ -939,16 +976,18 @@ def test_wizard_rollback_after_profile_step_removes_copied_default_photo(
     original_name = user_with_defaults.profile_picture.name
     copied = []
 
-    def recording_copy(source, target):
-        result = copy_image_file(source, target)
-        if result:
-            copied.append(target.name)
-        return result
+    target_field = 'photo' if use_account_photo else 'profile_picture'
+    save = FieldFile.save
+
+    def recording_save(field_file, *args, **kwargs):
+        save(field_file, *args, **kwargs)
+        if field_file.field.name == target_field:
+            copied.append(field_file.name)
 
     def fail_mails(self, person):
         raise RuntimeError('mail step failed')
 
-    monkeypatch.setattr('eventyay.person.forms.profile.copy_image_file', recording_copy)
+    monkeypatch.setattr(FieldFile, 'save', recording_save)
     monkeypatch.setattr(Submission, 'send_initial_mails', fail_mails)
 
     profile_url = start_wizard_submission(authenticated_client, event, submission_type, 'Rolled back talk')

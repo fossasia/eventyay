@@ -495,7 +495,15 @@ class SpeakerProfileForm(
         _cfp = getattr(self.event, 'cfp', None) if hasattr(self.event, 'cfp') else None
         use_default_photo = data.get('use_default_profile_photo', False)
         if use_default_photo:
-            if not photo_file_available(self.user.default_speaker_photo):
+            source = self.user.default_speaker_photo
+            try:
+                if not source:
+                    raise FileNotFoundError
+                with source.storage.open(source.name, 'rb') as handle:
+                    self._prepared_default_photo = photos.prepare_speaker_photo(handle)
+            except forms.ValidationError as exc:
+                self.add_error('use_default_profile_photo', exc)
+            except (OSError, SuspiciousFileOperation):
                 self.add_error('use_default_profile_photo', _('Your account profile photo is unavailable.'))
         elif _cfp and _cfp.require_avatar and not self.not_strict and 'avatar' not in self.errors:
             # Django returns the initial file in cleaned_data even without an upload.
@@ -557,7 +565,7 @@ class SpeakerProfileForm(
             result = super().save(**kwargs)
 
         if commit and photo_changed and self.instance.has_own_photo:
-            self.instance.queue_photo_processing(processed=not self.cleaned_data.get('use_default_profile_photo'))
+            self.instance.queue_photo_processing(processed=True)
         if commit and self.allow_save_as_default and self.cleaned_data.get('save_as_default'):
             self.save_default_profile()
         for key, value in self.cleaned_data.items():
@@ -790,11 +798,10 @@ class SpeakerProfileForm(
         source = self.user.default_speaker_photo
         profile = self.instance
         try:
-            copied = bool(source) and copy_image_file(source, profile.photo)
+            photo = self._prepared_default_photo
+            profile.photo.save(photo.name, photo, save=False)
         except (OSError, SuspiciousFileOperation):
             logging.getLogger(__name__).exception('Could not copy the account photo to the event profile')
-            copied = False
-        if not copied:
             message = _('The default profile photo could not be copied. Please try again.')
             if not self.not_strict and self.event.cfp.require_avatar and not profile.has_own_photo:
                 raise RequiredSpeakerPhotoCopyError(message)

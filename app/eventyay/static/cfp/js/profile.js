@@ -1,18 +1,40 @@
 const minSide = 600
+const maxPixels = 40000000
 
 // Read container headers, not the file extension or browser-supplied MIME type.
 function checkFormat(buffer, messages) {
     const bytes = new Uint8Array(buffer)
     const view = new DataView(buffer)
+    function checkDimensions(width, height) {
+        if (!width || !height) return messages.invalid
+        if (width * height > maxPixels) return messages.tooManyPixels
+    }
     const tag = offset => String.fromCharCode(...bytes.subarray(offset, offset + 4))
     if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
         // Browsers can decode partial JPEGs even when the end marker is missing.
         let end = bytes.lastIndexOf(0xd9)
         while (end > 0 && bytes[end - 1] !== 0xff) end = bytes.lastIndexOf(0xd9, end - 1)
         if (end < 1) return messages.invalid
-        return
+        // Skip metadata segments until the start-of-frame marker.
+        let offset = 2
+        while (offset < end && bytes[offset] === 0xff) {
+            while (bytes[offset] === 0xff) offset++
+            const marker = bytes[offset++]
+            if (marker === 0xda || offset + 2 > end) break
+            const length = view.getUint16(offset)
+            if (length < 2 || offset + length > end) break
+            if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+                if (length < 8) return messages.invalid
+                return checkDimensions(view.getUint16(offset + 5), view.getUint16(offset + 3))
+            }
+            offset += length
+        }
+        return messages.invalid
     }
     if (tag(0) === '\x89PNG') {
+        if (bytes.length < 33 || tag(12) !== 'IHDR') return messages.invalid
+        const problem = checkDimensions(view.getUint32(16), view.getUint32(20))
+        if (problem) return problem
         for (let i = 8; i + 12 <= bytes.length; i += view.getUint32(i) + 12) {
             if (tag(i + 4) === 'acTL') return messages.animated
             if (tag(i + 4) === 'IEND') return
@@ -21,8 +43,25 @@ function checkFormat(buffer, messages) {
     }
     if (tag(0) === 'RIFF' && tag(8) === 'WEBP') {
         if (view.getUint32(4, true) + 8 > bytes.length) return messages.invalid
-        if (tag(12) === 'VP8X' && (bytes[20] & 2)) return messages.animated
-        return
+        // Extended WebP has a canvas header in addition to the encoded frame.
+        for (let i = 12; i + 8 <= bytes.length;) {
+            const size = view.getUint32(i + 4, true)
+            const data = i + 8
+            if (data + size > bytes.length) return messages.invalid
+            if (tag(i) === 'VP8X' && size === 10) {
+                if (bytes[data] & 2) return messages.animated
+                const uint24 = pos => view.getUint16(pos, true) + bytes[pos + 2] * 65536
+                const problem = checkDimensions(uint24(data + 4) + 1, uint24(data + 7) + 1)
+                if (problem) return problem
+            } else if (tag(i) === 'VP8 ' && size >= 10) {
+                return checkDimensions(view.getUint16(data + 6, true) & 0x3fff, view.getUint16(data + 8, true) & 0x3fff)
+            } else if (tag(i) === 'VP8L' && size >= 5) {
+                const bits = view.getUint32(data + 1, true)
+                return checkDimensions((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1)
+            }
+            i = data + size + (size % 2)
+        }
+        return messages.invalid
     }
     return messages.unsupported
 }
@@ -201,7 +240,7 @@ function initSpeakerPhoto(form) {
             await image.decode()
             if (id !== selection) return
             const {naturalWidth: width, naturalHeight: height} = image
-            if (width * height > 40000000) error.textContent = messages.tooManyPixels
+            if (width * height > maxPixels) error.textContent = messages.tooManyPixels
             else if (Math.min(width, height) < minSide) {
                 error.textContent = messages.tooSmall.replace('%(width)d', width).replace('%(height)d', height)
             } else startCrop(files)
