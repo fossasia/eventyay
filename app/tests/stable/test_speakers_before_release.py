@@ -7,9 +7,12 @@ from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.test.utils import override_settings
 from django.urls import reverse
+from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import (
+    Feedback,
+    FeedbackReaction,
     Room,
     SpeakerProfile,
     Submission,
@@ -324,6 +327,47 @@ def test_early_sessions_stay_closed_for_feedback(client, early_event):
         assert not AnonymousUser().has_perm('base.view_feedback_page_submission', submission)
         assert not AnonymousUser().has_perm('base.give_feedback_submission', submission)
     assert client.get(url(early_event, 'feedback', slug=submission.code)).status_code != 200
+
+
+def test_early_sessions_reject_feedback_writes_after_their_unpublished_slot(client, early_event):
+    ada, submission = add_speaker(early_event, 'Ada')
+    early_event.talks_published = True
+    early_event.feature_flags['show_schedule'] = False
+    early_event.feature_flags['use_feedback'] = True
+    early_event.feature_flags['feedback_enable_time'] = 'finished'
+    early_event.feature_flags['feedback_who_can_comment'] = 'registered'
+    early_event.save()
+    place_and_release(early_event, submission)
+    with scope(event=early_event):
+        early_event.current_schedule.talks.filter(submission=submission).update(
+            start=now() - dt.timedelta(hours=2), end=now() - dt.timedelta(hours=1)
+        )
+        existing = Feedback.objects.create(talk=submission, review='Earlier note', is_public=True, status='published')
+    visitor = User.objects.create_user(email='visitor@example.com', password='x', fullname='Visitor')
+    client.force_login(visitor)
+    talk_url = url(early_event, 'talk.detail', slug=submission.code)
+    payload = {'review': 'Great talk', 'is_public': 'on', 'speaker': ada.pk}
+
+    assert client.get(talk_url).status_code == 200
+    client.post(talk_url, payload)
+    react = client.post(url(early_event, 'feedback.react', slug=submission.code, feedback_id=existing.pk), {'action': 'upvote'})
+    report = client.post(
+        url(early_event, 'feedback.public_action', slug=submission.code, feedback_id=existing.pk), {'action': 'report'}
+    )
+    assert react.status_code == 403
+    assert report.status_code == 403
+    with scope(event=early_event):
+        assert list(Feedback.objects.filter(talk=submission).values_list('review', flat=True)) == ['Earlier note']
+        assert not FeedbackReaction.objects.filter(feedback=existing).exists()
+        existing.refresh_from_db()
+        assert not existing.is_reported
+
+    early_event.feature_flags['show_schedule'] = True
+    early_event.save()
+    refresh(early_event)
+    client.post(talk_url, payload)
+    with scope(event=early_event):
+        assert Feedback.objects.filter(talk=submission, review__contains='Great talk').exists()
 
 
 def test_profile_edit_shows_on_early_speakers_page(client, early_event):
