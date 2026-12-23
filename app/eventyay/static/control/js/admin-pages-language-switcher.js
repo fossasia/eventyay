@@ -133,7 +133,11 @@
                 input.name = 'page_locales';
                 input.value = locale;
                 switcher.appendChild(input);
-                form.submit();
+                if (typeof form.requestSubmit === 'function') {
+                    form.requestSubmit();
+                } else {
+                    form.submit();
+                }
             });
         }
 

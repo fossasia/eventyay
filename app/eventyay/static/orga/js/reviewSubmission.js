@@ -2,7 +2,11 @@ document.body.addEventListener("keydown", function (e) {
     if (!(e.keyCode == 13 && (e.metaKey || e.ctrlKey))) return
 
     if (e.target.form) {
-        e.target.form.submit()
+        if (typeof e.target.form.requestSubmit === "function") {
+            e.target.form.requestSubmit()
+        } else {
+            e.target.form.submit()
+        }
     }
 })
 const editButton = document.querySelector("#edit-review")

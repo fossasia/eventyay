@@ -1,10 +1,27 @@
 /**
  * Consolidated in-app navigation guard for edited forms and custom dirty sources.
  *
- * Baselines are captured lazily on the first user interaction inside each form so
- * asynchronous widget setup never creates false positives, and values are compared
- * dynamically on input/change and navigation checks so edit-then-restore returns clean.
+ * Baselines are captured from live field values after DOMContentLoaded and widget
+ * initialisation, then refreshed for unedited forms so date pickers, dropdowns, and
+ * toggles do not create false positives. Dynamically added forms still capture a
+ * baseline lazily on first interaction. Values are compared on navigation checks so
+ * edit-then-restore returns clean.
+ *
+ * This guard covers in-app navigation (links, guarded form submits, scripted
+ * location changes). It cannot intercept browser tab close, refresh, or Back.
+ * Those browser-level exits are an intentional limitation of removing the native
+ * "Leave site" warning; existing autosave and draft recovery remain in place.
  */
+
+const gettext = (msgid) => {
+    if (typeof window !== 'undefined' && typeof window.gettext === 'function') {
+        return window.gettext(msgid)
+    }
+    if (typeof globalThis !== 'undefined' && typeof globalThis.gettext === 'function') {
+        return globalThis.gettext(msgid)
+    }
+    return msgid
+}
 
 const QUEUE_KEY = '__eventyayUnsavedChangesQueue'
 const DIALOG_ID = 'unsaved-changes-dialog'
@@ -12,14 +29,16 @@ const IGNORED_FIELD_TAGS = new Set(['BUTTON', 'FIELDSET', 'OBJECT', 'OUTPUT'])
 const IGNORED_INPUT_TYPES = new Set(['submit', 'button', 'reset', 'image'])
 
 const baselines = new WeakMap()
-const dirtyForms = new WeakSet()
+const userEditedForms = new WeakSet()
 const pendingPreviewForms = new Map()
 const boundPreviewIframes = new WeakSet()
 const bypassedSubmitForms = new WeakSet()
 const customSources = new Map()
 let fallbackSourceSeq = 0
 let initialized = false
+let baselinesSettled = false
 let activeDialogPromise = null
+let pendingGuardAction = null
 
 const translate = (msgid) => {
     if (typeof window !== 'undefined' && typeof window.gettext === 'function') {
@@ -30,6 +49,12 @@ const translate = (msgid) => {
     }
     return msgid
 }
+
+// Literal gettext() calls so makemessages -d djangojs can extract the new UI strings.
+const unsavedChangesTitle = () => translate(gettext('Unsaved changes'))
+const unsavedChangesMessage = () => translate(gettext('You have unsaved changes!'))
+const unsavedChangesLeaveLabel = () => translate(gettext('Leave page'))
+const unsavedChangesStayLabel = () => translate(gettext('Stay on page'))
 
 const isFormElement = (node) => Boolean(node && node.tagName && node.tagName.toUpperCase() === 'FORM')
 
@@ -84,6 +109,9 @@ const resolveFormFromTarget = (target) => {
 
 const shouldSkipField = (field) => {
     if (!field || !field.tagName) {
+        return true
+    }
+    if (!field.name) {
         return true
     }
     const tagName = field.tagName.toUpperCase()
@@ -164,7 +192,7 @@ const snapshotForm = (form, useDefaults = false) => {
         if (shouldSkipField(field)) {
             continue
         }
-        const key = `${entries.length}:${field.name || field.id || field.type || field.tagName}`
+        const key = `${entries.length}:${field.name}`
         entries.push([key, serializeFieldValue(field, useDefaults)])
     }
     return entries
@@ -182,39 +210,74 @@ const snapshotsEqual = (a, b) => {
     return true
 }
 
-const ensureBaseline = (form) => {
+const ensureBaseline = (form, useDefaults = false) => {
     if (!isTrackableForm(form) || baselines.has(form)) {
         return
     }
-    baselines.set(form, snapshotForm(form, true))
+    baselines.set(form, snapshotForm(form, useDefaults))
 }
 
-const captureAllBaselines = () => {
-    if (typeof document === 'undefined') {
+const refreshUneditedBaselines = () => {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
         return
     }
     document.querySelectorAll('form').forEach((form) => {
-        ensureBaseline(form)
+        if (!isTrackableForm(form) || userEditedForms.has(form)) {
+            return
+        }
+        baselines.set(form, snapshotForm(form, false))
     })
+}
+
+const captureAllBaselines = () => {
+    refreshUneditedBaselines()
+}
+
+const scheduleBaselineRefresh = () => {
+    if (typeof document === 'undefined') {
+        return
+    }
+    const refresh = (settle = false) => {
+        refreshUneditedBaselines()
+        if (settle) {
+            baselinesSettled = true
+        }
+    }
+    if (document.readyState === 'loading') {
+        document.addEventListener(
+            'DOMContentLoaded',
+            () => {
+                refresh()
+                if (typeof setTimeout === 'function') {
+                    setTimeout(() => refresh(true), 0)
+                } else {
+                    refresh(true)
+                }
+            },
+            { once: true },
+        )
+    } else {
+        refresh()
+        if (typeof setTimeout === 'function') {
+            setTimeout(() => refresh(true), 0)
+        } else {
+            refresh(true)
+        }
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('load', () => refresh(true), { once: true })
+    }
 }
 
 const evaluateForm = (form) => {
     if (!isTrackableForm(form)) {
-        dirtyForms.delete(form)
         return false
     }
     const baseline = baselines.get(form)
     if (!baseline) {
-        dirtyForms.delete(form)
         return false
     }
-    const dirty = !snapshotsEqual(baseline, snapshotForm(form))
-    if (dirty) {
-        dirtyForms.add(form)
-    } else {
-        dirtyForms.delete(form)
-    }
-    return dirty
+    return !snapshotsEqual(baseline, snapshotForm(form))
 }
 
 const markClean = (target) => {
@@ -230,7 +293,6 @@ const markClean = (target) => {
             resetBaseline(target)
         } else {
             baselines.delete(target)
-            dirtyForms.delete(target)
         }
         return
     }
@@ -244,7 +306,6 @@ const markClean = (target) => {
                 resetBaseline(form)
             } else {
                 baselines.delete(form)
-                dirtyForms.delete(form)
             }
         })
         customSources.forEach((source) => {
@@ -261,11 +322,19 @@ const resetBaseline = (form, nextBaseline = null) => {
     }
     if (!isTrackableForm(form)) {
         baselines.delete(form)
-        dirtyForms.delete(form)
         return
     }
     baselines.set(form, Array.isArray(nextBaseline) ? nextBaseline : snapshotForm(form))
-    evaluateForm(form)
+    if (!evaluateForm(form)) {
+        userEditedForms.delete(form)
+    }
+}
+
+const snapshot = (form) => {
+    if (!isFormElement(form)) {
+        return null
+    }
+    return snapshotForm(form, false)
 }
 
 const register = (source) => {
@@ -297,7 +366,7 @@ const unregister = (targetOrId) => {
     }
     if (isFormElement(targetOrId)) {
         baselines.delete(targetOrId)
-        dirtyForms.delete(targetOrId)
+        userEditedForms.delete(targetOrId)
         return
     }
     for (const [key, value] of customSources.entries()) {
@@ -365,17 +434,17 @@ const shouldIgnoreLink = (link) => {
         return true
     }
     const rawHref = (link.getAttribute('href') || '').trim()
-    if (!rawHref || rawHref.startsWith('#') || rawHref.toLowerCase().startsWith('javascript:')) {
+    if (rawHref.startsWith('#') || rawHref.toLowerCase().startsWith('javascript:')) {
         return true
     }
     try {
         const baseHref = typeof window !== 'undefined' && window.location ? window.location.href : 'http://localhost/'
-        const dest = new URL(link.href || rawHref, baseHref)
+        const dest = new URL(link.href || rawHref || baseHref, baseHref)
         if (dest.protocol !== 'http:' && dest.protocol !== 'https:') {
             return true
         }
     } catch (error) {
-        console.debug('unsavedChanges: failed to inspect link destination', { href: rawHref, error })
+        return false
     }
     return false
 }
@@ -469,16 +538,20 @@ const confirmLeave = () => {
         return activeDialogPromise
     }
     const options = {
-        title: translate('Unsaved changes'),
-        message: translate('You have unsaved changes!'),
-        confirmLabel: translate('Leave page'),
-        cancelLabel: translate('Stay on page'),
+        title: unsavedChangesTitle(),
+        message: unsavedChangesMessage(),
+        confirmLabel: unsavedChangesLeaveLabel(),
+        cancelLabel: unsavedChangesStayLabel(),
         confirmClass: 'btn-danger',
     }
-    const promptPromise =
-        typeof window !== 'undefined' && typeof window.showConfirmDialog === 'function'
-            ? window.showConfirmDialog(options)
-            : showFallbackConfirmDialog(options)
+    let promptPromise
+    if (typeof window !== 'undefined' && typeof window.showConfirmDialog === 'function') {
+        promptPromise = window.showConfirmDialog(options)
+    } else if (typeof window !== 'undefined' && typeof window.showOrgaConfirmDialog === 'function') {
+        promptPromise = window.showOrgaConfirmDialog(options.message)
+    } else {
+        promptPromise = showFallbackConfirmDialog(options)
+    }
 
     activeDialogPromise = Promise.resolve(promptPromise).finally(() => {
         activeDialogPromise = null
@@ -486,19 +559,86 @@ const confirmLeave = () => {
     return activeDialogPromise
 }
 
+const notifyStay = (form) => {
+    if (!form || typeof form.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') {
+        return
+    }
+    form.dispatchEvent(new CustomEvent('unsavedchanges:stay'))
+}
+
+const runGuardedAction = (action) => {
+    if (pendingGuardAction) {
+        return pendingGuardAction
+    }
+    pendingGuardAction = confirmLeave()
+        .then((leave) => {
+            if (leave) {
+                action()
+            }
+            return leave
+        })
+        .finally(() => {
+            pendingGuardAction = null
+        })
+    return pendingGuardAction
+}
+
+const navigate = (url) => {
+    if (!url || typeof window === 'undefined' || !window.location) {
+        return Promise.resolve(false)
+    }
+    if (!isAnyDirty()) {
+        window.location.href = url
+        return Promise.resolve(true)
+    }
+    return runGuardedAction(() => {
+        window.location.href = url
+    })
+}
+
+const redirectIfAllowed = (url, submittedForm = null) => {
+    if (!url || typeof window === 'undefined' || !window.location) {
+        return Promise.resolve(false)
+    }
+    const submittedDirty = isFormElement(submittedForm) && evaluateForm(submittedForm)
+    if (!submittedDirty && !hasOtherDirty(submittedForm)) {
+        window.location.href = url
+        return Promise.resolve(true)
+    }
+    return runGuardedAction(() => {
+        window.location.href = url
+    })
+}
+
+const markUserEdit = (form, event) => {
+    if (!form) {
+        return
+    }
+    if (!baselinesSettled && event && event.isTrusted === false) {
+        return
+    }
+    userEditedForms.add(form)
+}
+
 const onInteractionStart = (event) => {
     const form = resolveFormFromTarget(event.target)
     if (form) {
-        ensureBaseline(form)
+        ensureBaseline(form, false)
     }
 }
 
 const onFormMutation = (event) => {
     const form = resolveFormFromTarget(event.target)
-    if (form) {
-        ensureBaseline(form)
-        evaluateForm(form)
+    if (!form) {
+        return
     }
+    if (!baselines.has(form)) {
+        // A mutation can arrive before any focus event; compare against HTML defaults
+        // so the edit is not lost, then later refreshes keep unedited widget values.
+        ensureBaseline(form, true)
+    }
+    markUserEdit(form, event)
+    evaluateForm(form)
 }
 
 const getSubmitTarget = (form, submitter) => {
@@ -536,7 +676,6 @@ const isPreviewResponseSuccess = (iframe) => {
         }
         return Boolean(doc.querySelector?.('[data-unsaved-preview-success]'))
     } catch (error) {
-        console.debug('unsavedChanges: unable to inspect preview iframe document', { error })
         return false
     }
 }
@@ -548,12 +687,15 @@ const bindPreviewIframeLoad = (iframe) => {
     boundPreviewIframes.add(iframe)
     iframe.addEventListener('load', () => {
         const name = iframe.getAttribute('name')
-        const pending = name ? pendingPreviewForms.get(name) : null
-        if (!pending) {
+        const queue = name ? pendingPreviewForms.get(name) : null
+        if (!queue || queue.length === 0) {
             return
         }
-        pendingPreviewForms.delete(name)
-        if (isPreviewResponseSuccess(iframe)) {
+        const pending = queue.shift()
+        if (queue.length === 0) {
+            pendingPreviewForms.delete(name)
+        }
+        if (pending && isPreviewResponseSuccess(iframe)) {
             resetBaseline(pending.form, pending.baseline)
         }
     })
@@ -576,8 +718,21 @@ const isNavigationFormSubmit = (form, submitter) => {
     return !target || target === '_self'
 }
 
+const confirmDialogPending = (form) => {
+    if (!form.hasAttribute('data-confirm')) {
+        return false
+    }
+    if (typeof window === 'undefined' || typeof window.showConfirmDialog !== 'function') {
+        return false
+    }
+    return form.dataset?.confirmBypass !== '1'
+}
+
 const resubmitForm = (form, submitter) => {
     bypassedSubmitForms.add(form)
+    if (form.hasAttribute('data-confirm') && form.dataset) {
+        form.dataset.confirmBypass = '1'
+    }
     try {
         if (typeof form.requestSubmit === 'function') {
             if (submitter && submitter.form === form) {
@@ -602,14 +757,19 @@ const onFormSubmitGuard = (event) => {
     if (bypassedSubmitForms.has(form)) {
         return
     }
+    if (confirmDialogPending(form)) {
+        return
+    }
     const submitter = event.submitter || null
     if (!isNavigationFormSubmit(form, submitter) || !hasOtherDirty(form)) {
         return
     }
     event.preventDefault()
-    confirmLeave().then((leave) => {
-        if (leave) {
-            resubmitForm(form, submitter)
+    runGuardedAction(() => {
+        resubmitForm(form, submitter)
+    }).then((leave) => {
+        if (!leave) {
+            notifyStay(form)
         }
     })
 }
@@ -624,10 +784,12 @@ const onFormSubmit = (event) => {
         const iframe = findTargetIframe(target)
         if (iframe) {
             ensureBaseline(form)
-            pendingPreviewForms.set(target, {
+            const queue = pendingPreviewForms.get(target) || []
+            queue.push({
                 form,
                 baseline: snapshotForm(form),
             })
+            pendingPreviewForms.set(target, queue)
             bindPreviewIframeLoad(iframe)
         }
         return
@@ -648,9 +810,9 @@ const onDocumentClick = (event) => {
         return
     }
     event.preventDefault()
-    const destination = link.href
-    confirmLeave().then((leave) => {
-        if (leave && typeof window !== 'undefined' && window.location) {
+    const destination = link.href || (typeof window !== 'undefined' && window.location ? window.location.href : '')
+    runGuardedAction(() => {
+        if (typeof window !== 'undefined' && window.location) {
             window.location.assign(destination)
         }
     })
@@ -686,10 +848,13 @@ const api = {
     unregister,
     markClean,
     resetBaseline,
+    snapshot,
     isDirty,
     hasOtherDirty,
     isAnyDirty,
     confirmLeave,
+    navigate,
+    redirectIfAllowed,
 }
 
 const initUnsavedChanges = () => {
@@ -702,9 +867,7 @@ const initUnsavedChanges = () => {
     }
     initialized = true
     captureAllBaselines()
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', captureAllBaselines, { once: true })
-    }
+    scheduleBaselineRefresh()
     // Capture-phase interaction listeners record baselines for dynamically added forms
     // before any widget or click handler mutates field values.
     document.addEventListener('pointerdown', onInteractionStart, true)
@@ -726,8 +889,11 @@ export {
     isAnyDirty,
     isDirty,
     markClean,
+    navigate,
+    redirectIfAllowed,
     register,
     resetBaseline,
+    snapshot,
     unregister,
 }
 export default api

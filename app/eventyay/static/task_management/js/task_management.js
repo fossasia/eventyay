@@ -5,7 +5,11 @@ document.addEventListener('DOMContentLoaded', function() {
             const form = this.closest('.task-form');
             if (form) {
                 this.disabled = true;
-                form.submit();
+                if (typeof form.requestSubmit === 'function') {
+                    form.requestSubmit();
+                } else {
+                    form.submit();
+                }
             }
         });
     });

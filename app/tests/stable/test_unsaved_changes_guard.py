@@ -213,6 +213,9 @@ class FakeEl {
         this.elements = [];
         this.childNodes = [];
         this.body = null;
+        this.dataset = {};
+        this.style = {};
+        this._listeners = {};
         this.classList = {
             _set: new Set(),
             add(c) { this._set.add(c); },
@@ -233,8 +236,11 @@ class FakeEl {
         if (this.tagName === 'FORM' && child.tagName !== 'BUTTON') {
             this.elements.push(child);
         }
+        this.childNodes.push(child);
         return child;
     }
+    addEventListener(t, fn) { (this._listeners[t] = this._listeners[t] || []).push(fn); }
+    dispatchEvent(evt) { (this._listeners[evt.type] || []).forEach((fn) => fn(evt)); return true; }
     append(...children) { children.forEach((c) => this.appendChild(c)); }
     closest(sel) {
         let cur = this;
@@ -338,15 +344,46 @@ globalThis.window = {
     },
 };
 
+const makeDownloadIframe = () => ({
+    id: 'async-download-iframe',
+    style: {},
+    contentDocument: null,
+    onload: null,
+    _src: '',
+    set src(url) {
+        this._src = url;
+        downloadIframeLoads += 1;
+        downloadIframeEl = this;
+    },
+    get src() { return this._src; },
+    triggerLoad() {
+        if (typeof this.onload === 'function') this.onload();
+    },
+});
+downloadIframeEl = null;
+
 globalThis.document = {
     readyState: 'complete',
-    body: null,
+    body: {
+        appendChild(child) {
+            downloadIframeEl = child;
+            child.attrs = child.attrs || {};
+            Object.defineProperty(child, 'attrs', {
+                get() { return { src: child.src }; },
+            });
+            return child;
+        },
+    },
     location: pageLocation,
     addEventListener(t, fn) { (docListeners[t] = docListeners[t] || []).push(fn); },
     removeEventListener() {},
     querySelectorAll(sel) { return sel === 'form' ? allForms : []; },
     querySelector() { return null; },
-    getElementById() { return null; },
+    getElementById(id) { return id === 'async-download-iframe' ? downloadIframeEl : null; },
+    createElement(tag) {
+        if (String(tag).toLowerCase() === 'iframe') return makeDownloadIframe();
+        return new FakeEl(tag);
+    },
 };
 
 globalThis.gettext = (s) => s;
@@ -513,22 +550,46 @@ const dispatch = (type, payload) => {
     return evt;
 };
 
-// 0. Autofill & widget changes without prior focusin/pointerdown are caught (and restore cleanly).
-assert.equal(mod.isDirty(autofillForm), true, 'pre-load autofill detected without prior focusin');
-autofillEmail.value = 'orig@example.com';
-dispatch('input', { target: autofillEmail });
+widgetSelect.options[0].selected = false;
+widgetSelect.options[1].selected = true;
+widgetSelect.value = 'admin';
+dispatch('change', { target: widgetSelect, isTrusted: false });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(mod.isDirty(widgetForm), false, 'untrusted widget initialisation is recaptured as clean');
+widgetSelect.options[1].selected = false;
+widgetSelect.options[0].selected = true;
+widgetSelect.value = 'viewer';
+mod.resetBaseline(widgetForm);
+assert.equal(mod.isDirty(widgetForm), false, 'restored widget initialisation stays clean');
+
+// 0. After initialisation, live widget/autofill values are the baseline.
+assert.equal(mod.isDirty(autofillForm), false, 'settled autofill values are the clean baseline');
+autofillEmail.value = 'changed@example.com';
+dispatch('input', { target: autofillEmail, isTrusted: true });
+assert.equal(mod.isDirty(autofillForm), true, 'editing a settled autofill field marks dirty');
+autofillEmail.value = 'autofilled@example.com';
+dispatch('input', { target: autofillEmail, isTrusted: true });
 assert.equal(mod.isDirty(autofillForm), false, 'restoring autofilled field returns clean');
 
 widgetSelect.options[0].selected = false;
 widgetSelect.options[1].selected = true;
 widgetSelect.value = 'admin';
-dispatch('change', { target: widgetSelect });
+dispatch('change', { target: widgetSelect, isTrusted: true });
 assert.equal(mod.isDirty(widgetForm), true, 'widget change without prior focusin is caught');
 widgetSelect.options[1].selected = false;
 widgetSelect.options[0].selected = true;
 widgetSelect.value = 'viewer';
-dispatch('change', { target: widgetSelect });
+dispatch('change', { target: widgetSelect, isTrusted: true });
 assert.equal(mod.isDirty(widgetForm), false, 'restoring widget selection returns clean');
+
+const unnamedForm = new FakeEl('form', { method: 'post', id: 'mail-form' });
+const unnamedSearch = new FakeEl('input', { type: 'search', id: 'placeholder-search', value: '' });
+unnamedSearch.form = unnamedForm;
+unnamedForm.elements.push(unnamedSearch);
+allForms.push(unnamedForm);
+unnamedSearch.value = 'invoice';
+dispatch('input', { target: unnamedSearch, isTrusted: true });
+assert.equal(mod.isDirty(unnamedForm), false, 'unnamed transient search fields are not tracked');
 
 // Dynamically inserted form mutated via widget/autofill without prior focusin is caught on mutation.
 const dynForm = new FakeEl('form', { method: 'post', id: 'dynamic-form' });
@@ -537,10 +598,10 @@ dynInput.form = dynForm;
 dynForm.elements.push(dynInput);
 allForms.push(dynForm);
 dynInput.value = 'Munich';
-dispatch('change', { target: dynInput });
+dispatch('change', { target: dynInput, isTrusted: true });
 assert.equal(mod.isDirty(dynForm), true, 'dynamic form mutation without focusin catches defaultValue diff');
 dynInput.value = 'Berlin';
-dispatch('input', { target: dynInput });
+dispatch('input', { target: dynInput, isTrusted: true });
 assert.equal(mod.isDirty(dynForm), false);
 
 // GET / filter form stays untracked even after user edits.
@@ -565,7 +626,7 @@ assert.equal(modalCalls.length, 0);
 //    and confirms before navigating if the download response turns out to be an HTML page.
 dispatch('pointerdown', { target: confirmCheckbox });
 confirmCheckbox.checked = true;
-dispatch('change', { target: confirmCheckbox, isTrusted: false });
+dispatch('change', { target: confirmCheckbox, isTrusted: true });
 assert.equal(mod.isDirty(confirmForm), true);
 
 const asyncSubmitHandler = jqBodyHandlers.find((h) => h.selector === 'form[data-asynctask]');
@@ -580,7 +641,7 @@ assert.equal(mod.isDirty(downloadForm), false, 'download form stays clean');
 assert.equal(modalCalls.length, 0, 'async download did not trigger unsaved-changes dialog');
 assert.equal(pageLocation.href, startHref, 'async download with dirty other form does not directly navigate window');
 assert.equal(downloadIframeLoads, 1);
-assert.equal(downloadIframeEl.attrs.src, 'http://testserver/download/123');
+assert.equal(downloadIframeEl.src, 'http://testserver/download/123');
 
 // If download iframe unexpectedly loads an HTML page while another form is dirty, prompt before navigating.
 nextModalResult = false;
@@ -610,7 +671,7 @@ pageLocation.href = startHref;
 // 3. Team permissions: edit -> navigation prompt cancel stays, confirm leaves; save clears only teamForm.
 dispatch('focusin', { target: permCheckbox });
 permCheckbox.checked = true;
-dispatch('change', { target: permCheckbox, isTrusted: false });
+dispatch('change', { target: permCheckbox, isTrusted: true });
 assert.equal(mod.isDirty(teamForm), true);
 
 nextModalResult = false;
@@ -663,6 +724,12 @@ const fragmentLink = new FakeEl('a', { href: '#danger-zone-tab' });
 const fragmentClick = dispatch('click', { button: 0, target: fragmentLink });
 assert.equal(fragmentClick.defaultPrevented, false, 'fragment-only link stays exempt');
 
+const emptyHrefLink = new FakeEl('a', { href: '' });
+nextModalResult = false;
+const emptyHrefClick = dispatch('click', { button: 0, target: emptyHrefLink });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(emptyHrefClick.defaultPrevented, true, 'empty href is treated as same-page navigation when dirty');
+
 // Persistent form[data-asynctask] (non-download) is tracked, cleared on success,
 // and guards non-download async redirect when another form is dirty.
 dispatch('focusin', { target: bulkCodes });
@@ -683,6 +750,23 @@ nextModalResult = true;
 lastAjaxOpts.success.call(bulkForm, { redirect: blockedRedirect, success: true });
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(globalThis.window.location.href, blockedRedirect, 'confirming async redirect navigates');
+
+confirmCheckbox.checked = false;
+dispatch('change', { target: confirmCheckbox });
+pageLocation.href = startHref;
+bulkCodes.value = 'CODE-1';
+dispatch('input', { target: bulkCodes, isTrusted: true });
+asyncSubmitHandler.fn.call(bulkForm, { preventDefault() {} });
+bulkCodes.value = 'CODE-DURING';
+dispatch('input', { target: bulkCodes, isTrusted: true });
+nextModalResult = false;
+lastAjaxOpts.success.call(bulkForm, { redirect: blockedRedirect, success: true });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(mod.isDirty(bulkForm), true, 'edits typed during async save stay dirty');
+assert.equal(pageLocation.href, startHref, 'in-flight async edits block redirect');
+bulkCodes.value = 'CODE-1';
+dispatch('input', { target: bulkCodes, isTrusted: true });
+assert.equal(mod.isDirty(bulkForm), false, 'restoring the submitted async snapshot returns clean');
 
 // Failed async task (data.success === false) keeps submitted form dirty and passes null
 // so even with no other dirty form, redirect is guarded in both immediate and polled callbacks.
@@ -892,6 +976,7 @@ globalThis.fetch = () => {
 globalThis.FormData = class { entries() { return [][Symbol.iterator](); } };
 
 const mod = await import(pathToFileURL(unsavedPath).href);
+await new Promise((resolve) => setTimeout(resolve, 0));
 vm.runInThisContext(fs.readFileSync(ajaxFilterPath, 'utf8'), { filename: ajaxFilterPath });
 
 const dispatch = (type, payload) => {
@@ -1133,6 +1218,7 @@ assert.equal((winListeners.beforeunload || []).length, 0, 'formTools.js must not
 
 // 3. Import deferred unsavedChanges.js and verify pre-queued editor registration drains properly.
 const mod = await import(pathToFileURL(unsavedPath).href);
+await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(mod.isAnyDirty(), false);
 globalThis.editor.dirty = true;
 assert.equal(mod.isAnyDirty(), true, 'editor.dirty feeds centralized guard via pre-load queue');
@@ -1312,6 +1398,7 @@ globalThis.fetch = () => {
 };
 
 const mod = await import(pathToFileURL(unsavedPath).href);
+await new Promise((resolve) => setTimeout(resolve, 0));
 await import(pathToFileURL(commonAsynctaskPath).href);
 
 assert.equal((winListeners.beforeunload || []).length, 0, 'no native beforeunload handler on import/refresh');
@@ -1319,8 +1406,10 @@ assert.equal(globalThis.window.onbeforeunload, undefined, 'no window.onbeforeunl
 
 const hasOtherDirtyArgs = [];
 const markCleanArgs = [];
+const resetBaselineArgs = [];
 const origHasOtherDirty = globalThis.window.eventyayUnsavedChanges.hasOtherDirty;
 const origMarkClean = globalThis.window.eventyayUnsavedChanges.markClean;
+const origResetBaseline = globalThis.window.eventyayUnsavedChanges.resetBaseline;
 globalThis.window.eventyayUnsavedChanges.hasOtherDirty = (arg) => {
     hasOtherDirtyArgs.push(arg);
     return origHasOtherDirty(arg);
@@ -1328,6 +1417,10 @@ globalThis.window.eventyayUnsavedChanges.hasOtherDirty = (arg) => {
 globalThis.window.eventyayUnsavedChanges.markClean = (arg) => {
     markCleanArgs.push(arg);
     return origMarkClean(arg);
+};
+globalThis.window.eventyayUnsavedChanges.resetBaseline = (form, baseline) => {
+    resetBaselineArgs.push(form);
+    return origResetBaseline(form, baseline);
 };
 
 const dispatch = (type, payload) => {
@@ -1357,8 +1450,8 @@ nextModalResult = false;
 dispatch('submit', { target: importForm });
 await new Promise((resolve) => realSetTimeout(resolve, 25));
 assert.equal(markCleanArgs.length, 0, 'failed immediate import must not markClean');
-assert.equal(hasOtherDirtyArgs[hasOtherDirtyArgs.length - 1], null, 'failed immediate import passes null');
-assert.equal(pageLocation.href, startUrl, 'failed immediate import redirect blocks navigation without confirm');
+assert.equal(resetBaselineArgs.length, 0, 'failed immediate import must not resetBaseline');
+    assert.equal(pageLocation.href, startUrl, 'failed immediate import redirect blocks navigation without confirm');
 
 // Polled failure redirect also passes null and skips markClean.
 nextFetchPayloads = [
@@ -1368,8 +1461,8 @@ nextFetchPayloads = [
 dispatch('submit', { target: importForm });
 await new Promise((resolve) => realSetTimeout(resolve, 40));
 assert.equal(markCleanArgs.length, 0, 'failed polled import must not markClean');
-assert.equal(hasOtherDirtyArgs[hasOtherDirtyArgs.length - 1], null, 'failed polled import passes null');
-assert.equal(pageLocation.href, startUrl, 'failed polled import redirect blocks navigation without confirm');
+assert.equal(resetBaselineArgs.length, 0, 'failed polled import must not resetBaseline');
+    assert.equal(pageLocation.href, startUrl, 'failed polled import redirect blocks navigation without confirm');
 
 // Clean otherForm and verify polled success marks importForm clean and passes importForm (excluding nothing else).
 otherInput.value = 'orig';
@@ -1382,13 +1475,8 @@ nextFetchPayloads = [
 ];
 dispatch('submit', { target: importForm });
 await new Promise((resolve) => realSetTimeout(resolve, 40));
-assert.deepEqual(markCleanArgs, [importForm], 'polled import success marks submittedForm clean');
-assert.equal(
-    hasOtherDirtyArgs[hasOtherDirtyArgs.length - 1],
-    importForm,
-    'successful import passes submittedForm as excludedTarget',
-);
-assert.equal(pageLocation.href, 'http://testserver/orga/event/evt/done/');
+    assert.deepEqual(resetBaselineArgs, [importForm], 'polled import success resets submittedForm baseline');
+    assert.equal(pageLocation.href, 'http://testserver/orga/event/evt/done/');
 """
     result = subprocess.run(
         [
@@ -1480,11 +1568,23 @@ class FakeEl {
             : this.checked;
         this.elements = [];
         this.parentElement = null;
+        this.dataset = {};
+        this._listeners = {};
     }
     hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
     getAttribute(k) { return this.hasAttribute(k) ? String(this.attrs[k]) : null; }
     setAttribute(k, v) { this.attrs[k] = String(v); }
-    addEventListener(t, fn) { (selectListeners[t] = selectListeners[t] || []).push(fn); }
+    addEventListener(t, fn) {
+        if (this.tagName === 'SELECT') {
+            (selectListeners[t] = selectListeners[t] || []).push(fn);
+            return;
+        }
+        (this._listeners[t] = this._listeners[t] || []).push(fn);
+    }
+    dispatchEvent(evt) {
+        (this._listeners[evt.type] || []).forEach((fn) => fn(evt));
+        return true;
+    }
     closest(sel) {
         if (sel === 'form') return this.tagName === 'FORM' ? this : this.form || null;
         return null;
@@ -1544,8 +1644,12 @@ globalThis.document = {
     getElementById: () => null,
 };
 globalThis.onReady = (fn) => fn();
+globalThis.CustomEvent = class {
+    constructor(type) { this.type = type; }
+};
 
 const mod = await import(pathToFileURL(unsavedPath).href);
+await new Promise((resolve) => setTimeout(resolve, 0));
 vm.runInThisContext(fs.readFileSync(reviewAssignmentPath, 'utf8'), { filename: reviewAssignmentPath });
 
 // Dirty the assignment POST form, then change #direction select.
@@ -1559,6 +1663,7 @@ directionSelect.value = 'submission';
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(modalCalls.length, 1, 'reviewAssignment direction change triggers unsaved guard');
 assert.equal(nativeSubmits, 0, 'cancelling confirm blocks direction form navigation submit');
+assert.equal(directionSelect.value, 'reviewer', 'cancelling restores the previous direction option');
 
 nextModalResult = true;
 (selectListeners.change || []).forEach((fn) => fn({ target: directionSelect }));
@@ -1574,6 +1679,173 @@ assert.equal(nativeSubmits, 1, 'confirming allows direction form requestSubmit t
             node_script,
             str(REPO_APP_DIR / 'eventyay/static/common/js/unsavedChanges.js'),
             str(REPO_APP_DIR / 'eventyay/static/orga/js/reviewAssignment.js'),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, f'{result.stdout}\n{result.stderr}'
+
+
+def test_confirm_dialog_async_snapshot_and_preview_queue_in_node():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to verify confirm, async snapshot, and preview queue behavior.'
+
+    node_script = r"""
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+
+const [unsavedPath, confirmPath] = process.argv.slice(1);
+const docListeners = {};
+const submitted = [];
+
+class FakeEl {
+    constructor(tag, attrs = {}) {
+        this.tagName = tag.toUpperCase();
+        this.attrs = { ...attrs };
+        this.name = attrs.name || '';
+        this.id = attrs.id || '';
+        this.type = attrs.type || '';
+        this.value = attrs.value ?? '';
+        this.defaultValue = attrs.defaultValue ?? this.value;
+        this.dataset = { confirm: attrs['data-confirm'] || '' };
+        this.elements = [];
+        this.form = null;
+        this.method = attrs.method || 'get';
+    }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    getAttribute(k) { return this.hasAttribute(k) ? String(this.attrs[k]) : null; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    matches(sel) { return sel === 'form[data-confirm]' && this.hasAttribute('data-confirm'); }
+    closest(sel) { return sel === 'form' ? (this.tagName === 'FORM' ? this : this.form) : null; }
+    requestSubmit() {
+        const evt = dispatch('submit', { target: this });
+        if (!evt.defaultPrevented) submitted.push(this.id);
+    }
+    submit() { submitted.push(this.id); }
+}
+
+const dirtyForm = new FakeEl('form', { method: 'post', id: 'settings-form' });
+const dirtyInput = new FakeEl('input', { type: 'text', name: 'title', value: 'orig' });
+dirtyInput.form = dirtyForm;
+dirtyForm.elements.push(dirtyInput);
+
+const confirmForm = new FakeEl('form', { method: 'post', id: 'delete-form', 'data-confirm': 'Delete everything?' });
+
+const previewForm = new FakeEl('form', { method: 'post', id: 'preview-form' });
+const previewInput = new FakeEl('input', { type: 'text', name: 'issuer', value: 'Org A' });
+previewInput.form = previewForm;
+previewForm.elements.push(previewInput);
+const previewBtn = new FakeEl('button', { type: 'submit', formtarget: 'preview-iframe' });
+previewBtn.form = previewForm;
+
+const iframeListeners = [];
+const previewIframe = {
+    getAttribute: (k) => (k === 'name' ? 'preview-iframe' : null),
+    addEventListener(t, fn) { if (t === 'load') iframeListeners.push(fn); },
+    contentDocument: { contentType: 'application/pdf', querySelector: () => null },
+};
+
+const listenersFor = () => ({
+    _listeners: {},
+    addEventListener(t, fn) { (this._listeners[t] = this._listeners[t] || []).push(fn); },
+    removeEventListener(t, fn) { this._listeners[t] = (this._listeners[t] || []).filter((f) => f !== fn); },
+    click() { (this._listeners.click || []).forEach((fn) => fn({ target: this })); },
+    focus() {},
+    textContent: '',
+    className: '',
+});
+const dialogEl = { open: false, showModal() { this.open = true; }, close() { this.open = false; }, addEventListener() {}, removeEventListener() {} };
+const titleEl = { textContent: '' };
+const messageEl = { textContent: '' };
+const confirmBtn = listenersFor();
+const cancelBtn = listenersFor();
+
+globalThis.window = {
+    location: { href: 'http://testserver/control/', assign() {} },
+    addEventListener() {},
+    setTimeout,
+    clearTimeout,
+};
+globalThis.location = globalThis.window.location;
+globalThis.gettext = (s) => s;
+globalThis.HTMLElement = FakeEl;
+globalThis.document = {
+    readyState: 'complete',
+    body: null,
+    addEventListener(t, fn, cap) {
+        docListeners[t] = docListeners[t] || [];
+        docListeners[t].push({ fn, cap: Boolean(cap) });
+    },
+    querySelectorAll(sel) {
+        if (sel === 'form') return [dirtyForm, confirmForm, previewForm];
+        if (sel === 'iframe[name]') return [previewIframe];
+        return [];
+    },
+    querySelector: () => null,
+    getElementById(id) {
+        return {
+            'pretix-confirm-dialog': dialogEl,
+            'pretix-confirm-dialog-title': titleEl,
+            'pretix-confirm-dialog-message': messageEl,
+            'pretix-confirm-dialog-confirm': confirmBtn,
+            'pretix-confirm-dialog-cancel': cancelBtn,
+        }[id] || null;
+    },
+};
+
+const dispatch = (type, payload) => {
+    const evt = {
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() {},
+        ...payload,
+    };
+    const handlers = (docListeners[type] || []).slice().sort((a, b) => Number(b.cap) - Number(a.cap));
+    handlers.forEach((entry) => entry.fn(evt));
+    return evt;
+};
+
+const mod = await import(pathToFileURL(unsavedPath).href);
+await new Promise((resolve) => setTimeout(resolve, 0));
+vm.runInThisContext(fs.readFileSync(confirmPath, 'utf8'), { filename: confirmPath });
+
+dirtyInput.value = 'changed';
+dispatch('input', { target: dirtyInput, isTrusted: true });
+assert.equal(mod.isDirty(dirtyForm), true);
+
+dispatch('submit', { target: confirmForm });
+assert.equal(dialogEl.open, true, 'destructive confirm opens first');
+confirmBtn.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(dialogEl.open, true, 'unsaved-changes confirm opens after destructive confirm');
+confirmBtn.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.deepEqual(submitted, ['delete-form'], 'data-confirm submit completes after both confirmations');
+
+previewInput.value = 'Org B';
+dispatch('input', { target: previewInput, isTrusted: true });
+dispatch('submit', { target: previewForm, submitter: previewBtn });
+previewInput.value = 'Org C';
+dispatch('input', { target: previewInput, isTrusted: true });
+dispatch('submit', { target: previewForm, submitter: previewBtn });
+iframeListeners.forEach((fn) => fn());
+assert.equal(mod.isDirty(previewForm), true, 'first preview load must not adopt the later snapshot');
+previewInput.value = 'Org B';
+dispatch('input', { target: previewInput, isTrusted: true });
+assert.equal(mod.isDirty(previewForm), false, 'restoring the first preview snapshot returns clean');
+"""
+    result = subprocess.run(
+        [
+            node,
+            '--input-type=module',
+            '-e',
+            node_script,
+            str(REPO_APP_DIR / 'eventyay/static/common/js/unsavedChanges.js'),
+            str(REPO_APP_DIR / 'eventyay/static/pretixcontrol/js/ui/confirmDialog.js'),
         ],
         check=False,
         capture_output=True,
