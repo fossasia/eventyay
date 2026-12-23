@@ -1246,3 +1246,89 @@ def test_legacy_organizer_sees_speakers_without_active_review_phase(organizer_cl
     slotted = next(item for item in json.loads(scheduled.text)['results'] if item['code'] == sub1.code)
     assert any(speaker['code'] == user1.code for speaker in slotted['speakers'])
     assert any(speaker.get('name') for speaker in slotted['speakers'])
+
+
+def _release_unpublished_schedule(event, submissions):
+    with scope(event=event):
+        room = Room.objects.create(event=event, name='Secret Hall', position=1)
+        for submission in submissions:
+            TalkSlot.objects.update_or_create(
+                submission=submission,
+                schedule=event.wip_schedule,
+                defaults={'is_visible': True, 'room': room, 'start': now()},
+            )
+        event.feature_flags['show_featured'] = 'always'
+        event.feature_flags['show_featured_speakers'] = 'always'
+        event.save()
+        event.release_schedule('v1')
+        event.feature_flags['show_schedule'] = False
+        event.talks_published = False
+        event.save()
+
+
+@pytest.mark.django_db
+def test_featured_sessions_hide_slots_while_schedule_unpublished(client, organizer_client, featured_setup, team):
+    """Public featured sessions must not reveal rooms or times of a schedule that is not public."""
+    event = featured_setup['event']
+    sub1 = featured_setup['sub1']
+    _release_unpublished_schedule(event, (sub1,))
+
+    client.logout()
+    modern_list = client.get(f'{event.api_urls.submissions}?expand=slots.room', follow=True)
+    assert modern_list.status_code == 200
+    featured = next(item for item in json.loads(modern_list.text)['results'] if item['code'] == sub1.code)
+    assert featured['slots'] == []
+    modern_detail = client.get(f'{event.api_urls.submissions}{sub1.code}/?expand=slots.room', follow=True)
+    assert modern_detail.status_code == 200
+    assert json.loads(modern_detail.text)['slots'] == []
+    assert 'Secret Hall' not in modern_list.text + modern_detail.text
+
+    legacy_list = client.get(event.api_urls.submissions, headers={'eventyay-version': LEGACY}, follow=True)
+    assert legacy_list.status_code == 200
+    legacy_featured = next(item for item in json.loads(legacy_list.text)['results'] if item['code'] == sub1.code)
+    assert legacy_featured['slot'] is None
+    legacy_detail = client.get(
+        f'{event.api_urls.submissions}{sub1.code}/', headers={'eventyay-version': LEGACY}, follow=True
+    )
+    assert legacy_detail.status_code == 200
+    assert json.loads(legacy_detail.text)['slot'] is None
+    assert 'Secret Hall' not in legacy_list.text + legacy_detail.text
+
+    team.can_change_submissions = True
+    team.save()
+    organizer_client.force_login(team.members.first())
+    orga_modern = organizer_client.get(f'{event.api_urls.submissions}{sub1.code}/?expand=slots.room', follow=True)
+    assert orga_modern.status_code == 200
+    assert len(json.loads(orga_modern.text)['slots']) == 1
+    orga_legacy = organizer_client.get(
+        f'{event.api_urls.submissions}{sub1.code}/', headers={'eventyay-version': LEGACY}, follow=True
+    )
+    assert orga_legacy.status_code == 200
+    assert json.loads(orga_legacy.text)['slot'] is not None
+
+
+@pytest.mark.django_db
+def test_duplicate_featured_profiles_return_one_speaker(client, featured_setup):
+    """A speaker with several active featured profiles is listed once and still resolvable by code."""
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    with scope(event=event):
+        SpeakerProfile.objects.create(
+            event=event,
+            user=user1,
+            biography='Duplicate Alice biography.',
+            is_featured=True,
+            position=9,
+        )
+
+    client.logout()
+    for headers in ({}, {'eventyay-version': LEGACY}):
+        listing = client.get(event.api_urls.speakers, headers=headers, follow=True)
+        assert listing.status_code == 200
+        codes = [item['code'] for item in json.loads(listing.text)['results']]
+        assert codes.count(user1.code) == 1
+        assert len(codes) == len(set(codes))
+
+        detail = client.get(f'{event.api_urls.speakers}{user1.code}/', headers=headers, follow=True)
+        assert detail.status_code == 200
+        assert json.loads(detail.text)['code'] == user1.code

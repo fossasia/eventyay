@@ -40,6 +40,7 @@ from eventyay.talk_rules.submission import (
     are_featured_submissions_visible,
     can_list_submissions,
     can_see_stored_featured_speaker_flags,
+    can_view_schedule_slots,
     get_request_team,
 )
 
@@ -374,6 +375,7 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
         self.questions = questions if questions == 'all' else [question for question in questions if question]
         super().__init__(*args, **kwargs)
         self._featured_sessions_visible: bool | None = None
+        self._schedule_slots_visible: bool | None = None
         for field in ('title', 'abstract', 'description'):
             partial_name = f'get_{field}'
             setattr(self, partial_name, partial(self.get_attribute, attribute=field))
@@ -436,6 +438,12 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
             self._featured_sessions_visible = bool(event) and are_featured_submissions_visible(user, event)
         return self._featured_sessions_visible
 
+    def schedule_slots_visible(self, request, instance) -> bool:
+        if self._schedule_slots_visible is None:
+            event = self.event or getattr(instance, 'event', None)
+            self._schedule_slots_visible = can_view_schedule_slots(request, event)
+        return self._schedule_slots_visible
+
     def get_attribute(self, obj, attribute=None):
         if attribute in {'abstract', 'description'} and not obj.event.cfp.is_field_public(attribute):
             return ''
@@ -445,6 +453,9 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        request = self.context.get('request')
+        if request and 'slot' in data and not self.schedule_slots_visible(request, instance):
+            data['slot'] = None
         if self.can_view_speakers:
             return data
 

@@ -466,6 +466,17 @@ def can_list_submissions(request, event):
     return get_request_team(request) is not None and 'can_change_submissions' in getattr(request, 'eventpermset', ())
 
 
+def can_view_schedule_slots(request, event):
+    """Whether slot rooms and times of the current schedule may be serialized for the caller.
+
+    Featured sessions can be public before the schedule is, so being able to read a
+    submission does not imply being able to read where and when it takes place.
+    """
+    if not request or not event:
+        return False
+    return can_list_submissions(request, event) or request.user.has_perm('base.list_schedule', event)
+
+
 def can_see_stored_featured_speaker_flags(request, event):
     """Speaker managers see stored featured flags when the public setting hides them.
 
@@ -536,6 +547,9 @@ def public_featured_speaker_profiles(event):
     the speaker whether or not that session is featured. A featured profile with no
     submissions on this event is included too. Removed profiles, speakers who are
     not marked featured, and profiles whose only proposals are unaccepted stay hidden.
+
+    ``SpeakerProfile`` has no ``(event, user)`` uniqueness constraint, so exactly one
+    qualifying profile is returned per speaker to keep codes unique for detail lookups.
     """
     from eventyay.base.models import SpeakerProfile, SubmissionStates
 
@@ -543,20 +557,23 @@ def public_featured_speaker_profiles(event):
         user__submissions__event=event,
         user__submissions__state__in=SubmissionStates.accepted_states,
     )
-    return (
-        SpeakerProfile.objects.filter(
-            event=event,
-            is_featured=True,
-            removed_at__isnull=True,
-            user__isnull=False,
-        )
-        .filter(accepted_on_event | ~Q(user__submissions__event=event))
-        .distinct()
-        .order_by(
-            OrderBy(F('position'), nulls_last=True),
-            'user__fullname',
-            'pk',
-        )
+    qualifying = SpeakerProfile.objects.filter(
+        event=event,
+        is_featured=True,
+        removed_at__isnull=True,
+        user__isnull=False,
+    ).filter(accepted_on_event | ~Q(user__submissions__event=event))
+    first_per_speaker = (
+        qualifying.filter(user_id=OuterRef('user_id'))
+        .order_by(OrderBy(F('position'), nulls_last=True), 'pk')
+        .values('pk')[:1]
+    )
+    return SpeakerProfile.objects.filter(
+        pk__in=qualifying.filter(pk=Subquery(first_per_speaker)).values('pk'),
+    ).order_by(
+        OrderBy(F('position'), nulls_last=True),
+        'user__fullname',
+        'pk',
     )
 
 

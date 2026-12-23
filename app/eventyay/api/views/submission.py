@@ -75,6 +75,7 @@ from eventyay.talk_rules.submission import (
     accepted_featured_submissions,
     are_featured_submissions_visible,
     can_list_submissions,
+    can_view_schedule_slots,
     get_request_team,
     questions_for_user,
     speaker_profiles_for_user,
@@ -393,7 +394,9 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             return context
         context['questions'] = questions_for_user(self.request, self.event, self.request.user)
         context['speakers'] = self.speaker_profiles_for_user
-        context['schedule'] = self.event.current_schedule
+        context['schedule'] = (
+            self.event.current_schedule if can_view_schedule_slots(self.request, self.event) else None
+        )
         context['public_slots'] = not self.has_perm('delete')
         return context
 
