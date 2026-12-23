@@ -667,6 +667,7 @@ class User(
             locale=self.locale,
             user=self,
             sync_send=sync_send,
+            html_template='eventyay/email/forgot.html.jinja',
         )
 
     @property
@@ -1554,6 +1555,16 @@ class ShortToken(models.Model):
         max_length=150,
     )
     long_token = models.TextField()
+    kiosk_token_id = models.CharField(max_length=200, null=True, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["event", "kiosk_token_id"],
+                name="shorttoken_event_kiosk_uid",
+            ),
+        ]
+
 
 # Staff session models (from ticketing)
 class StaffSession(models.Model):
