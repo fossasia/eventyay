@@ -703,6 +703,7 @@ class AuthModule(BaseModule):
                 include_private=await self.consumer.event.has_organizer_role_async(
                     user=self.consumer.user,
                 ),
+                requesting_user_id=self.consumer.user.id,
             )
         await self.consumer.send_success(result)
 

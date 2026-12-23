@@ -20,6 +20,7 @@ from redis.exceptions import RedisError
 
 from eventyay.base.models import AuditLog
 from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
+from eventyay.base.models.chat import ChatEvent, Membership
 from eventyay.base.models.event import EventView
 from eventyay.base.models.orders import Order, OrderPosition
 from eventyay.base.models.room import AnonymousInvite, RoomView
@@ -1858,6 +1859,35 @@ def unblock_user(event, blocking_user: User, blocked_user_id) -> bool:
     return True
 
 
+def _chat_contacts_q(event_id, user_id):
+    """
+    Match the users whose names ``user_id`` already sees in their own chats.
+
+    These are the listed members of their direct messages and channels, and everyone who
+    wrote a message there. People who only opened a stage chat are volatile members and
+    are not listed anywhere, so they are not matched.
+    """
+    channel_ids = Membership.objects.filter(
+        channel__event_id=event_id,
+        user_id=user_id,
+        hidden=False,
+    ).values("channel_id")
+    member_ids = Membership.objects.filter(
+        channel_id__in=channel_ids,
+        volatile=False,
+    ).values("user_id")
+    sender_ids = (
+        ChatEvent.objects.filter(
+            channel_id__in=channel_ids,
+            event_type="channel.message",
+            sender__isnull=False,
+        )
+        .exclude(content__type="deleted")
+        .values("sender_id")
+    )
+    return (Q(id__in=member_ids) | Q(id__in=sender_ids)) & ~Q(id=user_id)
+
+
 @database_sync_to_async
 def list_users(
     event_id,
@@ -1870,6 +1900,7 @@ def list_users(
     include_banned=True,
     include_admin_info=False,
     include_private=False,
+    requesting_user_id=None,
 ) -> object:
     qs = (
         User.objects.filter(
@@ -1881,7 +1912,10 @@ def list_users(
         .exclude(profile__display_name__exact="")
     )
     if not include_private:
-        qs = qs.filter(show_publicly=True)
+        visible = Q(show_publicly=True)
+        if requesting_user_id:
+            visible |= _chat_contacts_q(event_id, requesting_user_id)
+        qs = qs.filter(visible)
     if not include_banned:
         qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
     if badge:
