@@ -7,8 +7,9 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files import File
 from django.core.files.uploadedfile import UploadedFile
-from django.urls import reverse
+from django.forms.formsets import ORDERING_FIELD_NAME
 from django.forms.utils import from_current_timezone
+from django.urls import reverse
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 
@@ -20,6 +21,24 @@ from eventyay.base.forms.widgets import (  # noqa
     SplitDateTimePickerWidget,
     TimePickerWidget,
 )
+
+
+class FormsetOrderField(forms.IntegerField):
+    def has_changed(self, initial, data):
+        # A position alone should not turn a blank extra row into a filled form.
+        return False
+
+
+class ReorderableFormSetMixin:
+    def add_fields(self, form, index):
+        super().add_fields(form, index)
+        order = form.fields[ORDERING_FIELD_NAME]
+        form.fields[ORDERING_FIELD_NAME] = FormsetOrderField(
+            initial=order.initial,
+            label=order.label,
+            widget=order.widget,
+            required=False,
+        )
 
 
 class TolerantFormsetModelForm(I18nModelForm):
