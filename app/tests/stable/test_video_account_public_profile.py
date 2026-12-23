@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import AnonymousUser
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 from django.utils import timezone
 from django.utils.html import format_html
 from django_scopes import scopes_disabled
@@ -15,8 +15,10 @@ from eventyay.base.services.user import (
     _apply_public_identity,
     get_public_users,
     get_user,
+    list_users,
     publish_video_public_profile,
     publish_video_visibility,
+    save_account_public_profile,
     sync_video_user_with_account_profile,
     update_user,
     video_broadcast_payload,
@@ -24,6 +26,10 @@ from eventyay.base.services.user import (
     video_visibility_room_targets,
 )
 from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
+from eventyay.base.video_public_profile import (
+    VISIBILITY_ANONYMOUS,
+    attendee_visible_join_identity,
+)
 from eventyay.common.signals import user_dashboard_links
 from eventyay.common.templatetags.event_tags import short_user_label
 from eventyay.eventyay_common.utils import encode_email
@@ -32,6 +38,7 @@ from eventyay.features.live.exceptions import ConsumerException
 
 
 fetch_users = getattr(get_public_users, 'func', get_public_users)
+search_users = getattr(list_users, 'func', list_users)
 
 
 def _video_user(event, token_id, name, email, show_publicly=False, avatar=None):
@@ -852,3 +859,189 @@ def test_sync_preserves_explicit_account_visibility_when_promoting_name(event):
     assert account.profile['video_show_publicly'] is False
     assert persona.profile['display_name'] == 'Legacy Public Name'
     assert account.profile['display_name'] == 'Legacy Public Name'
+
+
+@pytest.mark.django_db
+def test_anonymous_public_profile_is_masked_for_attendees(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='masked@example.com',
+            password='x',
+            fullname='Real Name',
+        )
+        save_account_public_profile(
+            account,
+            display_name='Stage Name',
+            visibility=VISIBILITY_ANONYMOUS,
+        )
+        token = encode_email(account.email)
+        persona = _video_user(event, token, 'Stage Name', account.email, show_publicly=True)
+        sync_video_user_with_account_profile(persona, account)
+        persona.refresh_from_db()
+        masked = persona.serialize_public()
+        assert masked['profile']['display_name'] == 'Anonymous attendee'
+        assert 'Stage' not in str(masked['profile'])
+        admin = persona.serialize_public(include_admin_info=True)
+        assert admin['email'] == account.email
+
+
+@pytest.mark.django_db
+def test_save_account_public_profile_updates_linked_events(event, organizer):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='shared-mask@example.com',
+            password='x',
+            fullname='Shared Mask',
+        )
+        token = encode_email(account.email)
+        first = _video_user(event, token, 'First', account.email, show_publicly=False)
+        second_event = Event.objects.create(
+            organizer=organizer,
+            name='Other',
+            slug='other',
+            date_from=event.date_from,
+            live=True,
+            currency='EUR',
+        )
+        second = _video_user(second_event, token, 'First', account.email, show_publicly=False)
+        save_account_public_profile(account, display_name='Unified', visibility=VISIBILITY_ANONYMOUS)
+        first.refresh_from_db()
+        second.refresh_from_db()
+        assert first.profile['display_name'] == 'Unified'
+        assert second.profile['display_name'] == 'Unified'
+        assert first.show_publicly is True
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_public_profile_settings_uses_persona_identity_and_saves_visibility(
+    authenticated_client, user, event
+):
+    from django.urls import reverse
+
+    with scopes_disabled():
+        user.fullname = 'Account Name'
+        user.profile = {}
+        user.save()
+        token = encode_email(user.email)
+        persona = _video_user(event, token, 'Stage Name', user.email, show_publicly=True)
+    url = reverse('eventyay_common:account.public-profile')
+    page = authenticated_client.get(url)
+    assert page.status_code == 200
+    html = page.content.decode()
+    assert 'Stage Name' in html
+    assert 'Account Name' not in html or 'value="Stage Name"' in html
+    assert 'checked' in html
+
+    invalid = authenticated_client.post(url, {'display_name': 'Stage Name', 'visibility': 'nope'})
+    assert invalid.status_code == 200
+    invalid_html = invalid.content.decode()
+    assert 'error' in invalid_html.lower() or 'Select a valid choice' in invalid_html
+    user.refresh_from_db()
+    persona.refresh_from_db()
+    assert user.profile.get('video_public_visibility') in (None, 'public')
+    assert persona.profile['display_name'] == 'Stage Name'
+    assert persona.show_publicly is True
+
+    saved = authenticated_client.post(url, {'display_name': 'Stage Name', 'visibility': 'anonymous'})
+    assert saved.status_code == 302
+    user.refresh_from_db()
+    persona.refresh_from_db()
+    assert user.profile['video_public_visibility'] == 'anonymous'
+    assert persona.profile['display_name'] == 'Stage Name'
+    assert persona.show_publicly is True
+    assert persona.serialize_public()['profile']['display_name'] == 'Anonymous attendee'
+
+
+@pytest.mark.django_db
+def test_anonymous_profile_is_masked_in_attendee_search_and_join_identity(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='search-mask@example.com',
+            password='x',
+            fullname='Search Mask',
+        )
+        token = encode_email(account.email)
+        persona = _video_user(
+            event,
+            token,
+            'Hidden Stage Name',
+            account.email,
+            show_publicly=True,
+            avatar={'url': 'https://example.invalid/avatar.png'},
+        )
+        save_account_public_profile(
+            account,
+            display_name='Hidden Stage Name',
+            visibility=VISIBILITY_ANONYMOUS,
+        )
+        persona.refresh_from_db()
+
+        listed = search_users(event_id=event.id, page=1, page_size=20, search_term='')
+        listed_profile = next(row['profile'] for row in listed['results'] if row['id'] == str(persona.id))
+        assert listed_profile['display_name'] == 'Anonymous attendee'
+        assert 'Hidden Stage Name' not in str(listed_profile)
+        assert 'avatar.png' not in str(listed_profile)
+
+        found = search_users(event_id=event.id, page=1, page_size=20, search_term='Hidden Stage Name')
+        assert all(row['id'] != str(persona.id) for row in found['results'])
+
+        admin_found = search_users(
+            event_id=event.id,
+            page=1,
+            page_size=20,
+            search_term='Hidden Stage Name',
+            include_admin_info=True,
+            include_private=True,
+        )
+        admin_profile = next(row['profile'] for row in admin_found['results'] if row['id'] == str(persona.id))
+        assert admin_profile['display_name'] == 'Hidden Stage Name'
+
+        join_name, avatar_url, anonymous = attendee_visible_join_identity(persona)
+        assert anonymous is True
+        assert join_name == 'Anonymous attendee'
+        assert avatar_url == ''
+
+
+@pytest.mark.django_db
+def test_legacy_visibility_toggle_updates_persona_visibility_enum(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='legacy-toggle@example.com',
+            password='x',
+            fullname='Legacy Toggle',
+        )
+        token = encode_email(account.email)
+        persona = _video_user(event, token, 'Toggle Name', account.email, show_publicly=True)
+        save_account_public_profile(account, display_name='Toggle Name', visibility=VISIBILITY_ANONYMOUS)
+        persona.refresh_from_db()
+        persona.show_publicly = False
+        publish_video_visibility(persona)
+        persona.show_publicly = True
+        publish_video_visibility(persona)
+        persona.refresh_from_db()
+        account.refresh_from_db()
+        assert account.profile['video_public_visibility'] == 'public'
+        assert persona.profile['video_public_visibility'] == 'public'
+        assert persona.serialize_public()['profile']['display_name'] == 'Toggle Name'
+
+
+@pytest.mark.django_db
+def test_first_account_profile_save_keeps_persona_avatar(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='avatar-keep@example.com',
+            password='x',
+            fullname='Avatar Keep',
+        )
+        account.profile = {}
+        account.save(update_fields=['profile'])
+        token = encode_email(account.email)
+        avatar = {'url': 'https://example.invalid/kept.png'}
+        persona = _video_user(event, token, 'Avatar Name', account.email, show_publicly=True, avatar=avatar)
+        save_account_public_profile(account, display_name='Avatar Name', visibility='public')
+        account.refresh_from_db()
+        persona.refresh_from_db()
+        assert account.profile['avatar'] == avatar
+        assert persona.profile['avatar'] == avatar
+

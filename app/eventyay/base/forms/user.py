@@ -14,6 +14,7 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models import User
+from eventyay.base.video_public_profile import VISIBILITY_CHOICES
 from eventyay.common.forms.widgets import RichTextWidget
 from eventyay.common.image import validate_image
 from eventyay.common.text.rich_text import is_empty_rich_text
@@ -247,6 +248,26 @@ class UserSettingsForm(forms.ModelForm):
             self.instance.set_password(password1)
 
         return cleaned_data
+
+
+class PublicProfileSettingsForm(forms.Form):
+    display_name = forms.CharField(label=_('Display name'), max_length=200)
+    visibility = forms.ChoiceField(
+        label=_('Profile visibility'),
+        choices=VISIBILITY_CHOICES,
+        widget=forms.RadioSelect,
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        if user is not None and not self.is_bound:
+            # Local import: services.user imports models that import this form module.
+            from eventyay.base.services.user import account_public_profile_defaults
+
+            name, visibility = account_public_profile_defaults(user)
+            self.fields['display_name'].initial = name
+            self.fields['visibility'].initial = visibility
 
 
 class User2FADeviceAddForm(forms.Form):
