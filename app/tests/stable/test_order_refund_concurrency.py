@@ -487,7 +487,7 @@ def test_refund_paid_order_existing_external_refund_rejected_by_form_validation(
     )
     assert 'form' in resp.context
     assert 'partial_amount' in resp.context['form'].errors
-    assert b'The refund amount needs to be positive and less than 10.00.' in resp.content
+    assert b'The refund amount needs to be positive and no more than 10.00.' in resp.content
     with scope(event=env[0], organizer=env[0].organizer):
         assert list(env[2].refunds.values_list('amount', flat=True)) == [Decimal('4.00')]
 
