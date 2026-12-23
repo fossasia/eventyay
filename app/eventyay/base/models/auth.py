@@ -668,6 +668,7 @@ class User(
             locale=self.locale,
             user=self,
             sync_send=sync_send,
+            html_template='eventyay/email/forgot.html.jinja',
         )
 
     @property

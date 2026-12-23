@@ -634,7 +634,7 @@ def test_cfp_profile_view_prefills_and_honors_save_as_default_checkbox(
         event.save()
         SubmissionType.objects.get_or_create(event=event, defaults={'name': 'Talk'})
 
-    url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    url = f'{event.urls.user}?edit=1'
     get_response = authenticated_client.get(url)
     assert get_response.status_code == 200
     doc = BeautifulSoup(get_response.content, 'lxml')
@@ -675,7 +675,7 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     account_photo_name = user_with_defaults.profile_picture.name
     monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self, **kwargs: None)
 
-    url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    url = f'{event.urls.user}?edit=1'
     base_data = {'form': 'profile', 'fullname': 'Ana Speaker', 'biography': '<p>Speaker bio</p>'}
     response = authenticated_client.get(url)
     doc = BeautifulSoup(response.content, 'lxml')
