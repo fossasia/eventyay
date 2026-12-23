@@ -5,7 +5,9 @@ const DEFAULT_HANDLE_SELECTOR = '.dragsort-handle'
 
 const instances = new WeakMap()
 // Keyed by reorder URL so they survive lists being replaced and initialized again.
+// A pending save resolves to the order the server confirmed, or null if it is unknown.
 const pendingSaves = new Map()
+const failureRegions = new Map()
 const lastSavedAt = new Map()
 
 function csrfToken() {
@@ -86,7 +88,7 @@ function initGroup(lists, options) {
     let needsReload = false
     const form = lists[0].closest('form')
     const onSubmit = event => {
-        if (saving || needsReload) {
+        if (saving || needsReload || pendingSaves.has(url)) {
             event.preventDefault()
             return
         }
@@ -102,6 +104,7 @@ function initGroup(lists, options) {
     failure.setAttribute('role', 'alert')
     failure.hidden = true
     container.before(status, failure)
+    if (url) failureRegions.set(url, failure)
     const sortables = []
 
     async function moved(list, row, next) {
@@ -122,22 +125,23 @@ function initGroup(lists, options) {
         for (const sortable of sortables) sortable.option('disabled', true)
         list.setAttribute('aria-busy', 'true')
         let response
-        // A list initialized again after a DOM replacement must not race a save from its predecessor.
-        const request = () => fetch(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRFToken': csrfToken(),
-            },
-            body: JSON.stringify({ ids, previous }),
-            signal: AbortSignal.timeout(30000),
-            redirect: 'error',
-        })
+        let settle
         const pending = pendingSaves.get(url)
-        const save = pending ? pending.catch(() => {}).then(request) : request()
-        pendingSaves.set(url, save)
+        const completion = new Promise(resolve => { settle = resolve })
+        pendingSaves.set(url, completion)
         try {
-            response = await save
+            // A list initialized again after a DOM replacement continues from its predecessor's confirmed order.
+            if (pending) previous = (await pending) ?? previous
+            response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': csrfToken(),
+                },
+                body: JSON.stringify({ ids, previous }),
+                signal: AbortSignal.timeout(30000),
+                redirect: 'error',
+            })
             if (!response.ok) throw new Error(`HTTP ${response.status}`)
             let confirmedIds = ids
             if (version && response.status === 200) {
@@ -167,25 +171,28 @@ function initGroup(lists, options) {
             syncFormOrder(list)
             const uncertain = !response || response.ok || response.status >= 500
             const confirmed = response?.status >= 500 && !form ? await readSavedOrder(list, url) : null
+            // After a destroy and re-init, report through the alert that is still on the page.
+            const alert = failureRegions.get(url) ?? failure
             if (confirmed) {
                 previous = confirmed
-                failure.textContent = gettext('The save response could not be confirmed. The saved order is shown below.')
+                alert.textContent = gettext('The save response could not be confirmed. The saved order is shown below.')
             } else if (uncertain) {
                 needsReload = true
-                failure.textContent = gettext('The save could not be confirmed. Reload the page to check the saved order before making more changes.')
+                alert.textContent = gettext('The save could not be confirmed. Reload the page to check the saved order before making more changes.')
             } else {
-                failure.textContent = gettext('Could not save the new order. The previous order has been restored. Reload the page and try again.')
+                alert.textContent = gettext('Could not save the new order. The previous order has been restored. Reload the page and try again.')
             }
             handle.focus()
-            failure.hidden = false
-            failure.scrollIntoView({ block: 'center' })
+            alert.hidden = false
+            alert.scrollIntoView({ block: 'center' })
             try {
                 options.onSaveError?.({ list, url, ids, previousIds, error })
             } catch (callbackError) {
                 console.error('Drag-and-drop onSaveError callback failed', url, callbackError)
             }
         } finally {
-            if (pendingSaves.get(url) === save) pendingSaves.delete(url)
+            if (pendingSaves.get(url) === completion) pendingSaves.delete(url)
+            settle(needsReload ? null : previous)
             list.removeAttribute('aria-busy')
             if (!needsReload) {
                 for (const sortable of sortables) sortable.option('disabled', false)
@@ -247,6 +254,7 @@ function initGroup(lists, options) {
             }
             for (const sortable of sortables) sortable.destroy()
             form?.removeEventListener('submit', onSubmit)
+            if (failureRegions.get(url) === failure) failureRegions.delete(url)
             status.remove()
             failure.remove()
         },
@@ -257,14 +265,23 @@ function initGroup(lists, options) {
 function initDragAndDropLists(root = document, options = {}) {
     const groups = new Map()
     for (const list of collectLists(root)) {
-        if (instances.has(list)) continue
-        const key = list.dataset.dndUrl || list
-        if (!groups.has(key)) groups.set(key, [])
-        groups.get(key).push(list)
+        const url = list.dataset.dndUrl
+        const key = url || list
+        if (groups.has(key)) continue
+        // Lists sharing a URL share one saved order, so they are set up and torn down together,
+        // even when only some of them are inside `root`.
+        groups.set(key, url && list.isConnected
+            ? [...document.querySelectorAll(LIST_SELECTOR)].filter(other => other.dataset.dndUrl === url)
+            : [list])
     }
-    for (const lists of groups.values()) initGroup(lists, options)
+    for (const lists of groups.values()) {
+        if (lists.every(list => instances.has(list))) continue
+        for (const list of lists) instances.get(list)?.destroy()
+        initGroup(lists, options)
+    }
 }
 
+// Destroys every group with a list inside `root`, including its members outside `root`.
 function destroyDragAndDropLists(root = document) {
     for (const list of collectLists(root)) instances.get(list)?.destroy()
 }

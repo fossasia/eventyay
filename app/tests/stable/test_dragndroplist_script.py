@@ -154,11 +154,14 @@ def test_pending_move_uses_submitted_order_and_failed_move_rolls_back():
                 assert.equal(sortables, 0)
                 assert.equal(events.keydown, undefined)
                 initDragAndDropLists()
+                const savedAt = window.EventyayDragAndDrop.getLastSavedAt('/reorder')
+                assert.ok(savedAt > 0)
                 press(b, 'Home')
-                assert.ok(window.EventyayDragAndDrop.getLastSavedAt('/reorder') > 0)
                 assert.deepEqual(requests[5].sent, { previous: ['A', 'C', 'B'], ids: ['B', 'A', 'C'] })
+                assert.equal(window.EventyayDragAndDrop.getLastSavedAt('/reorder'), savedAt)
                 requests[5].resolve({ ok: true, status: 200, json: async () => ({ ids: ['X', 'A', 'C'] }) })
                 await tick()
+                assert.ok(window.EventyayDragAndDrop.getLastSavedAt('/reorder') > savedAt)
                 assert.equal(order(), 'XAC')
                 assert.equal(version.value, 'X,A,C')
 
@@ -170,6 +173,149 @@ def test_pending_move_uses_submitted_order_and_failed_move_rolls_back():
                 assert.equal(disabled, true)
                 assert.equal(requests.length, 7)
                 assert.match(feedback.at(-1).textContent, /Reload the page/)
+            }
+            test().catch(error => { console.error(error); process.exitCode = 1 })
+            """,
+            str(SCRIPT),
+        ],
+        check=True,
+        timeout=10,
+    )
+
+
+def test_reinitialized_group_waits_for_predecessor_save():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required for the drag-and-drop script test')
+
+    subprocess.run(
+        [
+            node,
+            '-e',
+            """
+            const assert = require('node:assert/strict')
+            const { readFileSync } = require('node:fs')
+            const { runInThisContext } = require('node:vm')
+
+            const alerts = []
+            function makeList(ids) {
+                const items = []
+                const events = {}
+                const list = {
+                    dataset: { dndUrl: '/reorder' },
+                    isConnected: true,
+                    items,
+                    events,
+                    querySelectorAll(selector) { return selector === '[data-dnd-url]' ? [] : items.slice() },
+                    matches(selector) { return selector === '[data-dnd-url]' },
+                    closest(selector) { return selector === 'form' ? form : null },
+                    before(...nodes) { alerts.push(nodes[1]) },
+                    addEventListener(type, fn) { events[type] = fn },
+                    removeEventListener(type, fn) { if (events[type] === fn) delete events[type] },
+                    hasAttribute() { return false },
+                    setAttribute() {},
+                    removeAttribute() {},
+                    insertBefore(row, next) {
+                        items.splice(items.indexOf(row), 1)
+                        items.splice(next ? items.indexOf(next) : items.length, 0, row)
+                    },
+                }
+                for (const id of ids) {
+                    const row = {
+                        dataset: { dndId: id },
+                        hasAttribute() { return false },
+                        querySelector() { return row.handle },
+                        insertAdjacentElement(where, item) {
+                            items.splice(items.indexOf(item), 1)
+                            items.splice(items.indexOf(this) + (where === 'afterend' ? 1 : 0), 0, item)
+                        },
+                        get nextSibling() { return items[items.indexOf(this) + 1] || null },
+                    }
+                    row.handle = { closest: selector => selector === '[data-dnd-id]' ? row : row.handle, focus() {} }
+                    items.push(row)
+                }
+                return list
+            }
+            const formEvents = {}
+            const form = {
+                addEventListener(type, fn) { formEvents[type] = fn },
+                removeEventListener(type, fn) { if (formEvents[type] === fn) delete formEvents[type] },
+            }
+            let lists = [makeList(['A', 'B']), makeList(['C', 'D'])]
+            globalThis.document = {
+                documentElement: { dataset: {} },
+                readyState: 'loading',
+                cookie: '',
+                addEventListener() {},
+                querySelectorAll(selector) { return selector === '[data-dnd-url]' ? lists : [] },
+                querySelector() { return null },
+                createElement() { return { setAttribute() {}, scrollIntoView() {}, remove() { this.removed = true } } },
+            }
+            globalThis.gettext = text => text
+            globalThis.interpolate = text => text
+            let sortables = 0
+            globalThis.Sortable = { create: () => {
+                sortables++
+                return { option() {}, destroy() { sortables-- } }
+            } }
+            globalThis.window = { location: { href: '/questions' } }
+            const requests = []
+            globalThis.fetch = (url, options) => new Promise(resolve => {
+                requests.push({ sent: JSON.parse(options.body), resolve })
+            })
+            const ids = list => list.items.map(row => row.dataset.dndId).join('')
+            const press = (list, index, key) => list.events.keydown({
+                key, target: list.items[index].handle, preventDefault() {},
+            })
+            const submit = () => {
+                let prevented = false
+                formEvents.submit({ preventDefault() { prevented = true } })
+                return prevented
+            }
+            const tick = () => new Promise(resolve => setImmediate(resolve))
+
+            async function test() {
+                runInThisContext(readFileSync(process.argv[1], 'utf8'))
+                const api = window.EventyayDragAndDrop
+
+                // Initializing one list sets up every list that shares its URL.
+                api.initDragAndDropLists(lists[0])
+                assert.equal(sortables, 2)
+                assert.ok(lists[1].events.keydown)
+                api.initDragAndDropLists(lists[1])
+                assert.equal(sortables, 2)
+
+                press(lists[1], 1, 'ArrowUp')
+                assert.deepEqual(requests[0].sent, { previous: ['A', 'B', 'C', 'D'], ids: ['A', 'B', 'D', 'C'] })
+                assert.equal(submit(), true)
+
+                // The second list is replaced from markup rendered before the save finished.
+                api.destroyDragAndDropLists(lists[0])
+                assert.equal(sortables, 0)
+                assert.equal(lists[1].events.keydown, undefined)
+                lists = [lists[0], makeList(['C', 'D'])]
+                api.initDragAndDropLists(lists[1])
+                assert.equal(sortables, 2)
+                assert.equal(submit(), true)
+
+                press(lists[0], 1, 'ArrowUp')
+                await tick()
+                assert.equal(requests.length, 1)
+                requests[0].resolve({ ok: true, status: 204 })
+                await tick()
+                await tick()
+                assert.equal(requests.length, 2)
+                assert.deepEqual(requests[1].sent, { previous: ['A', 'B', 'D', 'C'], ids: ['B', 'A', 'C', 'D'] })
+
+                requests[1].resolve({ ok: false, status: 409 })
+                await tick()
+                await tick()
+                assert.equal(ids(lists[0]), 'AB')
+                const live = alerts.filter(alert => !alert.removed)
+                assert.equal(live.length, 1)
+                assert.equal(live[0].hidden, false)
+                assert.match(live[0].textContent, /previous order has been restored/)
+                assert.equal(submit(), false)
             }
             test().catch(error => { console.error(error); process.exitCode = 1 })
             """,
