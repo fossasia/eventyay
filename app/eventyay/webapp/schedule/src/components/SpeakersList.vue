@@ -1299,8 +1299,8 @@ export default {
 			&:hover
 				text-decoration: underline
 	&:not(.is-embedded)
-		.speakers-details .featured-speaker-column
-			max-width: calc((100% - (18px * (var(--speaker-capacity, 4) - 1))) / var(--speaker-capacity, 4))
+		.speakers-details .featured-speaker-row
+			grid-template-columns: unquote('repeat(var(--speaker-columns, 4), minmax(0, min(400px, calc((100% - (18px * (var(--speaker-capacity, 4) - 1))) / var(--speaker-capacity, 4)))))')
 	.speaker-card
 		display: flex
 		align-items: flex-start
@@ -1417,14 +1417,13 @@ export default {
 			min-width: 0
 			max-width: 100%
 			gap: 12px
-		.speakers-details .featured-speaker-row
+		.speakers-details .featured-speaker-row,
+		&:not(.is-embedded) .speakers-details .featured-speaker-row
 			gap: 12px
 			grid-template-columns: repeat(var(--speaker-columns, 1), minmax(0, 1fr))
 			justify-content: center
 		.speakers-details .featured-speaker-column
 			min-width: 0
-			max-width: 100%
-		&:not(.is-embedded) .speakers-details .featured-speaker-column
 			max-width: 100%
 		.speakers-details .featured-speaker-card
 			min-width: 0
