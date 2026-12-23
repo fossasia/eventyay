@@ -836,7 +836,7 @@ input.password_strength {
       max-width: calc(100% - 4px);
       white-space: normal;
       word-break: normal;
-      overflow-wrap: anywhere;
+      overflow-wrap: break-word;
       border-radius: var(--size-border-radius);
       color: var(--color-text-input);
       background-color: var(--color-bg);
@@ -926,12 +926,12 @@ input.password_strength {
   .choices__list.choices__list--dropdown {
     /* Keep normal word boundaries and grow beyond narrow filter fields. */
     width: max-content;
-    min-width: min(100%, var(--dropdown-max-width, calc(100vw - 16px)));
-    max-width: min(36rem, var(--dropdown-max-width, calc(100vw - 16px)));
+    min-width: min(100%, var(--dropdown-max-width, calc(100vw - 32px)));
+    max-width: min(36rem, var(--dropdown-max-width, calc(100vw - 32px)));
     inset-inline-start: 0;
     white-space: normal;
     word-break: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     z-index: 500;
     border-bottom-right-radius: var(--size-border-radius);
     border-bottom-left-radius: var(--size-border-radius);

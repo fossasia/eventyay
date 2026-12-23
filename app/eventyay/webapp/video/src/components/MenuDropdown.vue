@@ -66,8 +66,8 @@ export default {
 		z-index: 850
 		display: flex
 		flex-direction: column
-		min-width: unquote('min(240px, calc(100vw - 16px))')
-		max-width: calc(100vw - 16px)
+		min-width: unquote('min(240px, calc(100vw - 32px))')
+		max-width: calc(100vw - 32px)
 		max-height: calc(100dvh - 16px)
 		overflow-y: auto
 		box-sizing: border-box
@@ -80,7 +80,7 @@ export default {
 			padding: 6px 16px
 			white-space: normal
 			word-break: normal
-			overflow-wrap: anywhere
+			overflow-wrap: break-word
 			user-select: none
 			&:not(.divider)
 				cursor: pointer

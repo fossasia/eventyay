@@ -8,11 +8,28 @@
 const GLOBAL_INIT_FLAG = 'eventyayDropdownGlobalInit';
 const initializedDropdowns = new WeakSet();
 
+const VIEWPORT_PADDING = 8;
+
+const syncDropdownMaxWidth = function() {
+    const maxWidth = Math.max(0, document.documentElement.clientWidth - 2 * VIEWPORT_PADDING);
+    document.documentElement.style.setProperty('--dropdown-max-width', `${maxWidth}px`);
+    return maxWidth;
+};
+
+const isVisibleMenu = function(menu) {
+    const style = window.getComputedStyle(menu);
+    if (style.display === 'none' || style.visibility === 'hidden') {
+        return false;
+    }
+    return menu.getBoundingClientRect().width > 0;
+};
+
 const fitOpenDropdowns = function() {
+    const maxWidth = syncDropdownMaxWidth();
     const viewportWidth = document.documentElement.clientWidth;
     // A classic scrollbar can occupy the left edge in RTL documents.
     const viewportLeft = document.documentElement.getBoundingClientRect().left;
-    const padding = 8;
+    const padding = VIEWPORT_PADDING;
     document.querySelectorAll('.dropdown-viewport-shifted').forEach(function(menu) {
         menu.classList.remove('dropdown-viewport-shifted');
         menu.style.removeProperty('--dropdown-viewport-left');
@@ -25,24 +42,35 @@ const fitOpenDropdowns = function() {
         '.select2-container--open > .select2-dropdown',
         '.twitter-typeahead > :is(.tt-menu, .tt-dropdown-menu)',
     ].join(',')).forEach(function(menu) {
-        menu.style.setProperty('--dropdown-max-width', `${viewportWidth - 2 * padding}px`);
+        menu.style.setProperty('--dropdown-max-width', `${maxWidth}px`);
         if (menu.classList.contains('select2-dropdown')) {
-            menu.style.setProperty('--select2-field-width', menu.style.width || '0px');
+            const fieldWidth = menu.style.getPropertyValue('--select2-field-width')
+                || (menu.style.width && menu.style.width !== 'max-content' ? menu.style.width : '0px');
+            menu.style.setProperty('--select2-field-width', fieldWidth);
+            // Override Select2's inline field width without a CSS !important rule.
+            menu.style.width = 'max-content';
+        }
+        if (!isVisibleMenu(menu)) {
+            if (menu.matches('.select2-dropdown, .tt-menu, .tt-dropdown-menu')) {
+                menuResizeObserver.unobserve(menu);
+            }
+            return;
         }
         if (menu.matches('.select2-dropdown, .tt-menu, .tt-dropdown-menu')) {
             menuResizeObserver.observe(menu);
         }
         const rect = menu.getBoundingClientRect();
-        if (!rect.width) return;
-        // Select2 positioned the wrapper before wrapping changed the results height.
+        // After wrapping, keep an above-field Select2 menu aligned to the control.
         if (menu.classList.contains('select2-dropdown--above')) {
             const id = menu.querySelector('.select2-results__options[id]')?.id;
             const field = id && document.querySelector(`.select2-selection[aria-owns="${CSS.escape(id)}"]`)
                 ?.closest('.select2-container');
             if (field) {
                 const wrapper = menu.parentElement;
-                const delta = field.getBoundingClientRect().top - rect.bottom;
-                wrapper.style.top = `${wrapper.offsetTop + delta}px`;
+                const delta = field.getBoundingClientRect().top - menu.getBoundingClientRect().bottom;
+                if (Math.abs(delta) >= 1) {
+                    wrapper.style.top = `${wrapper.offsetTop + delta}px`;
+                }
             }
         }
         const rightLimit = viewportLeft + viewportWidth - padding;
@@ -159,7 +187,10 @@ const ensureGlobalListeners = function() {
             scheduleDropdownFit();
         }
     });
-    window.addEventListener('resize', scheduleDropdownFit);
+    window.addEventListener('resize', function() {
+        syncDropdownMaxWidth();
+        scheduleDropdownFit();
+    });
 
     document.addEventListener('keydown', function(event) {
         if (event.key !== 'Escape' && event.key !== 'Esc') return;
@@ -168,6 +199,7 @@ const ensureGlobalListeners = function() {
 };
 
 const initDropdowns = function() {
+    syncDropdownMaxWidth();
     ensureGlobalListeners();
 
     document.querySelectorAll('details.dropdown').forEach(function(dropdown) {

@@ -38,8 +38,8 @@ export default {
   left: 0;
   right: 0;
   width: 100%;
-  max-width: calc(100vw - 16px);
-  min-width: min(400px, calc(100vw - 16px));
+  max-width: calc(100vw - 32px);
+  min-width: min(400px, calc(100vw - 32px));
   border: 1px solid rgba(0, 0, 0, 0.38);
   background-color: #fff;
   z-index: 1000;
@@ -47,7 +47,7 @@ export default {
   overflow-y: auto;
   padding-bottom: 10px;
   word-break: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .dropdown-content .checkbox-line {
   margin: 8px;
@@ -71,16 +71,16 @@ export default {
   min-width: 0;
   white-space: normal;
   word-break: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   text-align: left;
 }
 
 @media (max-width: 480px) {
   .dropdown-content {
-    width: min(350px, calc(100vw - 16px));
+    width: min(350px, calc(100vw - 32px));
     left: 8px;
     right: auto;
-    max-width: calc(100vw - 16px);
+    max-width: calc(100vw - 32px);
     min-width: 0;
     margin-left: 0;
     position: fixed;

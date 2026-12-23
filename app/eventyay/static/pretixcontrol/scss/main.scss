@@ -38,7 +38,7 @@
     .select2-results__group {
         white-space: normal;
         word-break: normal;
-        overflow-wrap: anywhere;
+        overflow-wrap: break-word;
         text-overflow: clip;
     }
 
@@ -47,10 +47,10 @@
     }
 
     .select2-dropdown {
-        // Select2 writes the field width inline. Keep it as a floor for short results.
-        width: max-content !important;
-        min-width: unquote("min(var(--select2-field-width, 0px), var(--dropdown-max-width, calc(100vw - 16px)))");
-        max-width: var(--dropdown-max-width, calc(100vw - 16px));
+        // Select2 writes the field width inline; dropdown.js replaces that with max-content.
+        width: max-content;
+        min-width: unquote("min(var(--select2-field-width, 0px), var(--dropdown-max-width, calc(100vw - 32px)))");
+        max-width: var(--dropdown-max-width, calc(100vw - 32px));
     }
 }
 
@@ -365,7 +365,7 @@ p.bigger {
         width: 100%;
         white-space: normal;
         word-break: normal;
-        overflow-wrap: anywhere;
+        overflow-wrap: break-word;
     }
 }
 

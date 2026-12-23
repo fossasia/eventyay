@@ -656,7 +656,7 @@ onBeforeUnmount(() => {
 		font-weight: 400
 		white-space: normal
 		word-break: normal
-		overflow-wrap: anywhere
+		overflow-wrap: break-word
 		color: var(--clr-primary, #2185d0)
 		cursor: pointer
 		text-decoration: none
@@ -936,7 +936,7 @@ onBeforeUnmount(() => {
 				text-decoration: none
 				white-space: normal
 				word-break: normal
-				overflow-wrap: anywhere
+				overflow-wrap: break-word
 				transition: color 0.15s ease-in-out, background-color 0.15s ease-in-out
 				i
 					flex: 0 0 auto
@@ -1032,12 +1032,12 @@ onBeforeUnmount(() => {
 			position: static
 		.language-dropdown
 			right: 8px
-			max-width: calc(100vw - 16px)
+			max-width: calc(100vw - 32px)
 			box-sizing: border-box
 		.user-section
 			.profile-dropdown
 				right: 4px
-				max-width: calc(100vw - 20px)
+				max-width: calc(100vw - 32px)
 				box-sizing: border-box
 				.profile-submenu
 					position: static

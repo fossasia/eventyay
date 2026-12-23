@@ -246,7 +246,7 @@ export default {
 			min-width: 0
 			white-space: normal
 			word-break: normal
-			overflow-wrap: anywhere
+			overflow-wrap: break-word
 			color: var(--clr-text-primary, #1e293b)
 		.mdi-menu-down
 			flex-shrink: 0
@@ -268,7 +268,7 @@ ul.language-menu
 	overflow-y: auto
 	max-height: 200px
 	width: max-content
-	max-width: calc(100vw - 16px)
+	max-width: calc(100vw - 32px)
 	background: var(--clr-surface, #ffffff)
 	border: 1px solid var(--clr-grey-300, #cbd5e1)
 	border-radius: 5px
@@ -293,7 +293,7 @@ ul.language-menu
 		background: transparent
 		white-space: normal
 		word-break: normal
-		overflow-wrap: anywhere
+		overflow-wrap: break-word
 		cursor: pointer
 		border-radius: 4px
 		&:hover,

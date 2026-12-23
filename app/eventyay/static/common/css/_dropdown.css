@@ -2,11 +2,28 @@ details.dropdown {
   position: relative;
 }
 
+/* Shared label wrapping: keep words intact unless a single word cannot fit. */
+details.dropdown .dropdown-content .dropdown-item,
+details.dropdown .dropdown-content a.dropdown-item,
+details.dropdown .dropdown-content button.dropdown-item {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
 /* Use layout positioning rather than a transform, which can leave the
-   original overflow area and create a horizontal scrollbar. */
-.dropdown-viewport-shifted {
-  left: var(--dropdown-viewport-left) !important;
-  right: auto !important;
+   original overflow area and create a horizontal scrollbar.
+   Specificity beats right-aligned header and directional panel rules. */
+details.dropdown[open] > .dropdown-content.dropdown-viewport-shifted,
+.presale-sticky-tabs .header-row-right details.dropdown[open] > .dropdown-content.dropdown-viewport-shifted,
+.choices.is-open > .choices__list--dropdown.dropdown-viewport-shifted,
+.searchable-select.is-open > .searchable-select__panel.dropdown-viewport-shifted,
+.open > .dropdown-menu.dropdown-viewport-shifted,
+.select2-container--open > .select2-dropdown.dropdown-viewport-shifted,
+.twitter-typeahead > .tt-menu.dropdown-viewport-shifted,
+.twitter-typeahead > .tt-dropdown-menu.dropdown-viewport-shifted {
+  left: var(--dropdown-viewport-left);
+  right: auto;
 }
 
 details.dropdown.fix-height {
@@ -50,9 +67,9 @@ details.dropdown[open]:not(.details-open) .dropdown-content {
 details.dropdown .dropdown-content {
   position: absolute;
   top: 100%;
-  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 16px)));
+  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 32px)));
   width: max-content;
-  max-width: min(400px, var(--dropdown-max-width, calc(100vw - 16px)));
+  max-width: min(400px, var(--dropdown-max-width, calc(100vw - 32px)));
   max-height: 50vh;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -72,8 +89,8 @@ details.dropdown .dropdown-content {
 }
 
 #user-dropdown {
-  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 16px)));
-  max-width: min(400px, var(--dropdown-max-width, calc(100vw - 16px)));
+  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 32px)));
+  max-width: min(400px, var(--dropdown-max-width, calc(100vw - 32px)));
   width: max-content;
 }
 
@@ -105,7 +122,7 @@ details.dropdown .dropdown-content {
     padding: 4px 16px;
     white-space: normal;
     word-break: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     color: var(--color-grey-dark);
     text-decoration: none;
     transition:
@@ -285,9 +302,9 @@ details.dropdown .dropdown-content {
 .presale-sticky-tabs .header-row-right #user-dropdown,
 .presale-sticky-tabs .header-row-right #locale-dropdown,
 .presale-sticky-tabs .header-row-right #event-hub-menu {
-  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 16px)));
+  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 32px)));
   width: max-content;
-  max-width: var(--dropdown-max-width, calc(100vw - 16px));
+  max-width: var(--dropdown-max-width, calc(100vw - 32px));
 }
 
 /* Follow the event theme so light navigation text stays readable on dark designs. */
@@ -337,7 +354,7 @@ details.dropdown .dropdown-content button.dropdown-item {
   min-width: 0;
   white-space: normal;
   word-break: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   color: var(--dropdown-item-accent);
   text-decoration: none;
   transition:
@@ -847,8 +864,8 @@ nav.navbar #language-dropdown .dropdown-content .dropdown-item.active {
 .navbar-inverse details.dropdown .dropdown-content,
 .navbar details.dropdown .dropdown-content,
 nav.navbar details.dropdown .dropdown-content {
-  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 16px)));
-  max-width: min(400px, var(--dropdown-max-width, calc(100vw - 16px)));
+  min-width: min(160px, var(--dropdown-max-width, calc(100vw - 32px)));
+  max-width: min(400px, var(--dropdown-max-width, calc(100vw - 32px)));
   width: max-content;
   padding: 0;
   margin-top: 8px;
@@ -884,7 +901,7 @@ nav.navbar details.dropdown .dropdown-content button.dropdown-item {
   min-width: 0;
   white-space: normal;
   word-break: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   color: var(--dropdown-item-accent, var(--color-primary, #2185d0));
   text-decoration: none;
 }

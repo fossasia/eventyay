@@ -33,7 +33,7 @@ export default {
   overflow-y: auto;
   white-space: normal;
   word-break: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .dropdown-content .checkbox-line {
   margin: 8px;

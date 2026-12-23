@@ -203,7 +203,7 @@ export default {
 	.provider-menu
 		display: flex
 		flex-direction: column
-		min-width: unquote('min(220px, calc(100vw - 16px))')
+		min-width: unquote('min(220px, calc(100vw - 32px))')
 		position: relative
 		z-index: 1200
 	.provider-option
@@ -220,7 +220,7 @@ export default {
 		text-align: left
 		white-space: normal
 		word-break: normal
-		overflow-wrap: anywhere
+		overflow-wrap: break-word
 		cursor: pointer
 		&:hover,
 		&:focus

@@ -9,6 +9,7 @@ import sass
 
 
 STATIC = Path(__file__).resolve().parents[2] / 'eventyay/static'
+CONTROL_CSS = sass.compile(filename=str(STATIC / 'pretixcontrol/scss/main.scss'))
 LABELS = (
     'Confirmed speakers',
     'Missing biography',
@@ -16,6 +17,58 @@ LABELS = (
     'Non-accepted submitters',
     'Fehlende Angaben zur Sprecherbiografie',
 )
+MACOS_CHROME = Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+WRAP_FILES = (
+    STATIC / 'common/css/_dropdown.css',
+    STATIC / 'common/css/_forms.css',
+    STATIC / 'common/css/searchable-select.css',
+    STATIC / 'pretixbase/scss/_theme.scss',
+    STATIC / 'pretixcontrol/scss/_sb-admin-2.scss',
+    STATIC / 'pretixcontrol/scss/main.scss',
+    STATIC / 'typeahead/typeahead.scss',
+)
+
+
+def find_browser() -> str | None:
+    for name in ('google-chrome', 'chromium', 'chrome.exe', 'google-chrome-stable'):
+        browser = shutil.which(name)
+        if browser:
+            return browser
+    if MACOS_CHROME.exists():
+        return str(MACOS_CHROME)
+    return None
+
+
+def test_dropdown_wrapping_css_keeps_words_intact() -> None:
+    dropdown_css = (STATIC / 'common/css/_dropdown.css').read_text(encoding='utf-8')
+    assert 'overflow-wrap: break-word' in dropdown_css
+    shifted_rule = dropdown_css.split('dropdown-viewport-shifted {', 1)[1].split('}', 1)[0]
+    assert 'left: var(--dropdown-viewport-left)' in shifted_rule
+    assert '!important' not in shifted_rule
+    main_scss = (STATIC / 'pretixcontrol/scss/main.scss').read_text(encoding='utf-8')
+    select2_block = main_scss.split('.select2-dropdown {', 1)[1].split('}', 1)[0]
+    assert 'width: max-content' in select2_block
+    assert '!important' not in select2_block
+    assert '--select2-field-width' in CONTROL_CSS
+    wrapping_selectors = (
+        'select2-selection__rendered',
+        'select2-results__option',
+        'event-name-full',
+        'dropdown-menu:where',
+        'tt-suggestion',
+        'choices__item',
+        'searchable-select__value',
+        'dropdown-item',
+    )
+    for path in WRAP_FILES:
+        text = path.read_text(encoding='utf-8')
+        assert '100vw - 16px' not in text, path.name
+        if path.name == 'main.scss':
+            for block in text.split('}'):
+                if any(token in block for token in wrapping_selectors):
+                    assert 'overflow-wrap: anywhere' not in block, path.name
+            continue
+        assert 'overflow-wrap: anywhere' not in text, path.name
 
 
 @pytest.mark.parametrize(
@@ -23,7 +76,7 @@ LABELS = (
     [(320, 'ltr', 1), (1024, 'ltr', 1), (320, 'rtl', 1), (1024, 'ltr', 1.5), (640, 'rtl', 2)],
 )
 def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direction: str, zoom: float) -> None:
-    browser = shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('chrome.exe')
+    browser = find_browser()
     if browser is None:
         pytest.skip('Chrome or Chromium is required for the dropdown layout test')
 
@@ -44,9 +97,7 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
         'common/css/searchable-select.css',
     )
     styles = ''.join(f'<link rel="stylesheet" href="{(STATIC / path).as_uri()}">' for path in stylesheet_paths)
-    (tmp_path / 'control.css').write_text(
-        sass.compile(filename=str(STATIC / 'pretixcontrol/scss/main.scss')), encoding='utf-8'
-    )
+    (tmp_path / 'control.css').write_text(CONTROL_CSS, encoding='utf-8')
     fixture = tmp_path / 'dropdowns.html'
     fixture.write_text(
         f"""<!doctype html>
@@ -335,3 +386,17 @@ def test_dropdown_labels_wrap_and_fit_viewport(tmp_path: Path, width: int, direc
         timeout=30,
     )
     assert '<body>Dropdown layout checks passed</body>' in result.stdout, result.stdout
+
+
+def test_video_dropdown_sources_wrap_labels() -> None:
+    video_root = Path(__file__).resolve().parents[2] / 'eventyay/webapp/video/src/components'
+    for name in (
+        'AppBar.vue',
+        'AppDropdownContent.vue',
+        'AudioTranslationDropdown.vue',
+        'MenuDropdown.vue',
+        'VideoProviderDropdown.vue',
+    ):
+        text = (video_root / name).read_text(encoding='utf-8')
+        assert 'overflow-wrap: break-word' in text, name
+        assert 'overflow-wrap: anywhere' not in text, name
