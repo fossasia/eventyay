@@ -7,6 +7,7 @@ from urllib.parse import quote
 import webauthn
 from django.conf import settings
 from django.contrib import messages
+from django.db import DataError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -60,11 +61,14 @@ class ReauthView(TemplateView):
         if 'webauthn_challenge' in self.request.session and r.startswith('{'):
             challenge = self.request.session['webauthn_challenge']
 
-            resp = json.loads(r)
             try:
+                resp = json.loads(r)
                 devices = [WebAuthnDevice.objects.get(user=self.request.user, credential_id=resp.get('id'))]
             except WebAuthnDevice.DoesNotExist:
                 devices = U2FDevice.objects.filter(user=self.request.user)
+            except (ValueError, RecursionError, DataError):
+                # The response can't be read, so treat it as a failed key.
+                devices = []
 
             for d in devices:
                 credential_current_sign_count = d.sign_count if isinstance(d, WebAuthnDevice) else 0
