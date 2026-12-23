@@ -325,7 +325,7 @@ def test_reinitialized_group_waits_for_predecessor_save():
                 await tick()
                 assert.equal(live[0].hidden, true)
 
-                // Detached root initializes every same-URL list within it.
+                // Detached root initializes every same-URL list within it, and connecting it later regroups them.
                 const d1 = makeList(['X', 'Y'])
                 const d2 = makeList(['Z', 'W'])
                 d1.isConnected = false
@@ -334,8 +334,18 @@ def test_reinitialized_group_waits_for_predecessor_save():
                 api.initDragAndDropLists(detachedRoot)
                 assert.equal(sortables, 4)
                 assert.ok(d1.events.keydown && d2.events.keydown)
-                api.destroyDragAndDropLists(detachedRoot)
-                assert.equal(sortables, 2)
+                d1.isConnected = true
+                d2.isConnected = true
+                lists = [...lists, d1, d2]
+                api.initDragAndDropLists(document)
+                assert.equal(sortables, 4)
+                press(d1, 1, 'ArrowUp')
+                await tick()
+                assert.deepEqual(requests[3].sent.ids, ['B', 'A', 'C', 'D', 'Y', 'X', 'Z', 'W'])
+                requests[3].resolve({ ok: true, status: 204 })
+                await tick()
+                api.destroyDragAndDropLists(document)
+                assert.equal(sortables, 0)
             }
             test().catch(error => { console.error(error); process.exitCode = 1 })
             """,

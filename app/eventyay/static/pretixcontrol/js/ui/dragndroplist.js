@@ -246,6 +246,7 @@ function initGroup(lists, options) {
     }
 
     const group = {
+        lists,
         destroy() {
             for (const [list, onFocusIn, onKeyDown] of listeners) {
                 list.removeEventListener('focusin', onFocusIn)
@@ -275,7 +276,8 @@ function initDragAndDropLists(root = document, options = {}) {
         groups.set(key, url ? candidates.filter(other => other.dataset.dndUrl === url) : [list])
     }
     for (const lists of groups.values()) {
-        if (lists.every(list => instances.has(list))) continue
+        const group = instances.get(lists[0])
+        if (group && group.lists.length === lists.length && lists.every(list => instances.get(list) === group)) continue
         for (const list of lists) instances.get(list)?.destroy()
         initGroup(lists, options)
     }
