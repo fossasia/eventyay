@@ -159,7 +159,7 @@ aside.c-organiser-sidebar(
 							)
 								span.mdi(aria-hidden="true", :class="call && call.channel === channel.id ? 'mdi-video-outline' : 'mdi-account-outline'")
 								span.dm-name {{ getDMChannelName(channel) }}
-								span.notifications(v-if="getUnreadCount(channel.id)") {{ getUnreadCount(channel.id) }}
+								span.notifications(v-if="getUnreadCount(channel.id)") {{ getUnreadBadge(channel.id) }}
 							button.nav-link.nav-link-second-level.nav-link-add(type="button", @click.prevent="showDMCreationPrompt = true; onNavClick()")
 								span.mdi.mdi-plus(aria-hidden="true")
 								span {{ $t('New Message') }}
@@ -200,6 +200,7 @@ import api from 'lib/api'
 import { inferRoomType, isChatManagedRoom } from 'lib/room-types'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
 import CreateDmPrompt from 'components/CreateDmPrompt'
+import { formatUnreadCount } from 'lib/unread-count'
 
 export default {
 	name: 'OrganiserSidebar',
@@ -368,6 +369,9 @@ export default {
 		},
 		getUnreadCount(channelId) {
 			return this.notificationCount ? this.notificationCount(channelId) : 0
+		},
+		getUnreadBadge(channelId) {
+			return formatUnreadCount(this.getUnreadCount(channelId))
 		},
 		hasUnreadMessages(channelId) {
 			return this.getUnreadCount(channelId) > 0
