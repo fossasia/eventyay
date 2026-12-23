@@ -353,7 +353,23 @@ def test_stored_answers_boolean_checked_hides_false_child(env):
 
 
 @pytest.mark.django_db
-def test_stored_answers_multi_checkbox_selected_option_matches(env):
+def test_question_label_sanitizes_html(env):
+    raw_label = '<b>Bold HTML</b> <span style="color:red" onclick="alert(1)">Styled</span><script>alert(1)</script>'
+    with scopes_disabled():
+        question = env['event'].questions.create(
+            question=raw_label,
+            type=Question.TYPE_STRING,
+            required=False,
+        )
+        env['product'].questions.add(question)
+        _add_to_ask(env['product'], question)
+
+    form = _build_form(env, {})
+    rendered = form.as_p()
+    assert '<b>Bold HTML</b>' in rendered
+    assert '<script>' not in rendered
+    assert 'onclick=' not in rendered
+    assert 'style="color:red"' not in rendered
     with scopes_disabled():
         parent = env['event'].questions.create(
             question='Workshops?',

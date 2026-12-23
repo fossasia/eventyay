@@ -62,7 +62,7 @@ from eventyay.base.settings import (
     PERSON_NAME_SCHEMES,
     PERSON_NAME_TITLE_GROUPS,
 )
-from eventyay.base.templatetags.rich_text import rich_text
+from eventyay.base.templatetags.rich_text import rich_text, rich_text_snippet
 from eventyay.consts import SizeKey
 from eventyay.common.forms.other_choice import OtherChoice, clear_hidden_other_error, with_other_choice
 from eventyay.control.forms import ExtFileField, SplitDateTimeField
@@ -586,7 +586,7 @@ class BaseQuestionsForm(forms.Form):
             initial = answers[0] if answers else None
             tz = ZoneInfo(event.settings.timezone)
             help_text = rich_text(q.help_text)
-            label = mark_safe(q.question)
+            label = rich_text_snippet(q.question)
             required = q.required and not self.all_optional
             if q.type == Question.TYPE_BOOLEAN:
                 if q.required:
