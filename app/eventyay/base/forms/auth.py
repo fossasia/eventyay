@@ -234,7 +234,7 @@ class PasswordRecoverForm(forms.Form):
         password1 = self.cleaned_data.get('password', '')
         try:
             user = User.objects.get(id=self.user_id)
-        except User.DoesNotExist:
+        except (User.DoesNotExist, ValueError):
             user = None
         validate_password_complexity(password1)
         if validate_password(password1, user=user) is not None:

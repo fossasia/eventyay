@@ -403,7 +403,7 @@ class Recover(TemplateView):
             return redirect(get_safe_next(request))
         try:
             user = User.objects.get(id=self.request.GET.get('id'), auth_backend='native')
-        except User.DoesNotExist:
+        except (User.DoesNotExist, ValueError):
             return self.invalid('unknownuser')
         if not default_token_generator.check_token(user, self.request.GET.get('token')):
             return self.invalid('invalid')
@@ -417,7 +417,7 @@ class Recover(TemplateView):
         if self.form.is_valid():
             try:
                 user = User.objects.get(id=self.request.GET.get('id'), auth_backend='native')
-            except User.DoesNotExist:
+            except (User.DoesNotExist, ValueError):
                 return self.invalid('unknownuser')
             if not default_token_generator.check_token(user, self.request.GET.get('token')):
                 return self.invalid('invalid')
