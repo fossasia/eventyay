@@ -139,16 +139,15 @@ def test_guest_order_is_accessible_after_registering_with_same_email(client, eve
     assert not address.verified
     confirmation_url = reverse('account_confirm_email', args=[EmailConfirmationHMAC(address).key])
     confirmation_response = client.post(confirmation_url, secure=True, follow=True)
-    assert confirmation_response.request['PATH_INFO'] == reverse('auth.login')
+    # Confirming in the browser used for signup signs the user in.
+    assert confirmation_response.request['PATH_INFO'] == '/common/'
+    assert confirmation_response.context['user'].is_authenticated
     confirmation_page = BeautifulSoup(confirmation_response.content, 'html.parser')
     notices = [notice.get_text(strip=True) for notice in confirmation_page.select('.flash-message-text')]
     assert f'You have confirmed {email}.' in notices
     assert sent_notice not in notices
     address.refresh_from_db()
     assert address.verified
-    assert client.post(
-        reverse('auth.login'), {'email': email, 'password': 'unique-password-776!'}, secure=True
-    ).status_code == 302
     assert order.code in client.get(reverse('eventyay_common:orders'), secure=True).content.decode()
     assert client.get(f'{event_url}order/{order.code}/{order.secret}/', secure=True).status_code == 200
 
