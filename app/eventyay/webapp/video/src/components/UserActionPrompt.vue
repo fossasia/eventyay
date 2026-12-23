@@ -6,7 +6,7 @@ prompt.c-user-action-prompt(@close="$emit('close')", :class="[`action-${action}`
 		.user
 			avatar(:user="user", :size="64")
 			.display-name
-				| {{ user.profile.display_name }}
+				| {{ user.profile.display_name || user.email || user.id }}
 				.ui-badge(v-for="badge in user.badges") {{ badge }}
 		.explanation {{ explanationText }}
 		.actions
