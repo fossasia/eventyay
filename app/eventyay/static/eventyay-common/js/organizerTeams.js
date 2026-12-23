@@ -1,8 +1,9 @@
 import { initEventTrackSelectors } from '../../common/js/eventTrackSelector.js';
 import { cleanupTrackLimits, initAllTrackLimits } from '../../common/js/teamTrackLimits.js';
-import { applyTeamSectionUpdate, dynamicSectionSelector } from './teamPanelUpdate.js';
 
 const PANEL_HEADER = 'X-Team-Panel-Update';
+const DYNAMIC_SECTION_SELECTORS = ['.team-members-form', '.team-token-form'];
+const TEAM_META_SELECTOR = '[data-team-meta]';
 const teamPendingQueues = new Map();
 const panelCollapseObservers = new WeakMap();
 const tokenCreateInFlight = new Set();
@@ -117,6 +118,27 @@ function reinitPanelWidgets(root) {
     }
     initAllTrackLimits(root);
     initEventTrackSelectors(root);
+}
+
+export function dynamicSectionSelector(form) {
+    return DYNAMIC_SECTION_SELECTORS.find((selector) => form?.matches?.(selector)) || null;
+}
+
+export function applyTeamSectionUpdate(root, fresh, sectionSelector) {
+    if (!root || !fresh || !sectionSelector) {
+        return false;
+    }
+    const pairs = [TEAM_META_SELECTOR, sectionSelector].map((selector) => [
+        root.querySelector(selector),
+        fresh.querySelector(selector),
+    ]);
+    if (pairs.some(([current, next]) => !current || !next)) {
+        return false;
+    }
+    for (const [current, next] of pairs) {
+        current.replaceWith(next);
+    }
+    return true;
 }
 
 function parseTeamPanel(html) {
@@ -369,5 +391,7 @@ function bindDynamicForms(scope) {
     }
 }
 
-document.querySelectorAll('[data-team-panel-root]').forEach(bindPanelCollapseHandlers);
-bindDynamicForms(document);
+if (typeof document !== 'undefined') {
+    document.querySelectorAll('[data-team-panel-root]').forEach(bindPanelCollapseHandlers);
+    bindDynamicForms(document);
+}

@@ -229,9 +229,14 @@ def test_teams_panel_renders_confirmation_metadata_and_dialogs(organizer_client,
     assert 'data-confirm-title="Revoke API token"' in html
 
 
-TEAM_PANEL_UPDATE_JS = Path(eventyay.__file__).parent / 'static' / 'eventyay-common' / 'js' / 'teamPanelUpdate.js'
+TEAM_PANEL_UPDATE_JS = Path(eventyay.__file__).parent / 'static' / 'eventyay-common' / 'js' / 'organizerTeams.js'
 
 TEAM_PANEL_UPDATE_RUNNER = r"""
+globalThis.document = {
+    readyState: 'complete',
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+};
 const { applyTeamSectionUpdate, dynamicSectionSelector } = await import(process.argv[1]);
 
 function element(name, children = {}, classes = []) {
