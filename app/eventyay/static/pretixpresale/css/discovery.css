@@ -107,6 +107,23 @@ body.discovery-homepage {
   --dropdown-item-accent: var(--blue);
 }
 
+/* Anchor the page list to the navigation bar, independent of the trigger's position. */
+.discovery-nav details.discovery-pages { position: static; }
+.discovery-nav details.discovery-pages.dropdown .dropdown-content {
+  inset-inline-end: var(--gutter);
+  max-width: min(24rem, 90vw);
+  margin-top: 0;
+}
+.discovery-nav .discovery-pages .dropdown-content a.dropdown-item {
+  display: block;
+  padding: 12px 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.discovery-homepage .discovery-nav .discovery-pages .dropdown-item:focus-visible {
+  outline-offset: -3px;
+}
+
 .discovery-homepage:not(.startpage-sidebar-open) .startpage-sidebar { box-shadow: none; }
 body.discovery-homepage .startpage-sidebar,
 body.discovery-homepage .startpage-sidebar-backdrop { top: var(--navbar-height); }
@@ -491,6 +508,8 @@ body.discovery-homepage .discovery-intro .startpage-search-results {
   .discovery-nav .hidden-xs { display: none; }
   .startpage-auth .discovery-nav ul { flex-shrink: 0; max-width: 60%; }
   .discovery-nav details.dropdown .dropdown-content { max-width: 58vw; }
+  .discovery-nav:has(.discovery-pages) ul { flex-wrap: nowrap; max-width: none; }
+  .discovery-nav:has(.discovery-pages) .discovery-login { max-width: 34vw; }
   .discovery-banner-inner { display: block; padding-block: 30px 36px; }
   .discovery-intro h1 { font-size: clamp(27px, 8.7vw, 46px); text-align: center; }
   body.discovery-homepage .discovery-intro .startpage-search { padding: 6px; padding-inline-start: 15px; gap: 10px; margin-top: 18px; }
@@ -515,6 +534,11 @@ body.discovery-homepage .discovery-intro .startpage-search-results {
   .discovery-archive .startpage-event-card { align-items: flex-start; gap: 10px; }
   .discovery-archive .startpage-event-title { font-size: 16px; }
   .discovery-archive .startpage-event-location, .discovery-archive .startpage-event-date { font-size: 13px; }
+}
+
+@media (max-width: 350px) {
+  .startpage-auth .discovery-nav:has(.discovery-pages) { gap: 1px; }
+  .startpage-auth .discovery-nav:has(.discovery-pages) .discovery-brand { font-size: 19px; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

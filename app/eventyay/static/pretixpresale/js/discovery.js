@@ -63,3 +63,9 @@ input.addEventListener('keydown', event => {
     results.scrollTop = item.offsetTop + item.offsetHeight - results.clientHeight
   }
 })
+
+document.addEventListener('focusin', event => {
+  for (const dropdown of document.querySelectorAll('.discovery-nav details[open]')) {
+    if (!dropdown.contains(event.target)) dropdown.open = false
+  }
+})
