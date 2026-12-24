@@ -50,6 +50,7 @@ import MediaSource from 'components/MediaSource'
 import Notifications from 'components/notifications'
 import GreetingPrompt from 'components/profile/GreetingPrompt'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
+import { getSidebarArea, loadSavedSidebarState, resolveSidebarCollapsed, toggleSidebarCollapsed } from 'lib/sidebarState'
 
 const mediaModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.bigbluebutton', 'call.janus', 'call.zoom', 'call.jitsi', 'call.loungemesh']
 const stageToolModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.janus']
@@ -133,7 +134,7 @@ export default {
 			backgroundRoom: null,
 			leftRoomId: null,
 			previousRouteName: null,
-			sidebarCollapsed: typeof window !== 'undefined' ? localStorage.getItem('sidebarCollapsed') === '1' : false,
+			savedSidebarCollapsed: loadSavedSidebarState(),
 			showMobileSidebar: false,
 			windowHeight: null,
 			shareStarredSessions: !!window.eventyay?.showPublicly,
@@ -197,6 +198,14 @@ export default {
 		},
 		isOrganizerArea() {
 			return Boolean(window.eventyay?.isOrganizerArea || this.isAdminRoute)
+		},
+		sidebarArea() {
+			// The organizer area shares its sidebar state with Home, Tickets and Talks;
+			// the attendee rooms list keeps its own.
+			return getSidebarArea(this.isAdminRoute)
+		},
+		sidebarCollapsed() {
+			return resolveSidebarCollapsed(this.sidebarArea, this.savedSidebarCollapsed[this.sidebarArea])
 		},
 		// TODO since this is used EVERYWHERE, use provide/inject?
 		modules() {
@@ -430,12 +439,7 @@ export default {
 			if (this.$mq?.below?.m) {
 				this.showMobileSidebar = !this.showMobileSidebar
 			} else {
-				this.sidebarCollapsed = !this.sidebarCollapsed
-				try {
-					localStorage.setItem('sidebarCollapsed', this.sidebarCollapsed ? '1' : '')
-				} catch (e) {
-					// ignore
-				}
+				toggleSidebarCollapsed(this.savedSidebarCollapsed, this.sidebarArea)
 			}
 		},
 		onGlobalPointerDown(event) {
@@ -735,6 +739,13 @@ export default {
 		width: 0
 		height: 0
 
+html.schedule-is-fullscreen
+	.c-app-bar,
+	.c-rooms-sidebar,
+	.c-organiser-sidebar,
+	.sidebar-backdrop
+		display: none
+
 @media print
 	@page
 		size: A4 landscape
@@ -773,7 +784,6 @@ export default {
 			break-inside: avoid
 			page-break-inside: avoid
 			box-shadow: none !important
-			border: 1px solid #ccc !important
 			-webkit-print-color-adjust: exact
 			print-color-adjust: exact
 			color-adjust: exact

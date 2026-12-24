@@ -153,6 +153,12 @@
                 <div class="panel-heading">
                     <div class="pull-right object-buttons flip">
                         <div class="btn-group">
+                            <button type="button" class="btn btn-default btn-xs" id="toolbox-pin"
+                                    title="{% trans 'Pin object in place' %}"
+                                    aria-pressed="false"
+                                    aria-label="{% trans 'Pin object in place' %}">
+                                <span class="fa fa-thumb-tack" aria-hidden="true"></span>
+                            </button>
                             <button type="button" class="btn btn-default btn-xs" id="toolbox-cut"
                                     title="{% trans "Cut" %}">
                                 <span class="fa fa-cut"></span>
@@ -300,6 +306,78 @@
                             </div>
                         </div>
                     </div>
+                    <div class="row control-group flow-group">
+                        <div class="col-sm-12">
+                            <label>{% trans "Flow group" %}</label>
+                            <p class="help-block">
+                                {% blocktrans trimmed %}
+                                    Empty or hidden fields give up their slots. Remaining fields move into those slots
+                                    in the chosen direction and can take the slot's style.
+                                {% endblocktrans %}
+                            </p>
+                            <button type="button" class="btn btn-default btn-block" id="toolbox-flow-join">
+                                {% trans "Join flow group" %}
+                            </button>
+                            <button type="button" class="btn btn-default btn-block" id="toolbox-flow-leave">
+                                {% trans "Leave flow group" %}
+                            </button>
+                        </div>
+                    </div>
+                    <div class="row control-group flow-group">
+                        <div class="col-sm-12">
+                            <label>{% trans "Movement direction" %}</label><br>
+                            <div class="btn-group btn-group-justified" id="toolbox-flow-direction" role="group" aria-label="{% trans 'Movement direction' %}">
+                                <div class="btn-group" role="group">
+                                    <button type="button" class="btn btn-default active" data-flow-direction="down"
+                                            aria-pressed="true"
+                                            title="{% trans 'Pack from the top downward' %}">
+                                        <span class="fa fa-arrow-down" aria-hidden="true"></span>
+                                        <span class="sr-only">{% trans "Down" %}</span>
+                                    </button>
+                                </div>
+                                <div class="btn-group" role="group">
+                                    <button type="button" class="btn btn-default" data-flow-direction="up"
+                                            aria-pressed="false"
+                                            title="{% trans 'Pack from the bottom upward' %}">
+                                        <span class="fa fa-arrow-up" aria-hidden="true"></span>
+                                        <span class="sr-only">{% trans "Up" %}</span>
+                                    </button>
+                                </div>
+                                <div class="btn-group" role="group">
+                                    <button type="button" class="btn btn-default" data-flow-direction="left"
+                                            aria-pressed="false"
+                                            title="{% trans 'Pack from the left' %}">
+                                        <span class="fa fa-arrow-left" aria-hidden="true"></span>
+                                        <span class="sr-only">{% trans "Left" %}</span>
+                                    </button>
+                                </div>
+                                <div class="btn-group" role="group">
+                                    <button type="button" class="btn btn-default" data-flow-direction="right"
+                                            aria-pressed="false"
+                                            title="{% trans 'Pack from the right' %}">
+                                        <span class="fa fa-arrow-right" aria-hidden="true"></span>
+                                        <span class="sr-only">{% trans "Right" %}</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row control-group flow-group">
+                        <div class="col-sm-12">
+                            <div class="checkbox">
+                                <label for="toolbox-flow-adopt">
+                                    <input type="checkbox" id="toolbox-flow-adopt" checked>
+                                    {% trans "Adopt style of the slot the field moves into" %}
+                                </label>
+                            </div>
+                            <div class="checkbox flow-lock-row">
+                                <label for="toolbox-flow-lock">
+                                    <input type="checkbox" id="toolbox-flow-lock">
+                                    {% trans "Lock position (do not move this object)" %}
+                                </label>
+                            </div>
+                        </div>
+                    </div>
                     <div class="row control-group rectsize">
                         <div class="col-sm-6">
                             <label>{% trans "Width (mm)" %}</label><br>
@@ -329,14 +407,14 @@
                             </p>
                         </div>
                     </div>
-                    <div class="row control-group text">
+                    <div class="row control-group text text-format">
                         <div class="col-sm-12">
                             <label>{% trans "Font size (pt)" %}</label><br>
                             <input type="number" value="13" class="input-block-level form-control show-spinner" step="0.1"
                                     id="toolbox-fontsize">
                         </div>
                     </div>
-                    <div class="row control-group text">
+                    <div class="row control-group text text-format">
                         <div class="col-sm-12">
                             <div class="checkbox">
                                 <label for="toolbox-autofit-width"
@@ -347,7 +425,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="row control-group text">
+                    <div class="row control-group text text-format">
                         <div class="col-sm-12">
                             <label>{% trans "Font style" %}</label><br>
                             <div class="btn-group btn-group-justified" role="group">
@@ -370,14 +448,14 @@
                             </div>
                         </div>
                     </div>
-                    <div class="row control-group text form-group">
+                    <div class="row control-group text text-format form-group">
                         <div class="col-xs-12">
                             <label>{% trans "Text color" %}</label><br>
                             <input type="text" value="#000000" class="input-block-level form-control colorpickerfield"
                                     id="toolbox-col">
                         </div>
                     </div>
-                    <div class="row control-group text">
+                    <div class="row control-group text text-format">
                         <div class="col-sm-12">
                             <label>{% trans "Alignment" %}</label><br>
                             <div class="btn-group btn-group-justified" id="toolbox-align">
@@ -399,7 +477,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="row control-group text">
+                    <div class="row control-group text text-format">
                         <div class="col-sm-12">
                             <label>{% trans "Font" %}</label><br>
                             <select class="input-block-level form-control" id="toolbox-fontfamily">
@@ -410,7 +488,7 @@
                             </select>
                         </div>
                     </div>
-                    <div class="row control-group text">
+                    <div class="row control-group text text-individual">
                         <div class="col-sm-6">
                             <label>{% trans "Width (mm)" %}</label><br>
                             <input type="number" value="13" class="input-block-level form-control show-spinner" step="0.01"
@@ -442,7 +520,7 @@
                             </select>
                         </div>
                     </div>
-                    <div class="row control-group text">
+                    <div class="row control-group text text-individual">
                         <div class="col-sm-12">
                             <label>{% trans "Text content" %}</label><br>
                             <select class="input-block-level form-control" id="toolbox-content">
@@ -529,7 +607,7 @@
 
     <script type="text/javascript" src="{% static "pdfjs/pdf.js" %}"></script>
     <script type="text/javascript" src="{% static "fabric/fabric.min.js" %}"></script>
-    <script type="text/javascript" src="{% static "pretixcontrol/js/ui/editor.js" %}?v=undoredo1"></script>
+    <script type="text/javascript" src="{% static "pretixcontrol/js/ui/editor.js" %}?v=flow1"></script>
     <img src="{% static 'pretixpresale/pdf/powered_by_eventyay_dark.png' %}" id="poweredby-dark" class="sr-only">
     <img src="{% static 'pretixpresale/pdf/powered_by_eventyay_white.png' %}" id="poweredby-white" class="sr-only">
     {% for family, styles in fonts.items %}

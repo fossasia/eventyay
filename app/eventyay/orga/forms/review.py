@@ -262,6 +262,7 @@ class ProposalForReviewerForm(ReviewAssignmentForm):
 
 
 class ReviewExportForm(ExportForm):
+    rich_text_fields = ('text',)
     data_delimiter = None
     target = forms.ChoiceField(
         required=True,

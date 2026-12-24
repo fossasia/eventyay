@@ -225,7 +225,15 @@ def display_name_sort_key(prefix: str = '') -> Lower:
 
 
 # Profile keys only visible to admins (exposed via admin fields, not the public profile).
-PRIVATE_PROFILE_KEYS = frozenset({'contact_email'})
+# video_show_publicly is the account-level copy of the video visibility flag.
+# video_profile_revision is an internal monotonic counter for ordering client updates.
+# video_display_name_override keeps an organizer's name for this event across account sync.
+PRIVATE_PROFILE_KEYS = frozenset({
+    'contact_email',
+    'video_show_publicly',
+    'video_profile_revision',
+    'video_display_name_override',
+})
 
 
 def public_profile(profile):
@@ -397,6 +405,14 @@ class User(
         help_text=_('Used as your starting organization when submitting to a new event.'),
     )
     default_photo_cleared = models.BooleanField(default=False)
+    public_speaker_page = models.BooleanField(
+        default=False,
+        verbose_name=_('Publish my speaker page'),
+        help_text=_(
+            'Anyone with the link can see your name, default speaker photo, biography, job title, '
+            'organization and sessions from public event schedules.'
+        ),
+    )
     default_organizer = models.ForeignKey(
         'Organizer',
         null=True,
@@ -659,6 +675,7 @@ class User(
             locale=self.locale,
             user=self,
             sync_send=sync_send,
+            html_template='eventyay/email/forgot.html.jinja',
         )
 
     @property
@@ -1413,6 +1430,16 @@ the eventyay team"""
         if include_personal_data:
             d["wikimedia_username"] = self.wikimedia_username
             d["show_publicly"] = bool(self.show_publicly)
+            # Local import: services.user imports this module.
+            from eventyay.base.services.user import (
+                account_fullname_for_video_user,
+                account_profile_revision_for_video_user,
+            )
+
+            d["account_name"] = account_fullname_for_video_user(self)
+            revision = account_profile_revision_for_video_user(self)
+            if revision is not None:
+                d["profile_revision"] = revision
         return d
 
     @property
@@ -1536,6 +1563,16 @@ class ShortToken(models.Model):
         max_length=150,
     )
     long_token = models.TextField()
+    kiosk_token_id = models.CharField(max_length=200, null=True, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["event", "kiosk_token_id"],
+                name="shorttoken_event_kiosk_uid",
+            ),
+        ]
+
 
 # Staff session models (from ticketing)
 class StaffSession(models.Model):

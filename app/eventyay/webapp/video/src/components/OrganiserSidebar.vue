@@ -158,7 +158,8 @@ aside.c-organiser-sidebar(
 								@click="onNavClick"
 							)
 								span.mdi(aria-hidden="true", :class="call && call.channel === channel.id ? 'mdi-video-outline' : 'mdi-account-outline'")
-								span {{ getDMChannelName(channel) }}
+								span.dm-name {{ getDMChannelName(channel) }}
+								span.notifications(v-if="getUnreadCount(channel.id)") {{ getUnreadBadge(channel.id) }}
 							button.nav-link.nav-link-second-level.nav-link-add(type="button", @click.prevent="showDMCreationPrompt = true; onNavClick()")
 								span.mdi.mdi-plus(aria-hidden="true")
 								span {{ $t('New Message') }}
@@ -181,13 +182,7 @@ aside.c-organiser-sidebar(
 						span.fa.mdi.mdi-file-chart-outline(aria-hidden="true")
 						span.sidebar-text {{ $t('Reports') }}
 
-				//- 9. Logs
-				li(v-if="hasPermission('world:update') || isAdminMode")
-					router-link.nav-link(:to="{name: 'admin:logs'}", :class="{active: isLogsActive}", @click="onNavClick")
-						span.fa.mdi.mdi-history(aria-hidden="true")
-						span.sidebar-text {{ $t('Logs') }}
-
-				//- 10. Settings (formerly Video settings, now below Logs)
+				//- 9. Settings
 				li(v-if="hasPermission('world:update') || hasPermission('world:rooms.create.stage') || hasPermission('world:rooms.create.bbb') || isAdminMode")
 					router-link.nav-link(:to="{name: 'admin:config'}", :class="{active: isConfigActive}", @click="onNavClick")
 						span.fa.mdi.mdi-cog-outline(aria-hidden="true")
@@ -291,9 +286,6 @@ export default {
 		isReportsActive() {
 			return this.$route.name === 'admin:reports' || this.$route.name === 'admin:config:reports'
 		},
-		isLogsActive() {
-			return this.$route.name === 'admin:logs' || this.$route.name === 'admin:config:audit-log'
-		},
 		call() {
 			return this.$store.state.chat?.call
 		},
@@ -374,8 +366,15 @@ export default {
 				this.$emit('close')
 			}
 		},
+		getUnreadCount(channelId) {
+			return this.notificationCount ? this.notificationCount(channelId) : 0
+		},
+		getUnreadBadge(channelId) {
+			const count = this.getUnreadCount(channelId)
+			return count > 99 ? '99+' : count
+		},
 		hasUnreadMessages(channelId) {
-			return this.notificationCount ? this.notificationCount(channelId) > 0 : false
+			return this.getUnreadCount(channelId) > 0
 		},
 		getDMChannelName(channel) {
 			return this.$store.getters['chat/directMessageChannelName'](channel) || this.$t('Unknown User')
@@ -503,11 +502,15 @@ export default {
 			box-sizing: border-box
 			white-space: nowrap
 			overflow: hidden
+			transition: background-color 0.15s ease, color 0.15s ease
 
 			&:hover, &:focus
 				background-color: var(--color-grey-pale, #eeeeee)
 				color: var(--color-primary-text-dark, #145a8c)
 				text-decoration: none
+
+				.context-icon-badge
+					background-color: var(--color-primary-text-dark, #145a8c)
 
 		.context-icon-badge
 			width: 32px
@@ -521,6 +524,7 @@ export default {
 			flex-shrink: 0
 			margin-right: 0
 			font-size: 18px
+			transition: background-color 0.15s ease
 
 		.context-indicator
 			display: flex
@@ -532,7 +536,7 @@ export default {
 			white-space: nowrap
 
 		.context-name
-			color: var(--color-primary, #2185d0)
+			color: inherit
 			display: block
 			font-size: 15px
 			font-weight: 600
@@ -742,7 +746,7 @@ export default {
 						width: 14px
 						height: 14px
 
-					> span:last-child
+					> span:last-child:not(.notifications), > .dm-name
 						display: block
 						flex: 1 1 0
 						min-width: 0
@@ -750,6 +754,20 @@ export default {
 						overflow: hidden
 						text-overflow: ellipsis
 						white-space: nowrap
+
+					.notifications
+						margin-left: 6px
+						background-color: var(--color-primary-text-dark, #145a8c)
+						color: #ffffff
+						border-radius: 9999px
+						padding: 1px 7px
+						font-size: 11px
+						font-weight: 600
+						line-height: 1.4
+						flex-shrink: 0
+
+				&.nav-link-dm.unread > .dm-name
+					font-weight: 600
 
 				&.nav-link-add
 					font-style: italic

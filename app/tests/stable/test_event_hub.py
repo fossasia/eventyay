@@ -1,4 +1,7 @@
+import shutil
+import subprocess
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -176,14 +179,108 @@ def test_speaker_pages_keep_event_navigation_and_filter_emails(
             mail = QueuedMail.objects.create(event=mail_event, subject=subject, text=subject, sent=sent)
             mail.to_users.add(recipient)
 
-    for url in (event.urls.user_submissions, event.urls.user, event.urls.user_mails):
+    for url, hub_url in (
+        (event.urls.user_submissions, event.urls.user_submissions),
+        (event.urls.user, event.urls.user),
+        (f'{event.urls.user}?edit=1', event.urls.user),
+        (event.urls.user_mails, event.urls.user_mails),
+    ):
         response = authenticated_client.get(url)
         assert response.status_code == 200
         page = BeautifulSoup(response.content, 'html.parser')
         assert page.select_one('#nav-tab-info')['href'] == event.urls.base
-        assert page.select_one('#event-hub [aria-current]')['href'] == url
+        assert page.select_one('#event-hub [aria-current]')['href'] == hub_url
+        if url == event.urls.user_mails:
+            assert any(
+                'common/js/collapse.js' in (s.get('src') or '') for s in page.select('script[type="module"][src]')
+            )
+            toggle = page.select_one('.mail-card button[data-toggle="collapse"]')
+            assert toggle is not None
+            assert toggle.get('aria-expanded') == 'false'
+            target_id = toggle['data-target'].lstrip('#')
+            assert toggle.get('aria-controls') == target_id
+            panel = page.select_one(f'#{target_id}')
+            assert panel is not None
+            assert panel.get('aria-hidden') == 'true'
+            assert panel.get('aria-labelledby') == page.select_one('.mail-card .card-header')['id']
 
     assert 'Your event email' in page.get_text()
     assert 'Unsent event email' not in page.get_text()
     assert 'Other speaker email' not in page.get_text()
     assert 'Other event email' not in page.get_text()
+
+
+def test_mail_log_collapse_js_toggles_and_updates_aria():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is not installed')
+
+    static_js_dir = Path(__file__).resolve().parents[2] / 'eventyay' / 'static' / 'common' / 'js'
+    node_script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+
+const makeEl = (attrs = {}) => {
+    const classes = new Set();
+    const listeners = {};
+    const store = { ...attrs };
+    return {
+        id: attrs.id || '',
+        classList: {
+            add: (c) => classes.add(c),
+            remove: (c) => classes.delete(c),
+            contains: (c) => classes.has(c),
+        },
+        getAttribute: (k) => (k in store ? store[k] : null),
+        setAttribute: (k, v) => { store[k] = String(v); },
+        addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
+        click: () => (listeners.click || []).forEach((fn) => fn()),
+    };
+};
+
+const btn1 = makeEl({ 'data-toggle': 'collapse', 'data-target': '#mail-1', 'aria-expanded': 'false' });
+const btn2 = makeEl({ 'data-toggle': 'collapse', 'data-target': '#mail-2', 'aria-expanded': 'false' });
+const panel1 = makeEl({ id: 'mail-1', 'data-parent': '#accordion' });
+const panel2 = makeEl({ id: 'mail-2', 'data-parent': '#accordion' });
+
+const bySelector = {
+    '[data-toggle="collapse"]': [btn1, btn2],
+    '[data-parent="#accordion"]': [panel1, panel2],
+    '#mail-1': panel1,
+    '#mail-2': panel2,
+    '[data-target="#mail-1"]': btn1,
+    '[data-target="#mail-2"]': btn2,
+};
+
+global.document = {
+    readyState: 'complete',
+    querySelector: (sel) => bySelector[sel] || null,
+    querySelectorAll: (sel) => bySelector[sel] || [],
+};
+
+for (const file of process.argv.slice(1)) {
+    vm.runInThisContext(fs.readFileSync(file, 'utf8'), { filename: file });
+}
+
+btn1.click();
+assert.strictEqual(panel1.classList.contains('show'), true);
+assert.strictEqual(btn1.getAttribute('aria-expanded'), 'true');
+assert.strictEqual(panel1.getAttribute('aria-hidden'), 'false');
+
+btn2.click();
+assert.strictEqual(panel2.classList.contains('show'), true);
+assert.strictEqual(btn2.getAttribute('aria-expanded'), 'true');
+assert.strictEqual(panel1.classList.contains('show'), false);
+assert.strictEqual(btn1.getAttribute('aria-expanded'), 'false');
+assert.strictEqual(panel1.getAttribute('aria-hidden'), 'true');
+
+btn2.click();
+assert.strictEqual(panel2.classList.contains('show'), false);
+assert.strictEqual(btn2.getAttribute('aria-expanded'), 'false');
+assert.strictEqual(panel2.getAttribute('aria-hidden'), 'true');
+"""
+    subprocess.run(
+        [node, '-e', node_script, str(static_js_dir / 'base.js'), str(static_js_dir / 'collapse.js')],
+        check=True,
+    )
