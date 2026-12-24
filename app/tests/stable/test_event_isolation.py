@@ -16,18 +16,28 @@ from eventyay.base.services import locking
 def test_event_cache_isolates_keys_and_invalidation():
     first = Event(pk=1).cache
     second = Event(pk=2).cache
-    values = {'schedule': 'private', 'speakers': 'list'}
+    values = {'schedule': 'private', 'speakers': 'list', 'room': 'hall'}
     first.set_many(values)
     second.set('schedule', 'public')
-    assert first.get_many(list(values)) == values
+    assert first.get_many([*values, 'missing']) == values
     assert cache.get('schedule') is None
+    first.delete_many(['schedule', 'speakers'])
+    assert first.get_many(list(values)) == {'room': 'hall'}
+    assert second.get('schedule') == 'public'
+
     long_key = 'schedule' * 100
+    first.set(long_key, 'draft')
+    second.set(long_key, 'published')
+    assert first.get(long_key) == 'draft'
+    assert second.get(long_key) == 'published'
+    first.delete(long_key)
     assert first.get_or_set(long_key, 'first') == 'first'
     assert first.get_or_set(long_key, 'second') == 'first'
     first.clear()
     assert first.get_many(list(values)) == {}
     assert first.get(long_key) is None
     assert second.get('schedule') == 'public'
+    assert second.get(long_key) == 'published'
 
 
 @override_settings(HAS_REDIS=False)
