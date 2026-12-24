@@ -1375,3 +1375,16 @@ def test_public_speaker_page_only_lists_released_public_sessions(client, user_wi
     for conference in (event, other_event):
         assert str(conference.name) not in response.content.decode()
         assert f'Keynote at {conference.slug}' not in response.content.decode()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_soft_deleted_speaker_page_returns_404(client, user_with_defaults):
+    speaker = user_with_defaults
+    speaker.public_speaker_page = True
+    speaker.save(update_fields=['public_speaker_page'])
+    url = reverse('presale:speaker.public', kwargs={'code': speaker.code})
+    assert client.get(url).status_code == 200
+
+    speaker.soft_delete()
+    assert client.get(url).status_code == 404

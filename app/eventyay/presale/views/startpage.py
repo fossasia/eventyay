@@ -58,7 +58,7 @@ class PublicSpeakerView(TemplateView):
     template_name = 'pretixpresale/public_speaker.html'
 
     def get_context_data(self, **kwargs):
-        speaker = get_object_or_404(User, code=kwargs['code'], public_speaker_page=True, is_active=True)
+        speaker = get_object_or_404(User, code=kwargs['code'], public_speaker_page=True, is_active=True, deleted=False)
         events = (
             Event.objects.filter(is_public=True, talks_published=True, submissions__speakers=speaker)
             .select_related('organizer')
