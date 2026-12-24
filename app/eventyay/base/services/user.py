@@ -2319,7 +2319,8 @@ def list_users_table_activity(
     user_ids = [
         int(value)
         for value in map(str, ids if isinstance(ids, list) else [])
-        if value.isascii() and value.isdigit() and int(value) <= _MAX_BIGINT
+        # The length check comes first: int() refuses very long digit strings.
+        if value.isascii() and value.isdigit() and len(value) <= 19 and int(value) <= _MAX_BIGINT
     ]
     rows = (
         _users_table_queryset(

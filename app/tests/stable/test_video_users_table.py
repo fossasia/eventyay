@@ -262,6 +262,7 @@ def test_activity_refresh_returns_only_the_visible_requested_users(event, organi
         str(2**63),
         'x',
         '9' * 30,
+        '9' * 5000,
         None,
     ]
     result = fetch_activity(event.id, requested, include_banned=True, include_private=False)

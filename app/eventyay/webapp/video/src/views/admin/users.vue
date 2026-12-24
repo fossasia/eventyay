@@ -214,15 +214,15 @@ export default {
 			this.currentSearchRequestId++
 			this.page = 1
 			this.debouncedSearch()
+		},
+		tracksActivity() {
+			// Tracking can be turned off while the page is open.
+			if (this.dropActivitySort()) this.loadFirstPage()
 		}
 	},
 	async created() {
 		this.debouncedSearch = debounce(this.loadFirstPage, 300)
-		if (this.orderBy === 'currently_active' && !this.tracksActivity) {
-			// A saved sort the table no longer offers.
-			this.orderBy = 'last_active'
-			this.order = 'desc'
-		}
+		this.dropActivitySort()
 		await this.loadUsers()
 		if (!this.users) {
 			this.watchConnectedForLoad()
@@ -240,6 +240,13 @@ export default {
 		}
 	},
 	methods: {
+		dropActivitySort() {
+			// Sorting by Currently active is not offered without activity tracking.
+			if (this.tracksActivity || this.orderBy !== 'currently_active') return false
+			this.orderBy = 'last_active'
+			this.order = 'desc'
+			return true
+		},
 		clearConnectedWatcher() {
 			if (!this._unwatchConnected) return
 			this._unwatchConnected()
