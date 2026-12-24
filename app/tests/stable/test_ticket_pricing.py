@@ -18,17 +18,19 @@ def product():
 
 
 @pytest.mark.parametrize(
-    ('variation_price', 'override', 'expected'),
+    ('variation_price', 'product_override', 'variation_override', 'expected'),
     [
-        (None, None, '23'),
-        (None, '24', '24'),
-        ('25', None, '25'),
-        ('25', '26', '26'),
-        ('25', '0', '0'),
+        (None, None, None, '23'),
+        (None, '24', '26', '26'),
+        (None, '24', None, '24'),
+        (None, None, '26', '26'),
+        ('25', '24', None, '25'),
+        ('25', '24', '26', '26'),
+        ('25', '24', '0', '0'),
     ],
 )
-def test_subevent_price_precedence(event, variation_price, override, expected):
-    with scope(event=event):
+def test_subevent_price_precedence(event, variation_price, product_override, variation_override, expected):
+    with scope(event=event, organizer=event.organizer):
         event.has_subevents = True
         event.save()
         subevent = event.subevents.create(name='Saturday', date_from=event.date_from)
@@ -40,11 +42,17 @@ def test_subevent_price_precedence(event, variation_price, override, expected):
         assert get_price(product, subevent=subevent).gross == 23
         assert get_price(product, variation=variation, subevent=subevent).gross == Decimal(variation_price or '23')
 
-        value = Decimal(override) if override else None
-        SubEventProduct.objects.create(product=product, subevent=subevent, price=value)
-        SubEventProductVariation.objects.create(variation=variation, subevent=subevent, price=value)
+        if product_override is None and variation_override is None:
+            SubEventProduct.objects.create(product=product, subevent=subevent, price=None)
+            SubEventProductVariation.objects.create(variation=variation, subevent=subevent, price=None)
+        if product_override is not None:
+            SubEventProduct.objects.create(product=product, subevent=subevent, price=Decimal(product_override))
+        if variation_override is not None:
+            SubEventProductVariation.objects.create(
+                variation=variation, subevent=subevent, price=Decimal(variation_override)
+            )
         subevent = event.subevents.get(pk=subevent.pk)
-        assert get_price(product, subevent=subevent).gross == Decimal(override or '23')
+        assert get_price(product, subevent=subevent).gross == Decimal(product_override or '23')
         assert get_price(product, variation=variation, subevent=subevent).gross == Decimal(expected)
 
 
@@ -53,7 +61,7 @@ def test_subevent_price_precedence(event, variation_price, override, expected):
     [('set', None, '23'), ('set', 12, '12'), ('subtract', 12, '11'), ('subtract', 25, '0'), ('percent', 10, '20.70')],
 )
 def test_voucher_price(product, mode, value, expected):
-    voucher = Voucher(event=product.event, price_mode=mode, value=Decimal(value) if value else None)
+    voucher = Voucher(code='PROMO', event=product.event, price_mode=mode, value=Decimal(value) if value else None)
     assert get_price(product, voucher=voucher).gross == Decimal(expected)
 
 
@@ -72,12 +80,12 @@ def test_custom_price_validation(product):
 
 
 def test_custom_price_cannot_undercut_overrides(event):
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         product = event.products.create(name='Ticket', default_price=Decimal('23'), free_price=True)
         variation = product.variations.create(value='Premium', default_price=Decimal('50'))
         subevent = event.subevents.create(name='Saturday', date_from=event.date_from)
         SubEventProduct.objects.create(product=product, subevent=subevent, price=Decimal('50'))
-        voucher = Voucher(event=event, price_mode='set', value=Decimal('50'))
+        voucher = Voucher(code='PROMO', event=event, price_mode='set', value=Decimal('50'))
         for override in ({'voucher': voucher}, {'variation': variation}, {'subevent': subevent}):
             with pytest.raises(ValueError, match='price_too_low'):
                 get_price(product, custom_price=Decimal('40'), **override)
@@ -201,7 +209,7 @@ def test_blocked_country_prevents_sale(product):
 
 
 def test_tax_rate_bounds_survive_direct_writes(event):
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         for rate in (-1, 101):
             rule = TaxRule(event=event, rate=Decimal(rate), name='Invalid')
             with pytest.raises(ValidationError) as exc:

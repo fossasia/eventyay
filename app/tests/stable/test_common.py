@@ -7,6 +7,7 @@ from base64 import b64encode
 import pytest
 from django.urls import reverse
 
+from eventyay.base import metrics
 from eventyay.base.views.redirect import safelink
 
 
@@ -54,7 +55,11 @@ def test_csp_rejects_missing_or_malformed_reports(client, body):
     assert response.status_code == 400
 
 
-def test_metrics_require_enabled_monitoring_and_valid_credentials(client, settings):
+def test_metrics_require_enabled_monitoring_and_valid_credentials(client, settings, monkeypatch):
+    # Exercise the HTTP authentication and exposition contract independently of
+    # PostgreSQL table estimates and the deployment's Redis and Celery queues.
+    sample = {'eventyay_model_instances': {'{model="base.event"}': 17}}
+    monkeypatch.setattr(metrics, 'metric_values', lambda: sample)
     settings.METRICS_USER = 'monitor'
     settings.METRICS_PASSPHRASE = 'secret'
     credentials = 'Basic ' + b64encode(b'monitor:secret').decode()
@@ -71,7 +76,7 @@ def test_metrics_require_enabled_monitoring_and_valid_credentials(client, settin
 
     response = client.get(url, HTTP_AUTHORIZATION=credentials)
     assert response.status_code == 200
-    assert b'eventyay_model_instances{' in response.content
+    assert response.content == b'eventyay_model_instances{model="base.event"} 17\n'
 
 
 def test_states_returns_local_codes_only_for_supported_countries(client):

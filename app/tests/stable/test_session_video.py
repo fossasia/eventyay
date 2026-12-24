@@ -108,11 +108,14 @@ def test_set_submission_video_url_creates_updates_and_clears(event, submission):
     url = 'https://youtu.be/dQw4w9WgXcQ?t=90'
     with scope(event=event):
         assert get_submission_video_url(submission) == ''
+        assert set_submission_video_url(submission, url) == ''
+        assert get_session_video_question(event, create=False) is None
+        ensure_session_video_question(event)
         stored = set_submission_video_url(submission, url)
         assert stored == url
         question = get_session_video_question(event, create=False)
         assert question is not None
-        assert question.is_public is False
+        assert question.is_public is True
         assert get_submission_video_url(submission) == url
         assert Answer.objects.filter(question=question, submission=submission).count() == 1
 
@@ -134,11 +137,13 @@ def test_set_submission_video_urls_stores_multiple(event, submission):
         'https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_medium.ogv',
     ]
     with scope(event=event):
-        stored = set_submission_video_urls(submission, urls)
+        ensure_session_video_question(event)
+        stored = set_submission_video_urls(submission, urls, publish=False)
         assert stored == urls
         assert get_submission_video_urls(submission) == urls
         assert get_submission_video_url(submission) == '\n'.join(urls)
         question = get_session_video_question(event, create=False)
+        assert question.is_public is False
         assert Answer.objects.filter(question=question, submission=submission).count() == 1
 
         assert set_submission_video_urls(submission, []) == []
