@@ -26,6 +26,8 @@ concurrency:
 permissions:
   contents: read
 
+# Poll every second with the same nominal 50s retry window. TCP probes skip
+# the temporary socket-only PostgreSQL server used during initialization.
 jobs:
   python-uv-check:
     name: Backend validation (uv + Django checks)
@@ -37,9 +39,9 @@ jobs:
           - 6379:6379
         options: >-
           --health-cmd="redis-cli ping"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=50
     steps:
       - uses: actions/checkout@v7
 
@@ -118,19 +120,19 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U eventyay -d eventyay-db"
-          --health-interval=10s
+          --health-cmd="pg_isready -h 127.0.0.1 -U eventyay -d eventyay-db"
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=50
       redis:
         image: redis:7
         ports:
           - 6379:6379
         options: >-
           --health-cmd="redis-cli ping"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=50
     steps:
       - uses: actions/checkout@v7
 
@@ -193,19 +195,19 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U eventyay -d eventyay-db"
-          --health-interval=10s
+          --health-cmd="pg_isready -h 127.0.0.1 -U eventyay -d eventyay-db"
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=50
       redis:
         image: redis:7
         ports:
           - 6379:6379
         options: >-
           --health-cmd="redis-cli ping"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=50
     steps:
       - uses: actions/checkout@v7
 
