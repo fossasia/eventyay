@@ -64,3 +64,17 @@ def test_csrf_trusted_origins(tmp_path, environment, env_origins, dotenv_origins
         check=True,
     )
     assert json.loads(result.stdout) == expected
+
+
+def test_image_default_max_settings_defined_once():
+    settings_path = Path(__file__).resolve().parents[2] / 'eventyay' / 'config' / 'settings.py'
+    lines = settings_path.read_text().splitlines()
+
+    for name in ('IMAGE_DEFAULT_MAX_WIDTH', 'IMAGE_DEFAULT_MAX_HEIGHT'):
+        matches = [line for line in lines if line.startswith(f'{name} =')]
+        assert len(matches) == 1, f'Expected exactly one definition of {name}, got {matches}'
+
+    from django.conf import settings
+
+    assert isinstance(settings.IMAGE_DEFAULT_MAX_WIDTH, int) and settings.IMAGE_DEFAULT_MAX_WIDTH > 0
+    assert isinstance(settings.IMAGE_DEFAULT_MAX_HEIGHT, int) and settings.IMAGE_DEFAULT_MAX_HEIGHT > 0
