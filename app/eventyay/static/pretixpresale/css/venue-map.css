@@ -1,12 +1,22 @@
 .venue-map-layout {
-    --venue-map-height: 400px;
     position: relative;
     display: flex;
     flex-direction: column;
+    /* As wide as the map's .geo-map-frame (common/css/_geo_map.css), so the floating
+       address card stays on the map. Keep these widths in sync with that file. */
+    max-width: 650px;
     padding: 20px 0;
     gap: 20px;
 }
 
+@media (max-width: 1199px) {
+    .venue-map-layout {
+        max-width: 570px;
+    }
+}
+
+/* The map keeps its full .geo-map-frame width (same as in the organizer
+   settings) and only shrinks when the screen is narrower than that. */
 .venue-map-main {
     width: 100%;
 }
@@ -15,8 +25,6 @@
     margin-top: 0;
     border: 1px solid #ddd;
     border-radius: 4px;
-    width: 100%;
-    height: var(--venue-map-height, 400px);
     position: relative;
     overflow: hidden;
 }
@@ -50,51 +58,21 @@
     margin-top: 15px;
 }
 
-/* When there is a map, the address card floats on it: along the bottom on phones and
-   tablets, in the top right corner on wider screens. */
-.venue-map-main + .venue-map-details {
-    position: absolute;
-    /* Sit on the bottom of the map: 20px layout padding + map height, minus room for the
-       OpenStreetMap credit line, which must stay visible. */
-    top: calc(20px + var(--venue-map-height) - 26px);
-    right: 12px;
-    left: 12px;
-    transform: translateY(-100%);
-    z-index: 1000;
-    padding: 12px 14px;
-    background-color: #fff;
-    border-radius: 6px;
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2);
-    transition: opacity 0.2s ease;
-}
-
-.venue-map-main + .venue-map-details .venue-map-heading {
-    margin-bottom: 4px;
-    font-size: 16px;
-}
-
-.venue-map-main + .venue-map-details .venue-map-actions {
-    margin-top: 10px;
-}
-
-.venue-map-interacting .venue-map-main + .venue-map-details {
-    opacity: 0.25;
-}
-
-.venue-map-interacting .venue-map-main + .venue-map-details:hover,
-.venue-map-interacting .venue-map-main + .venue-map-details:focus-within {
-    opacity: 1;
-}
-
-@media (min-width: 769px) {
+/* From tablet width up, the address card floats in the top right corner of the map.
+   On phones the map is small, so the card stays below it and never hides the pin. */
+@media (min-width: 768px) {
     .venue-map-main + .venue-map-details {
+        position: absolute;
         top: 36px;
         right: 16px;
-        left: auto;
-        transform: none;
+        z-index: 1000;
         width: 320px;
         max-width: 40%;
         padding: 16px 18px;
+        background-color: #fff;
+        border-radius: 6px;
+        box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2);
+        transition: opacity 0.2s ease;
     }
 
     .venue-map-main + .venue-map-details .venue-map-heading {
@@ -102,8 +80,13 @@
         font-size: 20px;
     }
 
-    .venue-map-main + .venue-map-details .venue-map-actions {
-        margin-top: 15px;
+    .venue-map-interacting .venue-map-main + .venue-map-details {
+        opacity: 0.25;
+    }
+
+    .venue-map-interacting .venue-map-main + .venue-map-details:hover,
+    .venue-map-interacting .venue-map-main + .venue-map-details:focus-within {
+        opacity: 1;
     }
 }
 
@@ -178,17 +161,6 @@
     padding: 0;
     text-indent: 0;
     line-height: 1;
-}
-
-/* Taller on small screens so the pin stays visible above the floating address card. */
-@media (max-width: 768px) {
-    .venue-map-layout {
-        --venue-map-height: 440px;
-    }
-
-    .public-geodata-group {
-        height: var(--venue-map-height, 250px);
-    }
 }
 
 @media (prefers-reduced-motion: reduce) {
