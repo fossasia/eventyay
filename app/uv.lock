@@ -949,11 +949,11 @@ wheels = [
 
 [[package]]
 name = "django-i18nfield"
-version = "1.12.0"
+version = "1.12.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/46/bc/ec665977e0758728a7f9baaefa13fb1c7320945fab6c0df67091288c4ff1/django_i18nfield-1.12.0.tar.gz", hash = "sha256:a40cfa67ea066bf42bafb6794dceb9d8c32dd9b6f599427a9bd3934ced44882a", size = 17258, upload-time = "2026-11-03T09:37:18.444Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ef/62/dc7058457561da4478ff2d4eaaa709b5802ee026b3f2b12c564d2691258b/django_i18nfield-1.12.1.tar.gz", hash = "sha256:21ce69da4385c8bae99b418bf00663f46de755f14b533ba96829214af0b3f3b5", size = 17271, upload-time = "2026-12-21T10:20:12.275Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/23/da/335e958b6efee753ce487d3649dc8db23aab38943a168a807b340f1eaac1/django_i18nfield-1.12.0-py3-none-any.whl", hash = "sha256:33dc17974f764c5cae6b28ed2bab82562b401e113753ffc8712a2f9c78a3a48b", size = 15780, upload-time = "2026-11-03T09:37:17.279Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/dd/628bb8c7b44a9e4de05608b25640880fcfcec7c8cd94761599f97839e5e4/django_i18nfield-1.12.1-py3-none-any.whl", hash = "sha256:b3c4195919b1e966fa2466f4675a870a15705f2ad210a7cf024421094642132e", size = 15819, upload-time = "2026-12-21T10:20:11.348Z" },
 ]
 
 [[package]]
