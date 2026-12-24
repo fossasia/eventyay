@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from django.apps import apps
@@ -14,7 +14,11 @@ from eventyay.base.models import TaxRule
 
 
 def exhibition_product(event, tax_rule):
-    ExhibitionProduct = apps.get_model('exhibition', 'ExhibitionProduct')
+    try:
+        ExhibitionProduct = apps.get_model('exhibition', 'ExhibitionProduct')
+        ExhibitionProduct._meta.get_field('tax_rule')
+    except (LookupError, FieldDoesNotExist):
+        pytest.skip('Requires the Exhibition plugin with product tax rules')
     return ExhibitionProduct.objects.create(event=event, name='Booth', price=100, tax_rule=tax_rule)
 
 
@@ -75,16 +79,26 @@ def test_allow_delete_without_exhibition_plugin(event, tax_rule):
 
 @pytest.mark.django_db
 def test_allow_delete_with_exhibition_plugin_without_tax_rule_field(event, tax_rule):
-    ExhibitionProduct = apps.get_model('exhibition', 'ExhibitionProduct')
-    with (
-        scopes_disabled(),
-        patch.object(
-            ExhibitionProduct._meta,
-            'get_field',
-            side_effect=FieldDoesNotExist,
-        ),
-    ):
+    exhibition_model = Mock()
+    exhibition_model._meta.get_field.side_effect = FieldDoesNotExist
+    with scopes_disabled(), patch('django.apps.apps.get_model', return_value=exhibition_model):
         assert tax_rule.allow_delete()
+
+    exhibition_model._meta.get_field.assert_called_once_with('tax_rule')
+    exhibition_model.objects.filter.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('in_use', [True, False])
+def test_allow_delete_with_exhibition_tax_rule_field(tax_rule, in_use):
+    exhibition_model = Mock()
+    exhibition_model.objects.filter.return_value.exists.return_value = in_use
+    with scopes_disabled(), patch('django.apps.apps.get_model', return_value=exhibition_model):
+        assert tax_rule.allow_delete() is not in_use
+
+    exhibition_model._meta.get_field.assert_called_once_with('tax_rule')
+    exhibition_model.objects.filter.assert_called_once_with(tax_rule=tax_rule)
+    exhibition_model.objects.filter.return_value.exists.assert_called_once_with()
 
 
 @pytest.mark.django_db
