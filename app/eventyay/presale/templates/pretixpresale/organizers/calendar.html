@@ -12,6 +12,7 @@
     {% endif %}
     <div class="organizer-list-header">
         <h2 class="content-header">{{ date|date:"F Y" }}</h2>
+        {% include 'pretixpresale/organizers/fragment_toggle_past.html' with link_class='organizer-toggle-past-inline' %}
     </div>
     <form class="form-inline organizer-calendar-nav" method="get" id="monthselform" action="{% eventurl request.organizer "presale:organizer.index" %}">
         {% for f, v in request.GET.items %}

@@ -405,6 +405,14 @@ class User(
         help_text=_('Used as your starting organization when submitting to a new event.'),
     )
     default_photo_cleared = models.BooleanField(default=False)
+    public_speaker_page = models.BooleanField(
+        default=False,
+        verbose_name=_('Publish my speaker page'),
+        help_text=_(
+            'Anyone with the link can see your name, default speaker photo, biography, job title, '
+            'organization and sessions from public event schedules.'
+        ),
+    )
     default_organizer = models.ForeignKey(
         'Organizer',
         null=True,
@@ -667,6 +675,7 @@ class User(
             locale=self.locale,
             user=self,
             sync_send=sync_send,
+            html_template='eventyay/email/forgot.html.jinja',
         )
 
     @property
@@ -1554,6 +1563,16 @@ class ShortToken(models.Model):
         max_length=150,
     )
     long_token = models.TextField()
+    kiosk_token_id = models.CharField(max_length=200, null=True, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["event", "kiosk_token_id"],
+                name="shorttoken_event_kiosk_uid",
+            ),
+        ]
+
 
 # Staff session models (from ticketing)
 class StaffSession(models.Model):
