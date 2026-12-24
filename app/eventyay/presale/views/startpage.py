@@ -15,6 +15,7 @@ from eventyay.base.models.page import Page
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.common.branding import get_platform_branding_for_request
 from eventyay.common.permissions import is_admin_mode_active
+from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.common.views.mixins import PaginationMixin
 from eventyay.eventyay_common.navigation import get_global_navigation
 from eventyay.multidomain.urlreverse import eventreverse
@@ -98,6 +99,7 @@ class StartPageView(TemplateView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx.update(_common_base_context(self.request))
+        ctx['discovery_homepage'] = ctx['global_settings'].get('startpage_discovery')
         search_query = self.request.GET.get('q', '').strip()
         ctx['search_query'] = search_query
         with scopes_disabled():
@@ -181,6 +183,7 @@ def _common_base_context(request):
         as_type=LazyI18nString,
         default='',
     )
+    ctx['custom_startpage_header'] = not is_empty_rich_text(header_text)
     ctx['startpage_header_text'] = header_text or platform_name
     return ctx
 

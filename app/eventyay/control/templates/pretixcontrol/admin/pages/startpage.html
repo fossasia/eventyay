@@ -8,6 +8,10 @@
         {% include "pretixcontrol/admin/pages/_language_switcher.html" %}
 
         <fieldset>
+            <legend>{% trans 'Layout' %}</legend>
+            {% bootstrap_field form.startpage_discovery layout='control' %}
+        </fieldset>
+        <fieldset>
             <legend>{% trans "Header" %}</legend>
             {% bootstrap_field form.startpage_header_image layout="control" %}
             {% bootstrap_field form.startpage_header_text layout="control" %}

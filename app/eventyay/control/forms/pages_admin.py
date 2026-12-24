@@ -197,6 +197,14 @@ class StartPageContentForm(PageContentSettingsForm):
         'startpage_feature_4_text',
     )
 
+    startpage_discovery = forms.BooleanField(
+        required=False,
+        label=_('Use the event discovery layout'),
+        help_text=_(
+            'Show the new layout on the public start page and its search results. '
+            'Clear this option to restore the classic layout.'
+        ),
+    )
     startpage_header_text = I18nRichTextFormField(
         required=False,
         label=_('Start page header text'),
