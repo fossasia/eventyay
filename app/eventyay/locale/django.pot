@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 10:30+0000\n"
+"POT-Creation-Date: 2026-12-24 14:18+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3965,7 +3965,6 @@ msgstr ""
 #: eventyay/base/email.py:989 eventyay/base/email.py:995
 #: eventyay/base/pdf.py:182 eventyay/base/pdf.py:435
 #: eventyay/base/services/invoices.py:405 eventyay/control/views/event.py:977
-#: tests/talk/screenshots/conftest.py:106
 msgid "John Doe"
 msgstr ""
 
@@ -6675,7 +6674,7 @@ msgstr ""
 #: eventyay/control/views/admin_messages.py:1283
 #: eventyay/control/views/event.py:1582 eventyay/control/views/organizer.py:34
 #: eventyay/orga/templates/orga/event/dashboard.html:135
-#: eventyay/orga/views/typeahead.py:64 tests/tickets/base/test_mail.py:88
+#: eventyay/orga/views/typeahead.py:64
 msgid "User"
 msgstr ""
 
@@ -7913,7 +7912,6 @@ msgstr ""
 #: eventyay/plugins/sendmail/templates/pretixplugins/sendmail/outbox_form.html:32
 #: eventyay/plugins/sendmail/views.py:876
 #: eventyay/plugins/sendmail/views.py:1318
-#: tests/stable/test_video_event_header.py:84
 msgid "To"
 msgstr ""
 
@@ -14922,7 +14920,6 @@ msgstr ""
 #: eventyay/presale/templates/pretixpresale/fragment_modals.html:33
 #: eventyay/presale/templates/pretixpresale/startpage_base.html:167
 #: eventyay/presale/templates/pretixpresale/startpage_base.html:168
-#: tests/tickets/presale/test_locale.py:190
 msgid "Login"
 msgstr ""
 
@@ -15715,7 +15712,6 @@ msgid ""
 msgstr ""
 
 #: eventyay/common/forms/mixins.py:672 eventyay/common/forms/mixins.py:694
-#: tests/eventyay_common/test_question_dependency_mixin.py:195
 msgid "— No selection —"
 msgstr ""
 
@@ -17942,7 +17938,6 @@ msgid "Search and select organisers..."
 msgstr ""
 
 #: eventyay/control/forms/admin/vouchers.py:63
-#: tests/talk/screenshots/conftest.py:95
 msgid "Organisers"
 msgstr ""
 
@@ -38382,7 +38377,7 @@ msgstr ""
 msgid "The session’s room"
 msgstr ""
 
-#: eventyay/mail/context.py:367 tests/talk/screenshots/conftest.py:42
+#: eventyay/mail/context.py:367
 msgid "Jane Doe"
 msgstr ""
 

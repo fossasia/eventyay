@@ -6,7 +6,7 @@ localecompile:
 	./manage.py compilemessages --ignore ".venv"
 
 localegen:
-	./manage.py makemessages --keep-pot --ignore "eventyay/webapp/*" --ignore "build/*" $(LNGS)
+	./manage.py makemessages --keep-pot --ignore "eventyay/webapp/*" --ignore "build/*" --ignore "tests/*" $(LNGS)
 	./manage.py makemessages --keep-pot -d djangojs --ignore "eventyay/static/jsi18n/*" --ignore "eventyay/static.dist/*" --ignore "data/*" --ignore "eventyay/static/rrule/*" --ignore "eventyay/static/vendored/*" --ignore "eventyay/static/klaro/*" --ignore "build/*" --ignore "eventyay/webapp/*" --ignore "*/node_modules/*" --ignore "*/dist/*" $(LNGS)
 	node eventyay/webapp/i18n/extract.js
 
