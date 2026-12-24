@@ -1195,6 +1195,34 @@ def test_voucher_page_no_sale_dates_single_variant_and_quota_bypass(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(('capacity', 'status'), [(0, 'SOLD OUT'), (1, 'Reserved')])
+def test_voucher_page_omits_waiting_list(client, event, variation_cart_setup, capacity, status):
+    """Joining the waiting list would lose the original voucher's discount."""
+    with scope(organizer=event.organizer, event=event):
+        event.settings.waiting_list_enabled = True
+        quota = event.quotas.get(name='All')
+        quota.products.update(require_voucher=True, allow_waitinglist=True)
+        quota.size = capacity
+        quota.save(update_fields=['size'])
+        if capacity:
+            CartPosition.objects.create(
+                event=event,
+                product=variation_cart_setup.ticket,
+                price=variation_cart_setup.ticket.default_price,
+                cart_id='other-cart',
+                expires=now() + timedelta(minutes=10),
+            )
+        voucher = Voucher.objects.create(event=event, quota=quota, price_mode='percent', value=Decimal('2.00'))
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher.code}', secure=True)
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert status in soup.select_one('.availability-box:not(.availability-box--compact)').get_text()
+    assert status in soup.select_one('.availability-box--compact').get_text()
+    assert soup.select_one('a[href*="/waitinglist"]') is None
+
+
+@pytest.mark.django_db
 def test_voucher_quota_excludes_only_active_variant(client, event, variation_cart_setup):
     with scope(organizer=event.organizer, event=event):
         blue = variation_cart_setup.shirt_blue
