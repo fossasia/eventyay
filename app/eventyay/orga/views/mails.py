@@ -18,14 +18,7 @@ from django.views.generic import FormView, ListView, TemplateView, View
 from django_context_decorator import context
 
 from eventyay.base.entitlements import check_entitlement, record_usage
-from eventyay.base.models import (
-    DraftReminderBatch,
-    DraftReminderBatchStatus,
-    DraftReminderRecipient,
-    DraftReminderRecipientStatus,
-    Organizer,
-    User,
-)
+from eventyay.base.models import Organizer, User
 from eventyay.base.models.draft_reminder import get_reserved_draft_reminder_count
 from eventyay.base.models.mail import MailTemplate, MailTemplateRoles, QueuedMail, get_prefixed_subject
 from eventyay.base.models.submission import load_speaker_event_names
@@ -1016,20 +1009,17 @@ class ComposeDraftReminders(EventPermissionRequired, FormView):
         try:
             send_draft_reminder_batch.apply_async(args=[batch.pk])
         except Exception as exc:
-            logger.exception('Failed to enqueue draft reminder batch %s: %s', batch.pk, exc)
-            with transaction.atomic():
-                b = DraftReminderBatch.objects.select_for_update().get(pk=batch.pk)
-                b.status = DraftReminderBatchStatus.FAILED
-                b.failed_count = b.total_count
-                b.completed_at = now()
-                b.reconciled = True
-                b.save(update_fields=['status', 'failed_count', 'completed_at', 'reconciled'])
-                DraftReminderRecipient.objects.filter(
-                    batch=b, status=DraftReminderRecipientStatus.PENDING
-                ).update(status=DraftReminderRecipientStatus.FAILED)
-            messages.error(
+            # Broker publication outcome is ambiguous (the broker may have accepted the message
+            # and a worker may already be processing it). Preserve the batch and its recipients
+            # intact so periodic recovery can resume or reconcile without overwriting live
+            # progress, losing usage accounting, or prompting duplicate resends.
+            logger.exception('Uncertain broker publish outcome for draft reminder batch %s: %s', batch.pk, exc)
+            messages.warning(
                 self.request,
-                _('Failed to dispatch reminder emails. Please try again.'),
+                _(
+                    'Reminder batch was saved, but queue confirmation failed. '
+                    'Delivery will be reconciled automatically; please do not resend to avoid duplicates.'
+                ),
             )
             return redirect(self.get_success_url())
 

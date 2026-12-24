@@ -15,7 +15,7 @@ from django_scopes import scope
 
 from eventyay.base.entitlements import EntitlementDecision
 from eventyay.base.models import DraftReminderBatch, MailTemplate, MailTemplateRoles, QueuedMail, User
-from eventyay.base.models.draft_reminder import DraftReminderRecipientStatus
+from eventyay.base.models.draft_reminder import DraftReminderBatchStatus, DraftReminderRecipientStatus
 from eventyay.base.models.submission import SubmissionStates
 from eventyay.base.signals import entitlement_usage_recorded
 from eventyay.common.exceptions import SendMailException
@@ -1741,7 +1741,7 @@ def test_draft_reminders_release_unsent_usage_after_partial_failure(
     recorded = mock_record.call_args.kwargs
     assert recorded["quantity"] == 1
     assert recorded["source_id"] == batch.uuid.hex
-    assert recorded["idempotency_key"] == f"bulk_mail_draft_reminders_{batch.uuid.hex}"
+    assert recorded["idempotency_key"].startswith(f"bulk_mail_draft_reminders_{batch.uuid.hex}_")
 
 
 @pytest.mark.django_db
@@ -1767,8 +1767,9 @@ def test_draft_reminders_usage_failure_prevents_dispatch(orga_client, event, sub
     mock_record.assert_not_called()
     with scope(event=event):
         batch = DraftReminderBatch.objects.get()
-        assert batch.reconciled is True
-        assert batch.failed_count == 1
+        assert batch.status == DraftReminderBatchStatus.PENDING
+        assert batch.reconciled is False
+        assert batch.failed_count == 0
         assert not QueuedMail.objects.exists()
 
 

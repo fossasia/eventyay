@@ -1,5 +1,5 @@
 import logging
-from datetime import timedelta
+from datetime import timedelta, timezone as dt_timezone
 from pathlib import Path
 from smtplib import SMTPException
 
@@ -187,27 +187,42 @@ def reconcile_draft_reminder_batch_allowance(batch: DraftReminderBatch) -> None:
             batch.reconciled = True
             return
 
-        confirmed_sent = DraftReminderRecipient.objects.filter(
-            batch=b, status=DraftReminderRecipientStatus.SENT
-        ).count()
-        if confirmed_sent > 0:
+        sent_timestamps = list(
+            DraftReminderRecipient.objects.filter(
+                batch=b, status=DraftReminderRecipientStatus.SENT
+            ).values_list('sent_at', flat=True)
+        )
+        if sent_timestamps:
             Organizer.objects.select_for_update().get(pk=event.organizer_id)
             source_id = b.uuid.hex
-            record_usage(
-                event.organizer,
-                'email.bulk.monthly',
-                quantity=confirmed_sent,
-                unit='emails',
-                source_type='bulk_email',
-                source_id=source_id,
-                idempotency_key=f'bulk_mail_draft_reminders_{source_id}',
-                event=event,
-                metadata={
-                    'batch_uuid': source_id,
-                    'batch_created_at': b.created_at.isoformat() if b.created_at else None,
-                    'sent_count': confirmed_sent,
-                },
-            )
+            fallback_ts = b.completed_at or b.created_at or now()
+            period_buckets: dict[str, list] = {}
+            for sent_at in sent_timestamps:
+                effective_ts = (sent_at or fallback_ts).astimezone(dt_timezone.utc)
+                period_key = f'{effective_ts.year:04d}-{effective_ts.month:02d}'
+                period_buckets.setdefault(period_key, []).append(effective_ts)
+
+            for period_key, timestamps in sorted(period_buckets.items()):
+                period_occurred_at = max(timestamps)
+                period_count = len(timestamps)
+                record_usage(
+                    event.organizer,
+                    'email.bulk.monthly',
+                    quantity=period_count,
+                    unit='emails',
+                    source_type='bulk_email',
+                    source_id=source_id,
+                    idempotency_key=f'bulk_mail_draft_reminders_{source_id}_{period_key}',
+                    event=event,
+                    occurred_at=period_occurred_at,
+                    metadata={
+                        'batch_uuid': source_id,
+                        'batch_created_at': b.created_at.isoformat() if b.created_at else None,
+                        'accounting_period': period_key,
+                        'occurred_at': period_occurred_at.isoformat(),
+                        'sent_count': period_count,
+                    },
+                )
         b.reconciled = True
         b.save(update_fields=['reconciled'])
         batch.reconciled = True
@@ -473,7 +488,7 @@ def send_draft_reminder_batch(self, batch_id: int):
                 # 2. Dispatch SMTP email outside the database lock
                 try:
                     # Direct synchronous send within worker thread: sensitive=True redacts logs and exceptions
-                    mail.send(synchronous=True, sensitive=True)
+                    delivered = mail.send(synchronous=True, sensitive=True)
                 except (SendMailException, SMTPException, OSError) as exc:
                     cause = getattr(exc, '__cause__', None) or exc
                     smtp_code = getattr(exc, 'smtp_code', None) or getattr(cause, 'smtp_code', None)
@@ -521,20 +536,33 @@ def send_draft_reminder_batch(self, batch_id: int):
                             )
                     continue
 
-                # 3. Confirm SENT delivery status conditionally
+                # 3. Confirm SENT delivery status conditionally (or SKIPPED if filtered before backend)
                 with transaction.atomic():
                     DraftReminderBatch.objects.select_for_update().filter(pk=batch_id).first()
-                    updated = DraftReminderRecipient.objects.filter(
-                        pk=recipient.pk,
-                        status=DraftReminderRecipientStatus.SENDING,
-                    ).update(
-                        status=DraftReminderRecipientStatus.SENT,
-                        sent_at=now(),
-                    )
-                    if updated:
-                        DraftReminderBatch.objects.filter(pk=batch_id).update(
-                            sent_count=F('sent_count') + 1
+                    if delivered is False:
+                        updated = DraftReminderRecipient.objects.filter(
+                            pk=recipient.pk,
+                            status=DraftReminderRecipientStatus.SENDING,
+                        ).update(
+                            status=DraftReminderRecipientStatus.SKIPPED,
+                            sent_at=None,
                         )
+                        if updated:
+                            DraftReminderBatch.objects.filter(pk=batch_id).update(
+                                skipped_count=F('skipped_count') + 1
+                            )
+                    else:
+                        updated = DraftReminderRecipient.objects.filter(
+                            pk=recipient.pk,
+                            status=DraftReminderRecipientStatus.SENDING,
+                        ).update(
+                            status=DraftReminderRecipientStatus.SENT,
+                            sent_at=now(),
+                        )
+                        if updated:
+                            DraftReminderBatch.objects.filter(pk=batch_id).update(
+                                sent_count=F('sent_count') + 1
+                            )
 
             if had_retryable_error:
                 raise DraftReminderTransportError(

@@ -1,10 +1,11 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from smtplib import SMTPResponseException
 from unittest.mock import patch
 
 import pytest
 from django.core import mail as djmail
 from django.core.cache import cache
+from django.test import override_settings
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
@@ -295,7 +296,8 @@ def test_allowance_reconciliation_releases_unsent_quota(event, speaker_user, oth
     assert kwargs['quantity'] == 1
     assert kwargs['unit'] == 'emails'
     assert kwargs['source_type'] == 'bulk_email'
-    assert kwargs['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}'
+    period_key = now().astimezone(dt_timezone.utc).strftime('%Y-%m')
+    assert kwargs['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}_{period_key}'
     assert kwargs['metadata']['batch_uuid'] == batch.uuid.hex
 
     # Re-running reconciliation on an already-reconciled batch is an idempotent no-op
@@ -596,7 +598,8 @@ def test_batch_usage_across_accounting_period_boundary(event, speaker_user, othe
     assert sender == event.organizer
     assert kwargs['capability'] == 'email.bulk.monthly'
     assert kwargs['quantity'] == 1
-    assert kwargs['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}'
+    period_key = now().astimezone(dt_timezone.utc).strftime('%Y-%m')
+    assert kwargs['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}_{period_key}'
     assert kwargs['metadata']['sent_count'] == 1
     assert kwargs['metadata']['batch_created_at'] == past_date.isoformat()
 
@@ -649,7 +652,8 @@ def test_submission_deletion_preserves_delivery_record(event, speaker_user, user
         assert batch.sent_count == 1
         assert len(recorded_signals) == 1
         assert recorded_signals[0][1]['quantity'] == 1
-        assert recorded_signals[0][1]['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}'
+        period_key = now().astimezone(dt_timezone.utc).strftime('%Y-%m')
+        assert recorded_signals[0][1]['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}_{period_key}'
 
 
 @pytest.mark.django_db
@@ -1182,4 +1186,173 @@ def test_recipient_specific_smtp_451_does_not_block_other_recipients(event, spea
     assert attempted_recipients.count(speaker_user.email) >= 2
     mock_record.assert_called_once()
     assert mock_record.call_args.kwargs['quantity'] == 1
+
+
+@pytest.mark.django_db
+@override_settings(
+    DEBUG=False,
+    EMAIL_BACKEND='django.core.mail.backends.dummy.EmailBackend',
+)
+def test_production_debug_domain_filtered_recipient_is_skipped_not_billed(event, user):
+    """In production mode, DEBUG_DOMAINS filtering skips delivery without marking SENT or charging quota."""
+    filtered_speaker = User.objects.create_user(
+        email='filtered-speaker@example.org',
+        password='testpass123',
+        fullname='Filtered Speaker',
+        locale='en',
+    )
+    make_draft_submission(event, filtered_speaker, title='Filtered Draft')
+
+    with scope(event=event):
+        form = DraftRemindersForm(
+            event=event,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
+        assert form.is_valid()
+        batch = form.save(created_by=user)
+
+    with (
+        patch('django.core.mail.backends.dummy.EmailBackend.send_messages') as mock_backend_send,
+        patch('eventyay.common.tasks.record_usage') as mock_record,
+    ):
+        send_draft_reminder_batch(batch.pk)
+        mock_backend_send.assert_not_called()
+        mock_record.assert_not_called()
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        recipient = batch.recipients.get()
+        assert recipient.status == DraftReminderRecipientStatus.SKIPPED
+        assert recipient.sent_at is None
+        assert batch.status == DraftReminderBatchStatus.COMPLETED
+        assert batch.sent_count == 0
+        assert batch.skipped_count == 1
+        assert batch.reconciled is True
+
+
+@pytest.mark.django_db
+def test_ambiguous_apply_async_failure_preserves_batch_and_worker_progress(
+    organizer_client, event, team, speaker_user
+):
+    """If apply_async raises after the broker accepted and a worker progressed, live/terminal state is preserved."""
+    with scope(organizer=event.organizer, event=event):
+        team.can_change_submissions = True
+        team.save(update_fields=['can_change_submissions'])
+        make_draft_submission(event, speaker_user, title='Ambiguous Publish Draft')
+
+    url = reverse(
+        'orga:mails.compose.draft_reminders',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+
+    def accept_and_progress_then_raise(*, args):
+        # Simulate broker accepting publication and worker executing before producer loses ACK.
+        batch_pk = args[0]
+        with patch('eventyay.common.tasks.record_usage', side_effect=RuntimeError('Billing temporarily down')):
+            send_draft_reminder_batch(batch_pk)
+        raise ConnectionError('Lost broker ACK after publish')
+
+    with (
+        patch(
+            'eventyay.orga.views.mails.check_entitlement',
+            return_value=EntitlementDecision(allowed=True),
+        ),
+        patch(
+            'eventyay.orga.views.mails.send_draft_reminder_batch.apply_async',
+            side_effect=accept_and_progress_then_raise,
+        ),
+    ):
+        response = organizer_client.post(
+            url,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+            follow=True,
+        )
+
+    assert response.status_code == 200
+    assert b'please do not resend to avoid duplicates' in response.content
+
+    with scopes_disabled():
+        batch = DraftReminderBatch.objects.get()
+        recipient = batch.recipients.get()
+        # Producer exception must NOT overwrite worker progress or mark reconciled without billing.
+        assert batch.status == DraftReminderBatchStatus.COMPLETED
+        assert batch.sent_count == 1
+        assert batch.failed_count == 0
+        assert batch.reconciled is False
+        assert recipient.status == DraftReminderRecipientStatus.SENT
+
+    # Periodic recovery reconciles the delivered batch once billing recovers without resending.
+    with patch('eventyay.common.tasks.record_usage') as mock_record:
+        recover_draft_reminder_batches(sender=None)
+        mock_record.assert_called_once()
+        assert mock_record.call_args.kwargs['quantity'] == 1
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        assert batch.reconciled is True
+
+
+@pytest.mark.django_db
+def test_reconciliation_groups_sent_deliveries_by_effective_delivery_period(
+    event, speaker_user, other_speaker, user
+):
+    """Reconciliation emits per-month usage events with occurred_at and stable period idempotency keys."""
+    sub1 = make_draft_submission(event, speaker_user, title='Dec Draft')
+    sub2 = make_draft_submission(event, other_speaker, title='Jan Draft')
+
+    dec_sent_at = datetime(2026, 12, 31, 23, 55, 0, tzinfo=dt_timezone.utc)
+    jan_sent_at = datetime(2027, 1, 1, 0, 5, 0, tzinfo=dt_timezone.utc)
+
+    with scope(event=event):
+        batch = DraftReminderBatch.objects.create(
+            event=event,
+            created_by=user,
+            subject='Cross-Month Batch',
+            text='Body',
+            status=DraftReminderBatchStatus.COMPLETED,
+            total_count=2,
+            sent_count=2,
+            reconciled=False,
+            created_at=dec_sent_at,
+            completed_at=jan_sent_at,
+        )
+        DraftReminderRecipient.objects.create(
+            batch=batch,
+            submission=sub1,
+            user=speaker_user,
+            status=DraftReminderRecipientStatus.SENT,
+            sent_at=dec_sent_at,
+        )
+        DraftReminderRecipient.objects.create(
+            batch=batch,
+            submission=sub2,
+            user=other_speaker,
+            status=DraftReminderRecipientStatus.SENT,
+            sent_at=jan_sent_at,
+        )
+
+    recorded_signals = []
+
+    def signal_receiver(sender, **kwargs):
+        recorded_signals.append((sender, kwargs))
+
+    entitlement_usage_recorded.connect(signal_receiver)
+    try:
+        reconcile_draft_reminder_batch_allowance(batch)
+    finally:
+        entitlement_usage_recorded.disconnect(signal_receiver)
+
+    assert len(recorded_signals) == 2
+    dec_kwargs = recorded_signals[0][1]
+    jan_kwargs = recorded_signals[1][1]
+
+    assert dec_kwargs['quantity'] == 1
+    assert dec_kwargs['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}_2026-12'
+    assert dec_kwargs['occurred_at'] == dec_sent_at
+    assert dec_kwargs['metadata']['accounting_period'] == '2026-12'
+
+    assert jan_kwargs['quantity'] == 1
+    assert jan_kwargs['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}_2027-01'
+    assert jan_kwargs['occurred_at'] == jan_sent_at
+    assert jan_kwargs['metadata']['accounting_period'] == '2027-01'
 

@@ -747,7 +747,9 @@ class QueuedMail(PretalxModel):
             'attachments': self.attachments,
         }
         if synchronous:
-            send_mail_now(**mail_kwargs, sensitive=sensitive)
+            delivered = send_mail_now(**mail_kwargs, sensitive=sensitive)
+            if delivered is False:
+                return False
         else:
             mail_send_task.apply_async(kwargs=mail_kwargs, ignore_result=True)
         log_event('mail', 'mail.outbox', OUTCOME_SUCCESS, event_id=self.event.pk if has_event else None, object_id=self.pk, recipient_count=len(to))
@@ -765,6 +767,7 @@ class QueuedMail(PretalxModel):
                 sender=self.event,
                 mail=self,
             )
+        return True
 
     send.alters_data = True
 

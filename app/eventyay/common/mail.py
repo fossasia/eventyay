@@ -82,7 +82,7 @@ def send_mail_now(
         # to the django test outbox.
         to = [addr for addr in to if not any([addr.endswith(domain) for domain in DEBUG_DOMAINS])]
     if not to:
-        return
+        return False
     if isinstance(reply_to, str):
         addrs = [addr.strip() for addr in reply_to.split(',') if addr.strip()]
         reply_to = addrs if addrs else None
@@ -158,6 +158,7 @@ def send_mail_now(
             )
             raise SendMailException('Mail backend did not send any message.', already_logged=True)
         log_event('mail', 'mail.send', OUTCOME_SUCCESS, event_id=event.pk if event else None, mail_type='talk')
+        return True
     except SendMailException:
         raise
     except SMTPRecipientsRefused as exception:
