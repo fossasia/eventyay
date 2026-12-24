@@ -2571,9 +2571,12 @@ Your {event} team"""
         'serializer_class': serializers.IntegerField,
         'form_kwargs': dict(
             label=_('Length of gift card codes'),
-            help_text=_(
-                'The system generates by default {}-character long gift card codes. However, if a different length '
-                'is required, it can be set here.'.format(settings.ENTROPY['giftcard_secret'])
+            help_text=format_lazy(
+                _(
+                    'The system generates by default {}-character long gift card codes. However, if a different length '
+                    'is required, it can be set here.'
+                ),
+                settings.ENTROPY['giftcard_secret'],
             ),
             min_value=4,
         ),
