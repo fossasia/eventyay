@@ -148,6 +148,7 @@ def run_entrypoint(tmp_path, migrate_results, **extra_environment):
     python.write_text(
         '#!/bin/sh\n'
         'echo "$2"\n'
+        'echo "python $*"\n'
         '[ "$2" = "migrate" ] || exit 0\n'
         f'code=$(head -n 1 {quoted}); tail -n +2 {quoted} > {quoted_next}; mv {quoted_next} {quoted}\n'
         'exit "${code:-0}"\n'
@@ -163,6 +164,17 @@ def run_entrypoint(tmp_path, migrate_results, **extra_environment):
     )
     commands = [line for line in result.stdout.splitlines() if line in {'migrate', 'updatestyles', 'service'}]
     return result, commands
+
+
+def test_production_system_checks(tmp_path):
+    dockerfile = ENTRYPOINT.with_name('Dockerfile.prod').read_text()
+    assert 'RUN EVY_DOCS_BUILD=1 python manage.py check' in dockerfile.splitlines()
+
+    result, _ = run_entrypoint(tmp_path, [1, 0])
+    assert result.returncode == 0
+    lines = result.stdout.splitlines()
+    assert lines.count('python manage.py migrate --skip-checks') == 2
+    assert 'python manage.py updatestyles' in lines
 
 
 def test_web_entrypoint_stops_after_repeated_migrate_failures(tmp_path):

@@ -131,6 +131,8 @@ ENV VIRTUAL_ENV="$APP_HOME/.venv"
 ENV PATH="$APP_HOME/.venv/bin:$PATH"
 ENV EVY_RUNNING_ENVIRONMENT=production
 
+# URL checks read the cache. Use in-memory caches for this build step only.
+RUN EVY_DOCS_BUILD=1 python manage.py check
 
 RUN python manage.py compilemessages -i .venv
 RUN python manage.py compilejsi18n
