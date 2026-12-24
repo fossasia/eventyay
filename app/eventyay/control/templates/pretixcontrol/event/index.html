@@ -107,7 +107,7 @@
         {% endif %}
         {% include "pretixcontrol/event/fragment_info_box.html" %}
     </div>
-    <div class="dashboard">
+    <div class="dashboard event-overview-widgets">
         {% for w in widgets %}
             <div class="widget-container widget-{{ w.display_size|default:"small" }} {% if w.lazy %}widget-lazy-loading{% endif %}" data-lazy-id="{{ w.lazy }}">
                 {% if w.url %}{# backwards compatibility #}
@@ -292,7 +292,6 @@
         {% endif %}
     {% endif %}
 
-    <p>&nbsp;</p>
     <div class="panel panel-default items">
         <div class="panel-heading">
             <h3 class="panel-title">
