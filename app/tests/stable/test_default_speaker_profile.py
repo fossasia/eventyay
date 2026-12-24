@@ -16,7 +16,18 @@ from django.utils import timezone
 from django_scopes import scope, scopes_disabled
 from PIL import Image
 
-from eventyay.base.models import Event, LogEntry, SpeakerProfile, Submission, SubmissionType, User
+from eventyay.base.models import (
+    Event,
+    LogEntry,
+    Room,
+    Schedule,
+    SpeakerProfile,
+    Submission,
+    SubmissionStates,
+    SubmissionType,
+    TalkSlot,
+    User,
+)
 from eventyay.base.models.profile import copy_image_file
 from eventyay.cfp.flow import CfPFlow
 from eventyay.cfp.views.user import ProfileView
@@ -132,6 +143,9 @@ def test_account_settings_saves_and_clears_default_speaker_profile(authenticated
     get_response = authenticated_client.get(url)
     assert get_response.status_code == 200
     doc = BeautifulSoup(get_response.content, 'lxml')
+    public_url = reverse('presale:speaker.public', kwargs={'code': user.code})
+    assert not doc.select_one('[name=public_speaker_page]').has_attr('checked')
+    assert authenticated_client.get(public_url).status_code == 404
     for field_name in ('profile_picture', 'default_job_title', 'default_organization', 'default_biography'):
         assert doc.find(attrs={'name': field_name}) is not None
 
@@ -140,6 +154,7 @@ def test_account_settings_saves_and_clears_default_speaker_profile(authenticated
         {
             'fullname': 'Ana Speaker',
             'speaker_defaults_snapshot': doc.find(attrs={'name': 'speaker_defaults_snapshot'})['value'],
+            'public_speaker_page': 'on',
             'default_job_title': 'Principal Engineer',
             'default_organization': 'FOSSASIA',
             'default_biography': '<p>Writes open source tools.</p>',
@@ -150,6 +165,9 @@ def test_account_settings_saves_and_clears_default_speaker_profile(authenticated
     )
     assert save_response.status_code == 200
     user.refresh_from_db()
+    assert user.public_speaker_page
+    assert public_url in save_response.content.decode()
+    assert authenticated_client.get(public_url).status_code == 200
     assert user.default_job_title == 'Principal Engineer'
     assert user.default_organization == 'FOSSASIA'
     assert user.default_biography == '<p>Writes open source tools.</p>'
@@ -178,6 +196,7 @@ def test_account_settings_saves_and_clears_default_speaker_profile(authenticated
     assert not user.default_job_title
     assert not user.default_organization
     assert not user.default_biography
+    assert authenticated_client.get(public_url).status_code == 404
 
 
 @pytest.mark.django_db
@@ -1293,3 +1312,66 @@ def test_process_user_profile_picture_clears_stale_thumbnails_for_svg(user):
     assert not user.profile_picture_thumbnail
     assert not user.profile_picture_thumbnail_tiny
 
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_public_speaker_page_only_lists_released_public_sessions(client, user_with_defaults, event, other_event):
+    speaker = user_with_defaults
+    url = reverse('presale:speaker.public', kwargs={'code': speaker.code})
+    assert client.get(url).status_code == 404
+    speaker.public_speaker_page = True
+    speaker.save(update_fields=['public_speaker_page'])
+
+    for conference in (event, other_event):
+        submission_type = open_cfp(conference)
+        with scope(event=conference):
+            SpeakerProfile.objects.create(event=conference, user=speaker, biography='Event-only biography')
+            schedule = Schedule.objects.create(event=conference, version='v1', published=timezone.now())
+            room = Room.objects.create(event=conference, name='Main')
+            for visible in (True, False):
+                talk = Submission.objects.create(
+                    event=conference,
+                    title=f'{"Keynote" if visible else "Hidden"} at {conference.slug}',
+                    submission_type=submission_type,
+                    state=SubmissionStates.CONFIRMED,
+                    content_locale='en',
+                )
+                talk.speakers.add(speaker)
+                TalkSlot.objects.create(
+                    schedule=schedule,
+                    submission=talk,
+                    room=room,
+                    start=conference.date_from,
+                    end=conference.date_from + timedelta(hours=1),
+                    is_visible=visible,
+                )
+
+    response = client.get(url)
+    assert response.status_code == 200
+    page = BeautifulSoup(response.content, 'lxml')
+    for text in ('Ana Speaker', 'Default speaker biography', 'Staff Engineer', 'Open Org'):
+        assert text in page.get_text()
+    assert page.find('img', src=speaker.default_speaker_photo_url)
+    for conference in (event, other_event):
+        assert f'Keynote at {conference.slug}' in page.get_text()
+        assert page.find('a', href=lambda href: href and href.endswith(str(conference.urls.base)))
+    for private in ('Hidden at', 'Event-only biography', speaker.email):
+        assert private not in response.content.decode()
+
+    other_event.is_public = False
+    other_event.save(update_fields=['is_public'])
+    response = client.get(url)
+    assert b'Keynote at testevent' in response.content
+    assert b'Keynote at otherevent' not in response.content
+    other_event.is_public = True
+    other_event.save(update_fields=['is_public'])
+
+    with scope(event=event):
+        SpeakerProfile.objects.filter(user=speaker).update(removed_at=timezone.now())
+    with scope(event=other_event):
+        Schedule.objects.filter(version='v1').update(published=None)
+    response = client.get(url)
+    assert response.status_code == 200
+    for conference in (event, other_event):
+        assert str(conference.name) not in response.content.decode()
+        assert f'Keynote at {conference.slug}' not in response.content.decode()
