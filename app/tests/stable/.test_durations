@@ -2,7 +2,6 @@
     "tests/stable/test_account_general_labels.py::test_account_general_static_headings_are_not_labels[Account history]": 0.27129004500000065,
     "tests/stable/test_account_general_labels.py::test_account_general_static_headings_are_not_labels[Authorized applications]": 1.7773534249999443,
     "tests/stable/test_account_general_labels.py::test_account_general_static_headings_are_not_labels[Email Address]": 0.27096272100001784,
-    "tests/stable/test_account_general_labels.py::test_account_general_static_headings_are_not_labels[Notifications]": 149.10075880899998,
     "tests/stable/test_account_general_labels.py::test_account_general_static_headings_are_not_labels[Two-factor authentication]": 0.2748432920000141,
     "tests/stable/test_account_settings_feedback.py::test_changing_the_password_and_other_settings_confirms_both": 0.6140450480000368,
     "tests/stable/test_account_settings_feedback.py::test_changing_the_password_confirms_the_password_change": 0.9080393009999739,
