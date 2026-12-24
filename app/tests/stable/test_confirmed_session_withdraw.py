@@ -7,6 +7,7 @@ from django.utils import timezone
 from django_scopes import scope
 
 from eventyay.base.models import QueuedMail, Submission, SubmissionStates, SubmissionType, TalkSlot
+from tests.stable.test_withdraw_orga_notifications import _assert_session_link_is_overview
 
 
 User = get_user_model()
@@ -92,8 +93,7 @@ def test_single_speaker_withdraw_confirmed_published_session_emails_orga_only(ev
     orga_body = orga_mails[0].body
     assert 'Published Keynote' in orga_body
     assert user.get_display_name() in orga_body
-    assert submission.orga_urls.base.full() in orga_body
-    assert submission.orga_urls.edit.full() not in orga_body
+    _assert_session_link_is_overview(orga_mails[0], submission)
     assert event.orga_urls.schedule.full() in orga_body
     assert (
         'If this session was in the public schedule, please release a new schedule version '

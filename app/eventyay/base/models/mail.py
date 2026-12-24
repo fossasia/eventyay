@@ -362,6 +362,14 @@ class MailTemplate(PretalxModel):
             context_kwargs = context_kwargs or {}
             context_kwargs['event'] = event
             default_context = get_mail_context(**context_kwargs)
+            # Role-specific placeholders are declared on the template itself, not via
+            # talk_register_mail_placeholders, so render the callable ones here too.
+            role_placeholders = self.valid_placeholders if self.event_id else {}
+            for identifier, placeholder in role_placeholders.items():
+                if identifier in default_context or not callable(getattr(placeholder, '_func', None)):
+                    continue
+                if all(required in context_kwargs for required in placeholder.required_context):
+                    default_context[identifier] = placeholder.render(context_kwargs)
             default_context.update(context or {})
             context = default_context
             used = get_used_placeholders(self.subject) | get_used_placeholders(self.text)

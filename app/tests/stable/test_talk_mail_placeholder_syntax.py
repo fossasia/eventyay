@@ -161,6 +161,55 @@ def test_public_mail_url_placeholder_samples_use_the_event_tenant(event, identif
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('role', 'identifier', 'sample'),
+    [
+        (MailTemplateRoles.QUESTION_REMINDER, 'url', 'https://eventyay.example.com/org/democon/me/submissions/'),
+        (
+            MailTemplateRoles.NEW_SPEAKER_INVITE,
+            'invitation_link',
+            'https://eventyay.example.com/org/democon/invite/123abc/',
+        ),
+        (
+            MailTemplateRoles.NEW_SUBMISSION_INTERNAL,
+            'orga_url',
+            'https://eventyay.example.com/orga/event/org/democon/submissions/124ABCD/',
+        ),
+        (
+            MailTemplateRoles.SPEAKER_VOUCHER,
+            'voucher_url',
+            'https://eventyay.example.com/org/democon/redeem/?voucher=SPEAKER-EXAMPLE',
+        ),
+    ],
+)
+def test_role_placeholder_samples_use_multi_tenant_routes(event, role, identifier, sample):
+    """Role-specific samples include the organizer slug and current route names."""
+    placeholder = MailTemplate(event=event, role=role).valid_placeholders[identifier]
+
+    assert placeholder.render_sample(event) == sample
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('identifier', 'sample'),
+    [
+        ('all_submissions_url', 'https://eventyay.example.com/org/democon/me/submissions/'),
+        ('talk_url', 'https://eventyay.example.com/org/democon/talk/F8VVL/'),
+        ('proposal_url', 'https://eventyay.example.com/org/democon/me/submissions/F8VVL/'),
+        ('edit_url', 'https://eventyay.example.com/org/democon/me/submissions/F8VVL/'),
+        ('submission_url', 'https://eventyay.example.com/org/democon/me/submissions/F8VVL/'),
+        ('confirmation_link', 'https://eventyay.example.com/org/democon/me/submissions/F8VVL/confirm'),
+        ('withdraw_link', 'https://eventyay.example.com/org/democon/me/submissions/F8VVL/withdraw'),
+    ],
+)
+def test_base_placeholder_samples_use_multi_tenant_routes(event, identifier, sample):
+    kwargs = {'event': event, 'user': object(), 'submission': object(), 'slot': object()}
+    placeholder = get_available_placeholders(event, kwargs)[identifier]
+
+    assert placeholder.render_sample(event) == sample
+
+
+@pytest.mark.django_db
 def test_event_cfp_url_placeholder_renders_the_public_cfp_route(event):
     assert get_mail_context(event=event)['event_cfp_url'] == event.cfp.urls.public.full()
 
