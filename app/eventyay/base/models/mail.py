@@ -446,7 +446,7 @@ class MailTemplate(PretalxModel):
         elif self.role == MailTemplateRoles.NEW_SUBMISSION_INTERNAL:
             placeholders['orga_url'] = SimpleFunctionalMailTextPlaceholder(
                 'orga_url',
-                ['event', 'submission'],
+                ['submission'],
                 lambda submission: submission.orga_urls.base.full(),
                 'https://eventyay.example.com/orga/event/org/democon/submissions/124ABCD/',
             )

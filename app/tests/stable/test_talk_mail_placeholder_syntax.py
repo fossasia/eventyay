@@ -7,8 +7,10 @@ from i18nfield.strings import LazyI18nString
 
 from eventyay.api.serializers.mail import MailTemplateSerializer
 from eventyay.base.models import MailTemplate, SpeakerProfile, Submission, SubmissionType, Team
+from eventyay.base.models.mail import MailTemplateRoles
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholder_names
 from eventyay.mail.context import (
+    get_available_placeholders,
     get_mail_context,
     get_malformed_placeholders,
     get_recipient_name,
@@ -122,6 +124,45 @@ def test_newest_named_profile_is_the_event_name(event, user):
         SpeakerProfile.objects.create(event=event, user=user, display_name='Old Stage Name')
         SpeakerProfile.objects.create(event=event, user=user, display_name='New Stage Name')
         assert get_mail_context(event=event, user=user)['name'] == 'New Stage Name'
+
+
+@pytest.mark.django_db
+def test_new_submission_internal_orga_url_renders_without_sender_override(event, team, user):
+    """The organizer notification renders its link from the declared context."""
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(event=event, submission_type=submission_type, title='Session')
+        mails = event.create_orga_notice_mails(
+            MailTemplateRoles.NEW_SUBMISSION_INTERNAL,
+            context_kwargs={'submission': submission},
+            submission=submission,
+        )
+
+    assert len(mails) == 1
+    assert submission.orga_urls.base.full() in mails[0].text
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('identifier', 'suffix'),
+    [
+        ('event_url', '/'),
+        ('event_schedule_url', '/schedule/'),
+        ('event_cfp_url', '/cfp'),
+    ],
+)
+def test_public_mail_url_placeholder_samples_use_the_event_tenant(event, identifier, suffix):
+    """Public URL samples use the selected organizer and event, never an orga route."""
+    event.organizer.slug = 'other-organizer'
+    event.slug = 'other-event'
+    placeholder = get_available_placeholders(event, {'event': event})[identifier]
+
+    assert placeholder.render_sample(event) == f'https://eventyay.com/other-organizer/other-event{suffix}'
+
+
+@pytest.mark.django_db
+def test_event_cfp_url_placeholder_renders_the_public_cfp_route(event):
+    assert get_mail_context(event=event)['event_cfp_url'] == event.cfp.urls.public.full()
 
 
 def test_preloaded_speaker_names_are_reused_for_each_recipient():
