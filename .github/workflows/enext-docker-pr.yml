@@ -1,11 +1,12 @@
-
 name: Docker PR Build (dev/main)
 
 on:
   pull_request:
-    branches: [dev, main]
+    branches: [ dev, main ]
 
 concurrency:
+  # PRs: a new push cancels checks still running for older commits of the same PR.
+  # Branch pushes: grouped per commit, so they never cancel or replace each other.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -15,7 +16,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -32,12 +32,10 @@ jobs:
               failed=1
             fi
           done < <(find app/eventyay/locale -name '*.po')
-
           if [ $failed -ne 0 ]; then
             echo "One or more .po files failed msgfmt validation."
             exit 1
           fi
-
           echo "All .po files passed msgfmt validation."
 
   build_docker_image:
@@ -52,9 +50,10 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-        with:
-          driver: docker
 
+      # Determine build mode based on PR target branch:
+      # - PRs targeting dev: refresh plugins to latest branch commits
+      # - PRs targeting main: use locked/pinned dependencies
       - name: Set build mode
         id: build_mode
         run: |
@@ -77,3 +76,5 @@ jobs:
             GITHUB_TOKEN=${{ secrets.EVENTYAY_TOKEN }}
             BUILD_MODE=${{ steps.build_mode.outputs.mode }}
             CACHE_BUST=${{ steps.build_mode.outputs.cache_bust }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

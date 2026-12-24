@@ -1,19 +1,16 @@
-```yaml
 name: Docker
-
 on:
   workflow_dispatch:
   push:
-    branches: [dev, main]
+    branches: [ dev, main ]
 
 permissions:
   contents: read
 
 jobs:
   push_to_registry:
-    name: Push Docker image to Docker Hub
+    name: Push Docker image to Docker hub
     runs-on: ubuntu-latest
-
     steps:
       - name: Check out the repo
         uses: actions/checkout@v7
@@ -21,21 +18,20 @@ jobs:
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Extract metadata (tags, labels) for Docker
         id: meta
         uses: docker/metadata-action@98669ae865ea3cffbcbaa878cf57c20bbf1c6c38
         with:
           images: eventyay/eventyay-next
-          tags: |
-            type=ref,event=branch
-            type=sha
 
+      # Determine build mode based on branch:
+      # - dev branch: refresh plugins to latest branch commits
+      # - main branch: use locked/pinned dependencies
       - name: Set build mode
         id: build_mode
-        shell: bash
         run: |
           if [ "${{ github.ref_name }}" = "dev" ]; then
             echo "mode=dev" >> "$GITHUB_OUTPUT"
@@ -57,4 +53,3 @@ jobs:
             GITHUB_TOKEN=${{ secrets.EVENTYAY_TOKEN }}
             BUILD_MODE=${{ steps.build_mode.outputs.mode }}
             CACHE_BUST=${{ steps.build_mode.outputs.cache_bust }}
-```
