@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 10:30+0000\n"
+"POT-Creation-Date: 2026-12-24 10:44+0000\n"
 "PO-Revision-Date: 2020-12-14 10:00+0000\n"
 "Last-Translator: Ondřej Sokol <osokol@treesoft.cz>\n"
 "Language-Team: Czech <https://translate.eventyay.com/projects/eventyay/"
@@ -1078,10 +1078,6 @@ msgstr "Listopad"
 #: eventyay/static/pretixpresale/js/widget/widget.js:99
 msgid "December"
 msgstr "Prosinec"
-
-#: eventyay/static/vendored/vue.min.js:12
-msgid "div"
-msgstr ""
 
 #, fuzzy
 #~| msgid "Tickets"

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 10:30+0000\n"
+"POT-Creation-Date: 2026-12-24 10:44+0000\n"
 "PO-Revision-Date: 2018-09-03 06:36+0000\n"
 "Last-Translator: Yunus Fırat Pişkin <firat.piskin@idvlabs.com>\n"
 "Language-Team: Turkish <https://translate.eventyay.com/projects/eventyay/"
@@ -1165,10 +1165,6 @@ msgstr ""
 
 #: eventyay/static/pretixpresale/js/widget/widget.js:99
 msgid "December"
-msgstr ""
-
-#: eventyay/static/vendored/vue.min.js:12
-msgid "div"
 msgstr ""
 
 #~ msgid "Marked as paid"

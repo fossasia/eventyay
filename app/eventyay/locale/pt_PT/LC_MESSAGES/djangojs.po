@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 10:30+0000\n"
+"POT-Creation-Date: 2026-12-24 10:44+0000\n"
 "PO-Revision-Date: 2020-10-27 06:00+0000\n"
 "Last-Translator: David Vaz <davidmgvaz@gmail.com>\n"
 "Language-Team: Portuguese (Portugal) <https://translate.eventyay.com/"
@@ -1134,10 +1134,6 @@ msgstr "Novembro"
 #: eventyay/static/pretixpresale/js/widget/widget.js:99
 msgid "December"
 msgstr "Dezembro"
-
-#: eventyay/static/vendored/vue.min.js:12
-msgid "div"
-msgstr ""
 
 #~ msgid "Marked as paid"
 #~ msgstr "Marcar como pago"

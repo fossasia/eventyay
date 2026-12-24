@@ -7,7 +7,7 @@ localecompile:
 
 localegen:
 	./manage.py makemessages --keep-pot --ignore "eventyay/webapp/*" --ignore "build/*" $(LNGS)
-	./manage.py makemessages --keep-pot -d djangojs --ignore "eventyay/static/jsi18n/*" --ignore "eventyay/static.dist/*" --ignore "data/*" --ignore "eventyay/static/rrule/*" --ignore "build/*" --ignore "eventyay/webapp/*" --ignore "*/node_modules/*" --ignore "*/dist/*" $(LNGS)
+	./manage.py makemessages --keep-pot -d djangojs --ignore "eventyay/static/jsi18n/*" --ignore "eventyay/static.dist/*" --ignore "data/*" --ignore "eventyay/static/rrule/*" --ignore "eventyay/static/vendored/*" --ignore "build/*" --ignore "eventyay/webapp/*" --ignore "*/node_modules/*" --ignore "*/dist/*" $(LNGS)
 	node eventyay/webapp/i18n/extract.js
 
 staticfiles: jsi18n

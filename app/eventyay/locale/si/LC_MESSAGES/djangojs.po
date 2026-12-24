@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 10:30+0000\n"
+"POT-Creation-Date: 2026-12-24 10:44+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: Automatically generated\n"
 "Language-Team: none\n"
@@ -1048,8 +1048,4 @@ msgstr ""
 
 #: eventyay/static/pretixpresale/js/widget/widget.js:99
 msgid "December"
-msgstr ""
-
-#: eventyay/static/vendored/vue.min.js:12
-msgid "div"
 msgstr ""

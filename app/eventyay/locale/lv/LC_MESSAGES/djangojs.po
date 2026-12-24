@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 10:30+0000\n"
+"POT-Creation-Date: 2026-12-24 10:44+0000\n"
 "PO-Revision-Date: 2019-11-13 06:00+0000\n"
 "Last-Translator: Zane Smite <z.smite@riga-jurmala.com>\n"
 "Language-Team: Latvian <https://translate.eventyay.com/projects/eventyay/"
@@ -1171,10 +1171,6 @@ msgstr "Novembris"
 #: eventyay/static/pretixpresale/js/widget/widget.js:99
 msgid "December"
 msgstr "Decembris"
-
-#: eventyay/static/vendored/vue.min.js:12
-msgid "div"
-msgstr ""
 
 #~ msgid "Marked as paid"
 #~ msgstr "Atzīmēts kā apmaksāts"
