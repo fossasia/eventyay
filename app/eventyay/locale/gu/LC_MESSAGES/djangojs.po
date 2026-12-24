@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-08-22 11:53+0000\n"
+"POT-Creation-Date: 2026-12-24 10:30+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,32 +18,59 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n > 1;\n"
 
-#: eventyay/plugins/banktransfer/static/pretixplugins/banktransfer/ui.js:56
-#: eventyay/plugins/banktransfer/static/pretixplugins/banktransfer/ui.js:62
-#: eventyay/plugins/banktransfer/static/pretixplugins/banktransfer/ui.js:68
-msgid "Marked as paid"
-msgstr ""
-
-#: eventyay/plugins/banktransfer/static/pretixplugins/banktransfer/ui.js:76
-msgid "Comment:"
-msgstr ""
-
-#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:15
-#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:39
+#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:27
+#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:51
 msgid "Placed orders"
 msgstr ""
 
-#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:15
-#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:39
+#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:27
+#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:51
 msgid "Paid orders"
 msgstr ""
 
-#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:27
+#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:39
 msgid "Total revenue"
 msgstr ""
 
+#: eventyay/static/agenda/js/talk-feedback.js:39
+msgid "Emoji picker"
+msgstr ""
+
+#: eventyay/static/common/js/dismissAlert.js:16
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:45
+msgid "Close"
+msgstr ""
+
+#: eventyay/static/common/js/mail-preview.js:33
+#: eventyay/static/common/js/mail-preview.js:110
+msgid "Email preview"
+msgstr ""
+
+#: eventyay/static/common/js/mail-preview.js:37
+msgid "Generating preview…"
+msgstr ""
+
+#: eventyay/static/common/js/mail-preview.js:81
+msgid "Form validation failed."
+msgstr ""
+
+#: eventyay/static/common/js/mail-preview.js:103
+msgid ""
+"Email preview could not be generated. Please check the message content and "
+"try again."
+msgstr ""
+
 #: eventyay/static/common/js/richtextPreview.js:7
+#: eventyay/static/orga/js/mail-editor-tabs.js:30
 msgid "Preview could not be loaded."
+msgstr ""
+
+#: eventyay/static/eventyay-common/js/ajax-filter.js:79
+msgid "Events updated."
+msgstr ""
+
+#: eventyay/static/eventyay-common/js/ajax-filter.js:94
+msgid "Loading…"
 msgstr ""
 
 #: eventyay/static/eventyay-common/js/asynctask.js:105
@@ -80,8 +107,8 @@ msgid "We are currently sending your request to the server."
 msgstr ""
 
 #: eventyay/static/eventyay-common/js/asynctask.js:219
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:159
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:250
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:164
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:223
 msgid "An error occurred. Please try again."
 msgstr ""
 
@@ -99,13 +126,14 @@ msgstr ""
 
 #: eventyay/static/eventyay-common/js/ui/popover.js:30
 #: eventyay/static/pretixcontrol/js/ui/popover.js:27
-#: eventyay/static/pretixpresale/js/ui/popover.js:132
+#: eventyay/static/pretixpresale/js/ui/popover.js:123
 msgid "Dashboard"
 msgstr ""
 
 #: eventyay/static/eventyay-common/js/ui/popover.js:36
 #: eventyay/static/pretixcontrol/js/ui/popover.js:32
-#: eventyay/static/pretixpresale/js/ui/popover.js:138
+#: eventyay/static/pretixpresale/js/ui/popover.js:42
+#: eventyay/static/pretixpresale/js/ui/popover.js:129
 msgid "My orders"
 msgstr ""
 
@@ -115,7 +143,8 @@ msgid "My sessions"
 msgstr ""
 
 #: eventyay/static/eventyay-common/js/ui/popover.js:46
-msgid "My Events"
+#: eventyay/static/pretixcontrol/js/ui/popover.js:42
+msgid "My events"
 msgstr ""
 
 #: eventyay/static/eventyay-common/js/ui/popover.js:52
@@ -125,7 +154,7 @@ msgstr ""
 
 #: eventyay/static/eventyay-common/js/ui/popover.js:60
 #: eventyay/static/pretixcontrol/js/ui/popover.js:53
-#: eventyay/static/pretixpresale/js/ui/popover.js:173
+#: eventyay/static/pretixpresale/js/ui/popover.js:159
 msgid "Account"
 msgstr ""
 
@@ -136,9 +165,70 @@ msgstr ""
 
 #: eventyay/static/eventyay-common/js/ui/popover.js:74
 #: eventyay/static/pretixcontrol/js/ui/popover.js:64
-#: eventyay/static/pretixpresale/js/ui/popover.js:191
+#: eventyay/static/pretixpresale/js/ui/popover.js:177
 msgid "Logout"
 msgstr ""
+
+#: eventyay/static/klaro/klaro.js:1
+msgid "RegExp"
+msgstr ""
+
+#: eventyay/static/orga/js/dragsort.js:174
+msgid "The new order could not be saved. Reload the page and try again."
+msgstr ""
+
+#: eventyay/static/orga/js/mail-editor-tabs.js:52
+msgid "Loading preview…"
+msgstr ""
+
+#: eventyay/static/orga/js/review.js:259
+#, javascript-format
+msgid "%s proposal is waiting for your review."
+msgid_plural "%s proposals are waiting for your review."
+msgstr[0] ""
+msgstr[1] ""
+
+#: eventyay/static/orga/js/speaker_list_vouchers.js:69
+msgid "%(count)s speaker selected"
+msgid_plural "%(count)s speakers selected"
+msgstr[0] ""
+msgstr[1] ""
+
+#: eventyay/static/orga/js/speaker_list_vouchers.js:177
+msgid "%(count)s already claimed"
+msgid_plural "%(count)s already claimed"
+msgstr[0] ""
+msgstr[1] ""
+
+#: eventyay/static/orga/js/speaker_list_vouchers.js:185
+msgid "%(count)s not eligible"
+msgid_plural "%(count)s not eligible"
+msgstr[0] ""
+msgstr[1] ""
+
+#: eventyay/static/orga/js/speaker_list_vouchers.js:191
+msgid "Skipped"
+msgstr ""
+
+#: eventyay/static/orga/js/speaker_list_vouchers.js:201
+msgid "Resend vouchers"
+msgstr ""
+
+#: eventyay/static/orga/js/speaker_list_vouchers.js:201
+msgid "Send vouchers"
+msgstr ""
+
+#: eventyay/static/orga/js/submission_bulk_select.js:18
+msgid "%(count)s session selected"
+msgid_plural "%(count)s sessions selected"
+msgstr[0] ""
+msgstr[1] ""
+
+#: eventyay/static/orga/js/submission_bulk_select.js:26
+msgid "Select all %(count)s session matching this filter"
+msgid_plural "Select all %(count)s sessions matching this filter"
+msgstr[0] ""
+msgstr[1] ""
 
 #: eventyay/static/pretixbase/js/asynctask.js:92
 #: eventyay/static/pretixbase/js/asynctask.js:185
@@ -151,7 +241,7 @@ msgstr ""
 #: eventyay/static/pretixbase/js/asynctask.js:123
 #: eventyay/static/pretixbase/js/asynctask.js:226
 #: eventyay/static/pretixbase/js/asynctask.js:231
-#: eventyay/static/pretixcontrol/js/ui/mail.js:24
+#: eventyay/static/pretixcontrol/js/ui/mail.js:31
 msgid "An error of type {code} occurred."
 msgstr ""
 
@@ -162,12 +252,12 @@ msgid ""
 msgstr ""
 
 #: eventyay/static/pretixbase/js/asynctask.js:199
-#: eventyay/static/pretixcontrol/js/ui/mail.js:21
+#: eventyay/static/pretixcontrol/js/ui/mail.js:28
 msgid "The request took too long. Please try again."
 msgstr ""
 
 #: eventyay/static/pretixbase/js/asynctask.js:234
-#: eventyay/static/pretixcontrol/js/ui/mail.js:26
+#: eventyay/static/pretixcontrol/js/ui/mail.js:33
 msgid ""
 "We currently cannot reach the server. Please try again. Error code: {code}"
 msgstr ""
@@ -179,91 +269,92 @@ msgid ""
 "page and try again."
 msgstr ""
 
-#: eventyay/static/pretixbase/js/asynctask.js:310
+#: eventyay/static/pretixbase/js/asynctask.js:311
 #: eventyay/static/pretixcontrol/js/ui/main.js:34
 msgid "Close message"
 msgstr ""
 
 #: eventyay/static/pretixcontrol/js/clipboard.js:23
+#: eventyay/static/pretixcontrol/js/giftcards.js:125
 msgid "Copied!"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/clipboard.js:29
+#: eventyay/static/pretixcontrol/js/clipboard.js:47
+#: eventyay/static/pretixcontrol/js/giftcards.js:106
 msgid "Press Ctrl-C to copy!"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:65
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:70
 msgid "Please confirm that this account should be a site admin."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:108
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:243
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:113
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:264
 msgid "Session expired or access denied. Please refresh the page."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:117
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:122
 msgid "Unverify"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:117
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:122
 msgid "Verify"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:122
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:127
 msgid "Remove admin"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:122
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:127
 msgid "Make admin"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:127
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:132
 msgid "Unmark spam"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:127
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:149
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:132
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:154
 msgid "Mark as spam"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:145
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:150
 msgid "Administrators cannot be marked as spam."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:163
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:253
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:168
 msgid "Network error. Please try again."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:207
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:212
 msgid "User marked as verified."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:207
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:212
 msgid "User marked as unverified."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:208
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:213
 msgid "Admin role granted."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:208
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:213
 msgid "Admin role removed."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:209
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:214
 msgid "User marked as spam."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:209
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:214
 msgid "User unmarked as spam."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:211
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:216
 msgid "Action completed successfully."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/admin-users.js:248
+#: eventyay/static/pretixcontrol/js/ui/admin-users.js:270
 msgid "Email sent successfully."
 msgstr ""
 
@@ -337,6 +428,37 @@ msgstr ""
 msgid "Add condition"
 msgstr ""
 
+#: eventyay/static/pretixcontrol/js/ui/dragndroplist.js:88
+#, javascript-format
+msgid "Position %s of %s."
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/dragndroplist.js:91
+#: eventyay/static/pretixcontrol/js/ui/dragndroplist.js:126
+msgid "Save the form to keep this order."
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/dragndroplist.js:127
+msgid "Order saved."
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/dragndroplist.js:136
+msgid ""
+"The save response could not be confirmed. The saved order is shown below."
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/dragndroplist.js:139
+msgid ""
+"The save could not be confirmed. Reload the page to check the saved order "
+"before making more changes."
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/dragndroplist.js:141
+msgid ""
+"Could not save the new order. The previous order has been restored. Reload "
+"the page and try again."
+msgstr ""
+
 #: eventyay/static/pretixcontrol/js/ui/editor.js:70
 msgid "Lead Scan QR"
 msgstr ""
@@ -345,69 +467,90 @@ msgstr ""
 msgid "Check-in QR"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:305
+#: eventyay/static/pretixcontrol/js/ui/editor.js:539
+#: eventyay/static/pretixcontrol/js/ui/editor.js:556
+msgid "Pin object in place"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/editor.js:556
+msgid "Unpin object"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/editor.js:725
 msgid "Saving failed."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:310
+#: eventyay/static/pretixcontrol/js/ui/editor.js:734
 msgid "Saved"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:676
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1014
+msgid "Disabled in settings"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1128
 msgid "The PDF background file could not be loaded for the following reason:"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:913
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1605
+msgid "Group of text objects"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1605
 msgid "Group of objects"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:919
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1616
 msgid "Text object"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:921
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1618
 msgid "Barcode area"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:923
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1620
 msgid "Image area"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:925
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1622
 msgid "Powered by pretix"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:927
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1624
 msgid "Object"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:931
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1631
 msgid "Ticket design"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:991
-#: eventyay/static/pretixcontrol/js/ui/editor.js:995
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1703
+#: eventyay/static/pretixcontrol/js/ui/editor.js:1707
 msgid "Error while updating the background PDF, please try again."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:1308
+#: eventyay/static/pretixcontrol/js/ui/editor.js:2182
 msgid "Preview failed."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:1351
-#: eventyay/static/pretixcontrol/js/ui/editor.js:1395
+#: eventyay/static/pretixcontrol/js/ui/editor.js:2211
+msgid "The layout code could not be applied. Please check it and try again."
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/editor.js:2244
+#: eventyay/static/pretixcontrol/js/ui/editor.js:2289
 msgid "Error while uploading your PDF file, please try again."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/editor.js:1375
+#: eventyay/static/pretixcontrol/js/ui/editor.js:2269
 msgid "Do you really want to leave the editor without saving your changes?"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/mail.js:19
+#: eventyay/static/pretixcontrol/js/ui/mail.js:26
 msgid "An error has occurred."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/mail.js:54
+#: eventyay/static/pretixcontrol/js/ui/mail.js:61
 msgid "Generating messages …"
 msgstr ""
 
@@ -456,36 +599,40 @@ msgstr ""
 msgid "Your color has bad contrast for text on "
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/main.js:835
+#: eventyay/static/pretixcontrol/js/ui/main.js:667
+msgid "Order"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/main.js:670
+msgid "No name"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/main.js:918
 msgid "Select one or more events above to see matching check-in lists."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/main.js:837
+#: eventyay/static/pretixcontrol/js/ui/main.js:920
 msgid "No check-in lists exist for the selected events yet."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/main.js:1184
+#: eventyay/static/pretixcontrol/js/ui/main.js:1319
 msgid "Use a different name internally"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/main.js:1217
+#: eventyay/static/pretixcontrol/js/ui/main.js:1352
 msgid "Could not load log details."
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/main.js:1244
+#: eventyay/static/pretixcontrol/js/ui/main.js:1379
 msgid "Click to close"
 msgstr ""
 
-#: eventyay/static/pretixcontrol/js/ui/main.js:1277
+#: eventyay/static/pretixcontrol/js/ui/main.js:1412
 msgid "You have unsaved changes!"
 msgstr ""
 
 #: eventyay/static/pretixcontrol/js/ui/orderchange.js:25
 msgid "Calculating default price…"
-msgstr ""
-
-#: eventyay/static/pretixcontrol/js/ui/popover.js:42
-msgid "My events"
 msgstr ""
 
 #: eventyay/static/pretixcontrol/js/ui/question.js:42
@@ -504,11 +651,82 @@ msgstr ""
 msgid "is not checked"
 msgstr ""
 
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:100
+msgid "Paid"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:103
+msgid "Free"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:161
+msgid "Yes"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:161
+msgid "No"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:165
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:169
+msgid "Enabled"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:165
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:169
+msgid "Disabled"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:174
+msgid "Manual payment"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:177
+msgid "Stripe"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:180
+msgid "PayPal"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:186
+msgid "None selected"
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:193
+msgid "At least one ticket type is required to sell tickets."
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:200
+msgid "At least one payment method is required for paid tickets."
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:207
+msgid "Event currency must be selected."
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:278
+#: eventyay/static/pretixcontrol/js/ui/quicksetup.js:398
+msgid "Ticket name"
+msgstr ""
+
 #: eventyay/static/pretixcontrol/js/ui/subevent.js:111
 msgid "(one more date)"
 msgid_plural "({num} more dates)"
 msgstr[0] ""
 msgstr[1] ""
+
+#: eventyay/static/pretixcontrol/js/ui/voucher-bulk.js:112
+msgid "The prefix is too long."
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/voucher-bulk.js:127
+msgid "Generating..."
+msgstr ""
+
+#: eventyay/static/pretixcontrol/js/ui/voucher-bulk.js:150
+msgid "Error while generating keys."
+msgstr ""
 
 #: eventyay/static/pretixpresale/js/ui/cart.js:39
 msgid "The items in your cart are no longer reserved for you."
@@ -528,73 +746,65 @@ msgstr[1] ""
 msgid "Please enter a quantity for one of the ticket types."
 msgstr ""
 
-#: eventyay/static/pretixpresale/js/ui/main.js:355
+#: eventyay/static/pretixpresale/js/ui/main.js:387
+msgid "required"
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/main.js:484
+msgid "The organizer keeps %(currency)s %(amount)s"
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/main.js:492
+msgid "You get %(currency)s %(amount)s back"
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/main.js:508
+msgid "Please enter the amount the organizer can keep."
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/main.js:526
+#: eventyay/static/pretixpresale/js/ui/main.js:544
+msgid "Time zone:"
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/main.js:535
+msgid "Your local time:"
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/popover.js:37
+msgid "Tickets"
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/popover.js:118
+msgid "Home"
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/popover.js:139
+msgid "My proposals"
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/popover.js:144
+msgid "Speaker profile"
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/popover.js:149
+msgid "Speaker emails"
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/popover.js:168
+msgid "Organizer area"
+msgstr ""
+
+#: eventyay/static/pretixpresale/js/ui/variation-limits.js:29
 msgid "this product"
 msgstr ""
 
-#: eventyay/static/pretixpresale/js/ui/main.js:358
+#: eventyay/static/pretixpresale/js/ui/variation-limits.js:36
 msgid "You can only choose a maximum of %(max)s option for %(product)s."
 msgid_plural ""
 "You can only choose a maximum of %(max)s options for %(product)s."
 msgstr[0] ""
 msgstr[1] ""
-
-#: eventyay/static/pretixpresale/js/ui/main.js:539
-msgid "required"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/main.js:636
-msgid "The organizer keeps %(currency)s %(amount)s"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/main.js:644
-msgid "You get %(currency)s %(amount)s back"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/main.js:660
-msgid "Please enter the amount the organizer can keep."
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/main.js:677
-#: eventyay/static/pretixpresale/js/ui/main.js:695
-msgid "Time zone:"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/main.js:686
-msgid "Your local time:"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/popover.js:38
-msgid "Tickets"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/popover.js:43
-msgid "My Orders"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/popover.js:127
-msgid "Home"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/popover.js:143
-msgid "My tickets"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/popover.js:153
-msgid "My proposals"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/popover.js:158
-msgid "Speaker profile"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/popover.js:163
-msgid "Speaker emails"
-msgstr ""
-
-#: eventyay/static/pretixpresale/js/ui/popover.js:182
-msgid "Organizer area"
-msgstr ""
 
 #: eventyay/static/pretixpresale/js/widget/widget.js:44
 msgctxt "widget"
@@ -841,3 +1051,6 @@ msgstr ""
 msgid "December"
 msgstr ""
 
+#: eventyay/static/vendored/vue.min.js:12
+msgid "div"
+msgstr ""
