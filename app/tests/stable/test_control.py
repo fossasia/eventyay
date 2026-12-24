@@ -12,6 +12,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django_scopes import scope
 
+from eventyay.base.models import Event
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.models.log import LogEntry
 from eventyay.base.settings import GlobalSettingsObject
@@ -35,6 +36,37 @@ def test_team_member_sees_event_on_dashboard(organizer_client, event, route):
     response = organizer_client.get(reverse(route, kwargs=kwargs))
     assert response.status_code == 200
     assert event in response.context['current_orga_events']
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver', SITE_NETLOC='testserver', EVENTYAY_OBLIGATORY_2FA=False)
+def test_organizer_dashboard_reflects_only_events_available_to_the_team(organizer_client, team, organizer, event):
+    with scope(event=event, organizer=organizer):
+        draft = Event.objects.create(
+            organizer=organizer, name='Draft', slug='draft', live=False, date_from=event.date_from
+        )
+        team.all_events = False
+        team.save(update_fields=['all_events'])
+        team.limit_events.add(draft)
+
+    url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
+    restricted = organizer_client.get(url, {'refresh': '1'})
+    assert restricted.status_code == 200
+    assert restricted.context['is_onboarding'] is True
+    assert restricted.context['total_events'] == 1
+    assert [row['name'] for row in restricted.context['portfolio_events']] == [str(draft.name)]
+
+    with scope(event=event, organizer=organizer):
+        team.limit_events.add(event)
+    expanded = organizer_client.get(url, {'refresh': '1'})
+    assert expanded.status_code == 200
+    assert expanded.context['is_onboarding'] is False
+    assert expanded.context['total_events'] == 2
+    portfolio = expanded.context['portfolio_events']
+    assert [(row['name'], row['is_draft']) for row in portfolio] == [(str(event.name), False), (str(draft.name), True)]
+    assert portfolio[0]['dashboard_url'] == reverse(
+        'eventyay_common:event.index', kwargs={'organizer': organizer.slug, 'event': event.slug}
+    )
 
 
 @pytest.mark.django_db
