@@ -3,6 +3,7 @@ import shutil
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -13,7 +14,7 @@ from django.urls import reverse
 from django_scopes import scope
 
 import eventyay
-from eventyay.base.models import Event, Organizer, SpeakerProfile, Submission, Team, Track
+from eventyay.base.models import Event, Organizer, SpeakerProfile, Submission, SubmissionType, Team, Track
 
 
 TYPEAHEAD_JS = Path(eventyay.__file__).parent / 'static' / 'orga' / 'js' / 'typeahead.js'
@@ -392,6 +393,7 @@ def test_nav_typeahead_filters_events_by_organizer_param(authenticated_client, u
 def test_nav_typeahead_enforces_track_limits_for_submissions_and_speakers(authenticated_client, user, organizer, event):
     User = get_user_model()
     with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
         allowed_track = Track.objects.create(event=event, name='Allowed Track')
         restricted_track = Track.objects.create(event=event, name='Restricted Track')
         allowed_speaker_user = User.objects.create_user(
@@ -408,12 +410,14 @@ def test_nav_typeahead_enforces_track_limits_for_submissions_and_speakers(authen
         SpeakerProfile.objects.create(event=event, user=restricted_speaker_user)
         allowed_submission = Submission.objects.create(
             event=event,
+            submission_type=submission_type,
             title='Searchable Allowed Talk',
             track=allowed_track,
         )
         allowed_submission.speakers.add(allowed_speaker_user)
         restricted_submission = Submission.objects.create(
             event=event,
+            submission_type=submission_type,
             title='Searchable Restricted Talk',
             track=restricted_track,
         )
@@ -448,6 +452,7 @@ def test_nav_typeahead_respects_enforced_speaker_anonymity(
 ):
     User = get_user_model()
     with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
         speaker_user = User.objects.create_user(
             email='anon-speaker@example.com',
             password='pw',
@@ -456,6 +461,7 @@ def test_nav_typeahead_respects_enforced_speaker_anonymity(
         SpeakerProfile.objects.create(event=event, user=speaker_user)
         submission = Submission.objects.create(
             event=event,
+            submission_type=submission_type,
             title='Anonymous Target Talk',
         )
         submission.speakers.add(speaker_user)
@@ -480,3 +486,49 @@ def test_nav_typeahead_respects_enforced_speaker_anonymity(
         assert speaker_names == []
     else:
         assert any('Anonymous Target Speaker' in name for name in speaker_names)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('hide_speaker_names', [True, False])
+def test_nav_typeahead_staff_session_respects_enforced_speaker_anonymity(
+    client, staff_user, organizer, event, hide_speaker_names
+):
+    User = get_user_model()
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        speaker_user = User.objects.create_user(
+            email='staff-anon-speaker@example.com',
+            password='pw',
+            fullname='Staff Anon Target Speaker',
+        )
+        SpeakerProfile.objects.create(event=event, user=speaker_user)
+        submission = Submission.objects.create(
+            event=event,
+            submission_type=submission_type,
+            title='Staff Anon Target Talk',
+        )
+        submission.speakers.add(speaker_user)
+
+    team = Team.objects.create(
+        organizer=organizer,
+        name='Staff Submission Team',
+        all_events=True,
+        can_change_submissions=True,
+        force_hide_speaker_names=hide_speaker_names,
+    )
+    team.members.add(staff_user)
+
+    client.force_login(staff_user)
+    with patch.object(User, 'has_active_staff_session', return_value=True):
+        response = client.get(reverse('orga:nav.typeahead'), {'query': 'Staff Anon Target'})
+
+    assert response.status_code == 200
+    results = response.json()['results']
+    submission_names = [r['name'] for r in results if r['type'] == 'submission']
+    speaker_names = [r['name'] for r in results if r['type'] == 'speaker']
+
+    assert any('Staff Anon Target Talk' in name for name in submission_names)
+    if hide_speaker_names:
+        assert speaker_names == []
+    else:
+        assert any('Staff Anon Target Speaker' in name for name in speaker_names)

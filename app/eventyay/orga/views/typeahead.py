@@ -8,9 +8,7 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext_lazy as _n
 from django_scopes import scopes_disabled
 
-from eventyay.base.models import Organizer
-from eventyay.base.models import SpeakerProfile, User
-from eventyay.base.models import Submission
+from eventyay.base.models import Organizer, SpeakerProfile, Submission, User
 from eventyay.talk_rules.orga import enforces_hide_speaker_names
 from eventyay.talk_rules.submission import speaker_profiles_for_user, submissions_for_user
 
@@ -130,10 +128,13 @@ def nav_typeahead(request):
                     event__in=full_events,
                 ).order_by()
 
+                visible_speaker_event_ids = [
+                    event.pk for event in full_events if not enforces_hide_speaker_names(request.user, event)
+                ]
                 qs_speakers = (
                     SpeakerProfile.objects.filter(
                         speaker_search_q,
-                        event__in=full_events,
+                        event_id__in=visible_speaker_event_ids,
                     )
                     .annotate(
                         # We need this subquery to filter out profiles without submissions.
