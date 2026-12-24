@@ -105,7 +105,7 @@ def nav_typeahead(request):
     qs_submissions = Submission.objects.none()
     qs_speakers = SpeakerProfile.objects.none()
     if query and len(query) >= 3:
-        full_events = request.user.get_events_for_permission(can_change_submissions=True)
+        full_events = request.user.get_events_with_permission('can_change_submissions', request=request)
         # We'll exclude review events entirely for now, as they have extra challenges:
         # users may be restricted from seeing speaker names by review settings, or
         # limited to seeing submissions in specific tracks.

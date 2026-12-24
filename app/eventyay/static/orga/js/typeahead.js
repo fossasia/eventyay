@@ -58,8 +58,8 @@ const initNavSearch = () => {
                         }
                         link.append(span)
                     }
-                    if (res.type === "organiser" || res.type === "user") {
-                        const icon = res.type === "organiser" ? "fa-users" : "fa-user"
+                    if (res.type === "organizer" || res.type === "user") {
+                        const icon = res.type === "organizer" ? "fa-users" : "fa-user"
                         appendText("search-title", res.name, icon)
                     } else if (res.type === "user.admin") {
                         appendText("search-title", res.name)

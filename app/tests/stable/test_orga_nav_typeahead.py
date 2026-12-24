@@ -15,14 +15,32 @@ TYPEAHEAD_JS = Path(eventyay.__file__).parent / 'static' / 'orga' / 'js' / 'type
 ORGA_TEMPLATES = Path(eventyay.__file__).parent / 'orga' / 'templates' / 'orga'
 
 
-def _run_typeahead_js(organizer_attr, query):
+def _run_typeahead_js(organizer_attr, query, results=None):
     node = shutil.which('node')
     if not node:
         pytest.skip('node is not installed')
     js_source = TYPEAHEAD_JS.read_text(encoding='utf-8')
+    mock_results = [] if results is None else results
     runner = f"""
 const fetchedUrls = [];
+const renderedItems = [];
 const listeners = {{}};
+const makeNode = (tag) => ({{
+    tag,
+    href: '',
+    className: '',
+    children: [],
+    textContent: '',
+    append(...nodes) {{
+        for (const node of nodes) {{
+            this.children.push(typeof node === 'string' ? {{ tag: '#text', textContent: node }} : node);
+        }}
+    }},
+}});
+const listEl = {{
+    innerHTML: '',
+    append(el) {{ renderedItems.push(el); }},
+}};
 const searchInput = {{
     value: {json.dumps(query)},
     classList: {{ remove() {{}}, add() {{}} }},
@@ -35,7 +53,10 @@ const searchWrapper = {{
         if (name === 'data-organizer') return {json.dumps(organizer_attr)};
         return null;
     }},
-    querySelector() {{ return {{ innerHTML: '', append() {{}} }}; }},
+    querySelector(selector) {{
+        if (selector === 'ul') return listEl;
+        return null;
+    }},
     querySelectorAll() {{ return []; }},
 }};
 const wrapper = {{
@@ -49,6 +70,8 @@ const wrapper = {{
     getAttribute() {{ return null; }},
 }};
 const document = {{
+    createElement(tag) {{ return makeNode(tag); }},
+    createTextNode(text) {{ return {{ tag: '#text', textContent: text }}; }},
     querySelector(selector) {{
         if (selector === '#nav-search-wrapper') return wrapper;
         return null;
@@ -57,13 +80,13 @@ const document = {{
 }};
 const fetch = (url) => {{
     fetchedUrls.push(url);
-    return Promise.resolve({{ json: () => Promise.resolve({{ results: [] }}) }});
+    return Promise.resolve({{ json: () => Promise.resolve({{ results: {json.dumps(mock_results)} }}) }});
 }};
 const onReady = (fn) => fn();
 const location = {{ href: '' }};
 {js_source}
 listeners.input();
-setTimeout(() => console.log(JSON.stringify(fetchedUrls)), 10);
+setTimeout(() => console.log(JSON.stringify({{ urls: fetchedUrls, items: renderedItems }})), 10);
 """
     proc = subprocess.run(
         [node, '-e', runner],
@@ -85,7 +108,7 @@ setTimeout(() => console.log(JSON.stringify(fetchedUrls)), 10);
     ],
 )
 def test_typeahead_js_sends_organizer_param_only_when_present(organizer_attr, query, expected_organizer):
-    urls = _run_typeahead_js(organizer_attr, query)
+    urls = _run_typeahead_js(organizer_attr, query)['urls']
     assert len(urls) == 1
     parsed = urlsplit(urls[0])
     assert parsed.path == '/orga/nav/typeahead/'
@@ -108,6 +131,29 @@ def test_typeahead_js_and_templates_use_consistent_data_organizer_attribute():
         template_source = (ORGA_TEMPLATES / template_name).read_text(encoding='utf-8')
         assert 'data-organizer=' in template_source
         assert 'data-organiser=' not in template_source
+
+
+def test_typeahead_js_renders_organizer_result_as_non_empty_link():
+    mock_results = [
+        {'type': 'user', 'name': 'Alice Example', 'url': '/orga/me'},
+        {'type': 'organizer', 'name': 'Test Organizer', 'url': '/orga/organizer/testorg/'},
+    ]
+    items = _run_typeahead_js('1', 'alice@example.com', results=mock_results)['items']
+    assert len(items) == 2
+
+    organizer_li = items[1]
+    assert organizer_li['tag'] == 'li'
+    link = organizer_li['children'][0]
+    assert link['tag'] == 'a'
+    assert link['href'] == '/orga/organizer/testorg/'
+    assert len(link['children']) == 1
+
+    title_span = link['children'][0]
+    assert title_span['tag'] == 'span'
+    assert title_span['className'] == 'search-title'
+    assert title_span['children'][0]['tag'] == 'i'
+    assert title_span['children'][0]['className'] == 'fa fa-fw fa-users'
+    assert any(child.get('textContent') == 'Test Organizer' for child in title_span['children'])
 
 
 @pytest.mark.django_db
