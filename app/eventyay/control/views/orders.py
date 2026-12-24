@@ -1408,6 +1408,7 @@ class OrderRefundView(OrderView):
                             amount=giftcard_value,
                             provider='giftcard',
                             comment=comment,
+                            info_data={OrderRefund.GIFT_CARD_PROVIDER_MANAGED: True},
                         )
                     )
 
@@ -1518,6 +1519,9 @@ class OrderRefundView(OrderView):
                                 amount=value,
                                 comment=comment,
                                 provider=p.provider,
+                                info_data={OrderRefund.GIFT_CARD_PROVIDER_MANAGED: True}
+                                if p.provider == 'giftcard'
+                                else {},
                             )
                         )
 

@@ -1212,3 +1212,146 @@ def test_unacknowledged_external_refund_reduces_availability_without_marking_pay
         p.refresh_from_db()
         assert p.state == OrderPayment.PAYMENT_STATE_REFUNDED
         assert p.refunded_amount == Decimal('14.00')
+
+
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+@pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row-lock contention.')
+@override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize('mode', ['original_giftcard', 'new_giftcard'])
+def test_real_two_connection_giftcard_reservation_blocks_manual_done_until_credit(
+    request, monkeypatch, mode
+):
+    """
+    Two-connection regression: pause after committing a gift-card refund reservation (both
+    original gift-card payment and new gift-card issuance) before provider execution, attempt
+    manual completion via OrderRefundDone from a second request/connection, and assert no
+    refund or payment state changes occur until GiftCardPayment.execute_refund() credits the card.
+    """
+    monkeypatch.setattr(
+        'eventyay.base.models.cache.VersionedModel._set_cache_version_sync',
+        lambda self: None,
+    )
+    env = request.getfixturevalue('env')
+
+    with scope(event=env[0], organizer=env[0].organizer):
+        event = env[0]
+        order = env[2]
+        p = order.payments.last()
+        p.confirm()
+        team = env[1].teams.first()
+        user2 = User.objects.create_user('dummy2@dummy.dummy', 'dummy')
+        team.members.add(user2)
+
+    client1 = Client()
+    assert client1.login(email='dummy@dummy.dummy', password='dummy')
+    client2 = Client()
+    assert client2.login(email='dummy2@dummy.dummy', password='dummy')
+
+    if mode == 'original_giftcard':
+        post_data = {
+            'start-partial_amount': '14.00',
+            'start-mode': 'partial',
+            'start-action': 'mark_pending',
+            f'refund-{p.pk}': '14.00',
+            'perform': 'on',
+        }
+    else:
+        post_data = {
+            'start-partial_amount': '14.00',
+            'start-mode': 'partial',
+            'start-action': 'mark_pending',
+            'refund-new-giftcard': '14.00',
+            'perform': 'on',
+        }
+    post_data['refund_revision'] = _get_refund_revision(client1, post_data)
+
+    provider_paused = threading.Event()
+    allow_provider_continue = threading.Event()
+    original_log_action = Order.log_action
+
+    def pause_before_provider_execution(self, action, *args, **kwargs):
+        res = original_log_action(self, action, *args, **kwargs)
+        if action == 'eventyay.event.order.refund.created':
+            provider_paused.set()
+            assert allow_provider_continue.wait(timeout=15)
+        return res
+
+    monkeypatch.setattr(Order, 'log_action', pause_before_provider_execution)
+
+    t1_results = []
+    t1_errors = []
+
+    def run_refund():
+        try:
+            resp = client1.post(REFUND_URL, dict(post_data), follow=False)
+            t1_results.append((resp.status_code, resp.content))
+        except Exception as exc:  # pragma: no cover - surfaced below
+            t1_errors.append(exc)
+        finally:
+            for conn in connections.all(initialized_only=True):
+                conn.close()
+
+    t1 = threading.Thread(target=run_refund)
+    t1.start()
+    try:
+        assert provider_paused.wait(timeout=15)
+
+        with scope(event=event, organizer=event.organizer):
+            pending_refund = order.refunds.get()
+            assert pending_refund.state == OrderRefund.REFUND_STATE_CREATED
+            assert pending_refund.info_data.get(OrderRefund.GIFT_CARD_PROVIDER_MANAGED) is True
+            assert pending_refund.can_mark_done_manually() is False
+
+        done_url = (
+            f'/control/event/{event.organizer.slug}/{event.slug}'
+            f'/orders/{order.code}/refunds/{pending_refund.pk}/done'
+        )
+        t2_results = []
+        t2_errors = []
+
+        def run_manual_done():
+            try:
+                resp = client2.post(done_url, follow=True)
+                t2_results.append((resp.status_code, resp.content))
+            except Exception as exc:  # pragma: no cover - surfaced below
+                t2_errors.append(exc)
+            finally:
+                for conn in connections.all(initialized_only=True):
+                    conn.close()
+
+        t2 = threading.Thread(target=run_manual_done)
+        t2.start()
+        t2.join(timeout=15)
+
+        assert not t2_errors
+        assert len(t2_results) == 1
+        assert b'This refund can not be processed at the moment.' in t2_results[0][1]
+
+        # Before provider execution resumes, neither refund nor payment state may have changed.
+        with scope(event=event, organizer=event.organizer):
+            pending_refund.refresh_from_db()
+            p.refresh_from_db()
+            assert pending_refund.state == OrderRefund.REFUND_STATE_CREATED
+            assert pending_refund.has_gift_card_credit() is False
+            assert p.state == OrderPayment.PAYMENT_STATE_CONFIRMED
+    finally:
+        allow_provider_continue.set()
+        t1.join(timeout=15)
+
+    assert not t1_errors
+    assert len(t1_results) == 1
+    assert t1_results[0][0] == 302
+
+    # Once provider execution finishes, the credit exists and the refund is DONE.
+    with scope(event=event, organizer=event.organizer):
+        pending_refund.refresh_from_db()
+        p.refresh_from_db()
+        assert pending_refund.state == OrderRefund.REFUND_STATE_DONE
+        assert pending_refund.has_gift_card_credit() is True
+        if mode == 'original_giftcard':
+            assert p.state == OrderPayment.PAYMENT_STATE_REFUNDED
+        else:
+            assert p.state == OrderPayment.PAYMENT_STATE_CONFIRMED
+            assert event.organizer.issued_gift_cards.filter(
+                pk=pending_refund.info_data['gift_card']
+            ).exists()
