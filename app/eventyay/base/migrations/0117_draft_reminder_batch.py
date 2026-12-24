@@ -12,7 +12,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0114_shorttoken_kiosk_token_id'),
+        ('base', '0116_event_geo_zoom'),
     ]
 
     operations = [
