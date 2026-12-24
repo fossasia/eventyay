@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 10:44+0000\n"
+"POT-Creation-Date: 2026-12-24 10:54+0000\n"
 "PO-Revision-Date: 2019-11-13 06:00+0000\n"
 "Last-Translator: Zane Smite <z.smite@riga-jurmala.com>\n"
 "Language-Team: Latvian <https://translate.eventyay.com/projects/eventyay/"
@@ -200,10 +200,6 @@ msgstr ""
 #: eventyay/static/pretixpresale/js/ui/popover.js:177
 msgid "Logout"
 msgstr "Izrakstīties"
-
-#: eventyay/static/klaro/klaro.js:1
-msgid "RegExp"
-msgstr ""
 
 #: eventyay/static/orga/js/dragsort.js:174
 #, fuzzy

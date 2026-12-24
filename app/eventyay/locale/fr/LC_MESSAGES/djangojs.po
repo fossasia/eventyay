@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: French\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 10:44+0000\n"
+"POT-Creation-Date: 2026-12-24 10:54+0000\n"
 "PO-Revision-Date: 2020-09-15 17:00+0000\n"
 "Last-Translator: Martin Gross <martin@pc-coholic.de>\n"
 "Language-Team: French <https://translate.eventyay.com/projects/eventyay/"
@@ -198,10 +198,6 @@ msgstr ""
 #: eventyay/static/pretixpresale/js/ui/popover.js:177
 msgid "Logout"
 msgstr "Se déconnecter"
-
-#: eventyay/static/klaro/klaro.js:1
-msgid "RegExp"
-msgstr ""
 
 #: eventyay/static/orga/js/dragsort.js:174
 #, fuzzy

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 10:44+0000\n"
+"POT-Creation-Date: 2026-12-24 10:54+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -167,10 +167,6 @@ msgstr ""
 #: eventyay/static/pretixcontrol/js/ui/popover.js:64
 #: eventyay/static/pretixpresale/js/ui/popover.js:177
 msgid "Logout"
-msgstr ""
-
-#: eventyay/static/klaro/klaro.js:1
-msgid "RegExp"
 msgstr ""
 
 #: eventyay/static/orga/js/dragsort.js:174
