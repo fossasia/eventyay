@@ -483,6 +483,30 @@ input[type="number"]:not(.show-spinner) {
   }
 }
 
+[data-profile-field] {
+  overflow-wrap: anywhere;
+}
+
+.speaker-profile-actions .btn {
+  white-space: normal;
+}
+
+@media (max-width: 768px) {
+  .row.speaker-profile-actions,
+  .speaker-profile-form .row {
+    margin-inline: 0;
+  }
+
+  .speaker-profile-form [data-event-photo-controls] > .d-flex {
+    flex-wrap: wrap;
+  }
+
+  .speaker-profile-form [data-event-photo-controls] > .d-flex > :first-child {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
 /* Custom field answers and speaker details, shared by the organiser
    Content, Speakers and Reviews tabs. Every item is a label above its value. */
 .submission-detail + .submission-detail {
