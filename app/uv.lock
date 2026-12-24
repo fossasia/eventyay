@@ -3650,16 +3650,16 @@ wheels = [
 
 [[package]]
 name = "sphinxcontrib-spelling"
-version = "8.0.2"
+version = "8.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyenchant" },
     { name = "requests" },
     { name = "sphinx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4b/cd/fa8039cedce6295644ff5f03367742d21e7922da426e8c666b7f5a213682/sphinxcontrib_spelling-8.0.2.tar.gz", hash = "sha256:afbc7b8e93721ab88f12bdd39d848b92017b3763b9ed6226b4b0e54b06664fea", size = 30955, upload-time = "2025-11-28T15:31:50.235Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/48/5e/b8f8d3424057d2086c8ff43e6103e93b16d6887dcb2c74cabeeae8a27971/sphinxcontrib_spelling-8.1.0.tar.gz", hash = "sha256:2d27c0d4c63de00b97e7df2299a0b9798fcde1ddf9df7705ae8f5ba3785a123d", size = 33180, upload-time = "2026-12-19T15:52:18.479Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6e/c5/bcd32aa919c9e1652cca5bed6478202656a320c407793b547f8c16c179e3/sphinxcontrib_spelling-8.0.2-py3-none-any.whl", hash = "sha256:db8b3b2945683d49e87a8a5133d2b8ed4206cb593038b986ca8686a485f9980d", size = 14587, upload-time = "2025-11-28T15:31:48.957Z" },
+    { url = "https://files.pythonhosted.org/packages/50/67/2f6e0db71ec3a9ec2ae37646356ae41273a9ca1d5f4f7b489cd4721b42b9/sphinxcontrib_spelling-8.1.0-py3-none-any.whl", hash = "sha256:202639ba6def5febe1af8f21c7749bc7868cb7f0f15ecf9f32c14a05ba463c1c", size = 15132, upload-time = "2026-12-19T15:52:17.408Z" },
 ]
 
 [[package]]
