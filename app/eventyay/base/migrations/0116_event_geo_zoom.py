@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ('base', '0114_shorttoken_kiosk_token_id'),
+        ('base', '0115_user_public_speaker_page'),
     ]
 
     operations = [
