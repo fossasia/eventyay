@@ -2638,6 +2638,7 @@ Your {event} team"""
     'seating_minimal_distance': {'default': '0', 'type': float},
     'seating_allow_blocked_seats_for_channel': {'default': [], 'type': list},
     'seating_distance_within_row': {'default': 'False', 'type': bool},
+    'startpage_ticket_event': {'default': '', 'type': str},
     'startpage_discovery': {'default': 'False', 'type': bool},
     'startpage_header_image': {
         'default': None,

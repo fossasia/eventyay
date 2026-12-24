@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pytest
 from bs4 import BeautifulSoup
 from django.http import HttpResponse
@@ -6,7 +8,7 @@ from django.urls import reverse
 from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
-from eventyay.base.models import OrganizerFollower
+from eventyay.base.models import Event, OrganizerFollower
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.settings import GlobalSettingsObject
 
@@ -78,3 +80,48 @@ def test_discovery_preserves_custom_header_and_followed_events(authenticated_cli
 
     for route in ('presale:events.followed', 'presale:events.upcoming', 'presale:events.past'):
         assert not uses_discovery(authenticated_client.get(reverse(route)))
+
+
+def test_admin_pins_ticket_without_reordering_events(staff_client, staff_user, event):
+    StaffSession.objects.create(user=staff_user, session_key=staff_client.session.session_key, comment='Test')
+    with scope(event=event):
+        later = Event.objects.create(
+            organizer=event.organizer,
+            name='Later event',
+            slug='later',
+            date_from=event.date_from + timedelta(days=10),
+            date_to=event.date_to + timedelta(days=10),
+            live=True,
+            is_public=True,
+        )
+    admin_url = reverse('eventyay_admin:admin.pages')
+    data = {'page_locales': ['en'], 'startpage_discovery': 'on', 'startpage_ticket_event': str(later.pk)}
+    assert staff_client.post(admin_url, data).status_code == 302
+    visitor = Client()
+    response = visitor.get('/')
+    assert response.context['upcoming_events'] == [event, later]
+    assert response.context['header_ticket_event'] == later
+    assert 'Later event' in BeautifulSoup(response.content, 'html.parser').select_one('.discovery-ticket').text
+    with scope(event=later):
+        later.is_public = False
+        later.save(update_fields=['is_public'])
+    assert visitor.get('/').context['header_ticket_event'] == event
+    assert staff_client.post(admin_url, data).context['form'].has_error('startpage_ticket_event')
+    data['startpage_ticket_event'] = ''
+    assert staff_client.post(admin_url, data).status_code == 302
+    assert not GlobalSettingsObject().settings.get('startpage_ticket_event')
+
+
+@pytest.mark.parametrize('field', ['live', 'startpage_visible', 'testmode', 'ended'])
+def test_unavailable_pinned_ticket_is_omitted(client, event, field):
+    settings = GlobalSettingsObject().settings
+    settings.set('startpage_discovery', True)
+    settings.set('startpage_ticket_event', str(event.pk))
+    with scope(event=event):
+        if field == 'ended':
+            event.date_from -= timedelta(days=40)
+            event.date_to -= timedelta(days=40)
+        else:
+            setattr(event, field, field == 'testmode')
+        event.save()
+    assert client.get('/').context['header_ticket_event'] is None

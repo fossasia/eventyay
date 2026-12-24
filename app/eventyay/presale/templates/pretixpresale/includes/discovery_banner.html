@@ -31,10 +31,8 @@
              data-search-url="{% url 'presale:index' %}"></div>
       </form>
     </div>
-    {% if featured_events %}
-      {% include 'pretixpresale/includes/discovery_ticket.html' with event=featured_events.0 %}
-    {% elif upcoming_events %}
-      {% include 'pretixpresale/includes/discovery_ticket.html' with event=upcoming_events.2|default:upcoming_events.0 %}
+    {% if header_ticket_event %}
+      {% include 'pretixpresale/includes/discovery_ticket.html' with event=header_ticket_event %}
     {% endif %}
   </div>
 </div>

@@ -12,12 +12,15 @@ import json
 from django import forms
 from django.conf import settings
 from django.utils.translation import gettext_lazy as _
+from django_scopes import scopes_disabled
 from i18nfield.forms import I18nFormField, I18nTextarea, I18nTextInput
 from i18nfield.strings import LazyI18nString
 
 from eventyay.base.forms import SettingsForm
+from eventyay.base.services.startpage import header_ticket_events
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.common.forms.fields import I18nRichTextFormField
+
 
 DEFAULT_PAGE_LOCALE = 'en'
 
@@ -196,6 +199,26 @@ class StartPageContentForm(PageContentSettingsForm):
         'startpage_feature_4_title',
         'startpage_feature_4_text',
     )
+
+    startpage_ticket_event = forms.ChoiceField(
+        label=_('Header ticket event'),
+        required=False,
+        help_text=_(
+            'Choose a public event for the discovery layout. Automatic shows the first featured event '
+            'or the next upcoming event. If your choice ends or becomes unavailable, automatic selection takes over.'
+        ),
+    )
+
+    def _build_dynamic_fields(self):
+        # This instance-wide admin page covers all organizers.
+        with scopes_disabled():
+            choices = [
+                (str(pk), f'{name} ({organizer}/{slug})')
+                for pk, name, organizer, slug in header_ticket_events().values_list(
+                    'pk', 'name', 'organizer__slug', 'slug'
+                )
+            ]
+        self.fields['startpage_ticket_event'].choices = [('', _('Automatic')), *choices]
 
     startpage_discovery = forms.BooleanField(
         required=False,

@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.files.storage import default_storage
-from django.db.models import Q
+from django.db.models import Case, Q, When
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -12,6 +12,7 @@ from i18nfield.strings import LazyI18nString
 
 from eventyay.base.models import Event, Organizer, OrganizerFollower, SubmissionStates, User
 from eventyay.base.models.page import Page
+from eventyay.base.services.startpage import header_ticket_events
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.common.branding import get_platform_branding_for_request
 from eventyay.common.permissions import is_admin_mode_active
@@ -133,6 +134,15 @@ class StartPageView(TemplateView):
             ctx['upcoming_events'] = list(upcoming_qs)
             ctx['upcoming_has_ongoing'] = any(event.is_ongoing for event in ctx['upcoming_events'])
             ctx['past_events'] = list(past_qs)
+            if ctx['discovery_homepage']:
+                selected = ctx['global_settings'].get('startpage_ticket_event')
+                tickets = header_ticket_events().prefetch_related('_settings_objects')
+                if selected:
+                    # Rank within the eligible set so stale selections fall back safely.
+                    tickets = tickets.order_by(
+                        Case(When(pk=selected, then=0), default=1), '-startpage_featured', 'date_from', 'pk'
+                    )
+                ctx['header_ticket_event'] = tickets.first()
 
             followed_upcoming_events = []
             if self.request.user.is_authenticated:
