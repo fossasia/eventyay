@@ -156,6 +156,8 @@ function initMap(grp) {
     // The card only floats from tablet width up, so its size changes with the window.
     window.addEventListener("resize", () => {
       popup.options.autoPanPaddingBottomRight = cardPanPadding(grp);
+      // Leaflet updates the map size in the next frame; move an open popup after that.
+      requestAnimationFrame(() => popup.update());
     });
   }
 
