@@ -11,6 +11,8 @@ from django_scopes import scopes_disabled
 from eventyay.base.models import Organizer
 from eventyay.base.models import SpeakerProfile, User
 from eventyay.base.models import Submission
+from eventyay.talk_rules.orga import enforces_hide_speaker_names
+from eventyay.talk_rules.submission import speaker_profiles_for_user, submissions_for_user
 
 
 def serialize_user(user):
@@ -69,7 +71,11 @@ def serialize_admin_user(user):
 
 @scopes_disabled()
 def nav_typeahead(request):
-    organizer = request.GET.get('organizer')
+    organizer_param = (request.GET.get('organizer') or '').strip()
+    organizer_id = None
+    if organizer_param:
+        with suppress(ValueError):
+            organizer_id = int(organizer_param)
     query = json.dumps(str(request.GET.get('query', '')))[1:-1]
     page = 1
     with suppress(ValueError):
@@ -85,6 +91,11 @@ def nav_typeahead(request):
         )
         .order_by('-date_from')
     )
+    if organizer_param:
+        if organizer_id is not None:
+            qs_events = qs_events.filter(organizer_id=organizer_id)
+        else:
+            qs_events = qs_events.none()
 
     show_user = (
         not query
@@ -94,46 +105,60 @@ def nav_typeahead(request):
 
     qs_orga = Organizer.objects.filter(pk__in=request.user.teams.values_list('organizer', flat=True))
     if query:
-        if organizer and show_user:
-            qs_orga = qs_orga.filter(Q(name__icontains=query) | Q(slug__icontains=query) | Q(pk=organizer))
+        if organizer_id is not None and show_user:
+            qs_orga = qs_orga.filter(Q(name__icontains=query) | Q(slug__icontains=query) | Q(pk=organizer_id))
         else:
             qs_orga = qs_orga.filter(Q(name__icontains=query) | Q(slug__icontains=query))
 
-    if organizer:
-        organizer = qs_orga.filter(pk=organizer).first()
+    organizer = qs_orga.filter(pk=organizer_id).first() if organizer_id is not None else None
 
     qs_submissions = Submission.objects.none()
     qs_speakers = SpeakerProfile.objects.none()
     if query and len(query) >= 3:
         full_events = request.user.get_events_with_permission('can_change_submissions', request=request)
-        # We'll exclude review events entirely for now, as they have extra challenges:
-        # users may be restricted from seeing speaker names by review settings, or
-        # limited to seeing submissions in specific tracks.
         if full_events:
-            qs_submissions = Submission.objects.filter(
-                Q(title__icontains=query) | Q(code__istartswith=query),
-                event__in=full_events,
-            ).order_by()
-
-            qs_speakers = (
-                SpeakerProfile.objects.filter(
-                    Q(display_name__icontains=query)
-                    | Q(user__fullname__icontains=query)
-                    | Q(user__email__iexact=query)
-                    | Q(user__code__istartswith=query),
-                    event__in=full_events,
-                )
-                .annotate(
-                    # We need this subquery to filter out profiles without submissions.
-                    has_submission=Exists(
-                        Submission.objects.filter(event=OuterRef('event'), speakers__in=OuterRef('user'))
-                    )
-                )
-                .filter(
-                    has_submission=True,
-                )
-                .order_by()
+            submission_search_q = Q(title__icontains=query) | Q(code__istartswith=query)
+            speaker_search_q = (
+                Q(display_name__icontains=query)
+                | Q(user__fullname__icontains=query)
+                | Q(user__email__iexact=query)
+                | Q(user__code__istartswith=query)
             )
+            if request.user.has_active_staff_session(request.session.session_key):
+                qs_submissions = Submission.objects.filter(
+                    submission_search_q,
+                    event__in=full_events,
+                ).order_by()
+
+                qs_speakers = (
+                    SpeakerProfile.objects.filter(
+                        speaker_search_q,
+                        event__in=full_events,
+                    )
+                    .annotate(
+                        # We need this subquery to filter out profiles without submissions.
+                        has_submission=Exists(
+                            Submission.objects.filter(event=OuterRef('event'), speakers__in=OuterRef('user'))
+                        )
+                    )
+                    .filter(
+                        has_submission=True,
+                    )
+                    .order_by()
+                )
+            else:
+                for event in full_events:
+                    event_submissions = submissions_for_user(event, request.user)
+                    qs_submissions = qs_submissions | event_submissions.filter(submission_search_q).order_by()
+                    if not enforces_hide_speaker_names(request.user, event):
+                        qs_speakers = (
+                            qs_speakers
+                            | speaker_profiles_for_user(event, request.user, submissions=event_submissions)
+                            .filter(speaker_search_q)
+                            .order_by()
+                        )
+                qs_submissions = qs_submissions.distinct().order_by()
+                qs_speakers = qs_speakers.distinct().order_by()
 
     qs_users = User.objects.none()
     if query and request.user.is_administrator:

@@ -37,6 +37,10 @@ const initNavSearch = () => {
             if (loadIndicatorTimeout) clearTimeout(loadIndicatorTimeout)
 
             response.json().then((data) => {
+                if (thisQuery !== lastQuery) {
+                    // Ignore stale response parsed after a newer query started
+                    return
+                }
                 searchWrapper.querySelectorAll("li").forEach((el) => el.remove())
                 data.results.forEach((res) => {
                     const link = document.createElement("a")
