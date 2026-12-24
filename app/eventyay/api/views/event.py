@@ -7,7 +7,7 @@ import jwt
 from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.db import transaction
-from django.db.models import ProtectedError, Q
+from django.db.models import ProtectedError, Q, RestrictedError
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.timezone import now
@@ -453,8 +453,12 @@ class TaxRuleViewSet(ConditionalListView, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if not instance.allow_delete():
             raise PermissionDenied('This tax rule can not be deleted.')
-        instance.log_action('eventyay.event.taxrule.deleted', user=self.request.user, auth=self.request.auth)
-        instance.delete()
+        try:
+            with transaction.atomic():
+                instance.log_action('eventyay.event.taxrule.deleted', user=self.request.user, auth=self.request.auth)
+                instance.delete()
+        except (ProtectedError, RestrictedError):
+            raise PermissionDenied('This tax rule can not be deleted.')
 
 
 class EventSettingsView(views.APIView):
