@@ -304,7 +304,7 @@ def test_failed_gift_card_refund_leaves_no_orphaned_card(organizer_client, paid_
     assert not event.organizer.issued_gift_cards.exists()
     refund = paid_order.refunds.get()
     assert refund.state == refund.REFUND_STATE_FAILED
-    assert refund.info_data == {}
+    assert refund.info_data == {refund.GIFT_CARD_PROVIDER_MANAGED: True}
     failure = paid_order.all_logentries().get(action_type='eventyay.event.order.refund.failed')
     assert 'Boom' not in failure.data
 
