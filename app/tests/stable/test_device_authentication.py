@@ -12,6 +12,7 @@ DETAILS = {
 }
 
 
+@pytest.mark.usefixtures('allow_all_entitlements')
 def test_device_initialization_rotation_and_revocation(client, organizer):
     with scope(organizer=organizer):
         device = Device.objects.create(name='Desk', organizer=organizer, all_events=True)

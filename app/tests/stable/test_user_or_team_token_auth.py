@@ -97,6 +97,7 @@ def test_user_or_team_token_ignores_non_token_authorization(rf):
         (['list', 'retrieve', 'actions'], 200, True),
     ],
 )
+@pytest.mark.usefixtures('allow_all_entitlements')
 def test_publish_talks_requires_events_action_permission(client, user, team, event, actions, status, published):
     with scope(event=event):
         event.talks_published = False
