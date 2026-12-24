@@ -158,6 +158,21 @@ def test_sort_by_the_ticket_code_the_row_shows(event):
 
 
 @pytest.mark.django_db
+def test_ticket_sort_finds_lower_case_pseudonyms(event):
+    """Meetup tickets store their pseudonym in lower case."""
+    meetup = make_paid_ticket(event, 'ann@example.invalid', 'ANN1')
+    OrderPosition.objects.filter(pk=meetup.pk).update(pseudonymization_id='abc123def4567890', secret='aaa')
+    set_ticket_code(make_paid_ticket(event, 'zed@example.invalid', 'ZED1'), 'bbb')
+    without = make_video_user(event, 'No ticket')
+    zed = make_video_user(event, 'Zed', email='zed@example.invalid', token_id=encode_email('zed@example.invalid'))
+    ann = make_video_user(event, 'Ann', token_id='abc123def4567890')
+
+    result = table(event, order_by='ticket', order='asc')
+    assert ids(result) == [ann.pk, zed.pk, without.pk]
+    assert [row['ticket_code'] for row in result['results']] == ['aaa', 'bbb', None]
+
+
+@pytest.mark.django_db
 def test_ticket_sort_does_not_use_the_email_of_a_user_whose_ticket_was_canceled(event):
     """The row shows no ticket, as only email-hash tokens fall back to the latest ticket of their email."""
     canceled = make_paid_ticket(event, 'ann@example.invalid', 'ANN1')
@@ -216,6 +231,17 @@ def test_backfill_command_stores_the_email_the_row_shows_once(event):
 
 
 @pytest.mark.django_db
+def test_backfill_command_stores_the_email_of_a_user_whose_profile_is_not_an_object(event):
+    """The table reads such a profile as empty and still shows the ticket email."""
+    make_paid_ticket(event, 'grace@example.invalid', 'GRACE1')
+    user = User.objects.create(event=event, profile='not an object', token_id=encode_email('grace@example.invalid'))
+
+    call_command('backfill_video_contact_emails', stdout=StringIO())
+    user.refresh_from_db()
+    assert user.profile == {'contact_email': 'grace@example.invalid'}
+
+
+@pytest.mark.django_db
 def test_activity_refresh_returns_only_the_visible_requested_users(event, organizer):
     connected = make_video_user(event, 'connected', show_publicly=True, last_login=now())
     EventView.objects.create(event=event, user=connected)
@@ -225,11 +251,24 @@ def test_activity_refresh_returns_only_the_visible_requested_users(event, organi
     elsewhere = make_video_user(other_event, 'elsewhere', show_publicly=True)
     make_video_user(event, 'not requested', show_publicly=True)
 
-    requested = [str(connected.pk), offline.pk, str(private.pk), str(elsewhere.pk), 'x', '9' * 30, None]
+    largest = make_video_user(event, 'largest id', id=2**63 - 1, show_publicly=True)
+
+    requested = [
+        str(connected.pk),
+        offline.pk,
+        str(private.pk),
+        str(elsewhere.pk),
+        str(largest.pk),
+        str(2**63),
+        'x',
+        '9' * 30,
+        None,
+    ]
     result = fetch_activity(event.id, requested, include_banned=True, include_private=False)
-    assert sorted(result['results'], key=lambda row: row['id']) == [
+    assert sorted(result['results'], key=lambda row: int(row['id'])) == [
         {'id': str(connected.pk), 'last_login': connected.last_login.isoformat(), 'is_online': True},
         {'id': str(offline.pk), 'last_login': None, 'is_online': False},
+        {'id': str(largest.pk), 'last_login': None, 'is_online': False},
     ]
     assert fetch_activity(event.id, 'not a list') == {'results': []}
 

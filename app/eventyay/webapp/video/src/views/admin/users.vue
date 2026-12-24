@@ -47,7 +47,7 @@
 					.organization(:title="user.organization || ''") {{ user.organization || '–' }}
 					.email(:title="user.email || ''") {{ user.email || '–' }}
 					.currently_active
-						span.activity(v-if="user.is_online !== null", :class="{'is-active': user.is_online}") {{ user.is_online ? $t('Active') : $t('Inactive') }}
+						span.activity(v-if="typeof user.is_online === 'boolean'", :class="{'is-active': user.is_online}") {{ user.is_online ? $t('Active') : $t('Inactive') }}
 						template(v-else) –
 					.last_active {{ user.last_login ? moment(user.last_login).format('L LT') : '–' }}
 					.ticket
@@ -218,6 +218,11 @@ export default {
 	},
 	async created() {
 		this.debouncedSearch = debounce(this.loadFirstPage, 300)
+		if (this.orderBy === 'currently_active' && !this.tracksActivity) {
+			// A saved sort the table no longer offers.
+			this.orderBy = 'last_active'
+			this.order = 'desc'
+		}
 		await this.loadUsers()
 		if (!this.users) {
 			this.watchConnectedForLoad()
@@ -293,9 +298,12 @@ export default {
 			// Updates the rows in place: reloading the page could move rows away from the organizer.
 			const ids = (this.users || []).map(user => user.id)
 			if (ids.length && this.connected) {
+				const requestId = this.currentSearchRequestId
 				try {
 					const {results} = await api.call('user.list.table', {ids})
-					for (const activity of results) {
+					// Rows loaded meanwhile already have newer values.
+					const current = this.currentSearchRequestId === requestId
+					for (const activity of current ? results : []) {
 						const row = this.users?.find(user => user.id === activity.id)
 						if (row) {
 							row.last_login = activity.last_login

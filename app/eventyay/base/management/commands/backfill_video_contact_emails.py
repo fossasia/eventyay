@@ -85,11 +85,11 @@ class Command(BaseCommand):
         updated = 0
         for user in users:
             # A signed token can create a user whose profile is not an object.
-            if not isinstance(user.profile, dict):
-                continue
+            # The table reads such a profile as empty, so this does too.
+            profile = user.profile if isinstance(user.profile, dict) else {}
             row = {
                 'token_id': user.token_id,
-                'profile': user.profile,
+                'profile': profile,
                 'moderation_state': user.moderation_state,
                 'email': user.email,
                 'wikimedia_username': user.wikimedia_username,
@@ -103,6 +103,6 @@ class Command(BaseCommand):
             # Stored in lower case, like the email stored when the user joins. A
             # profile that changed meanwhile is left alone: the next join stores it.
             updated += User.objects.filter(pk=user.pk, profile=user.profile).update(
-                profile={**user.profile, 'contact_email': email.strip().lower()}
+                profile={**profile, 'contact_email': email.strip().lower()}
             )
         return updated

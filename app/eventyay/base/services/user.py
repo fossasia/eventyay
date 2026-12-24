@@ -2160,8 +2160,12 @@ def table_ticket_code(event_id):
             addon_to__isnull=True,
             canceled=False,
         )
-        # Pseudonyms are stored in upper case.
-        by_pseudonym = tickets.filter(pseudonymization_id=Upper(OuterRef("token_id")))
+        # Pseudonyms are stored in upper case, except meetup ones (lower case
+        # hex). Two exact matches keep the unique index usable.
+        by_pseudonym = tickets.filter(
+            Q(pseudonymization_id=OuterRef("token_id"))
+            | Q(pseudonymization_id=Upper(OuterRef("token_id")))
+        )
         by_buyer_email = (
             tickets.annotate(buyer_email=Lower("order__email"))
             .filter(buyer_email=OuterRef("contact_email"))
@@ -2299,6 +2303,9 @@ def list_users_table(
     }
 
 
+_MAX_BIGINT = 2**63 - 1
+
+
 @database_sync_to_async
 def list_users_table_activity(
     event_id,
@@ -2308,11 +2315,11 @@ def list_users_table_activity(
     track_event_views=True,
 ):
     """Last active and Currently active of rows the table shows, to refresh them in place."""
-    # Larger numbers are not valid ids and would fail in the query.
+    # Numbers past the bigint range are not valid ids and would fail in the query.
     user_ids = [
         int(value)
         for value in map(str, ids if isinstance(ids, list) else [])
-        if value.isdigit() and len(value) < 19
+        if value.isascii() and value.isdigit() and int(value) <= _MAX_BIGINT
     ]
     rows = (
         _users_table_queryset(
