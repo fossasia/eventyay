@@ -29,19 +29,35 @@ export function slugify (text) {
 export const MAX_FILTER_VALUES = 200
 export const MAX_FILTER_PARAM_LENGTH = 300
 
-function hasExactFilterMatch (item, cleanVal, slugVal, lowerVal) {
+function labelMatchStrength (item, cleanVal, slugVal, lowerVal) {
+	const texts = []
+	if (item.label) texts.push(item.label.toString())
+	if (typeof item.name === 'string') texts.push(item.name)
+	const nameObj = (item.name && typeof item.name === 'object') ? item.name : (item.raw && typeof item.raw === 'object' ? item.raw : null)
+	if (nameObj) {
+		for (const v of Object.values(nameObj)) {
+			if (typeof v === 'string') texts.push(v)
+		}
+	}
+	let strength = 0
+	for (const text of texts) {
+		if (text === cleanVal) return 3
+		if (text.toLowerCase() === lowerVal || (slugVal && slugify(text) === slugVal)) strength = 2
+	}
+	return strength
+}
+
+function filterMatchStrength (item, cleanVal, slugVal, lowerVal) {
+	const labelStrength = labelMatchStrength(item, cleanVal, slugVal, lowerVal)
+	if (labelStrength) return labelStrength
 	const itemId = item.id != null ? item.id : item.value
-	if (itemId != null && String(itemId) === cleanVal) return true
-	if (item.value !== undefined && item.value !== null && String(item.value) === cleanVal) return true
-	if (item.label) {
-		const strLabel = item.label.toString()
-		if (strLabel === cleanVal || strLabel.toLowerCase() === lowerVal) return true
-		if (slugify(strLabel) === slugVal) return true
-	}
-	if (typeof item.name === 'string') {
-		if (item.name === cleanVal || item.name.toLowerCase() === lowerVal || slugify(item.name) === slugVal) return true
-	}
-	return false
+	if (itemId != null && String(itemId) === cleanVal) return 1
+	if (item.value !== undefined && item.value !== null && String(item.value) === cleanVal) return 1
+	return 0
+}
+
+function hasExactFilterMatch (item, cleanVal, slugVal, lowerVal) {
+	return filterMatchStrength(item, cleanVal, slugVal, lowerVal) > 0
 }
 
 export function matchesFilterItem (item, val, allItems = []) {
@@ -51,27 +67,18 @@ export function matchesFilterItem (item, val, allItems = []) {
 	const slugVal = slugify(cleanVal)
 	const lowerVal = cleanVal.toLowerCase()
 
-	// 1. Check exact match on this item
-	if (hasExactFilterMatch(item, cleanVal, slugVal, lowerVal)) {
-		if (Array.isArray(allItems) && allItems.length > 1) {
-			const rawExactThis = (item.value != null && String(item.value) === cleanVal) || (item.label && item.label.toString() === cleanVal)
-			const rawExactOther = allItems.some(other => other !== item && ((other.value != null && String(other.value) === cleanVal) || (other.label && other.label.toString() === cleanVal)))
-			if (!rawExactThis && rawExactOther) return false
+	// A label match outranks an ID-only match, so ?room=101 selects the room
+	// named "101" rather than a different room whose ID is 101. A raw label
+	// match likewise outranks another item's slug-only match.
+	const strength = filterMatchStrength(item, cleanVal, slugVal, lowerVal)
+	if (strength) {
+		if (Array.isArray(allItems) && allItems.some(other => other !== item && filterMatchStrength(other, cleanVal, slugVal, lowerVal) > strength)) {
+			return false
 		}
 		return true
 	}
 
-	// 2. Check localized name object
-	const nameObj = (item.name && typeof item.name === 'object') ? item.name : (item.raw && typeof item.raw === 'object' ? item.raw : null)
-	if (nameObj) {
-		for (const v of Object.values(nameObj)) {
-			if (typeof v === 'string') {
-				if (v === cleanVal || slugify(v) === slugVal || v.toLowerCase() === lowerVal) return true
-			}
-		}
-	}
-
-	// 3. Fallback: ID prefix (e.g. "42-ai" or "1-workshop" for duplicate slugs)
+	// Fallback: ID prefix (e.g. "42-ai" or "1-workshop" for duplicate slugs)
 	// Do NOT accept ID prefix if any item in allItems had an exact match for cleanVal
 	if (Array.isArray(allItems) && allItems.some(other => hasExactFilterMatch(other, cleanVal, slugVal, lowerVal))) {
 		return false
@@ -105,12 +112,16 @@ export function getFilterItemSlug (item, allItems = []) {
 	if (slug) {
 		const itemId = item.id != null ? item.id : item.value
 		if (Array.isArray(allItems) && allItems.length > 1 && itemId != null) {
-			const duplicate = allItems.some(other => {
+			const collides = allItems.some(other => {
 				if (other === item) return false
 				const otherId = other.id != null ? other.id : other.value
-				return otherId != null && otherId !== itemId && slugify(other.label || (typeof other.name === 'string' ? other.name : '')) === slug
+				if (otherId != null && otherId !== itemId && slugify(other.label || (typeof other.name === 'string' ? other.name : '')) === slug) return true
+				// A slug such as "101" would also be read as another item's ID,
+				// so prefix it with this item's ID to keep the link unambiguous.
+				if (otherId != null && String(otherId) === slug) return true
+				return other.value !== undefined && other.value !== null && String(other.value) === slug
 			})
-			if (duplicate) return `${itemId}-${slug}`
+			if (collides) return `${itemId}-${slug}`
 		}
 		return slug
 	}
