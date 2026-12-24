@@ -277,8 +277,6 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
 
     def _candidate_subevents(quotas_iter, event_obj, product_obj, variation_id=None):
         by_subevent = _group_quotas_by_subevent(quotas_iter, event_obj)
-        # Checkout rejects orders below min_per_order, so that many units must fit.
-        min_units = max(product_obj.min_per_order or 1, 1)
         bundles = list(product_obj.bundles.all())
         bundled_items_with_quotas = [
             (
@@ -295,21 +293,22 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
         def _date_is_eligible(subevent_id):
             own_quotas = by_subevent.get(subevent_id, ())
             if not own_quotas:
-                return False
+                return None
             quotacounter = Counter()
             for q in own_quotas:
-                quotacounter[q] += min_units
+                quotacounter[q] += 1
             for count, bundled_by_subevent in bundled_items_with_quotas:
                 bundled_quotas = bundled_by_subevent.get(subevent_id, ())
                 if not bundled_quotas:
-                    return False
+                    return None
                 for q in bundled_quotas:
-                    quotacounter[q] += count * min_units
-            return _quotas_ok(quotacounter)
+                    quotacounter[q] += count
+            return quotacounter if _quotas_ok(quotacounter) else None
 
         if not event_obj.has_subevents:
-            if _date_is_eligible(None):
-                yield None
+            quotacounter = _date_is_eligible(None)
+            if quotacounter is not None:
+                yield None, quotacounter
             return
 
         for se in active_subevents_by_event.get(event_obj.pk, ()):
@@ -317,8 +316,114 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
                 continue
             if variation_id is not None and (se.pk, variation_id) in disabled_variations:
                 continue
-            if _date_is_eligible(se.pk):
-                yield se
+            quotacounter = _date_is_eligible(se.pk)
+            if quotacounter is not None:
+                yield se, quotacounter
+
+    def _can_satisfy_min_order(options: list[Counter], min_required: int) -> bool:
+        if not options:
+            return False
+        initial_remaining: dict[Quota, int | None] = {}
+        quota_option_refs: Counter = Counter()
+        for qc in options:
+            for q, qty in qc.items():
+                if qty <= 0:
+                    continue
+                quota_option_refs[q] += 1
+                if q not in initial_remaining:
+                    if q.size is None:
+                        initial_remaining[q] = None
+                    else:
+                        avail = quota_cache.get(q, (Quota.AVAILABILITY_GONE, 0))
+                        initial_remaining[q] = avail[1]
+
+        remaining = dict(initial_remaining)
+        needed = min_required
+        for qc in sorted(options, key=len):
+            limits = [remaining[q] // qty for q, qty in qc.items() if remaining[q] is not None and qty > 0]
+            if not limits:
+                return True
+            take = min(*limits, needed)
+            if take <= 0:
+                continue
+            for q, qty in qc.items():
+                if remaining[q] is not None and qty > 0:
+                    remaining[q] -= take * qty
+            needed -= take
+            if needed <= 0:
+                return True
+
+        shared_quotas = tuple(
+            q for q, count in quota_option_refs.items() if count > 1 and initial_remaining[q] is not None
+        )
+        if not shared_quotas:
+            return False
+
+        shared_index = {q: idx for idx, q in enumerate(shared_quotas)}
+        compact_options: list[tuple[int, tuple[tuple[int, int], ...]]] = []
+        option_maxes: list[int] = []
+        for qc in options:
+            non_shared_caps = [
+                initial_remaining[q] // qty
+                for q, qty in qc.items()
+                if qty > 0 and q not in shared_index and initial_remaining[q] is not None
+            ]
+            ind_cap = min(non_shared_caps) if non_shared_caps else min_required
+            if ind_cap <= 0:
+                continue
+            shared_reqs = tuple(
+                (shared_index[q], qty) for q, qty in qc.items() if qty > 0 and q in shared_index
+            )
+            opt_max = min(
+                ind_cap,
+                *(max(0, initial_remaining[shared_quotas[s_idx]]) // qty for s_idx, qty in shared_reqs),
+            )
+            if opt_max <= 0:
+                continue
+            compact_options.append((ind_cap, shared_reqs))
+            option_maxes.append(opt_max)
+
+        suffix_max = [0] * (len(compact_options) + 1)
+        for i in range(len(compact_options) - 1, -1, -1):
+            suffix_max[i] = suffix_max[i + 1] + option_maxes[i]
+        if suffix_max[0] < min_required:
+            return False
+
+        memo: dict[tuple[int, tuple[int, ...], int], bool] = {}
+
+        def _dfs(idx: int, shared_rem: tuple[int, ...], rem_needed: int) -> bool:
+            if rem_needed <= 0:
+                return True
+            if idx >= len(compact_options) or rem_needed > suffix_max[idx]:
+                return False
+            state_key = (idx, shared_rem, rem_needed)
+            cached = memo.get(state_key)
+            if cached is not None:
+                return cached
+
+            ind_cap, shared_reqs = compact_options[idx]
+            max_take = min(
+                ind_cap,
+                rem_needed,
+                *(shared_rem[s_idx] // qty for s_idx, qty in shared_reqs),
+            )
+            for take in range(max_take, -1, -1):
+                if take == 0:
+                    next_shared = shared_rem
+                else:
+                    next_list = list(shared_rem)
+                    for s_idx, qty in shared_reqs:
+                        next_list[s_idx] -= take * qty
+                    next_shared = tuple(next_list)
+                if _dfs(idx + 1, next_shared, rem_needed - take):
+                    memo[state_key] = True
+                    return True
+
+            memo[state_key] = False
+            return False
+
+        initial_shared = tuple(max(0, initial_remaining[q]) for q in shared_quotas)
+        return _dfs(0, initial_shared, min_required)
 
     state_priority = {'on_sale': 3, 'presale_not_started': 2, 'presale_over': 1, '': 0}
     for event_id, event_obj in events_by_id.items():
@@ -328,14 +433,25 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
                 hiding_avail = quota_cache.get(product.hidden_if_available, (Quota.AVAILABILITY_GONE, 0))
                 if hiding_avail[0] == Quota.AVAILABILITY_OK:
                     continue
+            min_required = product.min_per_order or 1
             variations = list(product.variations.all())
+            product_options: list[tuple[str, Counter]] = []
+
+            def _record_candidate(candidate_state: str, quotacounter: Counter) -> bool:
+                nonlocal best_state
+                if min_required <= 1:
+                    if state_priority[candidate_state] > state_priority[best_state]:
+                        best_state = candidate_state
+                        return best_state == 'on_sale'
+                else:
+                    product_options.append((candidate_state, quotacounter))
+                return False
+
             if not variations:
-                for sub_obj in _candidate_subevents(product.quotas.all(), event_obj, product):
+                for sub_obj, quotacounter in _candidate_subevents(product.quotas.all(), event_obj, product):
                     candidate = _subevent_sales_window_state(event_obj, sub_obj, now_dt)
-                    if state_priority[candidate] > state_priority[best_state]:
-                        best_state = candidate
-                        if best_state == 'on_sale':
-                            break
+                    if _record_candidate(candidate, quotacounter):
+                        break
             else:
                 for variation in variations:
                     if not variation.active:
@@ -346,7 +462,9 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
                         and product.start_next_variation_on_sellout
                     )
                     previous = variation._previous_active_variation() if needs_sellout_check else None
-                    for sub_obj in _candidate_subevents(variation.quotas.all(), event_obj, product, variation.pk):
+                    for sub_obj, quotacounter in _candidate_subevents(
+                        variation.quotas.all(), event_obj, product, variation.pk
+                    ):
                         if previous is not None:
                             sub_id = sub_obj.pk if sub_obj is not None else None
                             previous._subevent_quotas = variation_quotas_by_subevent.get((previous.pk, sub_id), ())
@@ -363,11 +481,21 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
                         if not available:
                             continue
                         candidate = _subevent_sales_window_state(event_obj, sub_obj, now_dt)
-                        if state_priority[candidate] > state_priority[best_state]:
-                            best_state = candidate
-                            if best_state == 'on_sale':
-                                break
-                    if best_state == 'on_sale':
+                        if _record_candidate(candidate, quotacounter):
+                            break
+                    if min_required <= 1 and best_state == 'on_sale':
+                        break
+            if min_required > 1 and product_options:
+                for state, allowed_states in (
+                    ('on_sale', {'on_sale'}),
+                    ('presale_not_started', {'on_sale', 'presale_not_started'}),
+                    ('presale_over', {'on_sale', 'presale_not_started', 'presale_over'}),
+                ):
+                    if state_priority[state] <= state_priority[best_state]:
+                        break
+                    matching = [qc for opt_state, qc in product_options if opt_state in allowed_states]
+                    if _can_satisfy_min_order(matching, min_required):
+                        best_state = state
                         break
             if best_state == 'on_sale':
                 break

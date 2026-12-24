@@ -1499,3 +1499,128 @@ def test_overview_pages_do_not_close_sold_out_quotas(organizer_client, organizer
             event=event,
             action_type='eventyay.event.quota.closed',
         ).exists()
+
+
+@pytest.mark.django_db
+def test_overview_statuses_min_per_order_across_variations(organizer):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Min Per Order Event',
+            slug='min-per-order-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+
+    with scope(organizer=organizer, event=event):
+        # 1. Product without variations: min_per_order=2 with only 1 ticket -> not on_sale
+        simple = Product.objects.create(
+            event=event,
+            name='Simple Min2',
+            default_price=Decimal('10.00'),
+            min_per_order=2,
+        )
+        q_simple = Quota.objects.create(event=event, name='Simple Q', size=1)
+        q_simple.products.add(simple)
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+
+        # 2. Product with min_per_order=1 and 1 ticket -> on_sale
+        simple.min_per_order = 1
+        simple.save(update_fields=['min_per_order'])
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
+        q_simple.products.clear()
+
+        # 3. Product with variations sharing 1-ticket quota: min_per_order=2 -> not on_sale
+        varied = Product.objects.create(
+            event=event,
+            name='Varied Min2',
+            default_price=Decimal('20.00'),
+            min_per_order=2,
+        )
+        v1 = ProductVariation.objects.create(product=varied, value='A', active=True)
+        v2 = ProductVariation.objects.create(product=varied, value='B', active=True)
+        q_shared = Quota.objects.create(event=event, name='Shared Q', size=1)
+        q_shared.variations.add(v1, v2)
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+
+        # 4. Separate 1-ticket quotas per variation: 1 + 1 >= min_per_order=2 -> on_sale
+        q_shared.variations.clear()
+        q_v1 = Quota.objects.create(event=event, name='V1 Q', size=1)
+        q_v2 = Quota.objects.create(event=event, name='V2 Q', size=1)
+        q_v1.variations.add(v1)
+        q_v2.variations.add(v2)
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
+
+        # 5. Single variation with only 1 ticket remaining (v2 sold out): min_per_order=2 -> not on_sale
+        q_v2.size = 0
+        q_v2.save(update_fields=['size'])
+        if settings.HAS_REDIS:
+            get_redis_connection('redis').hdel(
+                f'quotas:{event.pk}:availabilitycache', str(q_v2.pk)
+            )
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+
+        # 6. Unlimited quota satisfies min_per_order=2 -> on_sale
+        q_v2.size = None
+        q_v2.save(update_fields=['size'])
+        if settings.HAS_REDIS:
+            get_redis_connection('redis').hdel(
+                f'quotas:{event.pk}:availabilitycache', str(q_v2.pk)
+            )
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
+
+
+@pytest.mark.django_db
+def test_overview_statuses_min_per_order_overlapping_quotas(organizer):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Overlapping Quotas Event',
+            slug='overlapping-quotas-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+
+    with scope(organizer=organizer, event=event):
+        prod = Product.objects.create(
+            event=event,
+            name='Overlapping Min2',
+            default_price=Decimal('15.00'),
+            min_per_order=2,
+        )
+        v1 = ProductVariation.objects.create(product=prod, value='V1', active=True, position=1)
+        v2 = ProductVariation.objects.create(product=prod, value='V2', active=True, position=2)
+        v3 = ProductVariation.objects.create(product=prod, value='V3', active=True, position=3)
+        q1 = Quota.objects.create(event=event, name='Q1', size=1)
+        q2 = Quota.objects.create(event=event, name='Q2', size=1)
+        q3 = Quota.objects.create(event=event, name='Q3', size=1)
+        q4 = Quota.objects.create(event=event, name='Q4', size=1)
+        q5 = Quota.objects.create(event=event, name='Q5', size=1)
+        q6 = Quota.objects.create(event=event, name='Q6', size=1)
+
+        # Counterexample A (unequal quota counts): v1={q1,q2}, v2={q1,q3,q4}, v3={q2,q5,q6} -> v2+v3 = 2 -> on_sale
+        q1.variations.add(v1, v2)
+        q2.variations.add(v1, v3)
+        q3.variations.add(v2)
+        q4.variations.add(v2)
+        q5.variations.add(v3)
+        q6.variations.add(v3)
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
+
+        # Counterexample B (equal quota counts): v1={q1,q2}, v2={q1,q3}, v3={q2,q4} -> v2+v3 = 2 -> on_sale
+        q4.variations.remove(v2)
+        q5.variations.remove(v3)
+        q6.variations.remove(v3)
+        q4.variations.add(v3)
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
+
+        # Impossible overlapping combination: v1={q1,q2}, v2={q1,q3}, v3={q2,q3} -> max 1 -> not on_sale
+        q4.variations.remove(v3)
+        q3.variations.add(v3)
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
