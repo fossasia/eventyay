@@ -8,13 +8,17 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.contrib.sessions.backends.db import SessionStore
+from django.db import connection
 from django.template.loader import render_to_string
 from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django_scopes import scope
 
 import eventyay
 from eventyay.base.models import Event, Organizer, SpeakerProfile, Submission, SubmissionType, Team, Track
+from eventyay.talk_rules.orga import enforces_hide_speaker_names
 
 
 TYPEAHEAD_JS = Path(eventyay.__file__).parent / 'static' / 'orga' / 'js' / 'typeahead.js'
@@ -271,12 +275,12 @@ def test_templates_render_data_organizer_on_search_wrapper_only(user, organizer,
     request = rf.get('/orga/')
     request.user = user
     request.LANGUAGE_CODE = 'en'
-    request.session = {}
-    request.organizer = None
-    request.event = None
+    request.session = SessionStore()
+    request.session.save()
     expected = ''
     if context_kind == 'event':
         request.event = event
+        request.organizer = event.organizer
         expected = str(event.organizer.pk)
     elif context_kind == 'organizer':
         request.organizer = organizer
@@ -532,3 +536,166 @@ def test_nav_typeahead_staff_session_respects_enforced_speaker_anonymity(
         assert speaker_names == []
     else:
         assert any('Staff Anon Target Speaker' in name for name in speaker_names)
+
+
+@pytest.mark.django_db
+def test_nav_typeahead_staff_visible_speakers_match_enforces_hide_speaker_names(client, staff_user, organizer, event):
+    """Verify correlated Exists query matches enforces_hide_speaker_names across all team cases."""
+    User = get_user_model()
+    other_organizer = Organizer.objects.create(name='Other Anon Org', slug='other-anon-org')
+
+    def make_event(org, slug, name):
+        return Event.objects.create(
+            organizer=org,
+            name=name,
+            slug=slug,
+            date_from=event.date_from,
+            date_to=event.date_to,
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email=f'{slug}@example.com',
+        )
+
+    event_no_team = make_event(other_organizer, 'evt-no-team', 'No Team Event')
+    event_all_hiding = make_event(organizer, 'evt-all-hiding', 'All Hiding Event')
+    event_mixed = make_event(other_organizer, 'evt-mixed', 'Mixed Team Event')
+    event_unrelated_team = make_event(other_organizer, 'evt-unrelated', 'Unrelated Team Event')
+    event_limited_target = make_event(other_organizer, 'evt-limited-target', 'Limited Target Event')
+    event_limited_other = make_event(other_organizer, 'evt-limited-other', 'Limited Other Event')
+
+    # All applicable teams hide names (organizer).
+    hiding_team = Team.objects.create(
+        organizer=organizer,
+        name='All Hiding Team',
+        all_events=True,
+        can_change_submissions=True,
+        force_hide_speaker_names=True,
+    )
+    hiding_team.members.add(staff_user)
+
+    # Event-limited hiding team on other_organizer targeting only event_limited_target.
+    limited_hiding_team = Team.objects.create(
+        organizer=other_organizer,
+        name='Limited Hiding Team',
+        all_events=False,
+        is_reviewer=True,
+        force_hide_speaker_names=True,
+    )
+    limited_hiding_team.members.add(staff_user)
+    limited_hiding_team.limit_events.add(event_limited_target)
+
+    # Mixed hiding and non-hiding teams on event_mixed.
+    mixed_hiding = Team.objects.create(
+        organizer=other_organizer,
+        name='Mixed Hiding Team',
+        all_events=False,
+        can_change_submissions=True,
+        force_hide_speaker_names=True,
+    )
+    mixed_hiding.members.add(staff_user)
+    mixed_hiding.limit_events.add(event_mixed)
+
+    mixed_visible = Team.objects.create(
+        organizer=other_organizer,
+        name='Mixed Visible Team',
+        all_events=False,
+        is_reviewer=True,
+        force_hide_speaker_names=False,
+    )
+    mixed_visible.members.add(staff_user)
+    mixed_visible.limit_events.add(event_mixed)
+
+    # Unrelated team (neither reviewer nor can_change_submissions) with hiding flag set.
+    unrelated_team = Team.objects.create(
+        organizer=other_organizer,
+        name='Unrelated Hiding Team',
+        all_events=False,
+        can_view_orders=True,
+        force_hide_speaker_names=True,
+    )
+    unrelated_team.members.add(staff_user)
+    unrelated_team.limit_events.add(event_unrelated_team)
+
+    # event_no_team and event_limited_other have no applicable teams for staff_user.
+    all_events = [
+        event_no_team,
+        event_all_hiding,
+        event_mixed,
+        event_unrelated_team,
+        event_limited_target,
+        event_limited_other,
+    ]
+    for ev in all_events:
+        with scope(event=ev):
+            stype = SubmissionType.objects.create(event=ev, name='Talk', default_duration=30)
+            speaker = User.objects.create_user(
+                email=f'spk-{ev.slug}@example.com',
+                password='pw',
+                fullname=f'MatrixSpeaker {ev.slug}',
+            )
+            SpeakerProfile.objects.create(event=ev, user=speaker)
+            sub = Submission.objects.create(event=ev, submission_type=stype, title=f'Talk {ev.slug}')
+            sub.speakers.add(speaker)
+
+    client.force_login(staff_user)
+    with patch.object(User, 'has_active_staff_session', return_value=True):
+        response = client.get(reverse('orga:nav.typeahead'), {'query': 'MatrixSpeaker'})
+
+    assert response.status_code == 200
+    returned_speaker_names = {r['name'] for r in response.json()['results'] if r['type'] == 'speaker'}
+
+    for ev in all_events:
+        expected_visible = not enforces_hide_speaker_names(staff_user, ev)
+        is_returned = any(ev.slug in name for name in returned_speaker_names)
+        assert is_returned is expected_visible, f'Mismatch for {ev.slug}: expected visible={expected_visible}'
+
+
+@pytest.mark.django_db
+def test_nav_typeahead_staff_query_count_constant_across_event_count(client, staff_user, organizer, event):
+    """Query count must not grow linearly with total event count when matches are fixed."""
+    User = get_user_model()
+    with scope(event=event):
+        stype = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        speaker = User.objects.create_user(
+            email='qcount-speaker@example.com',
+            password='pw',
+            fullname='QueryCountUniqueSpeaker',
+        )
+        SpeakerProfile.objects.create(event=event, user=speaker)
+        sub = Submission.objects.create(event=event, submission_type=stype, title='QueryCountUniqueTalk')
+        sub.speakers.add(speaker)
+
+    client.force_login(staff_user)
+    url = reverse('orga:nav.typeahead')
+
+    with (
+        patch.object(User, 'has_active_staff_session', return_value=True),
+        CaptureQueriesContext(connection) as small_ctx,
+    ):
+        resp_small = client.get(url, {'query': 'QueryCountUnique'})
+    assert resp_small.status_code == 200
+
+    for idx in range(10):
+        Event.objects.create(
+            organizer=organizer,
+            name=f'Extra Filler Event {idx}',
+            slug=f'extra-filler-event-{idx}',
+            date_from=event.date_from,
+            date_to=event.date_to,
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email=f'filler-{idx}@example.com',
+        )
+
+    with (
+        patch.object(User, 'has_active_staff_session', return_value=True),
+        CaptureQueriesContext(connection) as large_ctx,
+    ):
+        resp_large = client.get(url, {'query': 'QueryCountUnique'})
+    assert resp_large.status_code == 200
+
+    assert len(large_ctx) == len(small_ctx)
