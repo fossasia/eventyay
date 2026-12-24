@@ -254,8 +254,12 @@ def test_reinitialized_group_waits_for_predecessor_save():
             globalThis.gettext = text => text
             globalThis.interpolate = text => text
             let sortables = 0
-            globalThis.Sortable = { create: () => {
+            let created = 0
+            let animation
+            globalThis.Sortable = { create: (list, options) => {
                 sortables++
+                created++
+                animation = options.animation
                 return { option() {}, destroy() { sortables-- } }
             } }
             globalThis.window = { location: { href: '/questions' } }
@@ -284,6 +288,14 @@ def test_reinitialized_group_waits_for_predecessor_save():
                 assert.ok(lists[1].events.keydown)
                 api.initDragAndDropLists(lists[1])
                 assert.equal(sortables, 2)
+
+                // New options rebuild an initialized group; the same options again are a no-op.
+                api.initDragAndDropLists(lists[0], { animation: 150 })
+                assert.equal(sortables, 2)
+                assert.equal(created, 4)
+                assert.equal(animation, 150)
+                api.initDragAndDropLists(lists[1], { animation: 150 })
+                assert.equal(created, 4)
 
                 press(lists[1], 1, 'ArrowUp')
                 assert.deepEqual(requests[0].sent, { previous: ['A', 'B', 'C', 'D'], ids: ['A', 'B', 'D', 'C'] })

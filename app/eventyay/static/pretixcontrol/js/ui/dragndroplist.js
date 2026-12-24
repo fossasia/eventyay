@@ -247,6 +247,7 @@ function initGroup(lists, options) {
 
     const group = {
         lists,
+        options,
         destroy() {
             for (const [list, onFocusIn, onKeyDown] of listeners) {
                 list.removeEventListener('focusin', onFocusIn)
@@ -263,6 +264,12 @@ function initGroup(lists, options) {
     for (const list of lists) instances.set(list, group)
 }
 
+const OPTION_KEYS = ['handleSelector', 'animation', 'onSaveSuccess', 'onSaveError']
+
+function sameOptions(a, b) {
+    return OPTION_KEYS.every(key => a[key] === b[key])
+}
+
 function initDragAndDropLists(root = document, options = {}) {
     const groups = new Map()
     const rootLists = collectLists(root)
@@ -277,7 +284,8 @@ function initDragAndDropLists(root = document, options = {}) {
     }
     for (const lists of groups.values()) {
         const group = instances.get(lists[0])
-        if (group && group.lists.length === lists.length && lists.every(list => instances.get(list) === group)) continue
+        if (group && group.lists.length === lists.length && lists.every(list => instances.get(list) === group)
+            && sameOptions(group.options, options)) continue
         for (const list of lists) instances.get(list)?.destroy()
         initGroup(lists, options)
     }
