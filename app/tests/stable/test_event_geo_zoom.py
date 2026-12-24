@@ -204,10 +204,10 @@ def test_meetup_page_map_uses_shared_frame_and_saved_zoom(client, organizer, eve
 @override_settings(MIGRATION_MODULES={})
 def test_geo_zoom_constraint_migration_uses_not_valid_and_separate_validation():
     loader = MigrationLoader(connection, ignore_no_migrations=True)
-    migration = loader.get_migration('base', '0115_event_geo_zoom')
+    migration = loader.get_migration('base', '0116_event_geo_zoom')
 
     assert migration.atomic is False
-    assert ('base', '0114_shorttoken_kiosk_token_id') in migration.dependencies
+    assert ('base', '0115_user_public_speaker_page') in migration.dependencies
     assert len(migration.operations) == 3
 
     add_ops = [
