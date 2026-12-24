@@ -6,6 +6,9 @@ const DEFAULT_ZOOM = 15;
 const MIN_ZOOM = 0;
 const MAX_ZOOM = 18;
 const NULL_ISLAND_EPSILON = 1e-6;
+// Leaflet's default popup autopan padding, and the space kept between the popup and the card.
+const DEFAULT_PAN_PADDING = 5;
+const CARD_GAP = 8;
 
 const maps = [];
 
@@ -94,6 +97,18 @@ function fadeCardWhileInteracting(map, grp) {
   });
 }
 
+// Keep the pin's popup clear of the address card floating on the map: Leaflet pans the
+// map until the popup's right edge is this far from the map's right edge.
+function cardPanPadding(grp) {
+  const card = grp.closest(".venue-map-layout")?.querySelector(".venue-map-main + .venue-map-details");
+  if (!card || getComputedStyle(card).position !== "absolute") {
+    return L.point(DEFAULT_PAN_PADDING, DEFAULT_PAN_PADDING);
+  }
+  const mapRight = grp.getBoundingClientRect().right;
+  const cardLeft = card.getBoundingClientRect().left;
+  return L.point(mapRight - cardLeft + CARD_GAP, DEFAULT_PAN_PADDING);
+}
+
 function initMap(grp) {
   const lat = parseCoordinate(grp.dataset.lat);
   const lon = parseCoordinate(grp.dataset.lon);
@@ -134,9 +149,14 @@ function initMap(grp) {
   }
 
   const marker = L.marker([lat, lon], markerOptions).addTo(map);
-  const popup = buildPopup(grp.dataset);
-  if (popup) {
+  const popupContent = buildPopup(grp.dataset);
+  if (popupContent) {
+    const popup = L.popup({ autoPanPaddingBottomRight: cardPanPadding(grp) }).setContent(popupContent);
     marker.bindPopup(popup);
+    // The card only floats from tablet width up, so its size changes with the window.
+    window.addEventListener("resize", () => {
+      popup.options.autoPanPaddingBottomRight = cardPanPadding(grp);
+    });
   }
 
   fadeCardWhileInteracting(map, grp);

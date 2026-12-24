@@ -68,6 +68,11 @@
         z-index: 1000;
         width: 320px;
         max-width: 40%;
+        /* Stay on the map and above the OpenStreetMap credit, which must stay visible:
+           36px from the top, plus the "View larger map" link (50px) and 26px for the credit
+           below the map. A very long address scrolls inside the card. */
+        max-height: calc(100% - 112px);
+        overflow-y: auto;
         padding: 16px 18px;
         background-color: #fff;
         border-radius: 6px;
