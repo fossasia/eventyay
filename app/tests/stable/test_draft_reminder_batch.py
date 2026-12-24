@@ -1282,6 +1282,7 @@ def test_ambiguous_apply_async_failure_preserves_batch_and_worker_progress(
         assert recipient.status == DraftReminderRecipientStatus.SENT
 
     # Periodic recovery reconciles the delivered batch once billing recovers without resending.
+    cache.clear()
     with patch('eventyay.common.tasks.record_usage') as mock_record:
         recover_draft_reminder_batches(sender=None)
         mock_record.assert_called_once()
@@ -1338,7 +1339,8 @@ def test_reconciliation_groups_sent_deliveries_by_effective_delivery_period(
 
     entitlement_usage_recorded.connect(signal_receiver)
     try:
-        reconcile_draft_reminder_batch_allowance(batch)
+        with scope(event=event):
+            reconcile_draft_reminder_batch_allowance(batch)
     finally:
         entitlement_usage_recorded.disconnect(signal_receiver)
 
