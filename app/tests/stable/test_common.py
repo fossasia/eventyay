@@ -1,109 +1,81 @@
-"""
-Tests for common pages and utilities (redirects, CSP reporting, etc).
-"""
-import pytest
-import json
+"""Public utilities with application-specific input and authorization rules."""
 
+import json
+import logging
+from base64 import b64encode
+
+import pytest
 from django.urls import reverse
 
-
-@pytest.mark.django_db
-class TestCommonPages:
-    """Test common utility endpoints."""
-
-    def test_redirect_endpoint_exists(self, client):
-        """Test redirect utility endpoint."""
-        response = client.get(reverse('redirect'))
-        # Should handle redirect requests - returns 400 without proper params
-        assert response.status_code in [200, 302, 400]
-
-    def test_csp_report_endpoint(self, client):
-        """Test CSP report endpoint accepts POST with valid JSON."""
-        csp_report = {
-            "csp-report": {
-                "document-uri": "https://example.com/",
-                "referrer": "",
-                "blocked-uri": "https://evil.com/malicious.js",
-                "violated-directive": "script-src",
-                "original-policy": "script-src 'self'",
-            }
-        }
-        response = client.post(
-            reverse('csp.report'),
-            data=json.dumps(csp_report),
-            content_type='application/csp-report'
-        )
-        # Should accept CSP reports
-        assert response.status_code in [200, 204]
-
-    def test_csp_report_endpoint_empty_json(self, client):
-        """Test CSP report endpoint with empty JSON body."""
-        response = client.post(
-            reverse('csp.report'),
-            data='{}',
-            content_type='application/json'
-        )
-        # Should handle empty JSON gracefully
-        assert response.status_code in [200, 204, 400]
-
-    def test_csp_report_endpoint_malformed_json(self, client):
-        """Test CSP report endpoint with malformed JSON."""
-        response = client.post(
-            reverse('csp.report'),
-            data='{bad json}',
-            content_type='application/json'
-        )
-        # Should reject malformed JSON or handle gracefully
-        assert response.status_code in [200, 204, 400]
-
-    def test_csp_report_endpoint_missing_data(self, client):
-        """Test CSP report endpoint with missing data."""
-        response = client.post(
-            reverse('csp.report'),
-            data='',
-            content_type='application/json'
-        )
-        # Should handle missing data gracefully
-        assert response.status_code in [200, 204, 400]
-
-    def test_metrics_endpoint(self, client):
-        """Test metrics endpoint (may require auth)."""
-        response = client.get(reverse('metrics'))
-        # May require auth or return metrics
-        assert response.status_code in [200, 401, 403]
+from eventyay.base.views.redirect import safelink
 
 
-@pytest.mark.django_db
-class TestStaticPages:
-    """Test static content and assets."""
-
-    def test_static_url_pattern(self, client):
-        """Test that static URL pattern is configured."""
-        # Just verify the static URL doesn't 500
-        response = client.get('/static/')
-        # May 404 but shouldn't crash
-        assert response.status_code in [200, 301, 302, 404]
-
-    def test_media_url_pattern(self, client):
-        """Test that media URL pattern is configured."""
-        response = client.get('/media/')
-        # May 404 but shouldn't crash
-        assert response.status_code in [200, 301, 302, 404]
+pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.django_db
-class TestJavaScriptHelpers:
-    """Test JavaScript helper endpoints."""
+def test_redirect_requires_the_original_signed_destination(client):
+    destination = 'https://example.org/path?order=1&lang=en'
+    link = safelink(destination)
+    response = client.get(link)
+    assert response.status_code == 302
+    assert response.url == destination
+    assert response['X-Robots-Tag'] == 'noindex'
 
-    def test_js_catalog_endpoint(self, client):
-        """Test JavaScript i18n catalog endpoint."""
-        response = client.get('/jsi18n/en/')
-        # Should return JavaScript catalog
-        assert response.status_code == 200
-        assert 'javascript' in response['Content-Type'].lower() or 'text' in response['Content-Type'].lower()
+    for invalid in (reverse('redirect'), link.replace('example.org', 'other.org')):
+        response = client.get(invalid)
+        assert response.status_code == 400
+        assert 'Location' not in response
 
-    def test_js_helpers_states(self, client):
-        """Test states helper endpoint."""
-        response = client.get('/js_helpers/states/')
-        # Should return state data
-        assert response.status_code in [200, 400]  # 400 if no country specified
+
+def test_csp_report_records_blocked_resource(client, caplog, monkeypatch):
+    report = {
+        'document-uri': 'https://example.com/',
+        'referrer': '',
+        'blocked-uri': 'https://evil.com/malicious.js',
+        'violated-directive': 'script-src',
+        'original-policy': "script-src 'self'",
+    }
+    monkeypatch.setattr(logging.getLogger('eventyay'), 'propagate', True)
+    response = client.post(
+        reverse('csp.report'), json.dumps({'csp-report': report}), content_type='application/csp-report'
+    )
+    assert response.status_code == 200
+    assert any(
+        record.name == 'eventyay.security.csp'
+        and report['blocked-uri'] in record.getMessage()
+        and report['violated-directive'] in record.getMessage()
+        for record in caplog.records
+    )
+
+
+@pytest.mark.parametrize('body', ['{}', '{bad json}', '', '{"csp-report": {}}'])
+def test_csp_rejects_missing_or_malformed_reports(client, body):
+    response = client.post(reverse('csp.report'), data=body, content_type='application/json')
+    assert response.status_code == 400
+
+
+def test_metrics_require_enabled_monitoring_and_valid_credentials(client, settings):
+    settings.METRICS_USER = 'monitor'
+    settings.METRICS_PASSPHRASE = 'secret'
+    credentials = 'Basic ' + b64encode(b'monitor:secret').decode()
+    url = reverse('metrics')
+    settings.METRICS_ENABLED = False
+    assert client.get(url, HTTP_AUTHORIZATION=credentials).status_code == 401
+
+    settings.METRICS_ENABLED = True
+    assert client.get(url).status_code == 401
+    for header in ('Bearer secret', 'Basic ' + b64encode(b'monitor:wrong').decode()):
+        response = client.get(url, HTTP_AUTHORIZATION=header)
+        assert response.status_code == 401
+        assert response['WWW-Authenticate'] == 'Basic realm="metrics"'
+
+    response = client.get(url, HTTP_AUTHORIZATION=credentials)
+    assert response.status_code == 200
+    assert b'eventyay_model_instances{' in response.content
+
+
+def test_states_returns_local_codes_only_for_supported_countries(client):
+    url = reverse('js_helpers.states')
+    states = client.get(url, {'country': 'US'}).json()['data']
+    assert {'name': 'California', 'code': 'CA'} in states
+    assert client.get(url, {'country': 'XX'}).json() == {'data': []}

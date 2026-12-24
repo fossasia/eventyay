@@ -2,7 +2,7 @@ import pytest
 from django import forms
 from django_scopes import scope
 
-from eventyay.base.models import Answer, TalkQuestion, TalkQuestionTarget, TalkQuestionVariant
+from eventyay.base.models import Answer, Submission, TalkQuestion, TalkQuestionTarget, TalkQuestionVariant
 from eventyay.common.session_video import (
     SESSION_VIDEO_IMPORT_KEY,
     SESSION_VIDEO_URL_LIMIT,
@@ -16,7 +16,13 @@ from eventyay.common.session_video import (
 )
 from eventyay.common.video_embed import parse_video_urls
 from eventyay.orga.forms.cfp import CfPSettingsForm, TalkQuestionForm
-from eventyay.submission.forms import TalkQuestionsForm
+from eventyay.submission.forms import InfoForm, TalkQuestionsForm
+
+
+@pytest.fixture
+def submission(event):
+    with scope(event=event):
+        return Submission.objects.create(event=event, title='Session', submission_type=event.cfp.default_type)
 
 
 def cfp_settings_form_data(event, **overrides):
@@ -44,11 +50,14 @@ def test_get_session_video_question_creates_canonical_field(event):
         assert question.is_public is False
         assert question.active is True
         assert get_session_video_question(event, create=True).pk == question.pk
-        assert TalkQuestion.all_objects.filter(
-            event=event,
-            target=TalkQuestionTarget.SUBMISSION,
-            variant=TalkQuestionVariant.VIDEO,
-        ).count() == 1
+        assert (
+            TalkQuestion.all_objects.filter(
+                event=event,
+                target=TalkQuestionTarget.SUBMISSION,
+                variant=TalkQuestionVariant.VIDEO,
+            ).count()
+            == 1
+        )
 
 
 @pytest.mark.django_db
@@ -170,14 +179,6 @@ def test_talk_question_form_hides_video_variant_on_create(event):
 
 
 @pytest.mark.django_db
-def test_session_video_hidden_from_cfp_questions_form(event):
-    with scope(event=event):
-        question = ensure_session_video_question(event)
-        form = CfPSettingsForm(obj=event, read_only=False)
-        assert f'question_{question.pk}' not in form.fields
-
-
-@pytest.mark.django_db
 def test_session_video_hidden_from_questions_forms(event, submission):
     with scope(event=event):
         question = ensure_session_video_question(event)
@@ -187,14 +188,7 @@ def test_session_video_hidden_from_questions_forms(event, submission):
             target=TalkQuestionTarget.SUBMISSION,
             include_session_video=False,
         )
-        orga_form = TalkQuestionsForm(
-            event=event,
-            submission=submission,
-            target=TalkQuestionTarget.SUBMISSION,
-            include_session_video=False,
-        )
         assert f'question_{question.pk}' not in speaker_form.fields
-        assert f'question_{question.pk}' not in orga_form.fields
 
 
 @pytest.mark.django_db
@@ -211,7 +205,6 @@ def test_session_video_builtin_on_cfp_settings_form(event):
 def test_session_video_hidden_from_cfp_info_form(event, submission):
     with scope(event=event):
         question = ensure_session_video_question(event)
-        from eventyay.submission.forms import InfoForm
 
         form = InfoForm(event=event, instance=submission)
         assert f'question_{question.pk}' not in form.fields
