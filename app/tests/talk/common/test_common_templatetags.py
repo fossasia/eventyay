@@ -167,8 +167,9 @@ def test_can_list_schedule_anonymous_respects_show_schedule(event, rf, show_sche
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures('slot')
 def test_private_talk_testmode_navigation_visible_to_organizer(
-    event, rf, orga_user, speaker
+    event, rf, orga_user
 ):
     with scope(event=event):
         event.talks_published = True
@@ -176,8 +177,6 @@ def test_private_talk_testmode_navigation_visible_to_organizer(
         event.settings.private_testmode_talks = True
         event.feature_flags['show_schedule'] = True
         event.save(update_fields=['talks_published', 'private_testmode', 'feature_flags'])
-        event.release_schedule('v1')
-        speaker.event_profile(event)
 
     request = rf.get('/')
     request.event = event
@@ -189,15 +188,14 @@ def test_private_talk_testmode_navigation_visible_to_organizer(
 
 
 @pytest.mark.django_db
-def test_private_talk_testmode_navigation_hidden_from_visitor(event, rf, speaker):
+@pytest.mark.usefixtures('slot')
+def test_private_talk_testmode_navigation_hidden_from_visitor(event, rf):
     with scope(event=event):
         event.talks_published = True
         event.private_testmode = True
         event.settings.private_testmode_talks = True
         event.feature_flags['show_schedule'] = True
         event.save(update_fields=['talks_published', 'private_testmode', 'feature_flags'])
-        event.release_schedule('v1')
-        speaker.event_profile(event)
 
     request = rf.get('/')
     request.event = event
