@@ -45,13 +45,21 @@ const markedOptions = {
     langPrefix: "language-",
     mangle: true,
     pedantic: false,
-    sanitize: false,
-    sanitizer: null,
     silent: false,
     smartLists: true,
     smartypants: false,
     tables: true,
     xhtml: false,
+}
+const purifyOptions = { ALLOW_DATA_ATTR: false }
+const renderSafeMarkdown = (value) => {
+    const html = marked.parse(value || "", markedOptions)
+    if (window.DOMPurify && typeof window.DOMPurify.sanitize === "function") {
+        return window.DOMPurify.sanitize(html, purifyOptions)
+    }
+    const div = document.createElement("div")
+    div.textContent = value || ""
+    return div.innerHTML
 }
 document.onclick = (event) => {
     if (currentModal.data) {
@@ -527,7 +535,7 @@ const StepComponent = {
             if (this.editable) this.editingText = true
         },
         marked(value) {
-            return marked.parse(value, markedOptions)
+            return renderSafeMarkdown(value)
         },
     },
     computed: {
