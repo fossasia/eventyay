@@ -303,6 +303,9 @@ class GenerateCode:
             try:
                 return super().save(*args, **kwargs)
             except IntegrityError:
+                update_fields = kwargs.get('update_fields')
+                if update_fields is not None and self._code_property not in update_fields:
+                    raise
                 setattr(self, self._code_property, None)
 
 

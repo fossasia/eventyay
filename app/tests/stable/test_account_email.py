@@ -1,6 +1,7 @@
 import pytest
 from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from django.contrib import messages
+from django.db import IntegrityError
 from django.urls import reverse
 
 from eventyay.base.models import User
@@ -84,3 +85,37 @@ def test_can_add_confirm_and_make_unused_email_primary(client, user, email_url, 
     address.refresh_from_db()
     assert user.email == email
     assert address.primary
+
+
+@pytest.mark.parametrize('race', [False, True])
+def test_conflicting_primary_change_preserves_both_accounts(client, user, email_url, mocker, race):
+    owner = User.objects.create_user(email='owner@example.com')
+    EmailAddress.objects.create(user=owner, email=owner.email, primary=True)
+    EmailAddress.objects.create(user=user, email=owner.email, verified=True)
+    old_email = user.email
+    set_primary = mocker.spy(EmailAddress, 'set_as_primary')
+    if race:
+        # Simulate a stale precheck, letting PostgreSQL enforce the actual unique constraint.
+        mocker.patch('eventyay.eventyay_common.views.account.email.is_primary_email_elsewhere', return_value=False)
+
+    response = client.post(email_url, {'email': owner.email, 'action_primary': ''}, secure=True)
+
+    assert response.status_code == 302
+    assert any(message.level == messages.ERROR for message in messages.get_messages(response.wsgi_request))
+    assert set_primary.call_count == (1 if race else 0)
+    assert response.wsgi_request.user.email == old_email
+    user.refresh_from_db()
+    owner.refresh_from_db()
+    assert user.email == user.emailaddress_set.get(primary=True).email == old_email
+    assert owner.email == owner.emailaddress_set.get(primary=True).email == 'owner@example.com'
+
+
+def test_primary_change_propagates_other_unique_violations(client, user, email_url, mocker):
+    address = EmailAddress.objects.create(user=user, email='available@example.com', verified=True)
+
+    def duplicate_address():
+        EmailAddress.objects.create(user=user, email=address.email)
+
+    mocker.patch.object(EmailAddress, 'set_as_primary', side_effect=duplicate_address)
+    with pytest.raises(IntegrityError):
+        client.post(email_url, {'email': address.email, 'action_primary': ''}, secure=True)
