@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-import {
+const moduleUrl = new URL('../../eventyay/static/common/js/password_rules.js', import.meta.url)
+const moduleSource = readFileSync(moduleUrl, 'utf8')
+const {
   initPasswordRules,
   isNotEntirelyNumeric,
   isNotTooSimilarToAttributes,
   meetsMinLength,
-} from '../../eventyay/static/common/js/password_rules.js'
+} = await import(`data:text/javascript;base64,${Buffer.from(moduleSource, 'utf8').toString('base64')}`)
 
 class MockClassList {
   constructor() {
