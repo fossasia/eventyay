@@ -1,7 +1,6 @@
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django_scopes import scope
-
 from eventyay.base.templatetags.rich_text import rich_text
 from eventyay.common.templatetags.copyable import copyable
 from eventyay.common.templatetags.event_tags import (
