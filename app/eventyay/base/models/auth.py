@@ -278,6 +278,8 @@ class User(
         ('profile_picture', 'profile_picture_thumbnail', 'profile_picture_thumbnail_tiny')
     )
     account_photo_fields = delete_replaced_files_on_commit | {'default_photo_cleared'}
+    # A failed version sync must not skip the account identity callbacks.
+    robust_cache_version_sync = True
 
     class ModerationState(models.TextChoices):
         NONE = ""
@@ -512,7 +514,7 @@ class User(
         # hash→account entries when identity fields change (or on create, so a
         # prior negative miss cannot hide a newly registered account).
         account_hash_refresh = False
-        account_hash_invalidate = None
+        replaced_email = ''
         if self.event_id is None:
             identity_fields = ('email', 'wikimedia_username')
             touches_identity = update_fields is None or any(
@@ -533,10 +535,9 @@ class User(
                     if old:
                         old_email = (old[0] or '').strip()
                         old_wiki = (old[1] or '').strip()
-                        if old_email and old_email != new_email:
-                            account_hash_invalidate = {old_email}
-                        if new_email and (old_email != new_email or old_wiki != new_wiki):
-                            account_hash_refresh = True
+                        if old_email != new_email or old_wiki != new_wiki:
+                            replaced_email = old_email
+                            account_hash_refresh = bool(new_email)
 
         should_invalidate_avatar_caches = not is_new and (
             update_fields is None
@@ -563,21 +564,14 @@ class User(
             from eventyay.common.image import invalidate_speaker_avatar_caches
 
             invalidate_speaker_avatar_caches(self)
-        if account_hash_invalidate or account_hash_refresh:
-            from eventyay.base.services.user import (
-                invalidate_account_hash_cache_for_emails,
-                refresh_account_hash_cache_for_user,
-            )
+        if replaced_email or account_hash_refresh:
+            from eventyay.base.services.user import update_account_hash_after_commit
 
-            if account_hash_invalidate:
-                transaction.on_commit(
-                    partial(invalidate_account_hash_cache_for_emails, account_hash_invalidate), using=self._state.db
-                )
-            if account_hash_refresh:
-                transaction.on_commit(
-                    partial(refresh_account_hash_cache_for_user, self.pk, using=self._state.db),
-                    using=self._state.db,
-                )
+            using = self._state.db
+            transaction.on_commit(
+                partial(update_account_hash_after_commit, self.pk, using=using, replaced_email=replaced_email),
+                using=using,
+            )
         if is_new and self.email:  # only create notifications if an email-backed account
             self.notification_settings.create(
                 action_type='eventyay.event.order.refund.requested',

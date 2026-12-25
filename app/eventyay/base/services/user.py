@@ -11,6 +11,7 @@ from channels.exceptions import ChannelFull
 from channels.layers import get_channel_layer
 from django.core.cache import cache
 from django.core.paginator import InvalidPage, Paginator
+from django.db import DatabaseError, InterfaceError
 from django.db.models import Case, CharField, Exists, F, Func, OuterRef, Q, TextField, Value, When
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim, Upper
@@ -173,27 +174,56 @@ def invalidate_account_hash_cache_for_emails(emails):
 
 
 def refresh_account_hash_cache(email, wikimedia_username=''):
-    """Invalidate then write-through current account fields for an email."""
+    """Overwrite hits and misses directly. On a failed write, evict any stale value."""
     normalized = (email or '').strip()
     if not normalized:
         return
-    invalidate_account_hash_cache_for_emails([normalized])
-    _cache_account_hash_hits(normalized, wikimedia_username)
+    try:
+        _cache_account_hash_hits(normalized, wikimedia_username)
+    except (RedisError, OSError):
+        invalidate_account_hash_cache_for_emails([normalized])
+        raise
 
 
-def refresh_account_hash_cache_for_user(user_id: int, *, using: str) -> None:
-    """Refresh from the latest row even if an older on_commit callback runs last."""
-    # Keep the lock until the cache write finishes so a newer save cannot overtake it.
+def refresh_account_hash_cache_for_user(user_id: int, *, using: str, replaced_email: str = '') -> None:
+    """Refresh from the latest rows even if an older on_commit callback runs last."""
+    affected = Q(pk=user_id)
+    if replaced_email:
+        # A delayed invalidation may have removed a newer owner's hit for this address.
+        affected |= Q(email__iexact=replaced_email)
+    # Keep the lock until the cache writes finish so a newer save cannot overtake them.
     with atomic(using=using):
-        identity = (
+        identities = (
             User.objects.using(using)
             .select_for_update()
-            .filter(pk=user_id, event__isnull=True)
-            .values_list('email', 'wikimedia_username')
-            .first()
+            .filter(affected, event__isnull=True)
+            .order_by('pk')
+            .values_list('pk', 'email', 'wikimedia_username')
         )
-        if identity is not None:
-            refresh_account_hash_cache(*identity)
+        for row_id, email, wikimedia_username in identities:
+            try:
+                refresh_account_hash_cache(email, wikimedia_username)
+            except (RedisError, OSError):
+                logger.exception('Failed to refresh account hash cache for user %s after commit', row_id)
+
+
+def update_account_hash_after_commit(user_id: int, *, using: str, replaced_email: str) -> None:
+    """Keep a failed cache operation from interrupting other work after the user change committed."""
+    if replaced_email:
+        for attempt in range(2):
+            try:
+                invalidate_account_hash_cache_for_emails([replaced_email])
+                break
+            except (RedisError, OSError):
+                logger.exception(
+                    'Failed to invalidate account hash cache for user %s after commit (attempt %s)',
+                    user_id,
+                    attempt + 1,
+                )
+    try:
+        refresh_account_hash_cache_for_user(user_id, using=using, replaced_email=replaced_email)
+    except (DatabaseError, InterfaceError, RedisError, OSError):
+        logger.exception('Failed to refresh account hash cache for user %s after commit', user_id)
 
 
 def _unresolved_hash_tokens(token_ids, ticket_by_token):
