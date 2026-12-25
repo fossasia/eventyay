@@ -35,9 +35,12 @@ $(function () {
     }
 
     function toggleSidebar() {
+        // A toggle before the deferred class below still animates.
+        document.body.classList.add('sidebar-motion');
         $body.toggleClass('sidebar-minimized');
-        if (isTabletOrDesktop()) {
-            localStorage.setItem('sidebar-minimized', $body.hasClass('sidebar-minimized'));
+        // Only a desktop choice is saved, so closing the mobile menu keeps the desktop preference.
+        if (isTabletOrDesktop() && window.eventyaySidebarState) {
+            window.eventyaySidebarState.setCollapsed($body.hasClass('sidebar-minimized'));
         }
     }
 
@@ -73,21 +76,8 @@ $(function () {
             toggle: false
         });
 
-        if (isMobileView()) {
-            if (!$body.hasClass('sidebar-minimized')) {
-                $body.addClass('sidebar-minimized');
-            }
-        } else {
-            if (localStorage.getItem('sidebar-minimized') === null) {
-                localStorage.setItem('sidebar-minimized', 'true');
-            } else if (localStorage.getItem('sidebar-minimized') === 'true') {
-                if (!$body.hasClass('sidebar-minimized')) {
-                    $body.addClass('sidebar-minimized');
-                }
-            } else {
-                $body.removeClass('sidebar-minimized');
-            }
-        }
+        // The saved expanded/collapsed state is already applied while the page
+        // is parsed by common/js/sidebarState.js, so nothing jumps on load.
 
         $('ul.nav ul.nav-second-level a.active').parent().parent().addClass('in').parent().addClass('active');
         restoreSidebarScroll();
@@ -95,6 +85,14 @@ $(function () {
 
     updateCSSVariables();
     initializeSidebar();
+
+    // Turn on sidebar motion only after the stored state has been painted,
+    // so a page load does not animate the sidebar open or closed.
+    window.requestAnimationFrame(function () {
+        window.requestAnimationFrame(function () {
+            document.body.classList.add('sidebar-motion');
+        });
+    });
 
     $sidebarToggleButton.on('click', function (e) {
         e.preventDefault();

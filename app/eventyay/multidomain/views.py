@@ -1,7 +1,7 @@
 import json
 import logging
-import os
 from mimetypes import guess_type
+from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
 
@@ -25,6 +25,8 @@ from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
 from eventyay.agenda.views.utils import build_public_schedule_exporters, escape_json_for_script
+from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
+from eventyay.common.templatetags.event_tags import short_user_label
 from eventyay.base.models import Event
 from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.services.event import get_event_timezone_name
@@ -36,7 +38,7 @@ from eventyay.common.templatetags.vite import fetch_vite_html, VIDEO_DIST_DIR, V
 from eventyay.consts import SizeKey
 from eventyay.base.meetup import is_meetup_event
 from eventyay.eventyay_common.permissions import get_cached_event_dashboard_access
-from eventyay.eventyay_common.utils import EventCreatedFor
+from eventyay.eventyay_common.utils import EventCreatedFor, encode_email
 from eventyay.eventyay_common.video.traits_sync import check_has_active_staff_session
 
 logger = logging.getLogger(__name__)
@@ -257,6 +259,10 @@ class VideoSPAView(View):
                 'dashboardUrl': safe_reverse('eventyay_common:dashboard') or '/common/',
                 'isAuthenticated': bool(request.user.is_authenticated),
                 'showPublicly': bool(request.user.is_authenticated and request.user.show_publicly),
+                'accountName': (request.user.fullname or '') if request.user.is_authenticated else '',
+                'accountLabel': short_user_label(request.user) if request.user.is_authenticated else '',
+                'accountToken': encode_email(request.user.email) if request.user.is_authenticated and request.user.email else '',
+                'profileMenuLinks': profile_dropdown_plugin_links(request),
                 'isStaff': bool(request.user.is_authenticated and (request.user.is_staff or request.user.is_superuser)),
                 'hasStaffSession': check_has_active_staff_session(request.user, request.session.session_key),
                 'eventSlug': event.slug,
@@ -380,9 +386,18 @@ class VideoSPAView(View):
 
 class VideoAssetView(View):
     def get(self, request, path='', *args, **kwargs):
+        if (
+            not path
+            or path.startswith('/')
+            or '\\' in path
+            or '\x00' in path
+            or any(part in {'.', '..'} for part in path.split('/'))
+        ):
+            raise Http404
+
         if settings.VITE_DEV_MODE:
             try:
-                with urlopen(f'{VIDEO_DEV_SERVER}/{path}', timeout=5) as resp:
+                with urlopen(f'{VIDEO_DEV_SERVER}/{quote(path)}', timeout=5) as resp:
                     content = resp.read()
                     ctype = resp.headers.get('Content-Type', guess_type(path)[0] or 'application/octet-stream')
                     r = HttpResponse(content, content_type=ctype)
@@ -391,28 +406,25 @@ class VideoAssetView(View):
             except OSError:
                 logger.warning('Video asset not found via Vite dev server: %s', path)
                 raise Http404()
-        # Accept empty path -> index handling done by SPA view
-        candidate_paths = (
-            [
-                os.path.join(VIDEO_DIST_DIR, path),
-                os.path.join(VIDEO_DIST_DIR, 'assets', path),
-            ]
-            if path
-            else []
-        )
-        for fp in candidate_paths:
-            if os.path.isfile(fp):
-                rel = os.path.relpath(fp, VIDEO_DIST_DIR)
-                resp = static_serve(request, rel, document_root=VIDEO_DIST_DIR)
-                resp._csp_ignore = True
-                resp['Cache-Control'] = video_asset_cache_control(rel)
-                # Ensure proper content type for module scripts
-                ctype, _rest = guess_type(fp)
-                if ctype:
-                    resp['Content-Type'] = ctype
-                return gzip_if_accepted(request, resp)
+        root = Path(VIDEO_DIST_DIR).resolve()
+        for base in (root, root / 'assets'):
+            try:
+                asset = (base / path).resolve()
+                if not asset.is_relative_to(root) or not asset.is_file():
+                    continue
+            except (OSError, RuntimeError):
+                continue
+            rel = asset.relative_to(root).as_posix()
+            resp = static_serve(request, rel, document_root=root)
+            resp._csp_ignore = True
+            resp['Cache-Control'] = video_asset_cache_control(rel)
+            ctype, _rest = guess_type(path)
+            if ctype:
+                resp['Content-Type'] = ctype
+            return gzip_if_accepted(request, resp)
         logger.warning('Video asset not found: %s', path)
         raise Http404()
+
 
 class AnonymousInviteRedirectView(View):
     """

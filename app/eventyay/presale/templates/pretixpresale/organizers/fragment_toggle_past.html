@@ -1,0 +1,13 @@
+{% load i18n %}
+{% load urlreplace %}
+{% if 'old' in request.GET %}
+  <a href="?{% url_replace request 'old' '' 'year' '' 'month' '' 'week' '' 'page' '' %}" class='organizer-toggle-past {{ link_class }}'>
+    <span class='fa fa-clock-o' aria-hidden='true'></span>
+    {% trans 'Show upcoming' %}
+  </a>
+{% else %}
+  <a href="?{% url_replace request 'old' '1' 'year' '' 'month' '' 'week' '' 'page' '' %}" class='organizer-toggle-past {{ link_class }}'>
+    <span class='fa fa-clock-o' aria-hidden='true'></span>
+    {% trans 'Show past events' %}
+  </a>
+{% endif %}

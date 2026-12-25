@@ -1,22 +1,18 @@
 <template lang="pug">
 .c-jitsi-call-frame(:class="[`size-${size}`]")
-	.loading-state(v-if="loading && !error")
-		bunt-progress-circular(size="huge", :page="true")
-		span.loading-text {{ $t('Connecting to meeting…') }}
-	.error-state(v-else-if="error")
-		.mdi.mdi-alert-circle-outline.state-icon--error
-		p.error-title {{ $t('Could not join meeting room.') }}
-		p.error-detail(v-if="errorMsg") {{ errorMsg }}
-		bunt-button.retry-btn(@click="joinJitsi") {{ $t('Retry') }}
+	call-connection-state(v-if="loading && !error", mode="connecting", :size="size")
+	call-connection-state(v-else-if="error", mode="error", :detail="errorMsg || ''", :size="size", @retry="joinJitsi")
 	.jitsi-container(ref="jitsiContainer", v-show="!error")
 </template>
 
 <script>
 import api from 'lib/api'
 import {logOperational} from 'lib/operationalLog'
+import CallConnectionState from 'components/CallConnectionState'
 
 export default {
 	name: 'JitsiCallFrame',
+	components: { CallConnectionState },
 	props: {
 		room: {
 			type: Object,
@@ -146,10 +142,8 @@ export default {
 					...(config.interfaceConfigOverwrite || {})
 				}
 
-				const JitsiMeetExternalAPI = await this.loadJitsiExternalApi(config)
-				if (this.isDestroyed) return
-
 				await this.$nextTick()
+				if (this.isDestroyed) return
 				if (!this.$refs.jitsiContainer) {
 					throw new Error('Jitsi container not available')
 				}
@@ -180,6 +174,23 @@ export default {
 					jitsiOptions.jwt = config.jwt
 				}
 
+				// This Jitsi external_api build ignores serverURL and noSSL and always
+				// iframes https://<domain>. An HTTP server such as localhost:8002 then
+				// receives a TLS handshake and the meeting never loads.
+				if (scheme === 'http') {
+					this.mountDirectConference(this.directConferenceUrl(
+						serverUrl,
+						config.roomName,
+						config.jwt,
+						configOverwrite,
+						interfaceConfigOverwrite,
+						safeUserInfo
+					))
+					return
+				}
+
+				const JitsiMeetExternalAPI = await this.loadJitsiExternalApi(config)
+				if (this.isDestroyed) return
 				this.jitsiApi = new JitsiMeetExternalAPI(config.domain, jitsiOptions)
 
 				// Ensure iframe permissions are fully set
@@ -268,20 +279,64 @@ export default {
 				} else if (serverCode === 'jitsi.concurrent_rooms_exceeded') {
 					this.errorMsg = this.$t('All video rooms included in the organizer\'s plan are in use, including rooms in its other events. Please try again when another room has ended.')
 				} else {
-					this.errorMsg = this.$t('Could not establish connection with meeting server.')
+					this.errorMsg = this.$t('Meeting server is currently unavailable.')
 				}
 				this.$emit('error', err)
 			}
 		},
-		toggleMic() {
-			if (this.jitsiApi) {
-				this.jitsiApi.executeCommand('toggleAudio')
+		directConferenceUrl(serverUrl, roomName, jwt, configOverwrite, interfaceConfigOverwrite, userInfo) {
+			const base = `${String(serverUrl).replace(/\/+$/, '')}/${encodeURIComponent(roomName)}`
+			const query = new URLSearchParams()
+			if (jwt) query.set('jwt', jwt)
+			const hash = []
+			const append = (prefix, value) => {
+				if (Array.isArray(value)) {
+					hash.push(`${prefix}=${encodeURIComponent(JSON.stringify(value))}`)
+					return
+				}
+				if (value && typeof value === 'object') {
+					Object.entries(value).forEach(([key, nested]) => append(`${prefix}.${key}`, nested))
+					return
+				}
+				if (value === undefined || value === null || value === '') return
+				// Jitsi parses each hash value as JSON and drops the key when that fails.
+				const encoded = typeof value === 'string' ? JSON.stringify(value) : String(value)
+				hash.push(`${prefix}=${encodeURIComponent(encoded)}`)
 			}
+			append('config', configOverwrite)
+			append('interfaceConfig', interfaceConfigOverwrite)
+			append('userInfo', userInfo)
+			const search = query.toString()
+			return `${base}${search ? `?${search}` : ''}${hash.length ? `#${hash.join('&')}` : ''}`
+		},
+		mountDirectConference(src) {
+			const iframe = document.createElement('iframe')
+			iframe.className = 'jitsi-direct-frame'
+			iframe.setAttribute('allow', 'camera *; microphone *; display-capture *; autoplay *; clipboard-write *; screen-wake-lock *; speaker-selection *')
+			iframe.setAttribute('allowfullscreen', 'true')
+			iframe.setAttribute('allowusermedia', 'true')
+			iframe.addEventListener('load', () => {
+				if (this.isDestroyed) return
+				this.loading = false
+				this.conferenceJoined = true
+				logOperational({action: 'jitsi.join', outcome: 'success', backend: 'jitsi'})
+				if (!this.hasEmittedConnected) {
+					this.hasEmittedConnected = true
+					this.$emit('connected')
+				}
+			})
+			iframe.src = src
+			this.$refs.jitsiContainer.appendChild(iframe)
+		},
+		toggleMic() {
+			if (!this.jitsiApi) return false
+			this.jitsiApi.executeCommand('toggleAudio')
+			return true
 		},
 		toggleCamera() {
-			if (this.jitsiApi) {
-				this.jitsiApi.executeCommand('toggleVideo')
-			}
+			if (!this.jitsiApi) return false
+			this.jitsiApi.executeCommand('toggleVideo')
+			return true
 		},
 		cleanupMedia() {
 			if (this.jitsiApi) {
@@ -351,54 +406,6 @@ export default {
 	overflow: hidden
 	background-color: #111827
 
-	.loading-state
-		position: absolute
-		inset: 0
-		z-index: 10
-		display: flex
-		flex-direction: column
-		align-items: center
-		justify-content: center
-		background-color: #111827
-		color: #f1f5f9
-		gap: 16px
-		padding: 24px
-
-		.loading-text
-			font-size: 16px
-			color: #94a3b8
-			font-weight: 500
-
-	.error-state
-		flex: auto
-		display: flex
-		flex-direction: column
-		align-items: center
-		justify-content: center
-		color: #f1f5f9
-		gap: 16px
-		padding: 24px
-
-		.state-icon--error
-			font-size: 48px
-			color: #ef4444
-
-		.error-title
-			font-size: 18px
-			font-weight: 600
-			color: #f8fafc
-			margin: 0
-
-		.error-detail
-			font-size: 14px
-			color: #94a3b8
-			margin: 0
-
-		.retry-btn
-			background-color: #2185d0
-			color: #ffffff
-			border-radius: 6px
-
 	.jitsi-container
 		flex: auto
 		width: 100%
@@ -411,7 +418,5 @@ export default {
 			height: 100%
 			display: block
 
-	&.size-tiny
-		.loading-state, .error-state
-			display: none
+
 </style>

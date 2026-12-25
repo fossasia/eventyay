@@ -9,6 +9,7 @@ import question from './question'
 import poll from './poll'
 import schedule from './schedule'
 import notifications from './notifications'
+import offlineInput from './offlineInput'
 import moment from 'lib/timetravelMoment'
 import { normalizeIframeConsentDomain } from 'lib/iframeConsentDomain'
 import { interpretationRouting } from 'lib/interpretation-api'
@@ -43,11 +44,22 @@ function parseCaptionTextSize(raw) {
 	return Math.min(CAPTION_SIZE_MAX, Math.max(CAPTION_SIZE_MIN, n))
 }
 
+function markSocketConnected(state) {
+	state.connected = true
+	state.reconnecting = false
+	if (api && api.resumeAutoReconnect) api.resumeAutoReconnect()
+}
+
+function markSocketDisconnected(state) {
+	state.connected = false
+}
+
 export default new Vuex.Store({
 	state: {
 		token: null,
 		clientId: null,
 		connected: false,
+		reconnecting: false,
 		socketCloseCode: null,
 		fatalConnectionError: null,
 		fatalError: null,
@@ -77,6 +89,8 @@ export default new Vuex.Store({
 				.filter(Boolean)
 		),
 		interpretationStreamsByRoom: {},
+		// Rooms whose chosen interpreter is not on air, so the original sound plays
+		interpretationWaitingByRoom: {},
 		youtubeTranslationsByRoom: {},
 		activeRoomSidebarTab: null,
 		roomSidebarCollapsedByRoom: {},
@@ -176,6 +190,10 @@ export default new Vuex.Store({
 				[roomId]: interpretation
 			}
 			state.youtubeTranslationsByRoom = state.interpretationStreamsByRoom
+		},
+		setInterpretationWaiting(state, {roomId, waiting}) {
+			if (!roomId || Boolean(state.interpretationWaitingByRoom[roomId]) === waiting) return
+			state.interpretationWaitingByRoom = {...state.interpretationWaitingByRoom, [roomId]: waiting}
 		},
 		updateYoutubeTransAudio(state, {roomId, youtubeTranslation}) {
 			if (!roomId) return
@@ -282,7 +300,7 @@ export default new Vuex.Store({
 		connect({state, dispatch, commit}) {
 			initApi({token: state.token, clientId: state.clientId, inviteToken: state.inviteToken, store: this})
 			api.on('joined', async(serverState) => {
-				state.connected = true
+				markSocketConnected(state)
 				state.socketCloseCode = null
 				state.fatalConnectionError = null
 				state.fatalError = null
@@ -301,10 +319,12 @@ export default new Vuex.Store({
 				// 	// TODO return after profile update?
 				// }
 				dispatch('schedule/fetch', {root: true})
+				dispatch('offlineInput/flush')
 				dispatch('refreshStreamPolling')
 			})
 			api.on('closed', (code) => {
-				state.connected = false
+				state.reconnecting = false
+				markSocketDisconnected(state)
 				state.socketCloseCode = code
 				dispatch('chat/disconnected', {root: true})
 				dispatch('refreshStreamPolling')
@@ -338,13 +358,21 @@ export default new Vuex.Store({
 				// TODO handle generic fatal error?
 			})
 		},
-		reconnect() {
-			if (api) {
-				api.reconnect()
-			}
+		reconnect({state}) {
+			if (!api || state.reconnecting) return
+			state.reconnecting = api.reconnect() !== false
 		},
 		async updateUser({state, dispatch}, update) {
+			const revisionAtStart = state.user?.profile_revision
 			await api.call('user.update', update)
+			// Another tab published a newer account profile while this save was in flight.
+			if (
+				revisionAtStart != null &&
+				state.user?.profile_revision != null &&
+				state.user.profile_revision !== revisionAtStart
+			) {
+				return
+			}
 			for (const [key, value] of Object.entries(update)) {
 				state.user[key] = value
 			}
@@ -675,9 +703,21 @@ export default new Vuex.Store({
 			room.schedule_data = schedule_data
 		},
 		'api::user.updated'({state, dispatch}, update) {
+			if (
+				update?.profile_revision != null &&
+				state.user?.profile_revision != null &&
+				update.profile_revision < state.user.profile_revision
+			) {
+				return
+			}
+			let effectiveUpdate = update
+			if (state.user?.profile_revision != null && update?.profile_revision == null && update) {
+				const { profile, show_publicly, account_name, ...rest } = update
+				effectiveUpdate = rest
+			}
 			// Replace nested objects (e.g. profile/slides) so Vue tracks kiosk setting changes.
-			state.user = Object.assign({}, state.user, update)
-			dispatch('chat/updateUser', {id: state.user.id, update})
+			state.user = Object.assign({}, state.user, effectiveUpdate)
+			dispatch('chat/updateUser', {id: state.user.id, update: effectiveUpdate})
 		},
 		'api::room.viewer.added'({state}, {user}) {
 			if (!state.roomViewers) return
@@ -746,6 +786,7 @@ export default new Vuex.Store({
 		question,
 		poll,
 		schedule,
-		notifications
+		notifications,
+		offlineInput,
 	}
 })

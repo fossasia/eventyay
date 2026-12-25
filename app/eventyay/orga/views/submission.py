@@ -41,7 +41,6 @@ from eventyay.base.models import (
     Tag,
     User,
 )
-from eventyay.base.models.auth import display_name_sort_key
 from eventyay.base.models.base import CachedFile
 from eventyay.base.models.cfp import BUILTIN_SESSION_FIELDS, BUILTIN_SPEAKER_FIELDS, normalize_field_order
 from eventyay.base.models.submission import SpeakerRole
@@ -87,6 +86,7 @@ from eventyay.orga.forms.submission import (
     SubmissionForm,
     SubmissionStateChangeForm,
 )
+from eventyay.orga.speaker_names import event_speaker_sort_key, prime_event_speaker_names
 from eventyay.orga.submission_bulk import BULK_STATUS_STATES, orga_submission_state_label
 from eventyay.orga.templatetags.staff_session import has_event_perm
 from eventyay.orga.utils.speakers import (
@@ -105,6 +105,7 @@ from eventyay.talk_rules.agenda import is_agenda_submission_visible
 from eventyay.talk_rules.person import is_only_reviewer
 from eventyay.talk_rules.submission import (
     annotate_assigned,
+    annotate_reviewer_access,
     get_reviewer_tracks,
     limit_for_reviewers,
 )
@@ -204,7 +205,14 @@ class ReviewerSubmissionFilter:
         queryset = (
             submissions
             .select_related('submission_type', 'event', 'track')
-            .prefetch_related(Prefetch('speakers', queryset=User.objects.order_by(display_name_sort_key(), 'pk')))
+            .prefetch_related(
+                Prefetch(
+                    'speakers',
+                    queryset=User.objects.annotate(
+                        event_speaker_sort=event_speaker_sort_key(self.request.event)
+                    ).order_by('event_speaker_sort', 'pk'),
+                )
+            )
         )
         if self.is_only_reviewer:
             queryset = limit_for_reviewers(queryset, self.request.event, self.request.user, self.limit_tracks)
@@ -1024,6 +1032,18 @@ class SubmissionContent(ActionFromUrl, ReviewerSubmissionFilter, SubmissionViewM
                             )
                             self.new_speaker_form.save_speaker_questions(speaker)
                         elif email:
+                            # Recheck skipped questions before add_speaker can create a profile or send mail.
+                            removed_id = self.new_speaker_form.removed_speaker_id
+                            if removed_id is not None:
+                                with scope(event=self.request.event):
+                                    user_exists = User.objects.select_for_update().filter(
+                                        pk=removed_id, email__iexact=email
+                                    ).exists()
+                                    if not user_exists or not SpeakerProfile.objects.select_for_update().filter(
+                                        event=self.request.event, user_id=removed_id, removed_at__isnull=False
+                                    ).exists():
+                                        form.add_error(None, _('The speaker profile changed. Reload and try again.'))
+                                        raise RollbackTransaction()
                             speaker, _invitation = form.instance.add_speaker(
                                 email=email,
                                 name=self.new_speaker_form.cleaned_data.get('name', ''),
@@ -1032,7 +1052,14 @@ class SubmissionContent(ActionFromUrl, ReviewerSubmissionFilter, SubmissionViewM
                                 biography=self.new_speaker_form.cleaned_data.get('biography'),
                                 send_immediately=self.new_speaker_form.cleaned_data.get('send_immediately', True),
                             )
-                            self.new_speaker_form.save_speaker_questions(speaker)
+                            with scope(event=self.request.event):
+                                is_removed = SpeakerProfile.objects.filter(
+                                    event=self.request.event,
+                                    user=speaker,
+                                    removed_at__isnull=False,
+                                ).exists()
+                            if not is_removed:
+                                self.new_speaker_form.save_speaker_questions(speaker)
                     elif existing_speaker_ids and self.request.user.has_perm(
                         'base.orga_list_speakerprofile', self.request.event
                     ):
@@ -1041,12 +1068,42 @@ class SubmissionContent(ActionFromUrl, ReviewerSubmissionFilter, SubmissionViewM
                         except (TypeError, ValueError):
                             requested_ids = []
                         if requested_ids:
+                            requested_id_set = set(requested_ids)
                             with scope(event=self.request.event):
-                                profiles = SpeakerProfile.objects.filter(
-                                    pk__in=requested_ids,
-                                    event=self.request.event,
-                                    user__isnull=False,
-                                ).select_related('user')
+                                pre_lock_pairs = list(
+                                    SpeakerProfile.objects.filter(
+                                        pk__in=requested_id_set,
+                                        event=self.request.event,
+                                        user__isnull=False,
+                                    ).values_list('pk', 'user_id')
+                                )
+                                pre_lock_profile_ids = [pk for pk, _ in pre_lock_pairs]
+                                if set(pre_lock_profile_ids) != requested_id_set:
+                                    raise RollbackTransaction()
+                                user_ids = sorted({user_id for _, user_id in pre_lock_pairs})
+                                if user_ids:
+                                    # Lock User before SpeakerProfile (same order as delete_event_profile)
+                                    # so a concurrent deletion cannot commit a session link without a profile.
+                                    locked_user_ids = list(
+                                        User.objects.select_for_update()
+                                        .filter(pk__in=user_ids)
+                                        .order_by('pk')
+                                        .values_list('pk', flat=True)
+                                    )
+                                    profiles = list(
+                                        SpeakerProfile.objects.select_for_update()
+                                        .filter(
+                                            pk__in=pre_lock_profile_ids,
+                                            event=self.request.event,
+                                            user_id__in=locked_user_ids,
+                                        )
+                                        .select_related('user')
+                                        .order_by('pk')
+                                    )
+                                else:
+                                    profiles = []
+                                if len(profiles) != len(pre_lock_profile_ids):
+                                    raise RollbackTransaction()
                             for profile in profiles:
                                 form.instance.speakers.add(profile.user)
                 else:
@@ -1185,6 +1242,15 @@ class BaseSubmissionList(Sortable, ReviewerSubmissionFilter, PaginationMixin, Li
     def get_queryset(self):
         return self.sort_queryset(self._get_base_queryset()).distinct()
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        submissions = ctx.get('submissions') or ctx.get('object_list') or []
+        prime_event_speaker_names(
+            self.request,
+            [speaker.pk for submission in submissions for speaker in submission.speakers.all()],
+        )
+        return ctx
+
 
 class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSubmissionList):
     template_name = 'orga/submission/list.html'
@@ -1209,23 +1275,25 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
 
     @context
     def current_sort(self) -> str:
-        sort_key = self.request.GET.get('sort')
-        if not sort_key or sort_key == 'default':
-            return self.default_sort_field
-        if sort_key.lstrip('-') == 'speakers' and not self.can_view_speakers:
-            return self.default_sort_field
-        return sort_key
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
+        if sort_key in ('speakers', '-speakers'):
+            return sort_key if self.can_view_speakers else ''
+        return super().current_sort()
 
     def sort_queryset(self, qs):
-        sort_key = self.request.GET.get('sort') or ''
-        if sort_key.lstrip('-') != 'speakers' or not self.can_view_speakers:
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
+        if sort_key not in ('speakers', '-speakers') or not self.can_view_speakers:
             return super().sort_queryset(qs)
         # Sort by the first speaker shown in the Speakers column, so a session with
         # several speakers has exactly one, predictable position. Sessions without
         # speakers go last in both directions.
         first_speaker = (
             SpeakerRole.objects.filter(submission=OuterRef('pk'))
-            .annotate(name=display_name_sort_key('user__'))
+            .annotate(
+                name=event_speaker_sort_key(
+                    self.request.event, user_id_field='user_id', account_prefix='user__'
+                )
+            )
             .order_by('name', 'user__pk')
             .values('name')[:1]
         )
@@ -1253,14 +1321,17 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
     def session_videos_enabled(self):
         return event_session_videos_enabled(self.request.event)
 
-    @context
-    def submission_colspan(self):
-        can_change_submission = has_event_perm(
+    @cached_property
+    def can_change_submission(self) -> bool:
+        return has_event_perm(
             'base.state_change_submission',
             self.request.user,
             self.request,
             self.request.event,
         )
+
+    @context
+    def submission_colspan(self):
         can_view_speakers = has_event_perm(
             'base.orga_list_speakerprofile',
             self.request.user,
@@ -1278,7 +1349,7 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
             colspan += 1
         if use_tracks:
             colspan += 1
-        if can_change_submission:
+        if self.can_change_submission:
             colspan += 2  # Featured and Actions columns
             if session_videos_enabled:
                 colspan += 1
@@ -1302,6 +1373,12 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
             return ()
         return tuple((state, orga_submission_state_label(state)) for state in BULK_STATUS_STATES)
 
+    def get_reviewable_pks(self, submissions) -> set[int]:
+        event, user = self.request.event, self.request.user
+        queryset = event.submissions(manager='all_objects').filter(pk__in=[submission.pk for submission in submissions])
+        queryset = annotate_reviewer_access(annotate_assigned(queryset, event, user), event, user)
+        return set(queryset.filter(reviewer_has_access=True).values_list('pk', flat=True))
+
     def get_queryset(self):
         qs = super().get_queryset()
         if event_session_videos_enabled(self.request.event):
@@ -1312,6 +1389,10 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
         ctx = super().get_context_data(**kwargs)
         submissions = ctx.get('submissions') or ctx.get('object_list') or []
         enabled = event_session_videos_enabled(self.request.event)
+        # Organizers can open every review page, so only check access for reviewers who see the action column.
+        reviewable_pks = set()
+        if self.can_change_submission and not self.can_bulk_change:
+            reviewable_pks = self.get_reviewable_pks(submissions)
         for submission in submissions:
             if enabled:
                 urls = video_urls_from_prefetched_submission(submission)
@@ -1319,6 +1400,7 @@ class SubmissionList(SessionVideosContextMixin, EventPermissionRequired, BaseSub
                 urls = []
             submission.session_video_urls = urls
             submission.session_video_urls_json = json.dumps(urls)
+            submission.show_review_link = self.can_bulk_change or submission.pk in reviewable_pks
         if self.request.event.tracks.exists():
             ctx['track_colors'] = {
                 track.pk: track.color
@@ -1994,6 +2076,14 @@ class CommentList(SubmissionViewMixin, FormView):
     @cached_property
     def comments(self):
         return self.object.comments.all().select_related('user').order_by('created')
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        prime_event_speaker_names(
+            self.request,
+            [comment.user_id for comment in self.comments if comment.user_id],
+        )
+        return ctx
 
     def form_valid(self, form):
         form.save()
