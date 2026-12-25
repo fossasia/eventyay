@@ -317,7 +317,9 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
                     'submission_id', flat=True
                 )
                 return base_qs.filter(pk__in=talk_submission_ids)
-            if are_featured_submissions_visible(self.request.user, self.event):
+            if not self.event.private_testmode_talks_enabled and are_featured_submissions_visible(
+                self.request.user, self.event
+            ):
                 return base_qs.filter(pk__in=accepted_featured_submissions(self.event))
             return Submission.objects.none()
         return base_qs

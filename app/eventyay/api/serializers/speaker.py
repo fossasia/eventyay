@@ -256,12 +256,6 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             'answers',
             'social_links',
         )
-        expandable_fields = {
-            'submissions': (
-                'eventyay.api.serializers.submission.SubmissionSerializer',
-                {'read_only': True, 'many': True},
-            ),
-        }
         extra_expandable_fields = {
             'answers': (
                 'eventyay.api.serializers.question.AnswerSerializer',
@@ -306,12 +300,6 @@ class SpeakerOrgaSerializer(AvailabilitiesMixin, SpeakerSerializer):
             'has_arrived',
             'availabilities',
         )
-        expandable_fields = {
-            'submissions': (
-                'eventyay.api.serializers.submission.SubmissionSerializer',
-                {'read_only': True, 'many': True},
-            ),
-        }
 
 
 @register_serializer(versions=CURRENT_VERSIONS)

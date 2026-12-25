@@ -387,12 +387,13 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
 
     def get_speakers(self, obj):
         request = self.context.get('request')
+        if request and request.query_params.get('anon'):
+            return []
         team = get_request_team(request) if request else None
         # Team API tokens are anonymous users, so their team's privacy policy applies here.
         if team is not None and team.force_hide_speaker_names:
             return []
         has_slots = bool(obj.slots.filter(is_visible=True)) and obj.state == SubmissionStates.CONFIRMED
-        is_anon = bool(request and request.query_params.get('anon'))
         user = getattr(request, 'user', None)
         event = self.event or obj.event
         hide_speaker_names_for_reviewer = bool(
@@ -403,8 +404,7 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
             and reviewer_speaker_privacy(request, event)[0]
         )
         is_featured_visible = (
-            not is_anon
-            and not hide_speaker_names_for_reviewer
+            not hide_speaker_names_for_reviewer
             and event
             and self.featured_sessions_public(user, event)
             and obj.is_featured

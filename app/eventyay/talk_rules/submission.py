@@ -524,7 +524,7 @@ def submissions_for_user(event, user, eventpermset=None, team=None):
             ).values_list('submission_id', flat=True)
         )
 
-    if are_featured_submissions_visible(user, event):
+    if not event.private_testmode_talks_enabled and are_featured_submissions_visible(user, event):
         return accepted_featured_submissions(event)
 
     return event.submissions.none()

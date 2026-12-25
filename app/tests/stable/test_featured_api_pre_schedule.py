@@ -583,8 +583,16 @@ def test_legacy_speaker_submissions_filtered_by_visibility(client, featured_setu
 
 @pytest.mark.django_db
 def test_legacy_submissions_anon_suppresses_featured_speakers(client, featured_setup):
-    """Request with ?anon=true suppresses nested speakers even for accepted featured submissions."""
+    """Request with ?anon=true suppresses nested speakers even with visible WIP slots."""
     event = featured_setup['event']
+    sub1 = featured_setup['sub1']
+    with scope(event=event):
+        room = Room.objects.create(event=event, name='WIP Room')
+        TalkSlot.objects.update_or_create(
+            submission=sub1,
+            schedule=event.wip_schedule,
+            defaults={'room': room, 'start': now(), 'is_visible': True},
+        )
     resp = client.get(f'{event.api_urls.submissions}?anon=true', headers={'eventyay-version': LEGACY}, follow=True)
     assert resp.status_code == 200
     content = json.loads(resp.text)
@@ -1332,3 +1340,81 @@ def test_duplicate_featured_profiles_return_one_speaker(client, featured_setup):
         detail = client.get(f'{event.api_urls.speakers}{user1.code}/', headers=headers, follow=True)
         assert detail.status_code == 200
         assert json.loads(detail.text)['code'] == user1.code
+
+
+@pytest.mark.django_db
+def test_expanded_speaker_submissions_respect_public_filter(client, featured_setup):
+    """Expanded speaker submissions must only include the caller's allowed public proposals."""
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    sub1 = featured_setup['sub1']
+    with scope(event=event):
+        nonpublic_sub = Submission.objects.create(
+            event=event,
+            submission_type=sub1.submission_type,
+            title='Unpublished Rejected Proposal',
+            state=SubmissionStates.REJECTED,
+            is_featured=False,
+        )
+        nonpublic_sub.speakers.add(user1)
+
+    client.logout()
+    list_resp = client.get(f'{event.api_urls.speakers}?expand=submissions', follow=True)
+    assert list_resp.status_code == 200
+    speaker_data = next(item for item in json.loads(list_resp.text)['results'] if item['code'] == user1.code)
+    assert [sub['code'] for sub in speaker_data['submissions']] == [sub1.code]
+    assert nonpublic_sub.code not in list_resp.text
+
+    detail_resp = client.get(f'{event.api_urls.speakers}{user1.code}/?expand=submissions', follow=True)
+    assert detail_resp.status_code == 200
+    detail_data = json.loads(detail_resp.text)
+    assert [sub['code'] for sub in detail_data['submissions']] == [sub1.code]
+    assert nonpublic_sub.code not in detail_resp.text
+
+
+@pytest.mark.django_db
+def test_private_talk_testmode_blocks_always_featured_api(client, organizer_client, featured_setup, team):
+    """Private talk test mode hides pre-release featured API data even when set to always."""
+    event = featured_setup['event']
+    sub1 = featured_setup['sub1']
+    user1 = featured_setup['user1']
+    with scope(event=event):
+        event.private_testmode = True
+        event.settings.private_testmode_talks = True
+        event.feature_flags['show_featured'] = 'always'
+        event.feature_flags['show_featured_speakers'] = 'always'
+        event.save()
+
+    client.logout()
+    for headers in ({}, {'eventyay-version': LEGACY}):
+        subs_list = client.get(event.api_urls.submissions, headers=headers, follow=True)
+        assert subs_list.status_code == 200
+        assert json.loads(subs_list.text)['results'] == []
+        subs_detail = client.get(f'{event.api_urls.submissions}{sub1.code}/', headers=headers, follow=True)
+        assert subs_detail.status_code == 404
+
+        spk_list = client.get(event.api_urls.speakers, headers=headers, follow=True)
+        assert spk_list.status_code == 200
+        assert json.loads(spk_list.text)['results'] == []
+        spk_detail = client.get(f'{event.api_urls.speakers}{user1.code}/', headers=headers, follow=True)
+        assert spk_detail.status_code == 404
+
+    team.can_change_submissions = True
+    team.save()
+    organizer_client.force_login(team.members.first())
+    for headers in ({}, {'eventyay-version': LEGACY}):
+        orga_subs = organizer_client.get(event.api_urls.submissions, headers=headers, follow=True)
+        assert orga_subs.status_code == 200
+        assert sub1.code in [item['code'] for item in json.loads(orga_subs.text)['results']]
+        orga_sub_detail = organizer_client.get(
+            f'{event.api_urls.submissions}{sub1.code}/', headers=headers, follow=True
+        )
+        assert orga_sub_detail.status_code == 200
+
+        orga_spks = organizer_client.get(event.api_urls.speakers, headers=headers, follow=True)
+        assert orga_spks.status_code == 200
+        assert user1.code in [item['code'] for item in json.loads(orga_spks.text)['results']]
+        orga_spk_detail = organizer_client.get(
+            f'{event.api_urls.speakers}{user1.code}/', headers=headers, follow=True
+        )
+        assert orga_spk_detail.status_code == 200

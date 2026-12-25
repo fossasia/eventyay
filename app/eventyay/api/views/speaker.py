@@ -177,7 +177,9 @@ class SpeakerViewSet(
                 .distinct()
                 .order_by('pk')
             )
-        if are_featured_speakers_visible(self.request.user, self.event):
+        if not self.event.private_testmode_talks_enabled and are_featured_speakers_visible(
+            self.request.user, self.event
+        ):
             return public_featured_speaker_profiles(self.event)
         return SpeakerProfile.objects.none()
 
@@ -240,7 +242,9 @@ class SpeakerViewSet(
             return self.queryset
         if self.list_speakers_from_public_rules():
             # Featured sessions must not fill the speaker list when featured speakers are hidden.
-            if are_featured_speakers_visible(self.request.user, self.event):
+            if not self.event.private_testmode_talks_enabled and are_featured_speakers_visible(
+                self.request.user, self.event
+            ):
                 queryset = public_featured_speaker_profiles(self.event)
             else:
                 queryset = SpeakerProfile.objects.none()
