@@ -63,9 +63,10 @@ Run the following common commands from ``app/`` (for local Python development):
    python manage.py runserver
    pytest tests/stable
 
-See :doc:`local-development` for Docker commands, frontend development
-(``EVY_NPM_DEV``), plugin development (``EVY_PLUGIN_DEV_MODE``), and static
-asset builds.
+See :doc:`local-development` for Docker commands and static asset builds, and
+`README.rst <https://github.com/fossasia/eventyay/blob/dev/README.rst>`_ for
+frontend development (``EVY_NPM_DEV``) and local plugin development
+(``EVY_PLUGIN_DEV_MODE``).
 
 Architecture rules
 ~~~~~~~~~~~~~~~~~~
@@ -112,7 +113,7 @@ AI-assisted development
 
 Contributors using AI tools should follow the repository guidance in:
 
-* `AGENTS.md <https://github.com/fossasia/eventyay/blob/dev/AGENTS.md>`_
+* `agents.md <https://github.com/fossasia/eventyay/blob/dev/agents.md>`_
 * `.github/instructions/ <https://github.com/fossasia/eventyay/tree/dev/.github/instructions>`_
 * `.agents/skills/ <https://github.com/fossasia/eventyay/tree/dev/.agents/skills>`_
 
