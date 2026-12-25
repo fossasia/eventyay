@@ -4,7 +4,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import IntegrityError, transaction
 from django.http import HttpResponse
 from django.shortcuts import redirect
-from django.urls import reverse
+from django.urls import reverse_lazy
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models import User
@@ -24,6 +24,7 @@ from .common import AccountMenuMixIn
 class EmailAddressManagementView(LoginRequiredMixin, AccountMenuMixIn, EmailView):
     template_name = 'eventyay_common/account/email-management.html'
     form_class = AddAccountEmailForm
+    success_url = reverse_lazy('eventyay_common:account.email')
 
     def post(self, request, *args, **kwargs):
         if (
@@ -76,7 +77,3 @@ class EmailAddressManagementView(LoginRequiredMixin, AccountMenuMixIn, EmailView
 
         messages.error(request, EMAIL_UNAVAILABLE)
         return redirect(self.get_success_url())
-
-    def get_success_url(self):
-        # Override the success URL to use our custom URL instead of allauth's default
-        return reverse('eventyay_common:account.email')

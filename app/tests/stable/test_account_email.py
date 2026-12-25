@@ -1,5 +1,6 @@
 import pytest
 from allauth.account.forms import SignupForm
+from allauth.account.internal.flows.email_verification_by_code import EMAIL_VERIFICATION_CODE_SESSION_KEY
 from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from django.contrib import messages
 from django.db import IntegrityError
@@ -169,6 +170,66 @@ def test_confirmation_rolls_back_a_late_verified_email_conflict(client, user, em
     assert not pending.verified
     assert not pending.primary
     assert EmailAddress.objects.get(email=email, verified=True).user_id == owner.pk
+
+
+def request_email_code(client, email_url, mailoutbox, email):
+    response = client.post(email_url, {'email': email, 'action_add': ''}, secure=True)
+    assert response.status_code == 302
+    assert response.url == reverse('account_email_verification_sent')
+    assert not EmailAddress.objects.filter(email=email).exists()
+    code = client.session[EMAIL_VERIFICATION_CODE_SESSION_KEY]['code']
+    assert [mail.to for mail in mailoutbox] == [[email]]
+    assert code in mailoutbox[0].body
+    return response.url, code
+
+
+@override_settings(ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED=True)
+def test_code_verification_confirms_new_address(client, user, email_url, mailoutbox):
+    email = 'code-available@example.com'
+    url, code = request_email_code(client, email_url, mailoutbox, email)
+    page = client.get(url, secure=True)
+    assert page.status_code == 200
+    assert 'name="code"' in page.content.decode()
+
+    invalid = client.post(url, {'code': 'wrong-code'}, secure=True)
+    assert invalid.status_code == 200
+    form = invalid.context_data['verify_form']
+    assert form.has_error('code', 'incorrect_code')
+    assert form.errors['code'][0] in invalid.content.decode()
+    assert not EmailAddress.objects.filter(email=email).exists()
+
+    assert client.post(url, {'code': code}, secure=True).status_code == 302
+    address = EmailAddress.objects.get(user=user, email=email)
+    assert address.verified
+    assert not address.primary
+
+
+@pytest.mark.parametrize('conflict', ['precheck', 'verified_secondary', 'primary'])
+@override_settings(ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED=True)
+def test_code_verification_rejects_late_conflict(client, user, email_url, mailoutbox, mocker, settings, conflict):
+    settings.ACCOUNT_CHANGE_EMAIL = conflict == 'primary'
+    email = f'code-{conflict}@example.com'
+    old_email = user.email
+    url, code = request_email_code(client, email_url, mailoutbox, email)
+
+    # The other account claims the address after allauth validates the code.
+    owner = User.objects.create_user(email='other@example.com' if conflict == 'verified_secondary' else email)
+    mocker.patch('allauth.account.forms.email_already_exists', return_value=(email, False))
+    if conflict != 'precheck':
+        # Exercise PostgreSQL's uniqueness checks, including rollback after inserting a new primary.
+        mocker.patch('eventyay.eventyay_common.adapter.is_email_claimed_elsewhere', return_value=False)
+    if conflict == 'verified_secondary':
+        EmailAddress.objects.create(user=owner, email=email, verified=True)
+        mocker.patch.object(EmailAddress, 'can_set_verified', return_value=True)
+
+    assert_unavailable(client.post(url, {'code': code}, secure=True))
+    assert not EmailAddress.objects.filter(user=user, email=email).exists()
+    user.refresh_from_db()
+    assert user.email == user.emailaddress_set.get(primary=True).email == old_email
+    if conflict == 'verified_secondary':
+        assert EmailAddress.objects.get(email=email, verified=True).user_id == owner.pk
+    else:
+        assert User.objects.get(pk=owner.pk).email == email
 
 
 def test_can_add_confirm_and_make_unused_email_primary(client, user, email_url, mailoutbox):

@@ -27,13 +27,18 @@ from eventyay.plugins.socialauth.schemas.oauth2_params import OAuth2Params
 
 class CustomAccountAdapter(DefaultAccountAdapter):
     def confirm_email(self, request: HttpRequest, email_address: EmailAddress) -> bool:
+        # Code verification can insert a new address during confirmation, even if the transaction later rolls back.
+        persisted = email_address.pk is not None
         try:
             with transaction.atomic():
                 lock_email(email_address.email)
                 try:
                     user = User.objects.select_for_update().get(pk=email_address.user_id)
-                    addresses = EmailAddress.objects.select_for_update().filter(user=user, email=email_address.email)
-                    email_address.refresh_from_db(from_queryset=addresses)
+                    if persisted:
+                        addresses = EmailAddress.objects.select_for_update().filter(
+                            user=user, email=email_address.email
+                        )
+                        email_address.refresh_from_db(from_queryset=addresses)
                 except (User.DoesNotExist, EmailAddress.DoesNotExist):
                     return False
                 if email_address.verified:
@@ -44,8 +49,9 @@ class CustomAccountAdapter(DefaultAccountAdapter):
         except IntegrityError as exc:
             if not is_email_conflict_error(exc):
                 raise
-            # Allauth may have changed both the address and its cached user before the rollback.
-            email_address.refresh_from_db()
+            if persisted:
+                # Allauth may have changed both the address and its cached user before the rollback.
+                email_address.refresh_from_db()
 
         messages.error(request, EMAIL_UNAVAILABLE)
         return False
