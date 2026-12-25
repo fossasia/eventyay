@@ -8,6 +8,25 @@ from django_scopes import scope
 
 from eventyay.base.models import Event, EventLock
 from eventyay.base.services import locking
+from eventyay.talk_rules.tracks import get_allowed_tracks
+
+
+def test_track_permissions_are_limited_to_the_requested_event(event, organizer, team, user):
+    other = Event.objects.create(organizer=organizer, name='Other', slug='other', date_from=event.date_from)
+    team.is_reviewer = True
+    team.save(update_fields=['is_reviewer'])
+    with scope(event=[event, other]):
+        local = event.tracks.create(name='Local')
+        remote = other.tracks.create(name='Remote')
+        team.limit_tracks.add(remote)
+        assert get_allowed_tracks(event, user, reviewers_only=True) == set()
+
+        team.limit_tracks.add(local)
+        assert get_allowed_tracks(event, user, reviewers_only=True) == {local}
+        assert get_allowed_tracks(other, user, reviewers_only=True) == {remote}
+
+        team.limit_tracks.clear()
+        assert get_allowed_tracks(event, user, reviewers_only=True) is None
 
 
 @override_settings(
