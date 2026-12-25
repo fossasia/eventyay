@@ -7,6 +7,7 @@ from django.test import override_settings
 from django.urls import reverse
 
 from eventyay.base.models import User
+from eventyay.eventyay_common.forms.email import AddAccountEmailForm
 from eventyay.eventyay_common.services.email import EMAIL_UNAVAILABLE
 from eventyay.person.forms.auth import LoginInfoForm
 
@@ -77,6 +78,39 @@ def test_verified_secondary_cannot_be_added_or_promoted_by_another_account(clien
     pending.refresh_from_db()
     assert not pending.primary
     assert User.objects.get(pk=user.pk).email == user.email
+
+
+@pytest.mark.parametrize('claim', ['primary', 'verified_secondary'])
+@pytest.mark.parametrize('mode', ['default', 'code', 'change'])
+def test_add_rechecks_an_address_claimed_after_validation(
+    client, user, email_url, mailoutbox, mocker, settings, claim, mode
+):
+    settings.ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED = mode == 'code'
+    settings.ACCOUNT_CHANGE_EMAIL = mode == 'change'
+    email = 'late-claim@example.com'
+    owner = User.objects.create_user(email='owner@example.com')
+    clean_email = AddAccountEmailForm.clean_email
+
+    def claim_after_validation(form):
+        result = clean_email(form)
+        if claim == 'primary':
+            owner.email = result
+            owner.save(update_fields=['email'])
+        else:
+            EmailAddress.objects.create(user=owner, email=result, verified=True)
+        return result
+
+    mocker.patch.object(AddAccountEmailForm, 'clean_email', claim_after_validation)
+    response = client.post(email_url, {'email': email, 'action_add': ''}, secure=True)
+
+    assert response.status_code == 200
+    assert response.context_data['form'].has_error('email', 'email_taken')
+    assert not EmailAddress.objects.filter(user=user, email=email).exists()
+    assert not mailoutbox
+    if claim == 'primary':
+        assert User.objects.get(pk=owner.pk).email == email
+    else:
+        assert EmailAddress.objects.get(email=email, verified=True).user_id == owner.pk
 
 
 @pytest.mark.parametrize('verified', [False, True])

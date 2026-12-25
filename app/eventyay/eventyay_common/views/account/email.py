@@ -2,12 +2,13 @@ from allauth.account.views import EmailView
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import IntegrityError, transaction
+from django.http import HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models import User
-from eventyay.eventyay_common.forms.email import AddAccountEmailForm
+from eventyay.eventyay_common.forms.email import AddAccountEmailForm, EmailAlreadyClaimed
 from eventyay.eventyay_common.services.email import (
     EMAIL_UNAVAILABLE,
     is_email_claimed_elsewhere,
@@ -40,6 +41,13 @@ class EmailAddressManagementView(LoginRequiredMixin, AccountMenuMixIn, EmailView
             return redirect(self.get_success_url())
 
         return super().post(request, *args, **kwargs)
+
+    def form_valid(self, form: AddAccountEmailForm) -> HttpResponse:
+        try:
+            return super().form_valid(form)
+        except EmailAlreadyClaimed as exc:
+            form.add_error('email', exc)
+            return self.form_invalid(form)
 
     def _action_send(self, request, *args, **kwargs):
         address = self._get_email_address(request)
