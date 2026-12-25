@@ -405,6 +405,14 @@ class User(
         help_text=_('Used as your starting organization when submitting to a new event.'),
     )
     default_photo_cleared = models.BooleanField(default=False)
+    public_speaker_page = models.BooleanField(
+        default=False,
+        verbose_name=_('Publish my speaker page'),
+        help_text=_(
+            'Anyone with the link can see your name, default speaker photo, biography, job title, '
+            'organization and sessions from public event schedules.'
+        ),
+    )
     default_organizer = models.ForeignKey(
         'Organizer',
         null=True,
