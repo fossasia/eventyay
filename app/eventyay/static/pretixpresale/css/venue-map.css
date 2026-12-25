@@ -152,6 +152,15 @@ a.venue-map-address {
 }
 
 @media (max-width: 767px) {
+    .venue-map-details,
+    .venue-map-details-only {
+        position: static;
+        width: 100%;
+        max-width: none;
+        margin-top: 12px;
+        box-shadow: none;
+    }
+
     .venue-map-layout {
         padding: 12px 0;
     }
@@ -160,15 +169,6 @@ a.venue-map-address {
     .meetup-venue-map-layout .geo-map-frame {
         height: 300px;
         border-radius: 4px;
-    }
-
-    .venue-map-details,
-    .venue-map-details-only {
-        position: static;
-        width: 100%;
-        max-width: none;
-        margin-top: 12px;
-        box-shadow: none;
     }
 
     .venue-map-layout .leaflet-control-attribution {
