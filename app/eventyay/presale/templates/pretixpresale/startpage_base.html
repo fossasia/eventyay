@@ -156,8 +156,8 @@
                 {% if show_link_in_header_for_start_page %}
                     {% for page in show_link_in_header_for_start_page %}
                         <li>
-                            <a href="{% url 'page' slug=page.slug %}" title="{{ page.title|safe }}">
-                                {{ page.title|safe }}
+                            <a href="{% url 'page' slug=page.slug %}" title="{{ page.title }}">
+                                {{ page.title }}
                             </a>
                         </li>
                     {% endfor %}
@@ -247,8 +247,8 @@
             <footer>
                 {% if discovery_homepage %}
                     <a class="discovery-brand" href="{% url 'presale:index' %}">
-                        <img src="{% static 'pretixbase/img/eventyay-icon.svg' %}" alt="" width="34" height="34">
-                        <span>{{ site_name }}</span>
+                        <img src="{{ platform_icon_url }}" alt="" width="30" height="30">
+                        <span dir="auto">{{ platform_name }}</span>
                     </a>
                 {% endif %}
                 {% include "common/includes/core_footer.html" %}
@@ -256,8 +256,8 @@
                     <ul class="list-inline text-center startpage-footer-links">
                         {% for page in show_link_in_footer_for_start_page %}
                             <li>
-                                <a href='{% url "page" slug=page.slug %}' title='{{ page.title|safe }}'>
-                                    {{ page.title|safe }}
+                                <a href='{% url "page" slug=page.slug %}' title='{{ page.title }}'>
+                                    {{ page.title }}
                                 </a>
                             </li>
                         {% endfor %}

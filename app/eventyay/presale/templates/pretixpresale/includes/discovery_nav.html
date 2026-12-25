@@ -1,4 +1,4 @@
-{% load i18n static %}
+{% load i18n %}
 <nav class="discovery-nav" aria-label="{% trans 'Main navigation' %}">
   {% if request.user.is_authenticated %}
     <button type="button" id="sidebar-toggle" aria-label="{% trans 'Toggle sidebar' %}" aria-controls="startpage-sidebar" aria-expanded="false">
@@ -6,8 +6,8 @@
     </button>
   {% endif %}
   <a class="discovery-brand" href="{% url 'presale:index' %}">
-    <img src="{% static 'pretixbase/img/eventyay-icon-colored.svg' %}" alt="" width="34" height="34">
-    <span>{{ site_name }}</span>
+    <img src="{{ platform_icon_url }}" alt="" width="30" height="30">
+    <span dir="auto">{{ platform_name }}</span>
   </a>
   <ul>
     {% if request.user.is_authenticated %}
@@ -27,7 +27,7 @@
           </summary>
           <div class="dropdown-content">
             {% for page in show_link_in_header_for_start_page %}
-              <a class="dropdown-item" href="{% url 'page' slug=page.slug %}">{{ page.title|safe }}</a>
+              <a class="dropdown-item" href="{% url 'page' slug=page.slug %}">{{ page.title }}</a>
             {% endfor %}
           </div>
         </details>

@@ -10,7 +10,9 @@ from i18nfield.strings import LazyI18nString
 
 from eventyay.base.models import Event, OrganizerFollower
 from eventyay.base.models.auth import StaffSession
+from eventyay.base.models.page import Page
 from eventyay.base.settings import GlobalSettingsObject
+from eventyay.common.branding import PLATFORM_NAME_SETTING
 
 
 pytestmark = pytest.mark.django_db
@@ -125,3 +127,31 @@ def test_unavailable_pinned_ticket_is_omitted(client, event, field):
             setattr(event, field, field == 'testmode')
         event.save()
     assert client.get('/').context['header_ticket_event'] is None
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_start_page_escapes_page_titles_and_uses_platform_branding(client, enabled):
+    settings = GlobalSettingsObject().settings
+    settings.set('startpage_discovery', enabled)
+    settings.set(PLATFORM_NAME_SETTING, LazyI18nString({'en': 'Community Events'}))
+    Page.objects.create(
+        title=LazyI18nString({'en': '<b>Terms</b>'}),
+        slug='terms',
+        text=LazyI18nString({'en': 'Text'}),
+        link_on_website_start_page=True,
+        link_in_header=True,
+        link_in_footer=True,
+    )
+    response = client.get(reverse('presale:index'))
+    assert uses_discovery(response) is enabled
+    html = BeautifulSoup(response.content, 'html.parser')
+    page_links = html.select(f'a[href="{reverse("page", kwargs={"slug": "terms"})}"]')
+    assert page_links
+    assert all(link.select_one('b') is None for link in page_links)
+    assert all(link.get_text(strip=True) == '<b>Terms</b>' for link in page_links)
+    if enabled:
+        brands = html.select('.discovery-brand')
+        assert len(brands) == 2
+        for brand in brands:
+            assert brand.get_text(strip=True) == 'Community Events'
+            assert brand.img['src'] == response.context['platform_icon_url']
