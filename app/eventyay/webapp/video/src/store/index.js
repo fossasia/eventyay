@@ -28,6 +28,12 @@ import {
 
 let initialLoginNextUrl = null
 
+export function sanitizeLoginNextHash(hash) {
+	if (!hash) return ''
+	const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash)
+	return (params.has('token') || params.has('invite')) ? '' : hash
+}
+
 export function setInitialLoginNextUrl(nextUrl) {
 	initialLoginNextUrl = nextUrl || null
 }
@@ -35,7 +41,8 @@ export function setInitialLoginNextUrl(nextUrl) {
 export function getLoginRedirectUrl() {
 	const loginUrl = window.eventyay?.loginUrl
 	if (!loginUrl) return null
-	const nextUrl = initialLoginNextUrl || `${window.location.pathname}${window.location.search}${window.location.hash}`
+	const liveHash = sanitizeLoginNextHash(window.location.hash)
+	const nextUrl = initialLoginNextUrl || `${window.location.pathname}${window.location.search}${liveHash}`
 	const separator = loginUrl.includes('?') ? '&' : '?'
 	return `${loginUrl}${separator}next=${encodeURIComponent(nextUrl)}`
 }

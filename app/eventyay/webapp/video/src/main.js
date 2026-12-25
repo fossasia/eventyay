@@ -8,7 +8,7 @@ import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
 import { v4 as uuid } from 'uuid'
 import moment from 'lib/timetravelMoment'
 import router from 'router'
-import store, { setInitialLoginNextUrl } from 'store'
+import store, { sanitizeLoginNextHash, setInitialLoginNextUrl } from 'store'
 import Scrollbars from 'components/Scrollbars'
 import LinkIconButton from 'components/link-icon-button'
 import MediaQueries from 'components/mixins/media-queries'
@@ -125,7 +125,7 @@ async function init({ token, inviteToken }) {
     }
   }
 
-  const initialHash = (token || inviteToken) ? '' : location.hash
+  const initialHash = sanitizeLoginNextHash(location.hash)
   setInitialLoginNextUrl(`${location.pathname}${location.search}${initialHash}`)
 
   // Ensure router's current route is set before mounting the app so that
