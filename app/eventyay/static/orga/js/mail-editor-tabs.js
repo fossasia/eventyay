@@ -36,7 +36,7 @@ const replaceHtml = (target, html) => {
     target.replaceChildren(...parsed.body.childNodes)
 }
 
-const loadPreview = async (wrapper, previewPanel, locale) => {
+const loadPreview = async (wrapper, previewPanel, locale, isCurrent) => {
     const previewUrl = wrapper.dataset.emailPreviewUrl
     if (!previewUrl) {
         return
@@ -44,7 +44,7 @@ const loadPreview = async (wrapper, previewPanel, locale) => {
 
     const previewBlock = previewPanel.querySelector(`.mail-preview[lang="${locale}"]`)
         || previewPanel.querySelector(".mail-preview")
-    if (!previewBlock) {
+    if (!previewBlock || !isCurrent()) {
         return
     }
 
@@ -65,20 +65,41 @@ const loadPreview = async (wrapper, previewPanel, locale) => {
                 locale: locale || undefined,
             }),
         })
+
+        if (!isCurrent()) {
+            return
+        }
+
         if (response.status === 400) {
             const data = await response.json()
+
+            if (!isCurrent()) {
+                return
+            }
+
             if (typeof data.error === "string") {
                 console.error("Email preview validation failed:", data.error)
                 previewBlock.textContent = data.error
                 return
             }
         }
+
         if (!response.ok) {
             throw new Error(`Preview request failed: ${response.status}`)
         }
+
         const data = await response.json()
+
+        if (!isCurrent()) {
+            return
+        }
+
         replaceHtml(previewBlock, data.html)
     } catch (error) {
+        if (!isCurrent()) {
+            return
+        }
+
         console.error("Email preview failed:", error)
         showPreviewError(previewBlock)
     }
@@ -99,6 +120,16 @@ const initMailEditorTabs = () => {
 
     let previewRequest = 0
 
+    const requestPreview = (locale) => {
+        const requestId = ++previewRequest
+        return loadPreview(
+            wrapper,
+            previewPanel,
+            locale,
+            () => requestId === previewRequest
+        )
+    }
+
     const selectMode = async (mode) => {
         const previewSelected = mode === "preview"
         buttons.forEach((button) => {
@@ -112,15 +143,11 @@ const initMailEditorTabs = () => {
         if (previewSelected) {
             const locale = getActiveLocale()
             showPreviewLocale(previewPanel, locale)
-            const requestId = ++previewRequest
             editPanel.setAttribute("aria-hidden", "true")
             editPanel.hidden = true
             previewPanel.setAttribute("aria-hidden", "false")
             previewPanel.hidden = false
-            await loadPreview(wrapper, previewPanel, locale)
-            if (requestId !== previewRequest) {
-                return
-            }
+            await requestPreview(locale)
         } else {
             previewRequest += 1
             editPanel.setAttribute("aria-hidden", "false")
@@ -152,7 +179,7 @@ const initMailEditorTabs = () => {
         }
         const locale = event.detail.locale
         showPreviewLocale(previewPanel, locale)
-        loadPreview(wrapper, previewPanel, locale)
+        requestPreview(locale)
     })
 
     selectMode("edit")
