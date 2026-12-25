@@ -1,9 +1,8 @@
 import moment from 'moment-timezone'
 import { daysOccupiedBySession } from './utils'
+import { getSliceName } from './sliceName'
 
-export function getSliceName (date) {
-	return `slice-${date.format('MM-DD-HH-mm')}`
-}
+export { getSliceName }
 
 // Empty gaps may start a new print row. A break that still holds a session stays with its start row.
 export function splitSlicesOnEmptyGaps (slices) {

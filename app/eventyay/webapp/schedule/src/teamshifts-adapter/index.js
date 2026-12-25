@@ -6,6 +6,8 @@
  * talk-rendering logic.
  */
 
+import { getSliceName } from '../sliceName.js'
+
 export const SHIFT_STATUS_COLORS = {
 	full: '#28a745',
 	empty: '#dc3545',
@@ -320,8 +322,4 @@ export function computeShiftOverlapPlacement (session, allSessions, columnLayout
 		gridRow: `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
 		gridColumn: `${subCol} / ${subCol + 1}`,
 	}
-}
-
-function getSliceName (date) {
-	return `slice-${date.format('MM-DD-HH-mm')}`
 }
