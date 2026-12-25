@@ -68,6 +68,7 @@ from eventyay.base.models.product import (
 from eventyay.base.services.geo import resolve_venue_map_coordinates
 from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.common.views.helpers import login_redirect_with_next, redirect_or_json_redirect
+from eventyay.consts import GEO_ZOOM_DEFAULT
 from eventyay.helpers.compat import date_fromisocalendar
 from eventyay.helpers.daterange import format_variation_sales_date
 from eventyay.helpers.formats.en.formats import WEEK_FORMAT
@@ -245,7 +246,7 @@ def get_grouped_products(
             quotac__gt=0,
             subevent_disabled=False,
         )
-        .order_by('category__position', 'category_id', 'position', 'name')
+        .order_by('category__position', 'category_id', 'position', 'name', 'pk')
     )
     if require_seat:
         products = products.filter(requires_seat__gt=0)
@@ -915,6 +916,9 @@ class EventIndex(EventViewMixin, EventListMixin, CartMixin, TemplateView):
             context['ev'],
             allow_remote_geocoding=False,
         )
+        # The organizer's saved zoom applies to the event and all its dates.
+        saved_zoom = self.request.event.geo_zoom
+        context['venue_map_zoom'] = GEO_ZOOM_DEFAULT if saved_zoom is None else saved_zoom
         context['subevent'] = self.subevent
         context['cart'] = self.get_cart()
         context['has_addon_choices'] = any(cp.has_addon_choices for cp in get_cart(self.request))
