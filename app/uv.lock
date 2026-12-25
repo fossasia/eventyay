@@ -949,11 +949,11 @@ wheels = [
 
 [[package]]
 name = "django-i18nfield"
-version = "1.12.0"
+version = "1.12.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/46/bc/ec665977e0758728a7f9baaefa13fb1c7320945fab6c0df67091288c4ff1/django_i18nfield-1.12.0.tar.gz", hash = "sha256:a40cfa67ea066bf42bafb6794dceb9d8c32dd9b6f599427a9bd3934ced44882a", size = 17258, upload-time = "2026-11-03T09:37:18.444Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ef/62/dc7058457561da4478ff2d4eaaa709b5802ee026b3f2b12c564d2691258b/django_i18nfield-1.12.1.tar.gz", hash = "sha256:21ce69da4385c8bae99b418bf00663f46de755f14b533ba96829214af0b3f3b5", size = 17271, upload-time = "2026-12-21T10:20:12.275Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/23/da/335e958b6efee753ce487d3649dc8db23aab38943a168a807b340f1eaac1/django_i18nfield-1.12.0-py3-none-any.whl", hash = "sha256:33dc17974f764c5cae6b28ed2bab82562b401e113753ffc8712a2f9c78a3a48b", size = 15780, upload-time = "2026-11-03T09:37:17.279Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/dd/628bb8c7b44a9e4de05608b25640880fcfcec7c8cd94761599f97839e5e4/django_i18nfield-1.12.1-py3-none-any.whl", hash = "sha256:b3c4195919b1e966fa2466f4675a870a15705f2ad210a7cf024421094642132e", size = 15819, upload-time = "2026-12-21T10:20:11.348Z" },
 ]
 
 [[package]]
@@ -1760,15 +1760,15 @@ wheels = [
 
 [[package]]
 name = "fakeredis"
-version = "2.41.0"
+version = "2.42.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "redis" },
     { name = "sortedcontainers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8e/74/1d78df11d3c168a7fe4e11315e77b762c1f89b8ddeaeb0f0486c55fd64cd/fakeredis-2.41.0.tar.gz", hash = "sha256:a10d97197e6c6e9e98affc10abba9fb0efa9bc5671bbc425dca7f47063c2c577", size = 351444, upload-time = "2026-11-23T14:47:49.136Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1b/2c/45e69261bbaf3cc5e8ba13b6e66c437c6672dc714724650dcccad65bad23/fakeredis-2.42.0.tar.gz", hash = "sha256:d61574efa23a72cd8e67c1c15a36fea793d379f33d31c7dc1c027f4b977582fa", size = 363828, upload-time = "2026-12-21T14:46:20.028Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3a/47/1a20be7813c4f079b478d9d2c54fcfc4178062a3acd028dd289cdced3904/fakeredis-2.41.0-py3-none-any.whl", hash = "sha256:9a2bb58889e8bf646b991324ac4d226a3ae74a3bdde7b6e533c7072c853f236e", size = 211330, upload-time = "2026-11-23T14:47:47.667Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/dc/abce1984509e4094ca76b41b2a5d1d5b4afea20ec10e9c90c9cfc5749b68/fakeredis-2.42.0-py3-none-any.whl", hash = "sha256:79d20d3721e84ea7f6703b315d6868acefcea16a4aabd2e60d6a25324ecfd5b7", size = 217233, upload-time = "2026-12-21T14:46:18.736Z" },
 ]
 
 [[package]]
@@ -3731,15 +3731,15 @@ wheels = [
 
 [[package]]
 name = "textile"
-version = "4.0.5"
+version = "4.0.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "nh3" },
     { name = "regex", marker = "implementation_name != 'pypy'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3d/6e/232df5b68957ae3f0605b2958a498808af0156662e970fa8e12f6250bf12/textile-4.0.5.tar.gz", hash = "sha256:640bb9e99f51209986e98442e50adcddaf6ec8ed1da7e4317bf2662c2fb260d7", size = 59093, upload-time = "2026-11-11T21:12:58.806Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/14/a1/687d45dcfdae7cf18eaab48d0168703bea1d871a31af41bb47d873d8837e/textile-4.0.6.tar.gz", hash = "sha256:fcb8cfb2d4fab9bcb72af0ac20e56c65f39a2053849d8e0923ceed788787546a", size = 59643, upload-time = "2026-12-21T20:29:27.602Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ed/ab/1d517f5ac54980a5b0d571e40ed97947e688fdc86127946b2f5aa8d3698d/textile-4.0.5-py3-none-any.whl", hash = "sha256:95ecd6bc944e7be2c410fc2bf854dc689d761fbf5e72a47682811d87018b9cf2", size = 30843, upload-time = "2026-11-11T21:12:57.689Z" },
+    { url = "https://files.pythonhosted.org/packages/16/73/1b43c5cf801932dd7d3b52a41ab82ebe5c68d7d07f83f093ebb17f5afe23/textile-4.0.6-py3-none-any.whl", hash = "sha256:07acea31973dbd5a8d121c2e76d01de4e185a593c5149f17170f3abd3815a2da", size = 30851, upload-time = "2026-12-21T20:29:26.84Z" },
 ]
 
 [[package]]
@@ -3942,7 +3942,7 @@ wheels = [
 
 [[package]]
 name = "vobject"
-version = "0.9.12"
+version = "0.9.13"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "python-dateutil" },
@@ -3950,9 +3950,9 @@ dependencies = [
     { name = "six" },
     { name = "tzdata" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/64/18/9bc4bb4b4e63d944fe5a534d5ecc4ef71951f3e4bfcde8b49f7d3e2a4d40/vobject-0.9.12.tar.gz", hash = "sha256:60f5f173521cf755449e30d2bbcddfaaf6424d40e6d70ce37e2d0d00147b694e", size = 1232737, upload-time = "2026-12-07T22:32:41.685Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ed/1a/54232320647d3bcaa3cecbd10878ee8c2da4fc4c4be07c4bdec4b37a8ad7/vobject-0.9.13.tar.gz", hash = "sha256:e8b94c3bd3e77ba8cf8f4f3cd98528be88602910e7370345fb70517b73620008", size = 1235071, upload-time = "2026-12-21T04:14:05.217Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/28/58/a0f0604547ead2a77d710cc19efad92a448396af611bc53305e8adfae8c9/vobject-0.9.12-py2.py3-none-any.whl", hash = "sha256:47c043daae3bf7a11170ab8c2e5a5f96379fd44fa6dc9a3ecf36e69fb853592e", size = 55959, upload-time = "2026-12-07T22:32:38.159Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/61/3157f8881e8508f7254d45cc373907b369fda25e302e5a26b61da0494b9f/vobject-0.9.13-py2.py3-none-any.whl", hash = "sha256:63cf3d8ff8b8b59ade359006009e9de40b8bc8cc622b2187f4f08e0909b7ddde", size = 56504, upload-time = "2026-12-21T04:13:59.752Z" },
 ]
 
 [[package]]
