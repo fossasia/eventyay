@@ -28,6 +28,7 @@ from eventyay.base.services.turnstile import (
     verify_turnstile_token,
 )
 from eventyay.common.consts import KEY_SIGNUP_KEEP_LOGGED_IN, KEY_SOCIAL_KEEP_LOGGED_IN
+from eventyay.eventyay_common.forms.email import AccountSignupForm
 from eventyay.eventyay_common.services.email import EMAIL_UNAVAILABLE, is_email_claimed_elsewhere
 from eventyay.eventyay_common.views.auth import process_login, set_cookie_after_logged_in
 from eventyay.helpers.http import get_client_ip
@@ -149,6 +150,7 @@ class ConfirmEmailView(_ConfirmEmailView):
 class SignupView(_SignupView):
     # Explicitly use the Jinja template override located in jinja-templates/account/
     template_name = 'account/signup.jinja'
+    form_class = AccountSignupForm
 
     @cached_property
     def confirmation_pages(self) -> tuple[Page, ...]:

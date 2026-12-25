@@ -1,7 +1,9 @@
 import pytest
+from allauth.account.forms import SignupForm
 from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from django.contrib import messages
 from django.db import IntegrityError
+from django.test import override_settings
 from django.urls import reverse
 
 from eventyay.base.models import User
@@ -184,3 +186,27 @@ def test_primary_change_propagates_other_unique_violations(client, user, email_u
     mocker.patch.object(EmailAddress, 'set_as_primary', side_effect=duplicate_address)
     with pytest.raises(IntegrityError):
         client.post(email_url, {'email': address.email, 'action_primary': ''}, secure=True)
+
+
+@override_settings(SITE_URL='https://testserver', SITE_NETLOC='testserver')
+def test_signup_rechecks_an_address_claimed_after_validation(client, user, mocker):
+    email = 'late-claim@example.com'
+    validate_email = SignupForm.validate_unique_email
+
+    def claim_after_validation(form, value):
+        result = validate_email(form, value)
+        EmailAddress.objects.create(user=user, email=value, verified=True)
+        return result
+
+    mocker.patch.object(SignupForm, 'validate_unique_email', claim_after_validation)
+    notify = mocker.patch('eventyay.eventyay_common.adapter.CustomAccountAdapter.send_account_already_exists_mail')
+    response = client.post(
+        reverse('account_signup'),
+        {'email': email, 'password1': 'unique-password-776!', 'password2': 'unique-password-776!'},
+        secure=True,
+    )
+
+    assert response.status_code == 302
+    assert response.url == reverse('account_email_verification_sent')
+    assert not User.objects.filter(email=email).exists()
+    notify.assert_called_once_with(email)
