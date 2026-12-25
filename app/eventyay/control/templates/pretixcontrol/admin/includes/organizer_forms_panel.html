@@ -33,6 +33,7 @@
       <table class="table table-sm cfp-option-table">
         <thead>
           <tr>
+            <th class="dragsort-handle-column"></th>
             <th></th>
             <th class="text-center">{% trans 'Active' %}</th>
             <th class="text-center">{% trans 'Required' %}</th>
@@ -42,6 +43,10 @@
         <tbody dragsort-url="{% url 'eventyay_admin:admin.organizer_forms.order' %}">
           {% for row in field_rows %}
             <tr dragsort-id="{{ row.sort_id }}" data-sort-id="{{ row.sort_id }}" {% if row.toggle_url %}data-organiser-field data-url="{{ row.toggle_url }}"{% endif %}>
+              <td class="dragsort-handle-column">
+                {% blocktrans asvar move_label with label=row.label %}Move {{ label }}{% endblocktrans %}
+                {% include 'common/includes/drag_handle.html' with label=move_label %}
+              </td>
               <th>
                 {% if row.is_custom %}
                   <a href="{{ row.edit_url }}">{{ row.label }}</a>
@@ -73,19 +78,14 @@
                   </select>
                 </div>
               </td>
-              <td class="text-right" data-label="{% trans 'Settings' %}">
-                <button type="button" draggable="true" class="btn btn-sm btn-primary dragsort-button" title="{% trans 'Move item' %}" aria-label="{% blocktrans with label=row.label %}Move {{ label }}{% endblocktrans %}">
-                  <i class="fa fa-arrows" aria-hidden="true"></i>
-                </button>
-                {% if row.edit_url %}
+              <td class="text-right" data-label="{% trans 'Settings' %}">{% if row.edit_url %}
                   <a href="{{ row.edit_url }}" class="btn btn-sm btn-info" title="{% trans 'Edit' %}" aria-label="{% trans 'Edit question' %}">
                     <i class="fa fa-edit" aria-hidden="true"></i>
                   </a>
                   <a href="{{ row.delete_url }}" class="btn btn-sm btn-danger" title="{% trans 'Delete' %}" aria-label="{% trans 'Delete question' %}">
                     <i class="fa fa-trash" aria-hidden="true"></i>
                   </a>
-                {% endif %}
-              </td>
+                {% endif %}</td>
             </tr>
           {% endfor %}
         </tbody>

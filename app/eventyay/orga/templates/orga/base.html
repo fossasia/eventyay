@@ -17,8 +17,8 @@
         <title>{% block title %}{% block extra_title %}{% endblock %}{% if request.event %}{{ request.event.name|event_localize }} :: {% endif %}{% endblock %} {{ site_name }}</title>
         <meta name="title" content="{% block meta_title %}{% endblock %} {% if request.event %} - {{ request.event.name|event_localize }} {% endif %} {{ site_name }}">
         <meta name="description" content="{% block meta_description %}{% if request.event %}Schedule, talks and talk submissions for {{ request.event.name|event_localize }}{% else %}Talks and talk submissions by {{ site_name }} {% endif %}{% endblock %}">
-        <meta name="application-name" content={{ site_name }}>
-        <meta name="generator" content={{ site_name }}>
+        <meta name="application-name" content="{{ site_name }}">
+        <meta name="generator" content="{{ site_name }}">
         <meta name="keywords" content="{% if request.event %}{{ request.event.name|event_localize }}, {{ request.event.slug }}, {% if request.event.date_from %}{{ request.event.date_from.year }}, {% endif %}{% endif %}schedule, talks, cfp, call for papers, conference, submissions, organizer">
         <meta name="robots" content="nofollow">
         <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -104,10 +104,7 @@
                 <i class="fa fa-bars fa-lg"></i>
             </button>
             <div class="navbar-header">
-                <a class="navbar-brand" href="{% url 'presale:index' %}">
-                    <img loading="lazy" src="{% static 'pretixbase/img/eventyay-icon.svg' %}" alt="{{ site_name }}" />
-                    {{ site_name }}
-                </a>
+                {% include 'common/fragment_navbar_brand.html' %}
                 {% include 'common/fragment_navbar_dashboard_link.html' with mobile=True %}
                 {% if request.event %}
                     {% if request.event.custom_domain and not request.event.is_public %}
@@ -211,6 +208,7 @@
         <div id="page-wrapper">
             {% if request.user.is_authenticated %}
             <aside class="nav flex-column sidebar d-print-none">
+                <script src="{% static 'common/js/sidebarState.js' %}" data-expanded-class="sidebar-uncollapsed" data-mobile-query="(max-width: 768px)"></script>
                 <div class="dropdown nav-link p-0" id="nav-search-wrapper">
                     {% block nav_top_header %}
                         <a href="{% get_dashboard_url %}" style="text-decoration: none; color: inherit;">
@@ -349,9 +347,15 @@
                                     </a>
                                 </span>
                                 <div class="collapse{% if "speakers." in url_name|slice:":9" %} show{% endif %}" aria-hidden="{% if "speakers." in url_name|slice:":9" %}false{% else %}true{% endif %}" id="collapseSpeakers">
-                                    <a href="{{ request.event.orga_urls.speakers }}" class="nav-link nav-link-second-level{% if "speakers.list" in url_name or "speakers.view" in url_name %} active{% endif %}">
-                                        <span>{{ phrases.schedule.speakers }}</span>
-                                    </a>
+                                    {% if 'speakers.list' in url_name or 'speakers.view' in url_name or 'speakers.edit' in url_name %}
+                                        <a href="{{ request.event.orga_urls.speakers }}" class="nav-link nav-link-second-level active">
+                                            <span>{{ phrases.schedule.speakers }}</span>
+                                        </a>
+                                    {% else %}
+                                        <a href="{{ request.event.orga_urls.speakers }}" class="nav-link nav-link-second-level">
+                                            <span>{{ phrases.schedule.speakers }}</span>
+                                        </a>
+                                    {% endif %}
                                     {% if can_see_orga_exclusive %}
                                         <a href="{{ request.event.orga_urls.speaker_vouchers }}" class="nav-link nav-link-second-level{% if 'speakers.vouchers' in url_name %} active{% endif %}">
                                             <span>{% translate "Speaker Vouchers" %}</span>
