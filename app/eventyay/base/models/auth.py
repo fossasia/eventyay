@@ -7,6 +7,7 @@ import os
 import time
 import uuid
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 from urllib.parse import urlencode, urljoin
@@ -574,10 +575,13 @@ class User(
                 refresh_account_hash_cache,
             )
 
+            # Publish only committed identity values, even if the instance changes again before commit.
             if account_hash_invalidate:
-                invalidate_account_hash_cache_for_emails(account_hash_invalidate)
+                transaction.on_commit(
+                    partial(invalidate_account_hash_cache_for_emails, account_hash_invalidate), using=self._state.db
+                )
             if account_hash_refresh:
-                refresh_account_hash_cache(*account_hash_refresh)
+                transaction.on_commit(partial(refresh_account_hash_cache, *account_hash_refresh), using=self._state.db)
         if is_new and self.email:  # only create notifications if an email-backed account
             self.notification_settings.create(
                 action_type='eventyay.event.order.refund.requested',
