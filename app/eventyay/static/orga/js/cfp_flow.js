@@ -53,6 +53,14 @@ const markedOptions = {
     tables: true,
     xhtml: false,
 }
+const sanitizeHtml = (html, fallbackText) => {
+    if (window.DOMPurify && typeof window.DOMPurify.sanitize === "function") {
+        return window.DOMPurify.sanitize(html, { ALLOW_DATA_ATTR: false })
+    }
+    const div = document.createElement("div")
+    div.textContent = fallbackText || ""
+    return div.innerHTML
+}
 document.onclick = (event) => {
     if (currentModal.data) {
         currentModal.data = null
@@ -137,12 +145,13 @@ const FieldComponent = {
             "flow/",
             this.field.key.replace("question_", "questions/")
         ) + "/edit";
-        const displayHelpText = isQuestion ? 
-            marked.parse(this.fixed_help_text, markedOptions) :
-            marked.parse(
-                this.field.help_text[currentLanguage] + " " + this.fixed_help_text,
-                markedOptions
-            );
+        const rawHelpText = isQuestion ?
+            this.fixed_help_text :
+            this.field.help_text[currentLanguage] + " " + this.fixed_help_text;
+        const displayHelpText = sanitizeHtml(
+            marked.parse(rawHelpText, markedOptions),
+            rawHelpText
+        );
         const labelContent = [];
         if (this.field.widget !== 'CheckboxInput' || this.isModal) {
             if (this.isModal) {
@@ -283,13 +292,12 @@ const FieldComponent = {
             return !currentModal.data
         },
         display_help_text() {
-            if (this.isQuestion)
-                return marked.parse(this.fixed_help_text, markedOptions)
-            return marked.parse(
-                this.field.help_text[currentLanguage] +
-                    " " +
-                    this.fixed_help_text,
-                markedOptions,
+            const rawHelpText = this.isQuestion ?
+                this.fixed_help_text :
+                this.field.help_text[currentLanguage] + " " + this.fixed_help_text
+            return sanitizeHtml(
+                marked.parse(rawHelpText, markedOptions),
+                rawHelpText,
             )
         },
         isQuestion() {
