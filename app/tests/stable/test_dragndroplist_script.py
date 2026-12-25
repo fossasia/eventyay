@@ -366,3 +366,155 @@ def test_reinitialized_group_waits_for_predecessor_save():
         check=True,
         timeout=10,
     )
+
+
+def test_reinitialized_group_reconciles_rollback_and_reload_lock():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required for the drag-and-drop script test')
+
+    subprocess.run(
+        [
+            node,
+            '-e',
+            """
+            const assert = require('node:assert/strict')
+            const { readFileSync } = require('node:fs')
+            const { runInThisContext } = require('node:vm')
+
+            const alerts = []
+            function makeList(ids) {
+                const items = []
+                const events = {}
+                const list = {
+                    dataset: { dndUrl: '/reorder' },
+                    isConnected: true,
+                    items,
+                    events,
+                    querySelectorAll(selector) { return selector === '[data-dnd-url]' ? [] : items.slice() },
+                    matches(selector) { return selector === '[data-dnd-url]' },
+                    closest(selector) { return selector === 'form' ? form : null },
+                    before(...nodes) { alerts.push(nodes[1]) },
+                    addEventListener(type, fn) { events[type] = fn },
+                    removeEventListener(type, fn) { if (events[type] === fn) delete events[type] },
+                    hasAttribute() { return false },
+                    setAttribute() {},
+                    removeAttribute() {},
+                    insertBefore(row, next) {
+                        items.splice(items.indexOf(row), 1)
+                        items.splice(next ? items.indexOf(next) : items.length, 0, row)
+                    },
+                }
+                for (const id of ids) {
+                    const row = {
+                        dataset: { dndId: id },
+                        hasAttribute() { return false },
+                        querySelector() { return row.handle },
+                        insertAdjacentElement(where, item) {
+                            items.splice(items.indexOf(item), 1)
+                            items.splice(items.indexOf(this) + (where === 'afterend' ? 1 : 0), 0, item)
+                        },
+                        get nextSibling() { return items[items.indexOf(this) + 1] || null },
+                    }
+                    row.handle = { closest: selector => selector === '[data-dnd-id]' ? row : row.handle, focus() {} }
+                    items.push(row)
+                }
+                return list
+            }
+            const formEvents = {}
+            const form = {
+                addEventListener(type, fn) { formEvents[type] = fn },
+                removeEventListener(type, fn) { if (formEvents[type] === fn) delete formEvents[type] },
+            }
+            let lists = [makeList(['A', 'B']), makeList(['C', 'D'])]
+            globalThis.document = {
+                documentElement: { dataset: {} },
+                readyState: 'loading',
+                cookie: '',
+                addEventListener() {},
+                querySelectorAll(selector) { return selector === '[data-dnd-url]' ? lists : [] },
+                querySelector() { return null },
+                createElement() { return { setAttribute() {}, scrollIntoView() {}, remove() { this.removed = true } } },
+            }
+            globalThis.gettext = text => text
+            globalThis.interpolate = text => text
+            const sortableStates = []
+            globalThis.Sortable = { create: () => {
+                const state = { disabled: false, destroyed: false }
+                sortableStates.push(state)
+                return {
+                    option(name, value) { assert.equal(name, 'disabled'); state.disabled = value },
+                    destroy() { state.destroyed = true },
+                }
+            } }
+            globalThis.window = { location: { href: '/questions' } }
+            const requests = []
+            globalThis.fetch = (url, options) => new Promise(resolve => {
+                requests.push({ sent: JSON.parse(options.body), resolve })
+            })
+            const ids = list => list.items.map(row => row.dataset.dndId).join('')
+            const press = (list, index, key) => list.events.keydown({
+                key, target: list.items[index].handle, preventDefault() {},
+            })
+            const submit = () => {
+                let prevented = false
+                formEvents.submit({ preventDefault() { prevented = true } })
+                return prevented
+            }
+            const tick = () => new Promise(resolve => setImmediate(resolve))
+
+            async function test() {
+                runInThisContext(readFileSync(process.argv[1], 'utf8'))
+                const api = window.EventyayDragAndDrop
+
+                // Case 1: retained list 409 rollback after sibling replacement allows retry.
+                api.initDragAndDropLists(lists[0])
+                press(lists[0], 1, 'ArrowUp')
+                assert.equal(ids(lists[0]), 'BA')
+                assert.deepEqual(requests[0].sent, { previous: ['A', 'B', 'C', 'D'], ids: ['B', 'A', 'C', 'D'] })
+
+                api.destroyDragAndDropLists(lists[1])
+                lists = [lists[0], makeList(['C', 'D'])]
+                api.initDragAndDropLists(lists[1])
+                assert.equal(ids(lists[0]), 'BA')
+
+                requests[0].resolve({ ok: false, status: 409 })
+                await tick()
+                await tick()
+                assert.equal(ids(lists[0]), 'AB')
+
+                press(lists[0], 1, 'ArrowUp')
+                await tick()
+                assert.equal(ids(lists[0]), 'BA')
+                assert.equal(requests.length, 2)
+                assert.deepEqual(requests[1].sent, { previous: ['A', 'B', 'C', 'D'], ids: ['B', 'A', 'C', 'D'] })
+
+                // Case 2: unconfirmed 500 failure on predecessor locks the replacement group.
+                api.destroyDragAndDropLists(lists[1])
+                lists = [lists[0], makeList(['C', 'D'])]
+                api.initDragAndDropLists(lists[1])
+                const activeSortables = sortableStates.filter(state => !state.destroyed)
+                assert.equal(activeSortables.length, 2)
+                assert.equal(submit(), true)
+
+                requests[1].resolve({ ok: false, status: 500 })
+                await tick()
+                await tick()
+
+                const live = alerts.filter(alert => !alert.removed)
+                assert.equal(live.length, 1)
+                assert.match(live[0].textContent, /Reload the page/)
+                assert.equal(submit(), true)
+                assert.ok(activeSortables.every(state => state.disabled))
+
+                press(lists[0], 1, 'ArrowUp')
+                await tick()
+                assert.equal(requests.length, 2)
+            }
+            test().catch(error => { console.error(error); process.exitCode = 1 })
+            """,
+            str(SCRIPT),
+        ],
+        check=True,
+        timeout=10,
+    )

@@ -7,6 +7,7 @@ const instances = new WeakMap()
 // Keyed by reorder URL so they survive lists being replaced and initialized again.
 const pendingSaves = new Map()
 const failureRegions = new Map()
+const activeGroups = new Map()
 const lastSavedAt = new Map()
 
 function csrfToken() {
@@ -173,13 +174,21 @@ function initGroup(lists, options) {
             const confirmed = response?.status >= 500 && !form ? await readSavedOrder(list, url) : null
             // After a destroy and re-init, report through the alert that is still on the page.
             const alert = failureRegions.get(url) ?? failure
+            const active = url ? activeGroups.get(url) : null
             if (confirmed) {
                 previous = confirmed
+                if (active && active !== group && active.lists.includes(list)) {
+                    active.syncPrevious(confirmed)
+                }
                 alert.textContent = gettext('The save response could not be confirmed. The saved order is shown below.')
             } else if (uncertain) {
                 needsReload = true
+                if (active && active !== group) active.requireReload()
                 alert.textContent = gettext('The save could not be confirmed. Reload the page to check the saved order before making more changes.')
             } else {
+                if (active && active !== group && active.lists.includes(list)) {
+                    active.syncPrevious(previous)
+                }
                 alert.textContent = gettext('Could not save the new order. The previous order has been restored. Reload the page and try again.')
             }
             handle.focus()
@@ -248,6 +257,17 @@ function initGroup(lists, options) {
     const group = {
         lists,
         options,
+        syncPrevious(nextPrevious) {
+            const current = savedIds()
+            const expected = new Set(nextPrevious)
+            if (current.length === expected.size && current.every(id => expected.has(id))) {
+                previous = nextPrevious.slice()
+            }
+        },
+        requireReload() {
+            needsReload = true
+            for (const sortable of sortables) sortable.option('disabled', true)
+        },
         destroy() {
             for (const [list, onFocusIn, onKeyDown] of listeners) {
                 list.removeEventListener('focusin', onFocusIn)
@@ -257,10 +277,12 @@ function initGroup(lists, options) {
             for (const sortable of sortables) sortable.destroy()
             form?.removeEventListener('submit', onSubmit)
             if (failureRegions.get(url) === failure) failureRegions.delete(url)
+            if (activeGroups.get(url) === group) activeGroups.delete(url)
             status.remove()
             failure.remove()
         },
     }
+    if (url && lists.some(list => list.isConnected !== false)) activeGroups.set(url, group)
     for (const list of lists) instances.set(list, group)
 }
 
