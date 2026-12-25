@@ -82,6 +82,7 @@ class EventCommonSettingsForm(SettingsForm):
         'menu_label_join_video',
         'show_date_to',
         'show_times',
+        'announcements_enabled',
     ]
 
     def clean(self):
