@@ -49,7 +49,7 @@ Enforce Eventyay's end-to-end multi-language conventions (see `doc/developer-gui
 
 * **Wrap User-Facing Strings**: New UI copy in Python, templates, JS, and Vue must go through gettext / i18n helpers (`gettext`, `gettext_lazy`, `ngettext`, `{% trans %}` / `{% blocktrans %}`, Vue `$t()` / `app/eventyay/webapp/i18n/`), not hard-coded English strings.
 * **`django.pot` Only for Django/Shared UI**: Flag PRs that introduce new message domains or put Django-side extractable strings into parallel `.pot` files instead of `app/eventyay/locale/django.pot`.
-* **Update Catalogs Properly**: When extractable Django UI strings are added/changed, require `app/eventyay/locale/django.pot` to be updated via `make localegen` from `app/`. Flag stale `django.pot` files.
+* **Update Catalogs Properly**: When extractable strings are added/changed, run `make localegen` from `app/` and update the matching catalog: `app/eventyay/locale/django.pot` for Django/shared UI, `app/eventyay/locale/djangojs.pot` for legacy/non-webapp JS, and `app/eventyay/webapp/locales/en.json` for Vue webapp `$t()` strings. Flag stale catalogs.
 * **Never Commit English `.po` Files**: Reject PRs committing `locale/en/LC_MESSAGES/*.po`. English is the source language in `.pot`; committing `en` `.po` duplicates the template and breaks Weblate.
 * **Lazy & Recipient Locale**: Prefer `gettext_lazy` for module/import-time strings. Use `language(...)` (or equivalent) when rendering for a recipient locale (e.g., email) that differs from the acting user.
 * **Multi-Language Fields**: Organizer/user-generated multilingual content should use `django-i18nfield` / Eventyay helpers rather than ad-hoc parallel columns or dict hacks.
@@ -248,7 +248,7 @@ Eventyay does not commit a Sourcery config file. When configuring Sourcery in it
 1. Require `django_scopes.scope(event=event)` for event-owned ORM queries and flag N+1 queries.
 2. Flag logs that expose PII/secrets, use eager f-strings, wrap exceptions in `str()`, or format exceptions inside `logger.exception()`.
 3. Treat Django migrations strictly: flag broken/ghost migrations, un-migrated model diffs, metadata-only migrations, and non-idempotent/unbatched data migrations.
-4. Enforce i18n hygiene: gettext/`{% trans %}`/`$t()` for user-facing strings, `django.pot` for Django/shared UI and `djangojs.pot` for JS strings (updated via `make localegen`), never commit `locale/en/LC_MESSAGES/*.po`.
+4. Enforce i18n hygiene: gettext/`{% trans %}`/`$t()` for user-facing strings; update `django.pot` (Django/shared UI), `djangojs.pot` (non-webapp JS), and `app/eventyay/webapp/locales/en.json` (Vue webapp `$t()` strings) via `make localegen`; never commit `locale/en/LC_MESSAGES/*.po`.
 5. Flag jQuery, inline scripts, inline CSS, `!important`, fragile `.closest(...)` selectors, and generic `Error` replacement in `ky`/fetch handlers.
 6. Require `eventyay.*` imports only, top-level imports, and specific exception types.
 7. Require user-flow-first Django pytest tests under `app/tests/stable/` (and workflow-helper tests under `.github/scripts/`) with flow-based naming; flag DRY violations, unnecessary new files for small additive changes, missing authz checks, and unrelated PR changes.
