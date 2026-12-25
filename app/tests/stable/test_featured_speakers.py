@@ -236,7 +236,7 @@ def test_speakers_list_available_to_organiser_in_private_testmode(
         event.settings.private_testmode_talks = True
         event.feature_flags['show_featured_speakers'] = 'always'
         event.feature_flags['show_schedule'] = True
-        event.save(update_fields=['talks_published', 'private_testmode', 'feature_flags'])
+        event.save()
         event.release_schedule('v1')
 
     speakers_list_url = reverse(
@@ -271,7 +271,7 @@ def test_speakers_list_blocked_in_private_talk_testmode(client, event):
         event.settings.private_testmode_talks = True
         event.feature_flags['show_featured_speakers'] = 'always'
         event.feature_flags['show_schedule'] = True
-        event.save(update_fields=['talks_published', 'private_testmode', 'feature_flags'])
+        event.save()
         event.release_schedule('v1')
 
     landing = client.get(event.urls.base)

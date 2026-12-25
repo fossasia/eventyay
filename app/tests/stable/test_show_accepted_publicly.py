@@ -987,7 +987,7 @@ class TestShowAcceptedPubliclyEndToEnd:
             event.private_testmode = True
             event.settings.private_testmode_talks = True
             event.feature_flags["show_schedule"] = True
-            event.save(update_fields=["talks_published", "private_testmode", "feature_flags"])
+            event.save()
             event.release_schedule("v1")
 
         assert orga_client.get(event.urls.schedule, HTTP_ACCEPT="text/html").status_code == 200
