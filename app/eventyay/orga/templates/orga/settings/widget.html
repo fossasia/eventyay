@@ -135,7 +135,9 @@
             </p>
             <eventyay-schedule event-url="{{ request.event.urls.base }}" locale="{{ request.event.locale }}" style="--pretalx-clr-primary: {{ request.event.visible_primary_color|default:'#2185d0' }}"></eventyay-schedule>
       </div>
-   {% vite_app_scripts 'schedule' 'src/main-wc.js' fallback=request.event.urls.schedule_widget_script %}
+   {% with preview_script=request.event.urls.schedule_widget_script|stringformat:'s'|add:'?v=2' %}
+       {% vite_app_scripts 'schedule' 'src/main-wc.js' fallback=preview_script %}
+   {% endwith %}
         <noscript>
            <div class="eventyay-widget">
                 <div class="eventyay-widget-info-message">
