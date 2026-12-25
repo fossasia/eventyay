@@ -15,6 +15,7 @@ from eventyay.base.models import User
 from eventyay.base.services.tasks import ProfiledEventTask
 from eventyay.celery_app import app
 
+
 logger = logging.getLogger('pretix.base.tasks')
 
 
@@ -150,15 +151,16 @@ class AsyncMixin:
 class AsyncAction(AsyncMixin):
     task = None
 
-    def do(self, *args, **kwargs):
+    def do(self, *args, task_headers=None, **kwargs):
         if not isinstance(self.task, app.Task):
             raise TypeError('Method has no task attached')
 
+        options = {'headers': task_headers} if task_headers else {}
         try:
-            res = self.task.apply_async(args=args, kwargs=kwargs)
+            res = self.task.apply_async(args=args, kwargs=kwargs, **options)
         except ConnectionError:
             # Task very likely not yet sent, due to redis restarting etc. Let's try once again
-            res = self.task.apply_async(args=args, kwargs=kwargs)
+            res = self.task.apply_async(args=args, kwargs=kwargs, **options)
 
         if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
             data = self._return_ajax_result(res)

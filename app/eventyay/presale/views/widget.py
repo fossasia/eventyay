@@ -695,19 +695,21 @@ class WidgetAPIProductList(EventListMixin, View):
             [
                 'widget.py',
                 'event',
-                request.organizer.slug,
-                request.event.slug,
+                request.get_host(),
                 str(self.subevent.pk) if self.subevent else '',
                 request.GET.urlencode(),
                 get_language(),
                 request.sales_channel.identifier,
             ]
         )
-        if 'cart_id' not in request.GET:
-            cached_data = cache.get(cache_key)
-            if cached_data:
-                return self.response(cached_data)
+        if 'cart_id' in request.GET:
+            return self.response(self._get_event_data(request))
 
+        # Use the event namespace so committed ticket changes invalidate widget responses.
+        data = request.event.cache.get_or_set(cache_key, lambda: self._get_event_data(request), timeout=10)
+        return self.response(data)
+
+    def _get_event_data(self, request):
         data = {
             'currency': request.event.currency,
             'display_net_prices': request.event.settings.display_net_prices,
@@ -803,8 +805,4 @@ class WidgetAPIProductList(EventListMixin, View):
             channel=request.sales_channel.identifier,
         )
 
-        if 'cart_id' not in request.GET:
-            cache.set(cache_key, data, 10)
-            # These pages are cached for a really short duration – this should make them pretty accurate with
-            # regards to availability display, while still providing some protection against burst traffic.
-        return self.response(data)
+        return data

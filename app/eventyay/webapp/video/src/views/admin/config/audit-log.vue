@@ -1,7 +1,7 @@
 <template lang="pug">
 .c-auditlog
 	.ui-page-header
-		h1 {{ $t('Logs') }}
+		h1 {{ $t('Video activity') }}
 		organiser-module-nav
 		.header-filters
 			.search-bar
@@ -31,84 +31,33 @@
 						@click="setSearchScope('page')"
 					) {{ $t('Current page') }}
 	.auditlog-list
-		.header
-			button.timestamp.sortable(
-				type="button",
-				@click="toggleSort",
-				:title="$t('Sort by timestamp')",
-				:aria-label="order === 'desc' ? $t('Sort ascending') : $t('Sort descending')"
-			)
-				span {{ $t('Timestamp') }}
-				span.sort-indicator {{ order === 'desc' ? '▼' : '▲' }}
-			.user {{ $t('User') }}
-			.type {{ $t('Action type') }}
-			.data {{ $t('Data') }}
-		bunt-progress-circular.main-loading(v-if="entries === null", size="huge", :page="true", role="status", :aria-label="$t('Loading')")
-		.empty-state.error-state(v-else-if="error")
-			p {{ $t('Failed to load audit logs') }}
-			bunt-button.btn-retry(@click="fetchEntries") {{ $t('Retry') }}
-		.empty-state(v-else-if="displayedEntries.length === 0")
-			p {{ $t('No audit logs found') }}
-		RecycleScroller.tbody.bunt-scrollbar(
-			v-else,
-			:items="displayedEntries",
-			:item-size="rowHeight",
-			key-field="id",
-			v-scrollbar.y=""
+		audit-log-table(
+			:entries="displayedEntries",
+			:error="error",
+			:room-names="activityRoomNames",
+			:sortable="true",
+			:order="order",
+			:interactive="true",
+			:scrollable="true",
+			:empty-text="$t('No audit logs found')",
+			:error-text="$t('Failed to load audit logs')",
+			@toggle-sort="toggleSort",
+			@retry="fetchEntries",
+			@select="detailsPrompt = $event",
+			@user-names="resolvedUserNames = $event",
+			@kiosk-names="resolvedKioskNames = $event"
 		)
-			template(#default="{item: entry}")
-				div.logentry.table-row(
-					:key="entry.id",
-					tabindex="0",
-					role="button",
-					:aria-label="`Log entry ${entry.type}`",
-					@click.prevent="detailsPrompt = entry",
-					@keydown.enter.self.prevent="detailsPrompt = entry",
-					@keydown.space.self.prevent="detailsPrompt = entry"
-				)
-					.timestamp {{ moment(entry.timestamp).format('L LT') }}
-					.user
-						template(v-if="entry.user")
-							avatar.avatar(v-if="entry.user.profile && (entry.user.profile.display_name || entry.user.profile.avatar)", :user="entry.user", :size="22")
-							.name {{ entry.user.profile?.display_name || entry.user.id }}
-						.name.empty-user(v-else) –
-					.type(:title="entry.type") {{ entry.type }}
-					.data(:title="formatData(entry.data)") {{ formatData(entry.data) }}
-	.pagination-bar(v-if="entries !== null && !error")
-		nav.pagination-container
-			ul.pagination
-				li(v-if="totalPages > 1 && currentPage > 1")
-					button.page-link(
-						type="button",
-						:disabled="loading",
-						@click="goToPage(currentPage - 1)",
-						:aria-label="$t('Previous page')"
-					)
-						span «
-				li.page-current
-					span.page-link
-						template(v-if="searchScope === 'page' && search.trim()") {{ displayedEntries.length }} {{ $t('matches on this page') }} ({{ totalRecords }} {{ $t('total') }})
-						template(v-else-if="totalRecords > 0") {{ $t('Page') }} {{ currentPage }} {{ $t('of') }} {{ totalPages }} ({{ totalRecords }} {{ $t('elements') }})
-						template(v-else) 0 {{ $t('elements') }}
-				li(v-if="totalPages > 1 && currentPage < totalPages")
-					button.page-link(
-						type="button",
-						:disabled="loading",
-						@click="goToPage(currentPage + 1)",
-						:aria-label="$t('Next page')"
-					)
-						span »
-			.clearfix.page-size-links
-				small {{ $t('Show per page:') }}
-				template(v-for="(size, index) in [25, 50, 100]", :key="size")
-					span.page-size-sep(v-if="index > 0") |
-					button.page-size-link(
-						type="button",
-						:class="{active: pageSize === size}",
-						@click="pageSize = size; onPageSizeChange()"
-					)
-						strong(v-if="pageSize === size") {{ size }}
-						template(v-else) {{ size }}
+	pagination-bar(
+		v-if="entries !== null && !error",
+		:page="currentPage",
+		:total-pages="totalPages",
+		:total="totalRecords",
+		:page-size="pageSize",
+		:loading="loading",
+		@update:page="goToPage",
+		@update:page-size="onPageSizeChange"
+	)
+		template(v-if="searchScope === 'page' && search.trim()", #summary) {{ displayedEntries.length }} {{ $t('matches on this page') }} ({{ totalRecords }} {{ $t('total') }})
 	teleport(to="body")
 		transition(name="prompt")
 			prompt.details-prompt(v-if="detailsPrompt != null", @close="detailsPrompt = null")
@@ -118,12 +67,15 @@
 						.meta-item
 							span.label {{ $t('Timestamp') }}:
 							span.value {{ moment(detailsPrompt.timestamp).format('L LTS') }}
-						.meta-item(v-if="detailsPrompt.user")
+						.meta-item
 							span.label {{ $t('User') }}:
-							span.value {{ detailsPrompt.user.profile?.display_name || detailsPrompt.user.id }}
+							span.value {{ detailsUserLabel }}
 						.meta-item
 							span.label {{ $t('Action') }}:
 							span.value.type-badge {{ detailsPrompt.type }}
+						.meta-item(v-if="detailsSummary")
+							span.label {{ $t('Message') }}:
+							span.value {{ detailsSummary }}
 					.detail-data
 						span.label {{ $t('Data Payload') }}:
 						pre {{ JSON.stringify(detailsPrompt.data, null, 2) }}
@@ -131,16 +83,19 @@
 						bunt-button#btn-close-details(@click="detailsPrompt = null") {{ $t('Close') }}
 </template>
 <script>
+import { mapState } from 'vuex'
 import api from 'lib/api'
-import moment from 'moment'
-import Avatar from 'components/Avatar'
+import moment from 'lib/timetravelMoment'
 import Prompt from 'components/Prompt'
 import OrganiserModuleNav from 'components/OrganiserModuleNav'
+import AuditLogTable from 'components/AuditLogTable'
+import { auditEntryActor, auditUserLabel, buildRoomNamesMap, describeAuditEntry } from 'lib/audit-log-display'
+import PaginationBar from 'components/PaginationBar'
 import debounce from 'lodash/debounce'
 
 export default {
 	name: 'AuditLog',
-	components: { Avatar, Prompt, OrganiserModuleNav },
+	components: { Prompt, OrganiserModuleNav, AuditLogTable, PaginationBar },
 	data() {
 		return {
 			moment,
@@ -157,20 +112,57 @@ export default {
 			error: false,
 			debouncedSearch: null,
 			currentRequestId: 0,
-			lastFetchedSearch: ''
+			lastFetchedSearch: '',
+			resolvedUserNames: {},
+			resolvedKioskNames: {}
 		}
 	},
 	computed: {
+		...mapState(['connected', 'rooms']),
+		activityRoomNames() {
+			return buildRoomNamesMap(this.rooms, value => this.$localize(value))
+		},
+		detailsUserLabel() {
+			if (!this.detailsPrompt) return ''
+			const t = (key, params) => this.$t(key, params)
+			return auditUserLabel(auditEntryActor(this.detailsPrompt), t)
+		},
+		detailsSummary() {
+			if (!this.detailsPrompt) return ''
+			const t = (key, params) => this.$t(key, params)
+			return describeAuditEntry(this.detailsPrompt, {
+				t,
+				localize: value => this.$localize(value),
+				roomNames: this.activityRoomNames,
+				userNames: this.resolvedUserNames,
+				kioskNames: this.resolvedKioskNames
+			}).message
+		},
 		displayedEntries() {
-			if (!this.entries) return []
+			if (this.entries === null) return null
 			if (this.searchScope === 'page' && this.search.trim()) {
 				const q = this.search.trim().toLowerCase()
-				return this.entries.filter(entry =>
-					entry.user?.profile?.display_name?.toLowerCase()?.includes(q) ||
-					String(entry.user?.id || '').toLowerCase().includes(q) ||
-					entry.type?.toLowerCase()?.includes(q) ||
-					JSON.stringify(entry.data)?.toLowerCase()?.includes(q)
-				)
+				const t = (key, params) => this.$t(key, params)
+				return this.entries.filter(entry => {
+					const actor = auditEntryActor(entry)
+					const description = describeAuditEntry(entry, {
+						t,
+						localize: value => this.$localize(value),
+						roomNames: this.activityRoomNames,
+						userNames: this.resolvedUserNames,
+						kioskNames: this.resolvedKioskNames
+					})
+					return (
+						actor?.profile?.display_name?.toLowerCase()?.includes(q) ||
+						String(actor?.id || '').toLowerCase().includes(q) ||
+						auditUserLabel(actor, t).toLowerCase().includes(q) ||
+						entry.type?.toLowerCase()?.includes(q) ||
+						description.categoryLabel?.toLowerCase()?.includes(q) ||
+						description.reference?.toLowerCase()?.includes(q) ||
+						description.message?.toLowerCase()?.includes(q) ||
+						JSON.stringify(entry.data)?.toLowerCase()?.includes(q)
+					)
+				})
 			}
 			return this.entries
 		},
@@ -180,9 +172,6 @@ export default {
 		},
 		recordRangeEnd() {
 			return Math.min(this.currentPage * this.pageSize, this.totalRecords)
-		},
-		rowHeight() {
-			return this.$mq?.below?.m ? 44 : 38
 		}
 	},
 	watch: {
@@ -211,15 +200,6 @@ export default {
 		}
 	},
 	methods: {
-		formatData(data) {
-			if (!data) return ''
-			if (typeof data === 'string') return data
-			try {
-				return JSON.stringify(data)
-			} catch (e) {
-				return String(data)
-			}
-		},
 		setSearchScope(scope) {
 			if (this.searchScope === scope) return
 			this.searchScope = scope
@@ -242,8 +222,9 @@ export default {
 			this.currentPage = 1
 			this.fetchEntries()
 		},
-		onPageSizeChange() {
+		onPageSizeChange(pageSize) {
 			if (this.debouncedSearch) this.debouncedSearch.cancel()
+			this.pageSize = pageSize
 			this.currentPage = 1
 			this.fetchEntries()
 		},
@@ -314,8 +295,6 @@ export default {
 }
 </script>
 <style lang="stylus">
-@import 'flex-table'
-
 .c-auditlog
 	flex: 1 1 0
 	display: flex
@@ -385,302 +364,14 @@ export default {
 						box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08)
 
 	.auditlog-list
-		flex-table()
-		position: relative
-		min-height: 0
-		flex: 1 1 0
-		overflow-x: auto
-		overflow-y: hidden
-		-webkit-overflow-scrolling: touch
-		font-size: 12.5px
-		+below('m')
-			padding-left: 16px
-			padding-right: 16px
-
-		> .header, .tbody .table-row
-			height: 38px
-			line-height: 38px
-			width: 100%
-			min-width: 720px
-			box-sizing: border-box
-			+below('m')
-				height: 44px
-				line-height: 44px
-				min-width: 640px
-
-		> .header > *, .tbody .table-row > *
-			padding: 0 12px
-			box-sizing: border-box
-
-		.header
-			background-color: #ffffff
-			border-bottom: 2px solid #e7e7e7
-			font-weight: 700
-			font-size: 14px
-			color: #333333
-			flex: none
-
-		.tbody.vue-recycle-scroller,
-		.tbody
-			flex: 1 1 0
-			min-height: 0
-			height: 0
-			min-width: 720px
-			overflow-x: hidden
-			overflow-y: auto
-			scrollbar-width: thin
-			scrollbar-color: #c1c1c1 transparent
-			+below('m')
-				min-width: 640px
-
-			&::-webkit-scrollbar
-				width: 8px
-			&::-webkit-scrollbar-track
-				background: transparent
-			&::-webkit-scrollbar-thumb
-				background: #c1c1c1
-				border-radius: 4px
-				&:hover
-					background: #a8a8a8
-
-			.vue-recycle-scroller__item-wrapper
-				width: 100%
-			.vue-recycle-scroller__item-view
-				width: 100%
-			.logentry.table-row
-				width: 100%
-				max-width: none
-				box-sizing: border-box
-				min-width: 0
-
-		.logentry
-			cursor: pointer
-			transition: background-color 0.1s ease
-			&:focus-visible
-				outline: 2px solid $clr-primary
-				outline-offset: -2px
-
-		.timestamp
-			width: 140px
-			flex: 0 0 140px
-			ellipsis()
-
-			&.sortable
-				cursor: pointer
-				user-select: none
-				display: flex
-				align-items: center
-				gap: 6px
-				background: transparent
-				border: none
-				padding: 0 12px
-				font-size: inherit
-				font-family: inherit
-				font-weight: inherit
-				color: inherit
-				text-align: left
-
-				&:hover
-					color: $clr-primary
-
-				&:focus-visible
-					outline: 2px solid $clr-primary
-					outline-offset: -2px
-
-				.sort-indicator
-					font-size: 10px
-					opacity: 0.8
-					flex: none
-
-		.user
-			width: 170px
-			flex: 0 0 170px
-			display: flex
-			align-items: center
-			gap: 8px
-
-			.avatar
-				width: 22px
-				height: 22px
-				flex-shrink: 0
-				margin: 0
-
-			.name
-				flex: auto
-				min-width: 0
-				ellipsis()
-
-				&.empty-user
-					color: #94a3b8
-
-		.type
-			width: 190px
-			flex: 0 0 190px
-			ellipsis()
-			font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace
-			font-size: 12px
-			color: #1e293b
-
-		.data
-			flex: 1 1 auto
-			min-width: 160px
-			ellipsis()
-			font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace
-			font-size: 12px
-			color: #475569
-
-		.main-loading
-			margin: 40px auto
-
-		.empty-state
-			display: flex
-			flex-direction: column
-			gap: 12px
-			align-items: center
-			justify-content: center
-			padding: 48px 16px
-			color: #64748b
-			font-size: 14px
-
-			&.error-state
-				color: $clr-danger
-
-				.btn-retry
-					themed-button-secondary()
-
-	.pagination-bar
-		flex: none
 		display: flex
-		justify-content: center
-		padding: 12px 44px 16px 44px
-		background-color: transparent
-		border-top: none
+		flex-direction: column
+		flex: 1 1 0
+		min-height: 0
+		padding: 0 44px
 		+below('m')
-			padding: 12px 16px 16px 16px
+			padding: 0 16px
 
-
-		.pagination-container
-			display: flex
-			flex-direction: column
-			align-items: center
-			text-align: center
-			gap: 6px
-			margin: 0 0 4px 0
-			width: auto
-
-		.pagination
-			display: inline-flex
-			align-items: stretch
-			list-style: none
-			margin: 0
-			padding: 0
-			border-radius: 4px
-			font-size: 0
-
-			> li
-				display: inline-flex
-				vertical-align: middle
-
-				> .page-link,
-				> button.page-link,
-				> span.page-link
-					display: inline-flex
-					align-items: center
-					justify-content: center
-					box-sizing: border-box
-					height: 32px
-					min-height: 32px
-					max-height: 32px
-					padding: 0 12px
-					margin: 0 0 0 -1px
-					border: 1px solid #dddddd
-					background-color: #ffffff
-					color: #337ab7
-					font-size: 14px
-					font-weight: normal
-					font-family: inherit
-					line-height: 20px
-					text-decoration: none
-					cursor: pointer
-					appearance: none
-					border-radius: 0
-					outline: none
-
-					&:hover:not(:disabled)
-						background-color: #eeeeee
-						color: #23527c
-						z-index: 2
-
-					&:disabled
-						color: #777777
-						cursor: not-allowed
-						background-color: #ffffff
-
-				&:first-child > .page-link,
-				&:first-child > button.page-link,
-				&:first-child > span.page-link
-					margin-left: 0
-					border-top-left-radius: 4px
-					border-bottom-left-radius: 4px
-
-				&:last-child > .page-link,
-				&:last-child > button.page-link,
-				&:last-child > span.page-link
-					border-top-right-radius: 4px
-					border-bottom-right-radius: 4px
-
-				&.page-current > .page-link,
-				&.page-current > span.page-link
-					background-color: #ffffff
-					color: #777777
-					cursor: default
-					z-index: 1
-
-		.page-size-links
-			display: flex
-			align-items: center
-			justify-content: center
-			flex-wrap: wrap
-			gap: 4px
-			font-size: 12px
-			color: #555555
-			line-height: 1.5
-			clear: both
-
-			small
-				margin-right: 4px
-				font-size: 12px
-				color: #555555
-
-			.page-size-sep
-				color: #999999
-				margin: 0 2px
-
-			.page-size-link
-				appearance: none
-				border: none
-				background: transparent
-				padding: 0
-				color: #337ab7
-				font-size: 12px
-				cursor: pointer
-				text-decoration: none
-				line-height: inherit
-
-				&:hover
-					color: #23527c
-					text-decoration: underline
-
-				&.active,
-				&:has(strong)
-					color: #333333
-					cursor: default
-					text-decoration: none
-					pointer-events: none
-
-				strong
-					font-weight: 700
-					color: #333333
 
 .details-prompt
 	.prompt-wrapper
@@ -734,8 +425,8 @@ export default {
 					word-break: break-all
 
 				.type-badge
-					background-color: #e0f2fe
-					color: #0369a1
+					background-color: #f3f4f6
+					color: #334155
 					padding: 2px 8px
 					border-radius: 4px
 					font-family: monospace

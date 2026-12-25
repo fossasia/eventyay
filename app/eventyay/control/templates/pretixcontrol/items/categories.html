@@ -5,9 +5,7 @@
     {% trans "Product categories" as header_title %}
     {% include "common/includes/header_nav.html" with header_title=header_title header_component_link="pretixcontrol/event/component_link.html" %}
     <p>
-        {% blocktrans trimmed %}
-            You can use categories to group multiple products together in an organized way.
-        {% endblocktrans %}
+        {% trans "Drag the handle or focus it and use the arrow keys to reorder categories in the ticket shop." %}
     </p>
     {% if categories|length == 0 %}
         <div class="empty-collection">
@@ -24,25 +22,30 @@
         <p class="list-toolbar">
             <a href="{% url "control:event.products.categories.add" organizer=request.event.organizer.slug event=request.event.slug %}" class="btn btn-default"><i class="fa fa-plus"></i> {% trans "Create a new category" %}
             </a>
+            {% if is_paginated %}
+                <a class="btn btn-default" href="?reorder=all">{% trans "Show all to reorder across pages" %}</a>
+            {% elif request.GET.reorder == 'all' %}
+                <a class="btn btn-default" href="{{ request.path }}">{% trans "Back to paginated list" %}</a>
+            {% endif %}
         </p>
         <div class="table-responsive">
             <table class="table table-hover table-flip tickets-table">
                 <thead>
                 <tr>
+                    <th class="dragsort-handle-column" aria-label="{% trans 'Order' %}"></th>
                     <th>{% trans "Product categories" %}</th>
-                    <th class="action-col-2"></th>
                     <th class="action-col-2"></th>
                 </tr>
                 </thead>
-                <tbody>
+                <tbody data-dnd-url="{% url 'control:event.products.categories.reorder' organizer=request.event.organizer.slug event=request.event.slug %}">
                 {% for c in categories %}
-                    <tr>
+                    <tr data-dnd-id="{{ c.pk }}">
+                        <td class="dragsort-handle-column">
+                            {% blocktrans trimmed with name=c asvar move_label %}Move {{ name }}{% endblocktrans %}
+                            {% include 'common/includes/drag_handle.html' with label=move_label|safe title=move_label|safe %}
+                        </td>
                         <td class="list-name-cell">
                             <strong><a href="{% url "control:event.products.categories.edit" organizer=request.event.organizer.slug event=request.event.slug category=c.id %}">{{ c.internal_name|default:c.name }}</a></strong>
-                        </td>
-                        <td class="list-reorder" data-label="{% trans 'Order' %}">
-                            <a href="{% url "control:event.products.categories.up" organizer=request.event.organizer.slug event=request.event.slug category=c.id %}" class="btn btn-default btn-sm {% if forloop.counter0 == 0 and is_paginated and not page_obj.has_previous %}disabled{% endif %}"><i class="fa fa-arrow-up"></i></a>
-                            <a href="{% url "control:event.products.categories.down" organizer=request.event.organizer.slug event=request.event.slug category=c.id %}" class="btn btn-default btn-sm {% if forloop.revcounter0 == 0 and is_paginated and not page_obj.has_next %}disabled{% endif %}"><i class="fa fa-arrow-down"></i></a>
                         </td>
                         <td class="list-actions text-right flip" data-label="{% trans 'Actions' %}">
                             <a href="{% url "control:event.products.categories.edit" organizer=request.event.organizer.slug event=request.event.slug category=c.id %}" class="btn btn-default btn-sm"><i class="fa fa-edit"></i></a>

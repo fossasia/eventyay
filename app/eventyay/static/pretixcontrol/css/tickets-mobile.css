@@ -241,13 +241,11 @@
     margin-bottom: 0;
   }
 
-  #page-wrapper .tickets-table.table-flip tbody td.list-reorder,
   #page-wrapper .tickets-table.table-flip tbody td.list-actions {
     flex-wrap: wrap;
     justify-content: space-between;
   }
 
-  #page-wrapper .tickets-table.table-flip tbody td.list-reorder .btn,
   #page-wrapper .tickets-table.table-flip tbody td.list-actions .btn {
     flex: 0 0 auto;
     margin: 0;
@@ -298,6 +296,33 @@
 
   #page-wrapper .tickets-table.table-flip tbody tr {
     position: relative;
+  }
+
+  #page-wrapper .tickets-table.table-flip tbody[data-dnd-url] + tbody {
+    margin-top: 1.5rem;
+  }
+
+  #page-wrapper .tickets-table.table-flip tbody td.dragsort-handle-column {
+    position: absolute;
+    inset-inline-start: 0;
+    top: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+  }
+
+  #page-wrapper .tickets-table.table-flip tbody[data-dnd-url] td.list-indicators:not(:has(*)) {
+    display: none;
+  }
+
+  #page-wrapper .tickets-table.table-flip .dragsort-handle {
+    width: 44px;
+    height: 44px;
+  }
+
+  #page-wrapper .tickets-table.table-flip tbody td.dragsort-handle-column + .list-name-cell {
+    padding-inline-start: 44px;
+    min-height: 44px;
   }
 
   #page-wrapper .tickets-table.table-flip tbody td.list-select {

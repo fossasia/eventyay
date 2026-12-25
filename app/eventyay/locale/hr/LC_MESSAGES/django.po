@@ -8,7 +8,7 @@ msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-08-26 20:35+0000\n"
-"PO-Revision-Date: 2026-12-14 05:45+0000\n"
+"PO-Revision-Date: 2026-12-14 14:56+0000\n"
 "Last-Translator: Milo Ivir <milotype@users.noreply.hosted.weblate.org>\n"
 "Language-Team: Croatian <https://hosted.weblate.org/projects/eventyay/"
 "eventyay/hr/>\n"
@@ -549,7 +549,7 @@ msgstr "Prati"
 #: eventyay/presale/templates/pretixpresale/event/fragment_nav.html:45
 #: eventyay/schedule/phrases.py:18
 msgid "Speakers"
-msgstr "Predavači"
+msgstr "Govornici"
 
 #: eventyay/agenda/templates/agenda/talk_review.html:59
 #: eventyay/base/models/submission.py:224 eventyay/orga/forms/importers.py:202
@@ -695,11 +695,11 @@ msgstr "Gledaj uživo"
 #: eventyay/orga/templates/orga/submission/content_edit.html:50
 msgctxt "noun"
 msgid "Speaker"
-msgstr "Predavač"
+msgstr "Govornik"
 
 #: eventyay/agenda/views/schedule.py:421 eventyay/multidomain/views.py:182
 msgid "Speaker name not provided"
-msgstr "Ime predavača nije zadano"
+msgstr "Ime govornika nije zadano"
 
 #: eventyay/agenda/views/schedule.py:422 eventyay/multidomain/views.py:183
 #: eventyay/presale/templates/pretixpresale/event/index.html:263
@@ -860,14 +860,14 @@ msgstr "Izvozi"
 #: eventyay/common/templates/common/question_answer.html:9
 #: eventyay/multidomain/views.py:205
 msgid "No file provided"
-msgstr ""
+msgstr "Nije priložena nijedna datoteka"
 
 #: eventyay/agenda/views/schedule.py:448
 #: eventyay/common/templates/common/question_answer.html:17
 #: eventyay/common/templates/common/question_answer.html:22
 #: eventyay/multidomain/views.py:206
 msgid "No response"
-msgstr ""
+msgstr "Nema odgovora"
 
 #: eventyay/agenda/views/schedule.py:449 eventyay/multidomain/views.py:207
 msgid "Other Timezones"
@@ -968,7 +968,7 @@ msgstr "i još %(count)s"
 #: eventyay/agenda/views/schedule.py:463
 #, python-format
 msgid "+%(count)s more speakers"
-msgstr "i još %(count)s predavača"
+msgstr "i još %(count)s govornika"
 
 #: eventyay/agenda/views/schedule.py:464 eventyay/multidomain/views.py:216
 msgid "No schedule has been published yet. Please check back later."
@@ -20613,7 +20613,7 @@ msgstr ""
 #: eventyay/eventyay_common/templates/eventyay_common/organizers/dashboard.html:345
 #: eventyay/orga/templates/orga/event/component_link.html:9
 msgid "Registrations"
-msgstr ""
+msgstr "Registracije"
 
 #: eventyay/control/templates/pretixcontrol/event/component_link.html:12
 #: eventyay/eventyay_common/templates/eventyay_common/event/component_link.html:14
@@ -20630,7 +20630,7 @@ msgstr "Predavanja"
 #: eventyay/eventyay_common/templates/eventyay_common/event/component_link.html:20
 #: eventyay/orga/templates/orga/event/component_link.html:20
 msgid "Access videos related to this event"
-msgstr ""
+msgstr "Pristupi videima koji su povezani s ovim događanjem"
 
 #: eventyay/control/templates/pretixcontrol/event/component_link.html:19
 #: eventyay/eventyay_common/templates/eventyay_common/event/component_link.html:21
@@ -27789,6 +27789,13 @@ msgid ""
 "and the Video component supports engaging and interactive virtual events "
 "with integrated live interpretation."
 msgstr ""
+"Nadzorna ploča događanja pruža pregled triju osnovnih komponenti: "
+"„Ulaznice”, „Predavanja i govornici” te „Video”, omogućujući cjelovito "
+"upravljanje događajem od početka do kraja. Prodaja ulaznica i registracija "
+"sudionika odvijaju se putem modula „Ulaznice”, sadržaj sesija i rasporedi "
+"organiziraju se putem modula „Predavanja i govornici”, dok komponenta "
+"„Video”, omogućuje zanimljive i interaktivna virtualna događanja s "
+"integriranim prevođenjem uživo."
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/fragment_dashboard.html:41
 msgid ""
@@ -27820,7 +27827,7 @@ msgstr ""
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/fragment_dashboard.html:56
 msgid "Talks and Speakers"
-msgstr ""
+msgstr "Predavanja i govornici"
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/fragment_dashboard.html:61
 msgid ""
@@ -27832,7 +27839,7 @@ msgstr ""
 #: eventyay/eventyay_common/templates/eventyay_common/event/fragment_dashboard.html:65
 #: eventyay/eventyay_common/templates/eventyay_common/event/fragment_dashboard.html:69
 msgid "Talks Dashboard"
-msgstr ""
+msgstr "Nadzorna ploča predavanja"
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/fragment_dashboard.html:84
 msgid ""
@@ -27873,6 +27880,8 @@ msgid ""
 "You cannot unpublish the event while tickets and talks are published. Please "
 "switch both to private test mode first."
 msgstr ""
+"Ne možeš povući događanje iz objave dok su ulaznice i predavanja objavljeni. "
+"Najprije prebaci oboje u privatni modus testiranja."
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/includes/live_error_dialogs.html:29
 #: eventyay/eventyay_common/views/event.py:1093
@@ -27887,6 +27896,8 @@ msgid ""
 "You cannot unpublish the event while talks are published. Please switch "
 "talks to private test mode first."
 msgstr ""
+"Ne možeš povući događanje dok su predavanja objavljeni. Najprije prebaci "
+"predavanja u privatni modus testiranja."
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/includes/live_error_dialogs.html:43
 msgid "Cannot publish event"
@@ -27932,11 +27943,11 @@ msgstr ""
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/includes/live_error_dialogs.html:106
 msgid "Cannot publish talks"
-msgstr ""
+msgstr "Nije moguće objaviti predavanja"
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/includes/live_error_dialogs.html:108
 msgid "You must publish the event main page before publishing talks."
-msgstr ""
+msgstr "Prije objave predavanja moraš objaviti glavnu stranicu događanja."
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/index.html:68
 #: eventyay/eventyay_common/templates/eventyay_common/event/index.html:71
@@ -28149,7 +28160,7 @@ msgstr ""
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/live.html:320
 msgid "Preview talks"
-msgstr ""
+msgstr "Pregledaj predavanja"
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/live.html:332
 msgid "Attention required"
@@ -28181,7 +28192,7 @@ msgstr ""
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/live.html:388
 msgid "Talks and speaker pages fully public"
-msgstr ""
+msgstr "Predavanja i stranice govornika su javno dostupni"
 
 #: eventyay/eventyay_common/templates/eventyay_common/event/live.html:390
 msgid ""
@@ -28410,6 +28421,8 @@ msgid ""
 "You require additional permissions to access the talks dashboard. Please "
 "contact the main event organisers."
 msgstr ""
+"Za pristup nadzornoj ploči predavanja trebaš dodatne dozvole. Obrati se "
+"organizatorima glavnog događanja."
 
 #: eventyay/eventyay_common/templates/eventyay_common/includes/ticket_permission_dialog.html:2
 msgid ""
@@ -29279,11 +29292,11 @@ msgstr ""
 
 #: eventyay/eventyay_common/views/event.py:1192
 msgid "Private test mode is now enabled for talks."
-msgstr ""
+msgstr "Privatni modus testiranja je sada omogućen za predavanja."
 
 #: eventyay/eventyay_common/views/event.py:1195
 msgid "Publish the event before publishing talks."
-msgstr ""
+msgstr "Objavi događanje prije objavljivanja predavanja."
 
 #: eventyay/eventyay_common/views/event.py:1201
 msgid "Talk pages are now published."
@@ -30020,6 +30033,8 @@ msgid ""
 "All outgoing event emails (Tickets and Talks) will be sent to this address "
 "as a blind copy."
 msgstr ""
+"Sve odlazne e-poruke vezane uz događanje (ulaznice i predavanja) će se slati "
+"na ovu adresu u skrivenoj kopiji (BCC)."
 
 #: eventyay/orga/forms/email.py:49
 msgid "Email signature"
@@ -30030,6 +30045,8 @@ msgid ""
 "This text will be appended to every outgoing email (both Tickets and Talks). "
 "You can use Markdown."
 msgstr ""
+"Ovaj će se tekst dodati na kraj svake odlazne e-poruke (za ulaznice i "
+"predavanja). Možeš koristiti Markdown formatiranje."
 
 #: eventyay/orga/forms/email.py:65
 msgid "Use custom email gateway"
@@ -30040,6 +30057,9 @@ msgid ""
 "When enabled, all event-related emails (Tickets and Talks) are sent via the "
 "gateway configured below instead of the platform default."
 msgstr ""
+"Kada je ova opcija omogućena, sve e-poruke povezane s događanjem (ulaznice i "
+"predavanja) se šalju putem pristupnog servera (gatewaya) konfiguriranog u "
+"nastavku, umjesto putem zadane platforme."
 
 #: eventyay/orga/forms/email.py:73
 msgid "Email gateway type"
@@ -33884,6 +33904,8 @@ msgstr ""
 #: eventyay/orga/views/schedule.py:139
 msgid "Talks must be published or in private test mode to release a schedule."
 msgstr ""
+"Za objavljivanja rasporeda predavanja se moraju objaviti ili postaviti u "
+"privatni modus testiranja."
 
 #: eventyay/orga/views/schedule.py:148
 msgid "Nice, your schedule has been released!"
@@ -37629,11 +37651,11 @@ msgstr ""
 #: eventyay/presale/templates/pretixpresale/event/voucher.html:131
 #, python-format
 msgid "from %(minprice)s"
-msgstr ""
+msgstr "od %(minprice)s"
 
 #: eventyay/presale/templates/pretixpresale/event/waitinglist.html:6
 msgid "Add me to the waiting list"
-msgstr ""
+msgstr "Dodaj me na popis čitanja"
 
 #: eventyay/presale/templates/pretixpresale/event/waitinglist.html:30
 #, python-format
@@ -37642,15 +37664,18 @@ msgid ""
 "waiting list. If we notify you, you'll have %(hours)s hours time to buy a "
 "ticket until we assign it to the next person on the list."
 msgstr ""
+"Ako ulaznice ponovo postanu dostupne, obavijestit ćemo prve osobe na listi "
+"čekanja. Ako ne dobiješ obavijest, imat će %(hours)s sati vremena za kupnju "
+"ulaznice prije nego je dodijelimo sljedećoj osobi na listi."
 
 #: eventyay/presale/templates/pretixpresale/event/waitinglist.html:35
 msgid "Add me to the list"
-msgstr ""
+msgstr "Dodaj me na popis"
 
 #: eventyay/presale/templates/pretixpresale/events/followed.html:4
 #: eventyay/presale/templates/pretixpresale/events/followed.html:16
 msgid "Events from Followed Organizers"
-msgstr "Događanja od praćenih organizatora"
+msgstr "Događanja organizatora koje pratiš"
 
 #: eventyay/presale/templates/pretixpresale/events/followed.html:15
 msgid "Events from followed organizers"
@@ -37658,7 +37683,7 @@ msgstr "Događanja od praćenih organizatora"
 
 #: eventyay/presale/templates/pretixpresale/events/followed.html:32
 msgid "View all events from this organizer"
-msgstr "Prikaži sva događanja ovog organizatora"
+msgstr "Pogledaj sva događanja ovog organizatora"
 
 #: eventyay/presale/templates/pretixpresale/events/followed.html:38
 msgid "No upcoming events from organizers you follow."
@@ -37671,7 +37696,7 @@ msgstr "Prošla događanja"
 
 #: eventyay/presale/templates/pretixpresale/events/past.html:20
 msgid "No past events."
-msgstr ""
+msgstr "Nema prošlih događanja."
 
 #: eventyay/presale/templates/pretixpresale/events/upcoming.html:20
 #: eventyay/presale/templates/pretixpresale/startpage.html:58
@@ -38417,7 +38442,7 @@ msgstr "Podaci prilagođenih polja"
 
 #: eventyay/submission/exporters.py:18
 msgid "speakers"
-msgstr "predavači"
+msgstr "govornici"
 
 #: eventyay/submission/exporters.py:63
 msgid "submissions"
@@ -38425,7 +38450,7 @@ msgstr ""
 
 #: eventyay/submission/forms/feedback.py:20
 msgid "All speakers"
-msgstr "Svi predavači"
+msgstr "Svi govornici"
 
 #: eventyay/submission/forms/feedback.py:28
 msgid ""
@@ -38511,4 +38536,99 @@ msgstr ""
 
 #: tests/talk/screenshots/conftest.py:95
 msgid "Organisers"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:307
+msgid "Use default profile photo"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:308
+msgid "Copy your account photo to this event when you save."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:321
+msgid "Save these as my default profile"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:323
+msgid ""
+"Updates your account defaults for future events. Existing event profiles are "
+"not changed."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:333
+msgid "This speaker does not require an email"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:334
+msgid "No account or invitation email will be created for this speaker."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:423
+msgid ""
+"A user with this email address exists but is not associated with this event. "
+"For privacy reasons, you cannot directly add them. Please ask them to submit "
+"a proposal or register first."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:445
+msgid "Failed to process image."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:473 eventyay/person/forms/profile.py:529
+msgid "Your speaker profile was removed and can no longer be edited."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:494
+msgid "Your account profile photo is unavailable."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:498
+msgid "Please provide a speaker photo!"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:681
+msgid ""
+"Your other default profile details were saved, but your speaker photo could "
+"not be copied to your account defaults. Please try saving again."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:785
+msgid "The default profile photo could not be copied. Please try again."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:807
+msgid "Speaker photo"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:808
+msgid "Speaker photo source"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:809
+msgid "Speaker photo license"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:945
+msgid "Readiness"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:947
+msgid "All states"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:950
+msgid "Missing biography"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:951
+msgid "Missing speaker photo"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:952
+msgid "Missing affiliation"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:953
+msgid "Without session"
 msgstr ""

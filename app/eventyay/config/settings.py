@@ -123,6 +123,7 @@ class BaseSettings(_BaseSettings):
     default_from_email: str = 'info@eventyay.com'
     allowed_hosts: list[str] = []
     csrf_trusted_origins: list[str] = ['https://eventyay.com']
+    cors_allowed_origins: list[str] = []
     # Used by "Talk" (pretalx). Not sure why it is named like this.
     core_modules: Annotated[tuple[str, ...], Field(default_factory=tuple)]
     # The MultiDomainMiddleware is depending on SITE_URL.
@@ -413,22 +414,16 @@ CORE_MODULES = (
     )
 )
 
-# Widgets are public embeds served to any origin, so all origins must be allowed.
-# CORS_URLS_REGEX restricts which URL paths receive the header — widget endpoints,
-# event CSS, and /api/v1 (check-in app on access.eventyay.com or local Vite dev).
-CORS_ALLOW_ALL_ORIGINS = True
-
-CORS_URLS_REGEX = (
-    r"^(?:"
-    r".*/widget[s]?/.*|"
-    r".*/schedule/widget/.*|"
-    r".*/static/event\.css|"
-    r".*/static/schedule/.*\.js|"
-    r"/api/v1/.*"
-    r")$"
-)
-
-CORS_ALLOW_HEADERS = [*default_headers, "exhibitor"]
+# Check-in calls /api/v1/ with a device token. Echo that origin, not every site.
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOW_CREDENTIALS = False
+CORS_ALLOWED_ORIGINS = ['https://access.eventyay.com', *conf.cors_allowed_origins]
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    # eventyay-checkin Netlify site, including deploy previews and branch deploys.
+    r'^https://(?:[a-z0-9-]+--)?eventyay-checkin\.netlify\.app$',
+]
+CORS_URLS_REGEX = r'^/api/v1/'
+CORS_ALLOW_HEADERS = [*default_headers, 'exhibitor']
 
 # TODO: This list is only for display. It should not be here.
 PLUGINS = []
@@ -494,6 +489,7 @@ _OURS_MIDDLEWARES = (
 # Correlation IDs must wrap the whole stack so 401/403/5xx from later
 # middleware (including load-shedding 503) still emit operational logs.
 MIDDLEWARE = (
+    'eventyay.common.middleware.domains.WidgetCartCookieMiddleware',
     'eventyay.base.middleware.CorrelationIdMiddleware',
     'eventyay.common.gzip.CompressibleGZipMiddleware',
 ) + _LIBRARY_MIDDLEWARES + _OURS_MIDDLEWARES
@@ -1167,6 +1163,7 @@ CELERY_TASK_ROUTES = {
     'eventyay.api.webhooks.*': {'queue': 'notifications'},
     'eventyay.plugins.badges.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.export.*': {'queue': 'longrunning'},
+    'eventyay.base.services.bulk_refunds.*': {'queue': 'longrunning'},
     'eventyay.base.services.orderimport.*': {'queue': 'longrunning'},
     'eventyay.base.services.event_anonymization.*': {'queue': 'longrunning'},
     'eventyay.base.services.anonymization_export.*': {'queue': 'longrunning'},
@@ -1361,6 +1358,10 @@ ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 # account_email_verification_sent (not to the login page), so ACCOUNT_SIGNUP_REDIRECT_URL
 # below is only reached when the user is already verified (e.g. social auth signup).
 ACCOUNT_EMAIL_VERIFICATION = 'mandatory'
+# Sign the user in when they confirm their email in the browser they signed up
+# in, so they continue to the page they signed up from (e.g. checkout).
+# ConfirmEmailView sends this login through process_login, like the login form.
+ACCOUNT_LOGIN_ON_EMAIL_CONFIRMATION = True
 # Prefer Jinja2 templates for django-allauth
 ACCOUNT_TEMPLATE_EXTENSION = 'jinja'
 ACCOUNT_ADAPTER = 'eventyay.eventyay_common.adapter.CustomAccountAdapter'

@@ -13,7 +13,7 @@ from django.utils.formats import date_format
 from django.utils.html import escape
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import pgettext_lazy
+from django.utils.translation import ngettext, pgettext_lazy
 from django_scopes import ScopeError, scopes_disabled
 from i18nfield.strings import LazyI18nString
 
@@ -540,6 +540,11 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
             'A new payment {local_id} has been started instead of the previous one.'
         ),
         'eventyay.event.order.email.sent': _('An unidentified type email has been sent.'),
+        'eventyay.event.order.email.refund_queued': _('The refund notification was queued.'),
+        'eventyay.event.order.email.refund_sent': _('The refund notification was sent.'),
+        'eventyay.event.order.email.refund_suppressed': _(
+            'The refund notification was withheld because its recipient could not be verified.'
+        ),
         'eventyay.event.order.email.error': _('Sending of an email has failed.'),
         'eventyay.event.order.email.attachments.skipped': _(
             'The email has been sent without attachments since they would have been too large to be likely to arrive.'
@@ -586,6 +591,12 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
             'An email with a link to the order detail page has been resent to the user.'
         ),
         'eventyay.event.order.anonymized': _('The order ticketing data has been anonymized.'),
+        'eventyay.event.order.anonymization.reapplied': _(
+            'The current anonymization rules have been applied to the order ticketing data.'
+        ),
+        'eventyay.event.ticketing_data.anonymization.reapplied': _(
+            'The current anonymization rules have been applied to the anonymized ticketing data.'
+        ),
         'eventyay.event.ticketing_data.anonymization.requested': _(
             'Anonymization of the ticketing data of this event has been requested.'
         ),
@@ -662,6 +673,10 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
         'eventyay.event.taxrule.added': _('The tax rule has been added.'),
         'eventyay.event.taxrule.deleted': _('The tax rule has been deleted.'),
         'eventyay.event.taxrule.changed': _('The tax rule has been changed.'),
+        'eventyay.event.announcement.added': _('An announcement has been created.'),
+        'eventyay.event.announcement.changed': _('An announcement has been changed.'),
+        'eventyay.event.announcement.activated': _('An announcement has been activated.'),
+        'eventyay.event.announcement.archived': _('An announcement has been archived.'),
         'eventyay.event.settings': _('The event settings have been changed.'),
         'eventyay.event.tickets.settings': _('The ticket download settings have been changed.'),
         'eventyay.event.plugins.enabled': _('A plugin has been enabled.'),
@@ -746,6 +761,16 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
                 data['value'] = '?'
         else:
             data['value'] = LazyI18nString(data['value'])
+
+    if action_type == 'eventyay.event.orders.bulk_refund.started':
+        order_count = data.get('order_count') if isinstance(data, dict) else None
+        if isinstance(order_count, int) and not isinstance(order_count, bool):
+            return ngettext(
+                'A bulk refund batch was started for %(count)d order.',
+                'A bulk refund batch was started for %(count)d orders.',
+                order_count,
+            ) % {'count': order_count}
+        return _('A bulk refund batch was started.')
 
     if action_type in plains:
         data = defaultdict(lambda: '?', data)

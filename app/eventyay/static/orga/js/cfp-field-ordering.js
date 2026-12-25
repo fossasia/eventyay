@@ -21,6 +21,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function reorderRows(tbody, order) {
         if (!order || order.length === 0) return;
         
+        const staticTopRows = Array.from(tbody.children).filter(
+            row => !row.hasAttribute('dragsort-id')
+        );
         const rows = Array.from(tbody.querySelectorAll('tr[dragsort-id]'));
         const rowMap = new Map();
         const usedIds = new Set();
@@ -31,6 +34,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         
         const fragment = document.createDocumentFragment();
+        staticTopRows.forEach(row => fragment.appendChild(row));
         
         order.forEach(id => {
             const row = rowMap.get(id);

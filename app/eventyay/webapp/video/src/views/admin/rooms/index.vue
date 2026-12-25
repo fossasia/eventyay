@@ -20,12 +20,12 @@
 		span {{ $t('Failed to load rooms.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
 		span(v-if="errorCode === 'protocol.denied'")  {{ $t('You likely lack admin permissions.') }}
-	.rooms-list(v-else)
+	.rooms-list(v-else-if="rooms")
 		.header
 			.drag
 			.name {{ $t('Name') }}
 			.type {{ $t('Room Type') }}
-		SlickList.tbody(v-if="rooms", v-model:list="rooms", lockAxis="y", :useDragHandle="true", helperClass="sorting-helper", v-scrollbar.y="", @update:list="onListSort")
+		SlickList.tbody(v-if="rooms", v-model:list="rooms", lockAxis="y", :useDragHandle="true", helperClass="sorting-helper", @update:list="onListSort")
 			RoomListItem(
 				v-for="(room, index) of rooms",
 				:index="index",
@@ -35,13 +35,12 @@
 				:disabled="!!search",
 				v-show="isRoomVisible(room)"
 			)
-		bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script>
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
 import { isChatManagedRoom, mergeReorderedIds } from 'lib/room-types'
-import { mapGetters } from 'vuex'
+import { mapGetters, mapState } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import VideoProviderDropdown from 'components/VideoProviderDropdown'
 import RoomListItem from './RoomListItem'
@@ -80,6 +79,7 @@ export default {
 		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	computed: {
+		...mapState(['connected']),
 		...mapGetters(['eventRouting', 'hasPermission']),
 	},
 	methods: {
@@ -156,9 +156,11 @@ export default {
 .c-admin-rooms
 	display: flex
 	flex-direction: column
+	flex: 1 1 auto
+	height: 100%
 	min-height: 0
 	min-width: 0
-	overflow-x: hidden
+	overflow: hidden
 	background-color: $clr-white
 	.ui-page-header
 		.title-row
@@ -194,7 +196,12 @@ export default {
 	}
 	.rooms-list
 		flex-table()
+		min-height: 0
 		min-width: 0
+		.tbody
+			min-height: 0
+			overflow-x: hidden
+			overflow-y: auto
 		.header, .c-room-list-item
 			.drag, .handle
 				flex: none
