@@ -158,7 +158,8 @@ aside.c-organiser-sidebar(
 								@click="onNavClick"
 							)
 								span.mdi(aria-hidden="true", :class="call && call.channel === channel.id ? 'mdi-video-outline' : 'mdi-account-outline'")
-								span {{ getDMChannelName(channel) }}
+								span.dm-name {{ getDMChannelName(channel) }}
+								span.notifications(v-if="getUnreadCount(channel.id)") {{ getUnreadBadge(channel.id) }}
 							button.nav-link.nav-link-second-level.nav-link-add(type="button", @click.prevent="showDMCreationPrompt = true; onNavClick()")
 								span.mdi.mdi-plus(aria-hidden="true")
 								span {{ $t('New Message') }}
@@ -168,12 +169,6 @@ aside.c-organiser-sidebar(
 					router-link.nav-link(:to="{name: 'admin:users'}", @click="onNavClick")
 						span.fa.mdi.mdi-account-multiple-outline(aria-hidden="true")
 						span.sidebar-text {{ $t('Users') }}
-
-				//- 7. Announcements
-				li(v-if="(hasPermission('world:announce') || isAdminMode) && Boolean(liveFeatures.announcements)")
-					router-link.nav-link(:to="{name: 'admin:announcements'}", @click="onNavClick")
-						span.fa.mdi.mdi-bullhorn-outline(aria-hidden="true")
-						span.sidebar-text {{ $t('Announcements') }}
 
 				//- 8. Reports
 				li(v-if="hasPermission('world:graphs') || isAdminMode")
@@ -365,8 +360,15 @@ export default {
 				this.$emit('close')
 			}
 		},
+		getUnreadCount(channelId) {
+			return this.notificationCount ? this.notificationCount(channelId) : 0
+		},
+		getUnreadBadge(channelId) {
+			const count = this.getUnreadCount(channelId)
+			return count > 99 ? '99+' : count
+		},
 		hasUnreadMessages(channelId) {
-			return this.notificationCount ? this.notificationCount(channelId) > 0 : false
+			return this.getUnreadCount(channelId) > 0
 		},
 		getDMChannelName(channel) {
 			return this.$store.getters['chat/directMessageChannelName'](channel) || this.$t('Unknown User')
@@ -738,7 +740,7 @@ export default {
 						width: 14px
 						height: 14px
 
-					> span:last-child
+					> span:last-child:not(.notifications), > .dm-name
 						display: block
 						flex: 1 1 0
 						min-width: 0
@@ -746,6 +748,20 @@ export default {
 						overflow: hidden
 						text-overflow: ellipsis
 						white-space: nowrap
+
+					.notifications
+						margin-left: 6px
+						background-color: var(--color-primary-text-dark, #145a8c)
+						color: #ffffff
+						border-radius: 9999px
+						padding: 1px 7px
+						font-size: 11px
+						font-weight: 600
+						line-height: 1.4
+						flex-shrink: 0
+
+				&.nav-link-dm.unread > .dm-name
+					font-weight: 600
 
 				&.nav-link-add
 					font-style: italic
