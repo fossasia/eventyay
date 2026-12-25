@@ -16,6 +16,7 @@ from django.dispatch import receiver
 from django.shortcuts import get_object_or_404
 from django.utils.crypto import get_random_string
 from django.utils.functional import cached_property
+from django.utils.html import escape
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext_lazy as _n
@@ -661,7 +662,7 @@ class Submission(GenerateCode, PretalxModel):
                     template.text = (
                         raw_text
                         + '<hr><p>'
-                        + str(_('Full proposal content:'))
+                        + escape(_('Full proposal content:'))
                         + '</p>{full_submission_content}'
                     )
                 else:

@@ -865,12 +865,12 @@ class _HtmlEmailFormatter(Formatter):
     def format_field(self, value, format_spec):
         if not isinstance(value, _HtmlEmailPlaceholderValue):
             return super().format_field(value, format_spec)
-        formatted = format(value.value, format_spec)
         if value.is_present and value.key in MARKDOWN_PLACEHOLDERS:
-            return markdown_compile_email(formatted)
+            return markdown_compile_email(format(value.value, format_spec))
         if value.is_safe_html:
-            return formatted
-        return linebreaksbr(escape(formatted))
+            # Trusted HTML is an atomic fragment, not a string to truncate or pad.
+            return str(value.value)
+        return linebreaksbr(escape(format(value.value, format_spec)))
 
 
 _HTML_EMAIL_FORMATTER = _HtmlEmailFormatter()
