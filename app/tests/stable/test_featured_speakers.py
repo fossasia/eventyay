@@ -246,9 +246,9 @@ def test_speakers_list_available_to_organiser_in_private_testmode(
             'organizer': event.organizer.slug,
         },
     )
-    response = organizer_client.get(speakers_list_url)
+    response = organizer_client.get(speakers_list_url, {'format': 'json'})
     assert response.status_code == 200
-    assert user.fullname in response.content.decode()
+    assert user.code in [speaker['code'] for speaker in response.json()['results']]
 
 
 @pytest.mark.django_db

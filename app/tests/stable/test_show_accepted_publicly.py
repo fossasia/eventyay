@@ -957,8 +957,10 @@ class TestShowAcceptedPubliclyEndToEnd:
 
     @pytest.mark.django_db
     def test_private_talk_testmode_direct_pages_allow_organizers(
-        self, client, orga_client, event, room
+        self, orga_client, event, room
     ):
+        from django.test import Client
+
         with scope(event=event):
             sub_type = SubmissionType.objects.create(event=event, name="Talk")
             speaker = User.objects.create_user(
@@ -993,8 +995,9 @@ class TestShowAcceptedPubliclyEndToEnd:
         assert orga_client.get(event.urls.schedule, HTTP_ACCEPT="text/html").status_code == 200
         assert orga_client.get(profile.urls.public, HTTP_ACCEPT="text/html").status_code == 200
 
-        assert client.get(event.urls.schedule, HTTP_ACCEPT="text/html").status_code == 404
-        assert client.get(profile.urls.public, HTTP_ACCEPT="text/html").status_code == 404
+        anonymous_client = Client()
+        assert anonymous_client.get(event.urls.schedule, HTTP_ACCEPT="text/html").status_code == 404
+        assert anonymous_client.get(profile.urls.public, HTTP_ACCEPT="text/html").status_code == 404
 
     @pytest.mark.django_db
     def test_public_stars_after_release_with_toggle_off(self, client, orga_user, event, slot, user):
