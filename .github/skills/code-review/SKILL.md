@@ -89,6 +89,7 @@ Apply the matching rule file for every modified file:
 ## 8. Cross-Cutting Eventyay Platform Practices
 
 * **Permissions & Multi-Tenancy**: New views/APIs enforce authz and stay strictly inside the organizer/event scope.
+* **Boundary Validation**: Validate all incoming data at boundaries using Django forms or DRF serializers rather than trusting raw request/payload data deeper in the stack.
 * **Background Work**: Celery/Channels tasks are intentional, idempotent on retries, and never block request threads with long work.
 * **Mail / Outbox**: Notifications respect recipient locale (`language(...)`) and do not leak cross-tenant data.
 * **Plugins & Integrations**: Follow existing plugin hooks instead of hard-coding core forks for plugin concerns; keep secrets out of logs and client bundles.
@@ -102,7 +103,7 @@ Treat tests as executable documentation of real user journeys:
 
 * **User Flows First**: Prioritize organiser, attendee, speaker, and admin journeys that matter in production. Backend unit tests of helpers/models/internals come second, in support of those flows.
 * **Read Like a Flow**: Arrange realistic state, act through the user-facing boundary (UI, API, or service entry point), and assert user-visible outcomes (success, permission denial, validation, mail/order/state side effects).
-* **Flow-Based Naming**: Flag vague filenames/names (`test_helpers.py`, `test_utils.py`, `test_models_voucher`) when a journey name is clearer (e.g., `test_organiser_creates_voucher_and_attendee_redeems_it.py`).
+* **Flow-Based Naming**: Directory, module, class, and test-function names should make the user journey obvious from the filesystem alone. Flag vague names (`test_helpers.py`, `test_utils.py`, `test_models_voucher`) when a journey name is clearer (e.g., `test_organiser_creates_voucher_and_attendee_redeems_it.py`), prefer fewer meaningful flow tests over shallow call-and-assert cases, and ensure flow-level tests fail for broken product behavior even if a low-level unit test still passes.
 * **Flag Trivia-Only Tests**: Call out tests that only poke private helpers without mapping to real product behavior.
 * **Behavior Changes Require a Flow Test**: Pure backend unit tests alone are insufficient for new features or bug fixes unless the change is genuinely inaccessible from any user/API flow (call that out explicitly).
 * **Realistic Multi-Tenant Setup**: Keep fixtures aligned with Eventyay organizer/event scoping.
