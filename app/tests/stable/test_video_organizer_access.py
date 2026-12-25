@@ -604,6 +604,7 @@ def test_live_features_existing_saved_settings_preserved():
     assert data_empty['live_features']['announcements'] is False
 
 
+@pytest.mark.django_db
 def test_video_spa_view_attendee_injects_login_url_without_server_redirect(monkeypatch):
     import json
     import re
