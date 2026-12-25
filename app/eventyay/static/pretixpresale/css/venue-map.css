@@ -1,16 +1,12 @@
 .venue-map-layout {
-    display: flex;
+    display: block;
+    position: relative;
     padding: 20px 0;
-    gap: 40px;
-    align-items: flex-start;
-    flex-wrap: wrap;
 }
 
-/* The map keeps its full .geo-map-frame width (same as in the organizer
-   settings) and only shrinks when the screen is narrower than that. */
 .venue-map-main {
-    flex: 0 1 650px;
-    max-width: 650px;
+    width: 100%;
+    max-width: none;
 }
 
 .public-geodata-group {
@@ -21,26 +17,109 @@
     overflow: hidden;
 }
 
+.venue-map-layout .geo-map-frame {
+    width: 100%;
+    max-width: none;
+    height: 420px;
+    aspect-ratio: auto;
+}
+
 .venue-map-details {
-    flex: 55 1 200px;
-    padding-top: 20px;
+    position: absolute;
+    right: 24px;
+    bottom: 24px;
+    z-index: 800;
+    width: min(360px, calc(100% - 48px));
+    padding: 18px;
+    background: var(--color-bg, #fff);
+    border: 1px solid var(--color-card-border, var(--color-border, #ddd));
+    border-radius: var(--size-border-radius, 6px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
 .venue-map-heading {
     margin-top: 0;
-    margin-bottom: 10px;
-    font-size: 24px;
+    margin-bottom: 8px;
+    font-size: 20px;
     font-weight: bold;
 }
 
 .venue-map-details-only {
-    flex: 1 1 100%;
+    position: static;
+    width: 100%;
+    max-width: none;
     padding-top: 0;
+    box-shadow: none;
 }
 
 .venue-map-unavailable {
     margin-top: 12px;
     color: #666;
+}
+
+.venue-map-address {
+    display: block;
+    margin: 0 0 14px;
+    color: var(--color-text, #333);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+a.venue-map-address {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.venue-map-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.venue-map-action {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    margin: 0;
+}
+
+.venue-map-larger {
+    padding-left: 4px;
+}
+
+.venue-map-copy-status {
+    min-height: 18px;
+    margin: 8px 0 0;
+    color: var(--color-positive, #3c763d);
+    font-size: 0.875rem;
+}
+
+.venue-map-popup p {
+    margin: 0 0 8px;
+}
+
+.venue-map-popup a {
+    display: inline-block;
+    min-height: 44px;
+    padding: 10px 0;
+}
+
+.venue-map-layout.is-card-active .leaflet-tile-pane {
+    opacity: 0.82;
+    transition: opacity 180ms ease;
+}
+
+.venue-map-layout .leaflet-control-attribution {
+    margin-right: 408px;
+}
+
+.venue-map-address:focus,
+.venue-map-action:focus,
+.public-geodata-map:focus {
+    outline: 3px solid #4c9aff;
+    outline-offset: 3px;
 }
 
 .venue-map #venue {
@@ -66,8 +145,47 @@
     line-height: 1;
 }
 
-@media (min-width: 769px) {
-    .venue-map-layout .venue-map-details {
-        padding-top: 0;
+@media (max-width: 991px) {
+    .venue-map-layout .geo-map-frame {
+        height: 380px;
+    }
+}
+
+@media (max-width: 767px) {
+    .venue-map-layout {
+        padding: 12px 0;
+    }
+
+    .venue-map-layout .geo-map-frame,
+    .meetup-venue-map-layout .geo-map-frame {
+        height: 300px;
+        border-radius: 4px;
+    }
+
+    .venue-map-details,
+    .venue-map-details-only {
+        position: static;
+        width: 100%;
+        max-width: none;
+        margin-top: 12px;
+        box-shadow: none;
+    }
+
+    .venue-map-layout .leaflet-control-attribution {
+        margin-right: 0;
+    }
+
+    .venue-map-actions {
+        flex-direction: column;
+    }
+
+    .venue-map-action {
+        width: 100%;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .venue-map-layout.is-card-active .leaflet-tile-pane {
+        transition: none;
     }
 }

@@ -84,7 +84,6 @@ def test_database_rejects_out_of_range_geo_zoom(event):
 
 # Stylesheets that style the map boxes on the organizer settings, public and meetup pages.
 MAP_PAGE_STYLESHEETS = (
-    'pretixpresale/css/venue-map.css',
     'pretixpresale/css/meetup.css',
     'pretixcontrol/css/settings-mobile.css',
     'pretixcontrol/scss/_forms.scss',
@@ -104,8 +103,8 @@ def read_static_css(path: str) -> str:
 
 def test_shared_map_frame_dimensions():
     css = read_static_css('common/css/_geo_map.css')
-    # The same box on every page at each screen width: 650 x 400 px from 1200 px,
-    # 570 px wide below that, and the settings form width in a 4:5 box on phones.
+    # The organizer box is 650 x 400 px from 1200 px, 570 px wide below that,
+    # and uses the settings form width in a 4:5 box on phones.
     assert re.search(r'\.geo-map-frame \{[^}]*max-width: 650px;[^}]*aspect-ratio: 13 / 8;', css)
     assert re.search(r'@media \(max-width: 1199px\) \{ \.geo-map-frame \{ max-width: 570px; \} \}', css)
     assert re.search(
@@ -125,6 +124,17 @@ def test_page_stylesheets_do_not_override_map_size(path):
         if MAP_BOX_SELECTOR.search(selector) and (size := SIZE_PROPERTY.search('{' + declarations))
     ]
     assert not violations, '; '.join(violations)
+
+
+def test_public_venue_map_is_full_width_and_responsive():
+    css = read_static_css('pretixpresale/css/venue-map.css')
+    assert re.search(
+        r'\.venue-map-layout \.geo-map-frame \{[^}]*width: 100%;[^}]*max-width: none;',
+        css,
+    )
+    assert re.search(r'\.venue-map-details \{[^}]*position: absolute;', css)
+    assert re.search(r'\.venue-map-layout \.leaflet-control-attribution \{[^}]*margin-right: 408px;', css)
+    assert re.search(r'@media \(max-width: 767px\) \{[^}]*\.venue-map-details', css)
 
 
 @pytest.mark.django_db
@@ -183,6 +193,78 @@ def test_public_page_map_uses_saved_geo_zoom(client, organizer, event, geo_zoom,
 
 @pytest.mark.django_db
 @override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
+def test_public_venue_card_contains_actions_and_secure_external_links(client, organizer, event):
+    event.location = 'Test Venue\n1 Example Street\nBerlin, Germany'
+    event.geo_lat = 52.520008
+    event.geo_lon = 13.404954
+    event.save()
+
+    response = client.get(f'/{organizer.slug}/{event.slug}/')
+    assert response.status_code == 200
+    doc = BeautifulSoup(response.content.decode(), 'html.parser')
+
+    card = doc.select_one('.venue-map-details')
+    assert card is not None
+    assert card.select_one('#venue-address-heading')
+    assert card.select_one('.venue-map-address')
+    assert card.select_one('.venue-map-copy')
+    assert card.select_one('.venue-map-copy-status')['aria-live'] == 'polite'
+
+    for link in card.select('a[rel]'):
+        assert link['target'] == '_blank'
+        assert 'noopener' in link['rel']
+        assert 'noreferrer' in link['rel']
+
+    directions = card.select_one('a[href*="openstreetmap.org/directions"]')
+    assert directions is not None
+    larger = card.select_one('.venue-map-larger')
+    assert larger is not None
+    assert 'openstreetmap.org' in larger['href']
+
+    map_group = doc.select_one('.public-geodata-group')
+    assert map_group['data-address']
+    assert map_group['data-larger-map']
+
+
+@pytest.mark.django_db
+@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
+def test_public_address_only_fallback_retains_address_actions(client, organizer, event):
+    event.location = 'Missing Map Venue, Berlin, Germany'
+    event.geo_lat = None
+    event.geo_lon = None
+    event.save()
+
+    response = client.get(f'/{organizer.slug}/{event.slug}/')
+    assert response.status_code == 200
+    doc = BeautifulSoup(response.content.decode(), 'html.parser')
+
+    assert doc.select_one('.public-geodata-group') is None
+    card = doc.select_one('.venue-map-details.venue-map-details-only')
+    assert card is not None
+    assert card.select_one('.venue-map-unavailable')
+    assert card.select_one('.venue-map-copy')
+    assert card.select_one('a[href*="openstreetmap.org/directions"]')
+    assert card.select_one('.venue-map-address')
+    assert doc.select_one('script[src*="public_geo.js"]') is not None
+    assert doc.select_one('script[src*="leaflet/leaflet.js"]') is None
+
+
+@pytest.mark.django_db
+@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
+def test_public_missing_address_does_not_render_venue_section(client, organizer, event):
+    event.location = None
+    event.geo_lat = None
+    event.geo_lon = None
+    event.save()
+
+    response = client.get(f'/{organizer.slug}/{event.slug}/')
+    assert response.status_code == 200
+    doc = BeautifulSoup(response.content.decode(), 'html.parser')
+    assert doc.select_one('section.venue-map') is None
+
+
+@pytest.mark.django_db
+@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
 def test_meetup_page_map_uses_shared_frame_and_saved_zoom(client, organizer, event):
     event.settings.set(EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE)
     event.location = 'Heidelberg, Germany'
@@ -198,6 +280,48 @@ def test_meetup_page_map_uses_shared_frame_and_saved_zoom(client, organizer, eve
     assert 'geo-map-frame' in map_group['class']
     assert map_group['data-zoom'] == '8'
     assert 'common/css/_geo_map.css' in str(doc.select_one('head'))
+    assert doc.select_one('.venue-map-details')
+    assert doc.select_one('.venue-map-copy')
+    assert doc.select_one('.venue-map-larger')
+
+
+@pytest.mark.django_db
+@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
+def test_meetup_address_only_fallback(client, organizer, event):
+    event.settings.set(EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE)
+    event.location = 'Meetup Venue, Berlin, Germany'
+    event.geo_lat = None
+    event.geo_lon = None
+    event.save()
+
+    response = client.get(f'/{organizer.slug}/{event.slug}/')
+    assert response.status_code == 200
+    doc = BeautifulSoup(response.content.decode(), 'html.parser')
+    assert doc.select_one('.public-geodata-group') is None
+    card = doc.select_one('.venue-map-details.venue-map-details-only')
+    assert card is not None
+    assert card.select_one('.venue-map-unavailable')
+    assert card.select_one('.venue-map-copy')
+
+
+@pytest.mark.django_db
+@override_settings(COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
+def test_public_map_with_coordinates_but_missing_address_remains_graceful(client, organizer, event):
+    event.location = None
+    event.geo_lat = 52.520008
+    event.geo_lon = 13.404954
+    event.save()
+
+    response = client.get(f'/{organizer.slug}/{event.slug}/')
+    assert response.status_code == 200
+    doc = BeautifulSoup(response.content.decode(), 'html.parser')
+
+    assert doc.select_one('.public-geodata-group') is not None
+    card = doc.select_one('.venue-map-details')
+    assert card is not None
+    assert card.select_one('.venue-map-address') is None
+    assert card.select_one('.venue-map-copy') is None
+    assert card.select_one('a[href*="openstreetmap.org/directions"]') is not None
 
 
 @pytest.mark.django_db

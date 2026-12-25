@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import math
+from urllib.parse import quote_plus, urlencode
 
 import requests
 from django.conf import settings as django_settings
@@ -44,6 +45,40 @@ def is_valid_geo_coordinates(lat, lon) -> bool:
     if abs(lat_value) < NULL_ISLAND_EPSILON and abs(lon_value) < NULL_ISLAND_EPSILON:
         return False
     return True
+
+
+def build_venue_map_links(
+    address: str | None,
+    location: dict[str, float] | None,
+    zoom: int,
+) -> dict[str, str]:
+    """Build OpenStreetMap directions and larger-map links for a public venue."""
+    if location:
+        lat = location['lat']
+        lon = location['lon']
+        larger_map_url = (
+            'https://www.openstreetmap.org/'
+            f'?{urlencode({"mlat": lat, "mlon": lon})}'
+            f'#map={zoom}/{lat}/{lon}'
+        )
+        directions_url = (
+            'https://www.openstreetmap.org/directions?'
+            f'{urlencode({"engine": "fossgis_osrm_car", "route": f";{lat},{lon}"}, quote_via=quote_plus)}'
+        )
+    elif address:
+        query = urlencode({'query': address})
+        larger_map_url = f'https://www.openstreetmap.org/search?{query}'
+        directions_url = (
+            'https://www.openstreetmap.org/directions?'
+            f'{urlencode({"engine": "fossgis_osrm_car", "route": f";{address}"}, quote_via=quote_plus)}'
+        )
+    else:
+        return {'directions': '', 'larger_map': ''}
+
+    return {
+        'directions': directions_url,
+        'larger_map': larger_map_url,
+    }
 
 
 def clip_geo_coordinates(lat: float, lon: float) -> tuple[float, float]:

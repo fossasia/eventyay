@@ -41,6 +41,93 @@ function isValidCoordinatePair(lat, lon) {
   return true;
 }
 
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function copyWithFallback(text) {
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  textarea.style.left = "-9999px";
+  document.body.appendChild(textarea);
+  textarea.select();
+
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch (error) {
+    console.error("Could not copy the venue address.", error);
+  } finally {
+    document.body.removeChild(textarea);
+  }
+  return copied;
+}
+
+async function copyAddress(button) {
+  const address = button.dataset.address;
+  if (!address) return false;
+
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(address);
+      return true;
+    } catch (error) {
+      console.warn("navigator.clipboard failed; trying the compatible copy fallback.", error);
+    }
+  }
+
+  return copyWithFallback(address);
+}
+
+function initVenueCard(card) {
+  const layout = card.closest(".venue-map-layout");
+  if (layout) {
+    card.addEventListener("pointerenter", () => layout.classList.add("is-card-active"));
+    card.addEventListener("pointerleave", () => layout.classList.remove("is-card-active"));
+    card.addEventListener("focusin", () => layout.classList.add("is-card-active"));
+    card.addEventListener("focusout", () => {
+      if (!card.contains(document.activeElement)) {
+        layout.classList.remove("is-card-active");
+      }
+    });
+  }
+
+  const copyButton = card.querySelector(".venue-map-copy");
+  if (!copyButton) return;
+
+  const status = card.querySelector(".venue-map-copy-status");
+  const label = copyButton.querySelector(".venue-map-copy-label");
+  const originalLabel = label ? label.textContent : "";
+  let copyFeedbackTimeout = null;
+
+  copyButton.addEventListener("click", async () => {
+    const copied = await copyAddress(copyButton);
+    if (copied) {
+      if (label) label.textContent = copyButton.dataset.copiedLabel || "Address copied";
+      if (status) status.textContent = copyButton.dataset.copiedLabel || "Address copied";
+    } else {
+      if (label) label.textContent = copyButton.dataset.copyFailedLabel || "Copy failed";
+      if (status) status.textContent = copyButton.dataset.copyFailedLabel || "Copy failed";
+    }
+
+    if (copyFeedbackTimeout !== null) {
+      window.clearTimeout(copyFeedbackTimeout);
+    }
+    copyFeedbackTimeout = window.setTimeout(() => {
+      if (label) label.textContent = originalLabel;
+      if (status) status.textContent = "";
+    }, 2500);
+  });
+}
+
 function initMap(grp) {
   const lat = parseCoordinate(grp.dataset.lat);
   const lon = parseCoordinate(grp.dataset.lon);
@@ -79,13 +166,32 @@ function initMap(grp) {
     });
   }
 
-  L.marker([lat, lon], markerOptions).addTo(map);
+  const marker = L.marker([lat, lon], {
+    ...markerOptions,
+    keyboard: true,
+    title: grp.dataset.markerTitle || "Open venue location",
+    alt: grp.dataset.markerTitle || "Open venue location",
+  }).addTo(map);
+
+  const address = grp.dataset.address || "";
+  const popupAddress = address
+    ? `<p>${escapeHtml(address).replace(/\n/g, "<br>")}</p>`
+    : "";
+  const largerMap = grp.dataset.largerMap;
+  const popupLinkLabel = grp.dataset.popupLinkLabel || "View location in OpenStreetMap";
+  const popupLink = largerMap
+    ? `<a href="${escapeHtml(largerMap)}" target="_blank" rel="noopener noreferrer">${escapeHtml(popupLinkLabel)}</a>`
+    : "";
+  if (popupAddress || popupLink) {
+    marker.bindPopup(`<div class="venue-map-popup">${popupAddress}${popupLink}</div>`);
+  }
 
   requestAnimationFrame(() => map.invalidateSize());
   maps.push(map);
 }
 
 function initGeoMaps() {
+  document.querySelectorAll(".venue-map-details").forEach(initVenueCard);
   if (typeof L === "undefined") {
     console.warn("Leaflet is not available, public venue maps were not initialized.");
     return;
