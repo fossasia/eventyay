@@ -13,7 +13,7 @@ It complements (and does not replace) `agents.md` (authoring policy) and `.githu
 
 Before reviewing business logic, enforce these rules from `agents.md`:
 
-* **Location Verification**: New product code must reside under `app/eventyay/`. New CI-executed tests must reside under `app/tests/stable/` (`tests/talk/` and `tests/tickets/` are only validated with `--collect-only` in CI). Legacy top-level directories (`talk/`, `video/`, `src/`) must not be modified unless explicitly requested.
+* **Location Verification**: New product code must reside under `app/eventyay/`. New CI-executed Django pytest tests must reside under `app/tests/stable/` (`tests/talk/` and `tests/tickets/` are only validated with `--collect-only` in CI). Workflow-helper tests belong in `.github/scripts/` matching the discovery patterns in `.github/workflows/github-scripts-tests.yml`. Legacy top-level directories (`talk/`, `video/`, `src/`) must not be modified unless explicitly requested.
 * **Legacy Namespaces**: Reject any new imports or logic using `pretix.*`, `pretalx.*`, or `venueless.*`. All new code must use the `eventyay.*` namespace.
 * **Multi-Tenancy (Crucial)**: Any ORM query accessing event-specific data MUST be wrapped with `django_scopes.scope(event=event)`. Flag missing scopes as blocking issues.
 * **ORM Efficiency**: Check for N+1 query vulnerabilities. Ensure `select_related` and `prefetch_related` are used appropriately.
@@ -106,7 +106,7 @@ Treat tests as executable documentation of real user journeys:
 * **Flag Trivia-Only Tests**: Call out tests that only poke private helpers without mapping to real product behavior.
 * **Behavior Changes Require a Flow Test**: Pure backend unit tests alone are insufficient for new features or bug fixes unless the change is genuinely inaccessible from any user/API flow (call that out explicitly).
 * **Realistic Multi-Tenant Setup**: Keep fixtures aligned with Eventyay organizer/event scoping.
-* **CI Location**: New CI-executed tests must live under `app/tests/stable/`.
+* **CI Location**: New CI-executed Django pytest tests must live under `app/tests/stable/`. Tests for `.github/scripts/` helpers must live in `.github/scripts/` and match the discovery patterns in `.github/workflows/github-scripts-tests.yml`.
 
 ## 10. Software Engineering Quality (Including DRY)
 
@@ -125,10 +125,17 @@ Treat tests as executable documentation of real user journeys:
 # Bad: exposes PII, eager f-string, redundant str(e)
 logger.error(f'Failed to send ticket to {user.email}: {str(e)}')
 
-# Good: opaque IDs, lazy %s, let logger format exception
-logger.error('Failed to send ticket for order_id=%s user_id=%s: %s', order.id, user.id, e)
+# Good: opaque IDs, lazy %s, and no raw PII in message (note: exception messages
+# and tracebacks can still contain PII, so log an error class/code unless sanitized)
+logger.error(
+    'Failed to send ticket for order_id=%s user_id=%s error_type=%s',
+    order.id,
+    user.id,
+    type(e).__name__,
+)
 
-# Or inside an except block:
+# When a traceback is needed and the exception cannot contain PII/secrets:
+# do not pass `e` or `str(e)` redundantly to logger.exception()
 logger.exception('Failed to send ticket for order_id=%s user_id=%s', order.id, user.id)
 ```
 
@@ -142,7 +149,11 @@ def backfill(apps, schema_editor):
         order.code_upper = order.code.upper()
         order.save()
 
-# Good: idempotent, batched, targets only rows needing update
+# Good: idempotent, batched, targets only rows needing update.
+# Note: Django migrations default to `atomic = True`, so SQL batching alone
+# still runs in one transaction on PostgreSQL unless `atomic = False` is set.
+from django.db import migrations, transaction
+
 def backfill(apps, schema_editor):
     Order = apps.get_model('base', 'Order')
     batch = []
@@ -150,10 +161,16 @@ def backfill(apps, schema_editor):
         order.code_upper = order.code.upper()
         batch.append(order)
         if len(batch) >= 1000:
-            Order.objects.bulk_update(batch, ['code_upper'])
+            with transaction.atomic():
+                Order.objects.bulk_update(batch, ['code_upper'])
             batch.clear()
     if batch:
-        Order.objects.bulk_update(batch, ['code_upper'])
+        with transaction.atomic():
+            Order.objects.bulk_update(batch, ['code_upper'])
+
+class Migration(migrations.Migration):
+    atomic = False
+    ...
 ```
 
 ### i18n / `django.pot`
@@ -231,10 +248,10 @@ Eventyay does not commit a Sourcery config file. When configuring Sourcery in it
 1. Require `django_scopes.scope(event=event)` for event-owned ORM queries and flag N+1 queries.
 2. Flag logs that expose PII/secrets, use eager f-strings, wrap exceptions in `str()`, or format exceptions inside `logger.exception()`.
 3. Treat Django migrations strictly: flag broken/ghost migrations, un-migrated model diffs, metadata-only migrations, and non-idempotent/unbatched data migrations.
-4. Enforce i18n hygiene: gettext/`{% trans %}`/`$t()` for user-facing strings, `django.pot` only (updated via `make localegen`), never commit `locale/en/LC_MESSAGES/*.po`.
+4. Enforce i18n hygiene: gettext/`{% trans %}`/`$t()` for user-facing strings, `django.pot` for Django/shared UI and `djangojs.pot` for JS strings (updated via `make localegen`), never commit `locale/en/LC_MESSAGES/*.po`.
 5. Flag jQuery, inline scripts, inline CSS, `!important`, fragile `.closest(...)` selectors, and generic `Error` replacement in `ky`/fetch handlers.
 6. Require `eventyay.*` imports only, top-level imports, and specific exception types.
-7. Require user-flow-first tests under `app/tests/stable/` with flow-based naming; flag DRY violations, unnecessary new files, missing authz checks, and unrelated PR changes.
+7. Require user-flow-first Django pytest tests under `app/tests/stable/` (and workflow-helper tests under `.github/scripts/`) with flow-based naming; flag DRY violations, unnecessary new files for small additive changes, missing authz checks, and unrelated PR changes.
 
 ## 13. Providing Actionable Feedback
 

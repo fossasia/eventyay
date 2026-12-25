@@ -12,7 +12,7 @@ Import statements should be placed at the top of the file, not inside functions,
 
 - Never log PII or organizer-critical secrets (emails, phone numbers, tokens, cookies, API keys, webhook secrets, payment instrument data, or raw request/response bodies). Prefer opaque IDs (`user_id`, `order_id`, `event_id`, job/request IDs) and include enough structured context to diagnose failures in production.
 
-- When a logging message needs to be constructed from multiple parts or variables, do not use f-strings or any method that builds the string before passing it to the logger. Instead, use the logger's built-in string interpolation feature. For example, use `logger.info('User %s has logged in', username)` instead of `logger.info(f"User {username} has logged in")`. This avoids wasting computation when the log level does not match.
+- When a logging message needs to be constructed from multiple parts or variables, do not use f-strings or any method that builds the string before passing it to the logger. Instead, use the logger's built-in string interpolation feature. For example, use `logger.info('User %s has logged in', user_id)` instead of `logger.info(f"User {user_id} has logged in")`. This avoids wasting computation when the log level does not match.
 
 - Avoid catching generic exceptions such as `Exception` or `BaseException`. Instead, catch specific exceptions that you expect to handle. This exposes errors originating from developer mistakes early, allowing us to fix them.
 
