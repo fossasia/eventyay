@@ -957,7 +957,7 @@ class TestShowAcceptedPubliclyEndToEnd:
 
     @pytest.mark.django_db
     def test_private_talk_testmode_direct_pages_allow_organizers(
-        self, client, orga_client, event
+        self, client, orga_client, event, room
     ):
         with scope(event=event):
             sub_type = SubmissionType.objects.create(event=event, name="Talk")
@@ -976,6 +976,11 @@ class TestShowAcceptedPubliclyEndToEnd:
             submission.speakers.add(speaker)
             submission.accept()
             submission.confirm()
+            slot = event.wip_schedule.talks.get(submission=submission)
+            slot.room = room
+            slot.start = event.datetime_from
+            slot.end = event.datetime_from + dt.timedelta(minutes=30)
+            slot.save()
             profile, _ = SpeakerProfile.objects.get_or_create(event=event, user=speaker)
 
             event.talks_published = True
