@@ -112,7 +112,7 @@ Treat tests as executable documentation of real user journeys:
 
 * **DRY Violations**: Flag copy-pasted logic that belongs in a shared helper/service, duplicated validation, and repeated magic strings/config.
 * **Complexity & Dead Code**: Flag unnecessary complexity, dead code, and speculative abstractions.
-* **Unnecessary New Files**: Do not create new files for functionality unless genuinely necessary for the functionality itself or clear separation of concerns; prefer extending the existing appropriate module.
+* **Unnecessary New Files**: For small additive changes, do not create new files unless genuinely necessary for the functionality itself or clear separation of concerns; prefer extending the existing appropriate module.
 * **Weak Assertions**: Flag missing tests for changed behavior or tests that do not assert the specific risk being fixed.
 * **Structure & Scope**: Flag unclear naming, God modules/functions, and PRs that mix unrelated concerns.
 * **Security Basics**: Enforce authz/permissions on new endpoints, safe defaults, and zero secret leakage.
