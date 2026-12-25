@@ -1,3 +1,4 @@
+from html.parser import HTMLParser
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -8,6 +9,37 @@ from django.test import override_settings
 from eventyay.common.mail import mail_send_task
 
 
+class _ElementInspector(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.styles_by_tag = {}
+        self.style_tag_count = 0
+        self.style_tag_content = []
+        self._in_style = False
+
+    def handle_starttag(self, tag, attrs):
+        attr_map = dict(attrs)
+        if tag == 'style':
+            self.style_tag_count += 1
+            self._in_style = True
+        if 'style' in attr_map:
+            self.styles_by_tag.setdefault(tag, []).append(attr_map['style'])
+
+    def handle_endtag(self, tag):
+        if tag == 'style':
+            self._in_style = False
+
+    def handle_data(self, data):
+        if self._in_style:
+            self.style_tag_content.append(data)
+
+
+def _inspect_html(html):
+    parser = _ElementInspector()
+    parser.feed(html)
+    return parser
+
+
 def test_css_inline_inlines_styles_and_preserves_media_queries():
     html = (
         '<html><head><style>'
@@ -15,9 +47,11 @@ def test_css_inline_inlines_styles_and_preserves_media_queries():
         '@media (max-width: 600px) { p { font-size: 14px; } }'
         '</style></head><body><p>Hello</p></body></html>'
     )
-    result = css_inline.inline(html)
-    assert 'color: #123456;' in result
-    assert '@media (max-width: 600px)' in result
+    parsed = _inspect_html(css_inline.inline(html))
+    assert parsed.styles_by_tag.get('p')
+    assert any('color: #123456' in style for style in parsed.styles_by_tag['p'])
+    assert parsed.style_tag_count == 1
+    assert '@media (max-width: 600px)' in ''.join(parsed.style_tag_content)
 
 
 def test_css_inliner_inline_strips_style_tags():
@@ -28,14 +62,14 @@ def test_css_inliner_inline_strips_style_tags():
         '</style></head><body><h1>Title</h1></body></html>'
     )
     inliner = css_inline.CSSInliner(style_tags='inline', keep_uninlined_css='none')
-    result = inliner.inline(html)
-    assert 'color: #abcdef;' in result
-    assert '<style' not in result
+    parsed = _inspect_html(inliner.inline(html))
+    assert parsed.styles_by_tag.get('h1')
+    assert any('color: #abcdef' in style for style in parsed.styles_by_tag['h1'])
+    assert parsed.style_tag_count == 0
 
 
 @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
-def test_common_mail_send_task_inlines_html_without_style_tags():
-    django_mail.outbox.clear()
+def test_common_mail_send_task_inlines_html_without_style_tags(mailoutbox):
     html = '<html><head><style>p { color: #224466; }</style></head><body><p>Body</p></body></html>'
     fake_settings = SimpleNamespace(settings=SimpleNamespace(mail_from='noreply@example.com'))
     with (
@@ -48,10 +82,12 @@ def test_common_mail_send_task_inlines_html_without_style_tags():
             body='Body',
             html=html,
         )
-    assert len(django_mail.outbox) == 1
-    alternatives = django_mail.outbox[0].alternatives
+    assert len(mailoutbox) == 1
+    alternatives = mailoutbox[0].alternatives
     assert len(alternatives) == 1
     html_body, mimetype = alternatives[0]
     assert mimetype == 'text/html'
-    assert 'color: #224466;' in html_body
-    assert '<style' not in html_body
+    parsed = _inspect_html(html_body)
+    assert parsed.styles_by_tag.get('p')
+    assert any('color: #224466' in style for style in parsed.styles_by_tag['p'])
+    assert parsed.style_tag_count == 0
