@@ -51,7 +51,7 @@
           <div class='field-help'>
             <ul class='password-rules-list'>
               {% for rule in password_rules %}
-                <li{% if rule.key %} data-password-rule='{{ rule.key }}'{% endif %}{% if rule.min_length is not none %} data-min-length='{{ rule.min_length }}'{% endif %}{% if rule.max_similarity is not none %} data-max-similarity='{{ rule.max_similarity }}'{% endif %}{% if rule.user_attributes %} data-user-attributes='{{ rule.user_attributes|join(",") }}'{% endif %}>{{ rule.help_text }}</li>
+                <li{% if rule.key %} data-password-rule='{{ rule.key }}'{% endif %}{% if rule.min_length is not none %} data-min-length='{{ rule.min_length }}'{% endif %}{% if rule.max_similarity is not none %} data-max-similarity='{{ rule.max_similarity }}'{% endif %}{% if rule.user_attributes is not none %} data-user-attributes='{{ rule.user_attributes|join(",") }}'{% endif %}>{{ rule.help_text }}</li>
               {% endfor %}
             </ul>
           </div>

@@ -155,7 +155,7 @@ class SignupPasswordRule(TypedDict):
     help_text: str
     min_length: int | None
     max_similarity: float | None
-    user_attributes: tuple[str, ...]
+    user_attributes: tuple[str, ...] | None
 
 
 def get_signup_password_rules() -> tuple[SignupPasswordRule, ...]:
@@ -164,16 +164,16 @@ def get_signup_password_rules() -> tuple[SignupPasswordRule, ...]:
         key: PasswordRuleKey | None = None
         min_length: int | None = None
         max_similarity: float | None = None
-        user_attributes: tuple[str, ...] = ()
+        user_attributes: tuple[str, ...] | None = None
 
-        if isinstance(validator, UserAttributeSimilarityValidator):
+        if type(validator) is UserAttributeSimilarityValidator:
             key = 'similarity'
             max_similarity = validator.max_similarity
             user_attributes = tuple(validator.user_attributes)
-        elif isinstance(validator, MinimumLengthValidator):
+        elif type(validator) is MinimumLengthValidator:
             key = 'min_length'
             min_length = validator.min_length
-        elif isinstance(validator, NumericPasswordValidator):
+        elif type(validator) is NumericPasswordValidator:
             key = 'numeric'
 
         rules.append(

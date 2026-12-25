@@ -135,6 +135,9 @@ test('isNotTooSimilarToAttributes matches Django UserAttributeSimilarityValidato
   assert.equal(isNotTooSimilarToAttributes('müller', ['müller@example.com']), false)
   assert.equal(isNotTooSimilarToAttributes('x' + '12345678901234567890', ['x@example.com']), true)
   assert.equal(isNotTooSimilarToAttributes('johndoe1', ['other@example.com', 'johndoe']), false)
+  // Python 3.12 treats non-underscore Pc punctuation (e.g. U+203F) as \W, but keeps '_'.
+  assert.equal(isNotTooSimilarToAttributes('foo1', ['foo\u203fbar@example.com']), false)
+  assert.equal(isNotTooSimilarToAttributes('foo1', ['foo_bar@example.com']), true)
 })
 
 test('initPasswordRules leaves blank passwords unchecked and server-only rules neutral', () => {
@@ -205,4 +208,17 @@ test('initPasswordRules handles prefilled values, reordered rules, custom thresh
   fullnameInput.value = 'abcdefg123456'
   fullnameInput.dispatchEvent('input')
   assert.equal(similarityItem.classList.contains('is-satisfied'), false)
+})
+
+test('initPasswordRules treats empty data-user-attributes as no attributes instead of falling back to defaults', () => {
+  const { root, ruleItems } = createMockSignupRoot({
+    email: 'alice@example.com',
+    password: 'alice123',
+    rules: [{ passwordRule: 'similarity', maxSimilarity: '0.7', userAttributes: '' }],
+  })
+
+  initPasswordRules(root)
+  const [similarityItem] = ruleItems
+
+  assert.equal(similarityItem.classList.contains('is-satisfied'), true)
 })

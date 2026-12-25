@@ -2,8 +2,8 @@ const DEFAULT_MIN_LENGTH = 8
 const DEFAULT_MAX_SIMILARITY = 0.7
 const DEFAULT_USER_ATTRIBUTES = ['username', 'first_name', 'last_name', 'email']
 
-// Matches Python 3 Unicode-aware re.split(r'\W+', ...).
-const NON_WORD_RE = /[^\p{L}\p{N}\p{Pc}]+/u
+// Matches Python 3 Unicode-aware re.split(r'\W+', ...): letters, numbers, and ASCII '_'.
+const NON_WORD_RE = /[^\p{L}\p{N}_]+/u
 
 // Matches Python 3.12 str.isdigit(): all \p{Nd} decimal digits plus all
 // 128 code points with Numeric_Type=Digit in Unicode category No.
@@ -88,7 +88,8 @@ function parseNumberAttribute(rawValue, fallback) {
 }
 
 function parseAttributeNames(rawValue) {
-  if (!rawValue) return DEFAULT_USER_ATTRIBUTES
+  if (rawValue === undefined) return DEFAULT_USER_ATTRIBUTES
+  if (rawValue === '') return []
   return rawValue
     .split(',')
     .map((name) => name.trim())

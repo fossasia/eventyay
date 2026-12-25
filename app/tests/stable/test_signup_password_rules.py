@@ -1,12 +1,29 @@
+import shutil
+import subprocess
+from pathlib import Path
+
 import pytest
 from bs4 import BeautifulSoup
-from django.contrib.auth.password_validation import get_default_password_validators
+from django.contrib.auth.password_validation import (
+    MinimumLengthValidator,
+    UserAttributeSimilarityValidator,
+    get_default_password_validators,
+)
 from django.urls import reverse
 
 from eventyay.base.models import User
 
 
 pytestmark = pytest.mark.django_db
+
+
+class CustomMinimumLengthValidator(MinimumLengthValidator):
+    pass
+
+
+class CustomSimilarityValidator(UserAttributeSimilarityValidator):
+    pass
+
 
 PRODUCTION_PASSWORD_VALIDATORS = (
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
@@ -155,3 +172,56 @@ def test_signup_accepts_valid_password(client, settings):
 
     assert response.status_code == 302
     assert User.objects.filter(email='alice.smith@example.com').exists()
+
+
+def test_signup_custom_validator_subclasses_stay_server_only(client, settings):
+    settings.AUTH_PASSWORD_VALIDATORS = (
+        {'NAME': f'{__name__}.CustomMinimumLengthValidator'},
+        {'NAME': f'{__name__}.CustomSimilarityValidator'},
+    )
+
+    response = client.get(reverse('account_signup'))
+
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    rules_list = soup.select_one('ul.password-rules-list')
+    assert rules_list is not None
+
+    items = rules_list.find_all('li')
+    expected_help_texts = [validator.get_help_text() for validator in get_default_password_validators()]
+    assert [item.get_text(strip=True) for item in items] == expected_help_texts
+    assert [_rule_attrs(item) for item in items] == [{}, {}]
+
+
+def test_signup_similarity_validator_with_empty_user_attributes_renders_empty_attr(client, settings):
+    settings.AUTH_PASSWORD_VALIDATORS = (
+        {
+            'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
+            'OPTIONS': {'user_attributes': ()},
+        },
+    )
+
+    response = client.get(reverse('account_signup'))
+
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    rules_list = soup.select_one('ul.password-rules-list')
+    assert rules_list is not None
+
+    items = rules_list.find_all('li')
+    assert [_rule_attrs(item) for item in items] == [
+        {
+            'data-password-rule': 'similarity',
+            'data-max-similarity': '0.7',
+            'data-user-attributes': '',
+        }
+    ]
+
+
+def test_password_rules_js_unit_tests():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed')
+    test_file = Path(__file__).with_name('test_signup_password_rules.mjs')
+    proc = subprocess.run([node, '--test', str(test_file)], check=True, capture_output=True, text=True)
+    assert proc.returncode == 0
