@@ -5,12 +5,24 @@ import pytest
 from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from django.apps import apps
 from django.contrib import messages
+from django.core.cache import cache
 from django.db import connection, connections, transaction
-from django.test import Client
+from django.test import Client, override_settings
 from django.urls import reverse
+from django_scopes import scope
 
 from eventyay.base.models import User
+from eventyay.base.services.user import _account_hash_cache_key, refresh_account_hash_cache
 from eventyay.eventyay_common.services.email import EMAIL_UNAVAILABLE, lock_email
+from eventyay.eventyay_common.utils import encode_email
+
+
+LOCMEM_CACHE = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'account-email-concurrency-tests',
+    }
+}
 
 
 def post_email_claim(client: Client, url: str, data: dict[str, str]) -> list[str]:
@@ -24,19 +36,32 @@ def post_email_claim(client: Client, url: str, data: dict[str, str]) -> list[str
         connections.close_all()
 
 
-def wait_for_email_lock(request: Future[list[str]], expected_waiters: int) -> None:
+def wait_for_email_lock(
+    request: Future[list[str]] | Future[None], expected_waiters: int, *, lock_type: str = 'advisory'
+) -> None:
     deadline = monotonic() + 10
     with connection.cursor() as cursor:
         while monotonic() < deadline:
             if wait([request], timeout=0.01).done:
                 pytest.fail(f'Request finished without waiting for the email lock (errors={request.result()})')
             cursor.execute(
-                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
-                'AND pg_backend_pid() = ANY(pg_blocking_pids(pid))'
+                'SELECT count(*) FROM pg_locks WHERE locktype = %s AND NOT granted '
+                'AND pg_backend_pid() = ANY(pg_blocking_pids(pid))',
+                [lock_type],
             )
             if cursor.fetchone()[0] == expected_waiters:
                 return
     pytest.fail(f'Expected {expected_waiters} requests waiting for the email lock')
+
+
+def save_email_change(user: User, email: str) -> None:
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout = '15s'")
+        user.email = email
+        user.save(update_fields=['email'])
+    finally:
+        connections.close_all()
 
 
 @pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL advisory locks.')
@@ -81,3 +106,38 @@ def test_confirmation_and_primary_change_cannot_claim_the_same_email(settings, m
     expected = email if winner == 'primary' else 'change@example.com'
     assert changer.email == changer.emailaddress_set.get(primary=True).email == expected
     assert not changer.emailaddress_set.filter(verified=True).exists()
+
+
+@pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row locks.')
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+@pytest.mark.parametrize('promote', [False, True])
+@override_settings(CACHES=LOCMEM_CACHE)
+def test_overlapping_email_changes_do_not_leave_intermediate_cached(mocker, event, promote):
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
+    cache.clear()
+    email_a, email_b, email_c = 'a@example.com', 'b@example.com', 'c@example.com'
+    key_a = _account_hash_cache_key(encode_email(email_a))
+    key_b = _account_hash_cache_key(encode_email(email_b))
+    key_c = _account_hash_cache_key(encode_email(email_c))
+
+    with scope(event=event):
+        user = User.objects.create_user(email=email_a, event=event if promote else None)
+        writer_c = User.objects.get(pk=user.pk)
+    assert (cache.get(key_a) is None) == promote
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with transaction.atomic():
+            user.email = email_b
+            user.event = None
+            user.save(update_fields=['event', 'email'] if promote else ['email'])
+            second_write = executor.submit(save_email_change, writer_c, email_c)
+            wait_for_email_lock(second_write, 1, lock_type='transactionid')
+            # Model the first refresh winning the race to publish B before C commits.
+            refresh_account_hash_cache(email_b)
+        second_write.result(timeout=10)
+
+    user.refresh_from_db()
+    assert user.email == email_c
+    assert cache.get(key_a) is None
+    assert cache.get(key_b) is None
+    assert cache.get(key_c) == {'email': email_c, 'wikimedia_username': ''}

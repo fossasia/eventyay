@@ -4,6 +4,7 @@ import pytest
 from django.apps import apps
 from django.core.cache import cache, caches
 from django.db import DatabaseError, transaction
+from django_scopes import scope
 from redis.exceptions import RedisError
 
 from eventyay.base.models import User
@@ -131,6 +132,38 @@ def test_refresh_skips_missing_account(mocker):
     publish = mocker.patch('eventyay.base.services.user.refresh_account_hash_cache')
     refresh_account_hash_cache_for_user(-1, using='default')
     publish.assert_not_called()
+
+
+def test_username_only_save_uses_stored_account_fields(user, event, django_capture_on_commit_callbacks):
+    email = user.email
+    user.email = None
+    user.event = event
+    user.wikimedia_username = 'UpdatedWiki'
+    with django_capture_on_commit_callbacks(execute=True):
+        user.save(update_fields=['wikimedia_username'])
+
+    assert cache.get(_account_hash_cache_key(encode_email(email))) == {
+        'email': email,
+        'wikimedia_username': 'UpdatedWiki',
+    }
+
+
+def test_account_cache_tracks_changes_to_event_membership(user, event, django_capture_on_commit_callbacks):
+    token = encode_email(user.email)
+    key = _account_hash_cache_key(token)
+    with django_capture_on_commit_callbacks(execute=True):
+        resolve_account_fields_by_token_ids([token])
+    assert cache.get(key)['email'] == user.email
+
+    with scope(event=event), django_capture_on_commit_callbacks(execute=True):
+        user.event = event
+        user.save(update_fields=['event'])
+    assert cache.get(key) is None
+
+    with scope(event=event), django_capture_on_commit_callbacks(execute=True):
+        user.event = None
+        user.save(update_fields=['event_id'])
+    assert cache.get(key)['email'] == user.email
 
 
 @pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])

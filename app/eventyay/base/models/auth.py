@@ -6,6 +6,7 @@ import logging
 import os
 import time
 import uuid
+from contextlib import nullcontext
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
@@ -22,7 +23,7 @@ from django.contrib.auth.models import (
 from django.contrib.auth.tokens import default_token_generator
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.db.models import JSONField, Q, Value
 from django.db.models.functions import Cast, Coalesce, Concat, Lower, NullIf, Trim
 from django.http import HttpRequest
@@ -494,12 +495,10 @@ class User(
         }
 
     def save(self, *args, **kwargs):
-        # In some flows (e.g., anonymous/kiosk or external auth), users can be created
-        # without an email. Guard against calling lower() on None.
-        if self.email:
-            self.email = self.email.lower()
         is_new = not self.pk
         update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            update_fields = kwargs['update_fields'] = set(update_fields)
 
         # Invalidate avatar_url / profile_picture_url cache if images might have changed
         if not is_new:
@@ -510,38 +509,9 @@ class User(
                 if 'profile_picture_url' in self.__dict__:
                     del self.__dict__['profile_picture_url']
 
-        # Platform accounts back Video JWT uids via email hash. Refresh cached
-        # hash→account entries when identity fields change (or on create, so a
-        # prior negative miss cannot hide a newly registered account).
-        account_hash_refresh = False
-        replaced_email = ''
-        if self.event_id is None:
-            identity_fields = ('email', 'wikimedia_username')
-            touches_identity = update_fields is None or any(
-                field in update_fields for field in identity_fields
-            )
-            if touches_identity:
-                new_email = (self.email or '').strip()
-                new_wiki = (self.wikimedia_username or '').strip()
-                if is_new:
-                    account_hash_refresh = bool(new_email)
-                else:
-                    old = (
-                        type(self)
-                        .objects.filter(pk=self.pk)
-                        .values_list('email', 'wikimedia_username')
-                        .first()
-                    )
-                    if old:
-                        old_email = (old[0] or '').strip()
-                        old_wiki = (old[1] or '').strip()
-                        if old_email != new_email or old_wiki != new_wiki:
-                            replaced_email = old_email
-                            account_hash_refresh = bool(new_email)
-
         should_invalidate_avatar_caches = not is_new and (
             update_fields is None
-            or {'avatar', 'avatar_thumbnail', 'avatar_thumbnail_tiny'} & set(update_fields)
+            or {'avatar', 'avatar_thumbnail', 'avatar_thumbnail_tiny'} & update_fields
         )
         if update_fields is None and not self._state.adding and not kwargs.get('force_insert'):
             # An unrelated full save must not put deleted image names back in the row.
@@ -549,12 +519,39 @@ class User(
                 field for field, value in self.account_photo_state().items()
                 if self._saved_account_photo.get(field) == value
             }
-            kwargs['update_fields'] = {
+            update_fields = kwargs['update_fields'] = {
                 field.attname for field in self._meta.concrete_fields
                 if not field.primary_key and not field.generated and field.attname in self.__dict__
                 and field.attname not in unchanged_photo_fields
             }
-        super().save(*args, **kwargs)
+
+        if (update_fields is None or 'email' in update_fields) and self.email:
+            self.email = self.email.lower()
+
+        # Determine the account type after locking. Another save can change it while we wait.
+        touches_identity = update_fields is None or not update_fields.isdisjoint(
+            {'email', 'wikimedia_username', 'event', 'event_id'}
+        )
+        lock_identity = touches_identity and self.pk is not None and not kwargs.get('force_insert')
+        using = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        kwargs['using'] = using
+        with transaction.atomic(using=using) if lock_identity else nullcontext():
+            previous = None
+            if lock_identity:
+                stored = (
+                    type(self)
+                    .objects.using(using)
+                    .select_for_update()
+                    .filter(pk=self.pk)
+                    .values_list('event_id', 'email', 'wikimedia_username')
+                    .first()
+                )
+                if stored is not None and stored[0] is None:
+                    previous = stored[1:]
+            super().save(*args, **kwargs)
+            if touches_identity:
+                self._schedule_account_cache_update(previous, update_fields)
+
         saved_fields = kwargs.get('update_fields')
         self._saved_account_photo.update(
             (field, value) for field, value in self.account_photo_state().items()
@@ -564,14 +561,6 @@ class User(
             from eventyay.common.image import invalidate_speaker_avatar_caches
 
             invalidate_speaker_avatar_caches(self)
-        if replaced_email or account_hash_refresh:
-            from eventyay.base.services.user import update_account_hash_after_commit
-
-            using = self._state.db
-            transaction.on_commit(
-                partial(update_account_hash_after_commit, self.pk, using=using, replaced_email=replaced_email),
-                using=using,
-            )
         if is_new and self.email:  # only create notifications if an email-backed account
             self.notification_settings.create(
                 action_type='eventyay.event.order.refund.requested',
@@ -579,6 +568,34 @@ class User(
                 method='mail',
                 enabled=True,
             )
+
+    def _schedule_account_cache_update(
+        self, previous: tuple[str | None, str | None] | None, fields: set[str] | None
+    ) -> None:
+        from eventyay.base.services.user import update_account_hash_after_commit
+
+        # Only fields included in a partial save can change the stored identity.
+        writes_event = fields is None or not fields.isdisjoint({'event', 'event_id'})
+        writes_email = fields is None or 'email' in fields
+        writes_wiki = fields is None or 'wikimedia_username' in fields
+        is_account = self.event_id is None if writes_event else previous is not None
+        old_email, old_wiki = previous or ('', '')
+        old_email = (old_email or '').strip()
+        if previous is None:
+            changed = is_account and (not writes_email or bool(self.email))
+        elif not is_account:
+            changed = bool(old_email)
+        else:
+            changed = (writes_email and (self.email or '').strip() != old_email) or (
+                writes_wiki and (self.wikimedia_username or '').strip() != (old_wiki or '').strip()
+            )
+        if not changed:
+            return
+        using = self._state.db
+        transaction.on_commit(
+            partial(update_account_hash_after_commit, self.pk, using=using, replaced_email=old_email),
+            using=using,
+        )
 
     def __str__(self):
         # Ensure __str__ always returns a string. In some flows (anon/kiosk/external),
