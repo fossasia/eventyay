@@ -1005,6 +1005,19 @@ DEFAULT_SETTINGS = {
             help_text=_("If disabled, the event's start and end date will be displayed without the time of day."),
         ),
     },
+    'announcements_enabled': {
+        'default': 'False',
+        'type': bool,
+        'serializer_class': serializers.BooleanField,
+        'form_class': forms.BooleanField,
+        'form_kwargs': dict(
+            label=_('Enable announcements'),
+            help_text=_(
+                'Allow organizers to publish announcements across public event pages and send browser '
+                'notifications to registered attendees who have enabled notifications.'
+            ),
+        ),
+    },
     'hide_sold_out': {
         'default': 'False',
         'type': bool,
@@ -2769,6 +2782,18 @@ Your {event} team"""
             widget_kwargs={'attrs': {'placeholder': _('Live Video')}},
             required=False,
         ),
+    },
+    'platform_name_locales': {
+        'default': [],
+        'type': list,
+    },
+    'platform_name': {
+        'default': '',
+        'type': LazyI18nString,
+    },
+    'platform_icon': {
+        'default': None,
+        'type': File,
     },
     'seo_homepage_title': {
         'default': '',
