@@ -1,0 +1,110 @@
+{% extends 'orga/base.html' %}
+
+{% load i18n %}
+
+{% block extra_title %}{% if has_any_sessions %}{% translate 'Remove speaker details' %}{% else %}{% translate 'Confirm deletion' %}{% endif %} :: {% endblock extra_title %}
+
+{% block content %}
+  {% if has_any_sessions %}
+    <h2>{% translate 'Remove speaker details' %}</h2>
+    <hr>
+    <p><strong>{{ speaker_name }}</strong></p>
+    <div class="alert alert-warning" role="alert">
+      {% if has_linked_sessions %}
+        {% blocktranslate trimmed count counter=linked_sessions|length with name=speaker_name %}
+          {{ name }} is a speaker in {{ counter }} session and cannot be deleted completely while linked to it.
+          Remove them from the session first (session › Speakers tab) to delete the speaker profile completely,
+          or remove their speaker details now to clear their personal information while keeping the session and schedule intact.
+        {% plural %}
+          {{ name }} is a speaker in {{ counter }} sessions and cannot be deleted completely while linked to them.
+          Remove them from those sessions first (session › Speakers tab) to delete the speaker profile completely,
+          or remove their speaker details now to clear their personal information while keeping the sessions and schedule intact.
+        {% endblocktranslate %}
+      {% else %}
+        {% blocktranslate trimmed with name=speaker_name %}
+          {{ name }} is still linked to draft or deleted sessions at this event and cannot be deleted completely.
+          You can remove their speaker details now to clear their personal information while keeping those session links intact.
+        {% endblocktranslate %}
+      {% endif %}
+    </div>
+
+    {% if has_linked_sessions %}
+      <div class="linked-sessions mb-4">
+        <h3 class="h5 mb-3">
+          {% blocktranslate count counter=linked_sessions|length %}
+            {{ counter }} linked session
+          {% plural %}
+            {{ counter }} linked sessions
+          {% endblocktranslate %}
+        </h3>
+        <div class="list-group">
+          {% for session in linked_sessions %}
+            <a href="{{ session.submission_url }}" class="list-group-item list-group-item-action">
+              <div class="d-flex w-100 justify-content-between align-items-baseline">
+                <span>
+                  <span class="font-weight-bold">{{ session.title }}</span>
+                  {% include 'cfp/event/fragment_state.html' with state=session.state as_badge=True %}
+                </span>
+                <small class="text-muted ml-3">{{ session.code }}</small>
+              </div>
+              <div class="text-muted small mt-1">
+                {% if session.speakers %}
+                  <span class="mr-3">
+                    <i class="fa fa-user" aria-hidden="true"></i>
+                    {{ session.speakers }}
+                  </span>
+                {% endif %}
+                {% if session.when %}
+                  <span>
+                    <i class="fa fa-clock-o" aria-hidden="true"></i>
+                    {{ session.when }}
+                  </span>
+                {% else %}
+                  <span>{% translate 'Not scheduled yet' %}</span>
+                {% endif %}
+              </div>
+            </a>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="profile_id" value="{{ profile.pk }}">
+      <div class="submit-group">
+        <a href="{{ back_url }}" class="btn btn-lg btn-outline-info">
+          {{ phrases.base.back_button }}
+        </a>
+        <button type="submit" name="action" value="remove_details" class="btn btn-lg btn-danger">
+          <i class="fa fa-trash" aria-hidden="true"></i>
+          {% translate 'Remove speaker details' %}
+        </button>
+      </div>
+    </form>
+  {% else %}
+    <h2>{% translate 'Confirm deletion' %}</h2>
+    <hr>
+    <p><strong>{{ speaker_name }}</strong></p>
+    <p>
+      {% blocktranslate trimmed with name=speaker_name %}
+        This removes the speaker profile of {{ name }} for this event: biography, photo, featured status,
+        arrival status, social links, and speaker-question answers. Their user account and other events
+        are not deleted. This action cannot be undone!
+      {% endblocktranslate %}
+    </p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="profile_id" value="{{ profile.pk }}">
+      <div class="submit-group">
+        <a href="{{ back_url }}" class="btn btn-lg btn-outline-info">
+          {{ phrases.base.back_button }}
+        </a>
+        <button type="submit" name="action" value="delete_profile" class="btn btn-lg btn-danger">
+          <i class="fa fa-trash" aria-hidden="true"></i>
+          {% translate 'Delete speaker' %}
+        </button>
+      </div>
+    </form>
+  {% endif %}
+{% endblock content %}

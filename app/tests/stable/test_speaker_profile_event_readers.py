@@ -392,13 +392,13 @@ def test_removed_profile_shows_placeholder_and_no_photo(speaker, event, released
         data = released_schedule.build_data()
 
     assert profile.get_display_name() == 'Removed speaker'
-    assert profile.public_name is None
+    assert profile.public_name == 'Removed speaker'
     assert profile.get_photo_url() == ''
     assert not profile.has_photo
     assert submission.display_speaker_names == 'Removed speaker'
     assert 'Test User' not in submission.display_speaker_names
     schedule_speaker = next(item for item in data['speakers'] if item['code'] == speaker.code)
-    assert schedule_speaker['name'] is None
+    assert schedule_speaker['name'] == 'Removed speaker'
     assert schedule_speaker['avatar'] is None
 
 
