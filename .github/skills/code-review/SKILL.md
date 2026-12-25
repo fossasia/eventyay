@@ -112,6 +112,7 @@ Treat tests as executable documentation of real user journeys:
 
 * **DRY Violations**: Flag copy-pasted logic that belongs in a shared helper/service, duplicated validation, and repeated magic strings/config.
 * **Complexity & Dead Code**: Flag unnecessary complexity, dead code, and speculative abstractions.
+* **Unnecessary New Files**: Do not create new files for functionality unless genuinely necessary for the functionality itself or clear separation of concerns; prefer extending the existing appropriate module.
 * **Weak Assertions**: Flag missing tests for changed behavior or tests that do not assert the specific risk being fixed.
 * **Structure & Scope**: Flag unclear naming, God modules/functions, and PRs that mix unrelated concerns.
 * **Security Basics**: Enforce authz/permissions on new endpoints, safe defaults, and zero secret leakage.
@@ -233,7 +234,7 @@ Eventyay does not commit a Sourcery config file. When configuring Sourcery in it
 4. Enforce i18n hygiene: gettext/`{% trans %}`/`$t()` for user-facing strings, `django.pot` only (updated via `make localegen`), never commit `locale/en/LC_MESSAGES/*.po`.
 5. Flag jQuery, inline scripts, inline CSS, `!important`, fragile `.closest(...)` selectors, and generic `Error` replacement in `ky`/fetch handlers.
 6. Require `eventyay.*` imports only, top-level imports, and specific exception types.
-7. Require user-flow-first tests under `app/tests/stable/` with flow-based naming; flag DRY violations, missing authz checks, and unrelated PR changes.
+7. Require user-flow-first tests under `app/tests/stable/` with flow-based naming; flag DRY violations, unnecessary new files, missing authz checks, and unrelated PR changes.
 
 ## 13. Providing Actionable Feedback
 
