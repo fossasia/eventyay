@@ -13,6 +13,7 @@ from i18nfield.strings import LazyI18nString
 from eventyay.base.models import Event, Organizer, OrganizerFollower, SubmissionStates, User
 from eventyay.base.models.page import Page
 from eventyay.base.settings import GlobalSettingsObject
+from eventyay.common.branding import get_platform_branding_for_request
 from eventyay.common.permissions import is_admin_mode_active
 from eventyay.common.views.mixins import PaginationMixin
 from eventyay.eventyay_common.navigation import get_global_navigation
@@ -152,8 +153,10 @@ class StartPageView(TemplateView):
 
 def _common_base_context(request):
     """Return shared context variables for the three dedicated event-list views."""
+    settings_obj = GlobalSettingsObject().settings
+    platform_name = get_platform_branding_for_request(request)['name']
     ctx = {
-        'site_name': settings.INSTANCE_NAME,
+        'site_name': platform_name,
         'staff_session': is_admin_mode_active(request),
     }
     ctx['nav_items'] = get_global_navigation(request) if request.user.is_authenticated else []
@@ -166,7 +169,6 @@ def _common_base_context(request):
         link_in_footer=True,
     )
 
-    settings_obj = GlobalSettingsObject().settings
     ctx['global_settings'] = settings_obj
     header_image = settings_obj.get('startpage_header_image', as_type=str, default='')
     if header_image.startswith('file://'):
@@ -179,7 +181,7 @@ def _common_base_context(request):
         as_type=LazyI18nString,
         default='',
     )
-    ctx['startpage_header_text'] = header_text or settings.INSTANCE_NAME
+    ctx['startpage_header_text'] = header_text or platform_name
     return ctx
 
 
