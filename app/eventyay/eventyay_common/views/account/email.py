@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models import User
+from eventyay.eventyay_common.forms.email import AddAccountEmailForm
 
 from .common import AccountMenuMixIn
 
@@ -15,6 +16,7 @@ from .common import AccountMenuMixIn
 # The removal of email addresses is still handled by allauth's internal flows.
 class EmailAddressManagementView(LoginRequiredMixin, AccountMenuMixIn, EmailView):
     template_name = 'eventyay_common/account/email-management.html'
+    form_class = AddAccountEmailForm
 
     def post(self, request, *args, **kwargs):
         if (

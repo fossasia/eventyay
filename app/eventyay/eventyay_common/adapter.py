@@ -2,6 +2,7 @@ import time
 from urllib.parse import urlencode
 
 from allauth.account.adapter import DefaultAccountAdapter
+from allauth.account.models import EmailAddress
 from allauth.core import context
 from allauth.core.exceptions import ImmediateHttpResponse
 from django.conf import settings
@@ -13,10 +14,17 @@ from pydantic import ValidationError
 
 from eventyay.base.auth import SPAM_ACCOUNT_ERROR, get_auth_backends
 from eventyay.common.consts import KEY_LAST_FORCE_LOGIN, KEY_LONG_SESSION, KEY_SOCIAL_KEEP_LOGGED_IN
+from eventyay.eventyay_common.services.email import EMAIL_UNAVAILABLE, is_primary_email_elsewhere
 from eventyay.plugins.socialauth.schemas.oauth2_params import OAuth2Params
 
 
 class CustomAccountAdapter(DefaultAccountAdapter):
+    def confirm_email(self, request: HttpRequest, email_address: EmailAddress) -> bool:
+        if is_primary_email_elsewhere(email_address.email, email_address.user_id):
+            messages.error(request, EMAIL_UNAVAILABLE)
+            return False
+        return super().confirm_email(request, email_address)
+
     def is_open_for_signup(self, request: HttpRequest) -> bool:
         pretix_auth_backends = get_auth_backends()
         return settings.EVENTYAY_REGISTRATION and 'native' in pretix_auth_backends
