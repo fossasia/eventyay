@@ -1,6 +1,7 @@
 import logging
 import urllib
 
+from allauth.account.models import EmailAddress
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -665,6 +666,24 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
     template_name = 'cfp/event/invitation.html'
     context_object_name = 'submission'
 
+    @cached_property
+    def has_confirmed_email(self):
+        """People can log in without confirming their email, so a matching
+        address alone doesn't prove that an invitation is theirs."""
+        user = self.request.user
+        return EmailAddress.objects.filter(user=user, email__iexact=user.email, verified=True).exists()
+
+    def refuse_link(self):
+        if self.has_confirmed_email:
+            message = _('This invitation link is invalid or has expired.')
+        else:
+            message = _(
+                'This invitation link is invalid or has expired. If you were invited by email, '
+                'please confirm your email address in your account settings, then open the link again.'
+            )
+        messages.error(self.request, message)
+        return redirect(self.request.event.urls.user)
+
     def link_is_valid(self, submission, token):
         """Whether ``token`` lets the current user use the invite page.
 
@@ -672,15 +691,14 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
         the link, so an older link stops working for people without an
         invitation.
 
-        Someone with a pending invitation to this proposal can always use the
-        page, whatever token is in the URL: the invitation itself is what
-        authorises them, and the token only lets people without one join.
-        That keeps invitation emails sent before a rotation working.
+        Someone with a pending invitation can still use an older link if they
+        have confirmed their email address. That keeps invitation emails sent
+        before a rotation working.
         """
         if submission.invitation_token and submission.invitation_token.lower() == token.lower():
             return True
         user = self.request.user
-        if not user.is_authenticated:
+        if not user.is_authenticated or not self.has_confirmed_email:
             return False
         with scope(event=submission.event):
             return submission.speaker_invitations.filter(
@@ -720,8 +738,7 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
             submission = Submission.objects.get(code__iexact=kwargs['code'])
             token = kwargs.get('invitation') or self.kwargs.get('invitation')
             if token and not self.link_is_valid(submission, token):
-                messages.error(request, _('This invitation link is invalid or has expired.'))
-                return redirect(request.event.urls.user)
+                return self.refuse_link()
             user_invites = submission.speaker_invitations.filter(
                 models.Q(email__iexact=request.user.email) | models.Q(user=request.user)
             )
@@ -771,8 +788,7 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
             locked_submission = type(submission).all_objects.select_for_update().get(pk=submission.pk)
             token = kwargs.get('invitation') or self.kwargs.get('invitation')
             if token and not self.link_is_valid(locked_submission, token):
-                messages.error(self.request, _('This invitation link is invalid or has expired.'))
-                return redirect(self.request.event.urls.user)
+                return self.refuse_link()
 
             matching_invitations = list(
                 locked_submission.speaker_invitations.select_for_update().filter(

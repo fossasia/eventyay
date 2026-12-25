@@ -1,6 +1,8 @@
 import pytest
+from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from django.core import mail as djmail
 from django.test import Client
+from django.urls import reverse
 from django_scopes import scope
 
 from eventyay.base.models import (
@@ -16,6 +18,12 @@ from eventyay.base.services import talkimport
 from eventyay.orga.views.submission import SubmissionStateChange
 
 
+def _create_confirmed_user(email):
+    person = User.objects.create_user(email=email, password='test-pass-123')
+    EmailAddress.objects.create(user=person, email=email, verified=True, primary=True)
+    return person
+
+
 @pytest.fixture
 def confirmed_session(db, event, user):
     """A confirmed session with two speakers: ``user`` (lead) and a co-speaker who joined by invitation."""
@@ -29,7 +37,7 @@ def confirmed_session(db, event, user):
             content_locale='en',
         )
         submission.speakers.add(user)
-        co_speaker = User.objects.create_user(email='co@example.org', password='co-pass-123')
+        co_speaker = _create_confirmed_user('co@example.org')
         invitation = submission.send_invite(to=co_speaker.email, _from=user)
         invitation.accept(user=co_speaker)
         submission.speakers.add(co_speaker)
@@ -78,7 +86,7 @@ def test_pending_invitee_can_still_accept_old_link_after_another_speaker_is_remo
     client, event, user, confirmed_session
 ):
     submission, co_speaker, old_link = confirmed_session
-    pending = User.objects.create_user(email='pending@example.org', password='pending-pass-123')
+    pending = _create_confirmed_user('pending@example.org')
     with scope(event=event):
         submission.send_invite(to=pending.email, _from=user)
         submission.remove_speaker(co_speaker)
@@ -127,18 +135,67 @@ def _with_token(link, token, current_token):
 
 
 @pytest.mark.django_db
-def test_pending_invitee_can_accept_with_any_token(client, event, user, confirmed_session):
-    """A pending invitation is what lets someone join; the token in the URL
-    only matters for people without one."""
+def test_unconfirmed_account_with_an_invited_email_cannot_join_with_wrong_token(event, user, confirmed_session):
+    """Anyone can sign up with an invited email and log in without confirming it,
+    so the email alone must not replace the token."""
     submission, _co_speaker, old_link = confirmed_session
+    with scope(event=event):
+        submission.send_invite(to='victim@example.org', _from=user)
+    garbage_link = _with_token(old_link, 'notarealtoken', submission.invitation_token)
+    password = 'unique-password-776!'
+    client = Client()
+    client.post(
+        reverse('account_signup'),
+        {'email': 'victim@example.org', 'password1': password, 'password2': password},
+        secure=True,
+    )
+    impostor = User.objects.get(email='victim@example.org')
+    address = EmailAddress.objects.get(user=impostor)
+    assert not address.verified
+    client.post(reverse('auth.login'), {'email': 'victim@example.org', 'password': password}, secure=True)
+    assert int(client.session['_auth_user_id']) == impostor.pk
+
+    response = client.post(garbage_link, secure=True, follow=True)
+
+    assert CONFIRM_EMAIL in _messages(response)
+    assert not _is_speaker(event, submission, impostor)
+
+    # Confirming the email proves the invitation is theirs.
+    client.post(reverse('account_confirm_email', args=[EmailConfirmationHMAC(address).key]), secure=True)
+    client.force_login(impostor)
+    client.post(garbage_link, secure=True)
+    assert _is_speaker(event, submission, impostor)
+
+
+@pytest.mark.django_db
+def test_unconfirmed_invitee_needs_the_current_link_after_a_removal(client, event, user, confirmed_session):
+    submission, co_speaker, old_link = confirmed_session
     pending = User.objects.create_user(email='pending@example.org', password='pending-pass-123')
     with scope(event=event):
         submission.send_invite(to=pending.email, _from=user)
-    garbage_link = _with_token(old_link, 'notarealtoken', submission.invitation_token)
+        submission.remove_speaker(co_speaker)
+        submission.refresh_from_db()
 
-    _accept(client, pending, garbage_link)
+    _accept(client, pending, old_link)
+    assert not _is_speaker(event, submission, pending)
 
+    _accept(client, pending, submission.urls.accept_invitation)
     assert _is_speaker(event, submission, pending)
+
+
+@pytest.mark.django_db
+def test_confirming_another_address_does_not_count(client, event, user, confirmed_session):
+    submission, co_speaker, old_link = confirmed_session
+    pending = User.objects.create_user(email='pending@example.org', password='pending-pass-123')
+    EmailAddress.objects.create(user=pending, email=pending.email, verified=False, primary=True)
+    EmailAddress.objects.create(user=pending, email='other@example.org', verified=True)
+    with scope(event=event):
+        submission.send_invite(to=pending.email, _from=user)
+        submission.remove_speaker(co_speaker)
+
+    _accept(client, pending, old_link)
+
+    assert not _is_speaker(event, submission, pending)
 
 
 @pytest.mark.django_db
@@ -329,6 +386,10 @@ def test_pending_accept_from_stale_copy_uses_current_slot_count(event, user):
 # End-to-end: the same flows driven only through the real organiser and speaker views.
 
 INVALID_LINK = 'This invitation link is invalid or has expired.'
+CONFIRM_EMAIL = (
+    'This invitation link is invalid or has expired. If you were invited by email, '
+    'please confirm your email address in your account settings, then open the link again.'
+)
 
 
 @pytest.fixture
@@ -424,7 +485,7 @@ def test_organiser_removal_through_ui_end_to_end(event, user, orga_user, confirm
     removal, and works again for the removed speaker once re-invited."""
     submission, co_speaker, old_link = confirmed_session
     lead = _client_for(user)
-    pending = User.objects.create_user(email='pending@example.org', password='pending-pass-123')
+    pending = _create_confirmed_user('pending@example.org')
     invite_mail = _invite_through_speaker_ui(lead, submission, pending.email)
     assert old_link in invite_mail
 
