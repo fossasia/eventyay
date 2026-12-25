@@ -3942,7 +3942,7 @@ wheels = [
 
 [[package]]
 name = "vobject"
-version = "0.9.12"
+version = "0.9.13"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "python-dateutil" },
@@ -3950,9 +3950,9 @@ dependencies = [
     { name = "six" },
     { name = "tzdata" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/64/18/9bc4bb4b4e63d944fe5a534d5ecc4ef71951f3e4bfcde8b49f7d3e2a4d40/vobject-0.9.12.tar.gz", hash = "sha256:60f5f173521cf755449e30d2bbcddfaaf6424d40e6d70ce37e2d0d00147b694e", size = 1232737, upload-time = "2026-12-07T22:32:41.685Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ed/1a/54232320647d3bcaa3cecbd10878ee8c2da4fc4c4be07c4bdec4b37a8ad7/vobject-0.9.13.tar.gz", hash = "sha256:e8b94c3bd3e77ba8cf8f4f3cd98528be88602910e7370345fb70517b73620008", size = 1235071, upload-time = "2026-12-21T04:14:05.217Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/28/58/a0f0604547ead2a77d710cc19efad92a448396af611bc53305e8adfae8c9/vobject-0.9.12-py2.py3-none-any.whl", hash = "sha256:47c043daae3bf7a11170ab8c2e5a5f96379fd44fa6dc9a3ecf36e69fb853592e", size = 55959, upload-time = "2026-12-07T22:32:38.159Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/61/3157f8881e8508f7254d45cc373907b369fda25e302e5a26b61da0494b9f/vobject-0.9.13-py2.py3-none-any.whl", hash = "sha256:63cf3d8ff8b8b59ade359006009e9de40b8bc8cc622b2187f4f08e0909b7ddde", size = 56504, upload-time = "2026-12-21T04:13:59.752Z" },
 ]
 
 [[package]]
