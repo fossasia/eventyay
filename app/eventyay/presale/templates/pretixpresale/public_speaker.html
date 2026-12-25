@@ -1,0 +1,36 @@
+{% extends 'pretixpresale/startpage_base.html' %}
+{% load i18n rich_text %}
+
+{% block meta_tags %}
+  <meta name='title' content='{{ speaker.fullname|default:_("Speaker") }}'>
+{% endblock %}
+
+{% block content %}
+  <section class='startpage-events content-header'>
+    {% with photo=speaker.default_speaker_photo_url %}
+      {% if photo %}
+        <img src='{{ photo }}' width='160' alt=''>
+      {% endif %}
+    {% endwith %}
+    <h1>{{ speaker.fullname|default:_("Speaker") }}</h1>
+    {% if speaker.default_job_title or speaker.default_organization %}
+      <p>
+        {{ speaker.default_job_title|default:'' }}{% if speaker.default_job_title and speaker.default_organization %},{% endif %}
+        {{ speaker.default_organization|default:'' }}
+      </p>
+    {% endif %}
+    {% if speaker.default_biography %}
+      <div class='rich-text'>{{ speaker.default_biography|rich_text }}</div>
+    {% endif %}
+  </section>
+  {% for event, sessions in appearances %}
+    <section class='startpage-events content-header'>
+      <h2><a href='{{ event.urls.base }}'>{{ event.name }}</a></h2>
+      <ul>
+        {% for session in sessions %}
+          <li><a href='{{ session.urls.public }}'>{{ session.title }}</a></li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endfor %}
+{% endblock %}
