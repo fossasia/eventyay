@@ -1080,7 +1080,7 @@ the eventyay robot"""
         self.set_password(new_password)
         self.pw_reset_token = None
         self.pw_reset_time = None
-        self.save()
+        self.save(update_fields=['password', 'pw_reset_token', 'pw_reset_time'])
 
         context = {
             'name': self.fullname or '',

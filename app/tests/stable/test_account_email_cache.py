@@ -50,6 +50,7 @@ def test_login_change_publishes_identity_only_on_commit(user, mocker, django_cap
         original = resolve_account_fields_by_token_ids([old_token, new_token])
     assert set(original) == {old_token}
     enqueue = mocker.patch('eventyay.common.mail.mail_send_task.apply_async')
+    invalidate_avatars = mocker.patch('eventyay.common.image.invalidate_speaker_avatar_caches')
     form = LoginInfoForm(
         user=user,
         data={
@@ -72,6 +73,7 @@ def test_login_change_publishes_identity_only_on_commit(user, mocker, django_cap
         assert cache.get(new_key) == _EMAIL_HASH_CACHE_MISS
 
     enqueue.assert_called_once()
+    invalidate_avatars.assert_not_called()
     user.refresh_from_db()
     if queue_fails:
         assert user.email == old_email
