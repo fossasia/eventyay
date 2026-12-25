@@ -432,3 +432,31 @@ def test_organizer_password_change_preserves_a_concurrent_email_change(user, log
     user.refresh_from_db()
     assert user.email == 'changed-elsewhere@example.com'
     assert user.check_password(login_data['password'])
+
+
+def test_user_full_save_retries_after_generated_code_collision(user):
+    existing = User.objects.create_user(email='existing@example.com')
+    user.code = existing.code
+    user.email = 'updated@example.com'
+    user.save()
+
+    user.refresh_from_db()
+    assert user.code and user.code != existing.code
+    assert user.email == 'updated@example.com'
+
+
+def test_user_full_save_propagates_duplicate_email_without_retrying_code(user, mocker):
+    existing = User.objects.create_user(email='existing@example.com')
+    original_email = user.email
+    original_code = user.code
+    assign_code = mocker.spy(User, 'assign_code')
+
+    user.email = existing.email
+    with pytest.raises(IntegrityError):
+        user.save()
+
+    assert assign_code.call_count == 0
+    assert user.code == original_code
+    user.refresh_from_db()
+    assert user.email == original_email
+    assert user.code == original_code

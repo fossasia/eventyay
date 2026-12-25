@@ -1,10 +1,11 @@
 import json
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, connections, models, router, transaction
 from django.utils.crypto import get_random_string
 from django.utils.functional import cached_property
 from django_scopes import ScopedManager, scopes_disabled
+from psycopg.errors import UniqueViolation
 from rules.contrib.models import RulesModelBase, RulesModelMixin
 
 from eventyay.base.operational_logging import emit_logged_action
@@ -285,26 +286,45 @@ class GenerateCode:
         length = length or cls._code_length
         return get_random_string(length=length, allowed_chars=cls._code_charset)
 
-    def assign_code(self, length=None):
+    def assign_code(self, length=None, *, using: str | None = None):
         length = length or self._code_length
         while True:
             code = self.generate_code(length=length)
             with scopes_disabled():
-                if not self.__class__.objects.filter(**{f'{self._code_property}__iexact': code}).exists():
+                if not type(self).objects.using(using).filter(**{f'{self._code_property}__iexact': code}).exists():
                     setattr(self, self._code_property, code)
                     return
 
+    def is_code_conflict(self, exc: IntegrityError, using: str) -> bool:
+        cause = exc.__cause__
+        if not isinstance(cause, UniqueViolation) or cause.diag.table_name != self._meta.db_table:
+            return False
+        # Some models have a composite code constraint, others have several unique fields.
+        connection = connections[using]
+        with connection.cursor() as cursor:
+            constraints = connection.introspection.get_constraints(cursor, self._meta.db_table)
+        constraint = constraints.get(cause.diag.constraint_name)
+        column = self._meta.get_field(self._code_property).column
+        return bool(constraint and constraint['unique'] and column in constraint['columns'])
+
     def save(self, *args, **kwargs):
-        # It’s super duper unlikely for this to fail, but let’s add a short
-        # stupid retry loop regardless
-        for _ in range(3):
-            if not getattr(self, self._code_property, None):
-                self.assign_code()
-            try:
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            kwargs['update_fields'] = tuple(update_fields)
+            if self._code_property not in kwargs['update_fields']:
                 return super().save(*args, **kwargs)
-            except IntegrityError:
-                update_fields = kwargs.get('update_fields')
-                if update_fields is not None and self._code_property not in update_fields:
+
+        using = kwargs.get('using') or router.db_for_write(type(self), instance=self)
+        kwargs['using'] = using
+        for attempt in range(3):
+            if not getattr(self, self._code_property, None):
+                self.assign_code(using=using)
+            try:
+                # Roll back a collision before the retry queries the enclosing transaction.
+                with transaction.atomic(using=using) if not transaction.get_autocommit(using) else nullcontext():
+                    return super().save(*args, **kwargs)
+            except IntegrityError as exc:
+                if attempt == 2 or not self.is_code_conflict(exc, using):
                     raise
                 setattr(self, self._code_property, None)
 
