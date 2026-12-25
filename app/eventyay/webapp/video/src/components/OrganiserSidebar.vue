@@ -466,7 +466,7 @@ export default {
 
 	+below('m')
 		z-index: 150
-		width: min(260px, 85vw)
+		width: 250px
 		box-shadow: 2px 0 5px rgba(0, 0, 0, 0.2)
 		transform: translateX(-100%)
 		&.sidebar-mobile-open

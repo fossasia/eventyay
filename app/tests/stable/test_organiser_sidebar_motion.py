@@ -17,6 +17,8 @@ TICKETS_HOVER = ROOT / 'static/pretixcontrol/css/sidebar-hover.css'
 TICKETS_JS = ROOT / 'static/pretixcontrol/js/sb-admin-2.js'
 TALKS_CSS = ROOT / 'static/orga/css/_layout.css'
 TALKS_JS = ROOT / 'static/orga/js/sidebar.js'
+STARTPAGE_SCSS = ROOT / 'static/pretixpresale/scss/startpage.scss'
+STARTPAGE_JS = ROOT / 'static/pretixpresale/js/startpage-sidebar.js'
 
 
 def rule_body(css, selector):
@@ -115,3 +117,35 @@ def test_tickets_sidebar_pages_load_the_motion_styles(base):
     # eventyay_common/base.html renders the Tickets event home.
     template = next(ROOT.glob(f'*/templates/{base}')).read_text()
     assert 'pretixcontrol/css/sidebar-hover.css' in template
+
+
+def test_phone_drawers_use_250px_width():
+    video_mobile = VIDEO_SIDEBAR.read_text().split("+below('m')", 1)[1]
+    assert 'width: 250px' in video_mobile.splitlines()[2]
+    assert 'width: 250px;' in rule_body(TICKETS_HOVER.read_text(), 'body.sidebar-minimized .sidebar')
+    talks_css = TALKS_CSS.read_text()
+    talks_phone = talks_css[talks_css.index('@media (max-width: 768px) {\n  aside.sidebar') :]
+    assert 'width: 250px;' in rule_body(talks_phone, 'aside.sidebar')
+
+
+def test_talks_phone_drawer_has_shadow():
+    talks_css = TALKS_CSS.read_text()
+    talks_phone = talks_css[talks_css.index('@media (max-width: 768px) {\n  aside.sidebar') :]
+    assert 'box-shadow: 2px 0 5px rgba(0, 0, 0, 0.2);' in rule_body(talks_phone, 'aside.sidebar')
+    assert 'box-shadow: -2px 0 5px rgba(0, 0, 0, 0.2);' in rule_body(talks_phone, 'html.rtl aside.sidebar')
+
+
+@pytest.mark.parametrize(('css_path', 'script_path'), [(TICKETS_HOVER, TICKETS_JS), (TALKS_CSS, TALKS_JS)])
+def test_phone_drawers_have_dimmed_backdrop(css_path, script_path):
+    css = css_path.read_text()
+    assert '.sidebar-backdrop' in css
+    assert 'background-color: rgba(0, 0, 0, 0.4);' in css
+    assert 'display: none !important;' in css
+    assert 'sidebar-backdrop' in script_path.read_text()
+
+
+def test_startpage_backdrop_matches_tint_and_fade():
+    scss = STARTPAGE_SCSS.read_text()
+    assert 'background-color: rgba(0, 0, 0, 0.4);' in rule_body(scss, '.startpage-sidebar-backdrop')
+    assert 'opacity 0.2s' in scss
+    assert 'backdrop.hidden' not in STARTPAGE_JS.read_text()

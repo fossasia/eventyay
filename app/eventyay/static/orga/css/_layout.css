@@ -2957,6 +2957,7 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
     margin-top: 0;
     height: calc(100vh - var(--navbar-height));
     width: 250px;
+    box-shadow: 2px 0 5px rgba(0, 0, 0, 0.2);
     z-index: 600;
     /* Off-canvas drawer: slides in like the Video sidebar. Hidden
        links stay out of the tab order while it is closed. */
@@ -2972,6 +2973,7 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
   /* In RTL the drawer sits on the right, so it leaves to the right. */
   html.rtl aside.sidebar {
     transform: translateX(100%);
+    box-shadow: -2px 0 5px rgba(0, 0, 0, 0.2);
   }
 
   html.rtl aside.sidebar.sidebar-uncollapsed {
@@ -2997,6 +2999,37 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
   aside.sidebar #nav-search .arrow {
     display: flex;
   }
+
+  .sidebar-backdrop {
+    position: fixed;
+    top: var(--navbar-height, 50px);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: rgba(0, 0, 0, 0.4);
+    z-index: 590;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  aside.sidebar.sidebar-uncollapsed ~ .sidebar-backdrop {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+}
+
+@media (min-width: 769px) {
+  .sidebar-backdrop {
+    display: none !important;
+  }
+}
+
+@media print {
+  .sidebar-backdrop {
+    display: none !important;
+  }
 }
 
 @media (max-width: 768px) and (prefers-reduced-motion: no-preference) {
@@ -3005,6 +3038,14 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
   }
 
   aside.sidebar.sidebar-motion.sidebar-uncollapsed {
+    transition-delay: 0s;
+  }
+
+  aside.sidebar.sidebar-motion ~ .sidebar-backdrop {
+    transition: opacity 0.2s, visibility 0s linear 0.2s;
+  }
+
+  aside.sidebar.sidebar-motion.sidebar-uncollapsed ~ .sidebar-backdrop {
     transition-delay: 0s;
   }
 }
