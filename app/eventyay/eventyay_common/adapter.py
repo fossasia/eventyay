@@ -111,6 +111,8 @@ class CustomAccountAdapter(DefaultAccountAdapter):
         if commit and email:
             with transaction.atomic():
                 acquire_email_claim_lock(email)
+                if is_email_claimed_by_other_user(email, getattr(user, 'pk', None)):
+                    raise self.validation_error('email_taken')
                 return super().save_user(request, user, form, commit=commit)
         return super().save_user(request, user, form, commit=commit)
 

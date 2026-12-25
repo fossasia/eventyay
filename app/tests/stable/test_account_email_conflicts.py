@@ -6,10 +6,10 @@ from django.db import IntegrityError, connection, transaction
 from django.urls import reverse
 from django_scopes import scope
 
-from eventyay.base.models import OrganizerRequest, User
+from eventyay.base.models import OrganizerRequest, SpeakerProfile, SubmissionType, User
 from eventyay.base.services.email_claims import acquire_email_claim_lock
 from eventyay.base.services.organizer_requests import review_request
-from eventyay.base.services.talkimport import _upsert_session_speaker
+from eventyay.base.services.talkimport import _import_submission_row, _upsert_session_speaker
 from eventyay.person.forms.profile import SpeakerProfileForm
 
 
@@ -342,3 +342,122 @@ def test_organizer_request_review_reuses_owner_of_verified_secondary_email():
     )
     assert reviewed.user == alice
     assert reviewed.new_account is False
+
+
+def test_import_submission_row_acquires_speaker_email_locks_in_sorted_order(event, mocker):
+    with scope(event=event, organizer=event.organizer):
+        SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+    locked_emails = []
+    mocker.patch('eventyay.base.services.talkimport.acquire_email_claim_lock', side_effect=locked_emails.append)
+
+    with scope(event=event, organizer=event.organizer):
+        _import_submission_row(
+            event,
+            {'title': 'csv:title', 'linked_speakers': 'csv:linked_speakers', 'speakers': 'csv:speakers'},
+            {
+                'title': 'Lock Order Session',
+                'linked_speakers': 'zoe@example.com, amy@example.com',
+                'speakers': 'Zoe, Amy',
+            },
+            acting_user=None,
+        )
+
+    assert locked_emails[:2] == ['amy@example.com', 'zoe@example.com']
+
+
+def test_signup_rechecks_claimed_email_in_save_user_and_shows_form_error(client, mocker):
+    _alice = _create_user('alice@example.com', verified=False)
+    mocker.patch('allauth.account.forms.SignupForm.clean_email', return_value='alice@example.com')
+
+    response = client.post(
+        reverse('account_signup'),
+        {
+            'email': 'alice@example.com',
+            'password1': 'unique-password-999!',
+            'password2': 'unique-password-999!',
+        },
+        secure=True,
+    )
+
+    assert response.status_code == 200
+    assert 'A user is already registered with this email address.' in response.content.decode()
+    assert User.objects.filter(email='alice@example.com').count() == 1
+
+
+def test_action_primary_locks_user_before_email_claim_lock(client, mocker):
+    bob = _create_user('bob@example.com', verified=False)
+    EmailAddress.objects.create(user=bob, email='bob-alt@example.com', verified=True, primary=False)
+    events = []
+    orig_select_for_update = User.objects.select_for_update
+
+    def track_select_for_update(*args, **kwargs):
+        events.append('user_select_for_update')
+        return orig_select_for_update(*args, **kwargs)
+
+    mocker.patch.object(User.objects, 'select_for_update', side_effect=track_select_for_update)
+    mocker.patch(
+        'eventyay.eventyay_common.views.account.email.acquire_email_claim_lock',
+        side_effect=lambda email: events.append(f'email_lock:{email}'),
+    )
+
+    client.force_login(bob)
+    response = client.post(
+        reverse('eventyay_common:account.email'),
+        {'email': 'bob-alt@example.com', 'action_primary': ''},
+        secure=True,
+    )
+
+    assert response.status_code == 302
+    assert events == ['user_select_for_update', 'email_lock:bob-alt@example.com']
+
+
+def test_orga_speaker_detail_handles_save_time_email_claimed_error(client, event, mocker):
+    orga = User.objects.create_user(email='orga@example.com', password='test-password-123!', is_superuser=True)
+    speaker = _create_user('speaker@example.com', verified=True)
+    _alice = _create_user('alice@example.com', verified=False)
+    with scope(event=event, organizer=event.organizer):
+        SpeakerProfile.objects.create(user=speaker, event=event, display_name='Speaker')
+
+    mocker.patch(
+        'eventyay.person.forms.profile.is_email_claimed_by_other_user',
+        side_effect=[False, True],
+    )
+    client.force_login(orga)
+    url = reverse(
+        'orga:speakers.edit',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'code': speaker.code},
+    )
+    response = client.post(
+        url,
+        {'fullname': 'Speaker', 'email': 'alice@example.com'},
+        secure=True,
+    )
+
+    assert response.status_code == 200
+    assert response.context['form'].errors['email']
+    speaker.refresh_from_db()
+    assert speaker.email == 'speaker@example.com'
+
+
+def test_orga_speaker_create_handles_save_time_email_claimed_error(client, event, mocker):
+    orga = User.objects.create_user(email='orga2@example.com', password='test-password-123!', is_superuser=True)
+    _alice = _create_user('alice@example.com', verified=False)
+
+    mocker.patch(
+        'eventyay.person.forms.profile.is_email_claimed_by_other_user',
+        side_effect=[False, True],
+    )
+    client.force_login(orga)
+    url = reverse(
+        'orga:speakers.create',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    response = client.post(
+        url,
+        {'speaker-fullname': 'New Speaker', 'speaker-email': 'alice@example.com'},
+        secure=True,
+    )
+
+    assert response.status_code == 200
+    assert response.context['form'].errors['email']
+    assert User.objects.filter(email='alice@example.com').count() == 1

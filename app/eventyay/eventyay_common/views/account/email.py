@@ -91,10 +91,10 @@ class EmailAddressManagementView(LoginRequiredMixin, AccountMenuMixIn, EmailView
 
     @transaction.atomic
     def _action_primary(self, request, *args, **kwargs):
+        User.objects.select_for_update().only('pk').get(pk=request.user.pk)
         email_address = self._get_email_address(request)
         if email_address is not None:
             acquire_email_claim_lock(email_address.email)
-        User.objects.select_for_update().only('pk').get(pk=request.user.pk)
         rejected = self._reject_claimed_email(request)
         if rejected is not None:
             return rejected

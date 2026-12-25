@@ -201,7 +201,11 @@ class SignupView(_SignupView):
             self.request.session[KEY_SIGNUP_KEEP_LOGGED_IN] = True
         else:
             self.request.session.pop(KEY_SIGNUP_KEEP_LOGGED_IN, None)
-        return super().form_valid(form)
+        try:
+            return super().form_valid(form)
+        except forms.ValidationError as exc:
+            form.add_error('email', exc)
+            return self.form_invalid(form)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)

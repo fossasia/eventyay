@@ -747,7 +747,7 @@ class SpeakerProfileForm(
                 if email:
                     acquire_email_claim_lock(email)
                     if is_email_claimed_by_other_user(email, self.user.pk):
-                        raise ValidationError(get_email_address_error())
+                        raise ValidationError(get_email_address_error(), code='email_claimed')
                 self.user.email = email
                 self.user.save(update_fields=['email'])
         if 'fullname' in self.user_fields:

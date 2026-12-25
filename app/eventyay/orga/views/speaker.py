@@ -688,12 +688,17 @@ class SpeakerCreate(
                         return self.form_invalid(form)
 
             try:
-                # Nested atomic creates a savepoint so IntegrityError does not abort
+                # Nested atomic creates a savepoint so IntegrityError/ValidationError does not abort
                 # the outer transaction before form_invalid re-queries for the response.
                 with transaction.atomic():
                     self.object = form.save()
             except IntegrityError:
                 form.add_error('email', forms.ValidationError(get_email_address_error()))
+                return self.form_invalid(form)
+            except forms.ValidationError as exc:
+                if exc.code != 'email_claimed':
+                    raise
+                form.add_error('email', exc)
                 return self.form_invalid(form)
 
             user = self.object.user
@@ -881,7 +886,14 @@ class SpeakerDetail(SpeakerSessionMixin, SpeakerSocialLinksMixin, SpeakerViewMix
             if session_options is None:
                 return self.form_invalid(form)
             add_session, existing_sessions = session_options
-            result = super().form_valid(form)
+            try:
+                with transaction.atomic():
+                    result = super().form_valid(form)
+            except forms.ValidationError as exc:
+                if exc.code != 'email_claimed':
+                    raise
+                form.add_error('email', exc)
+                return self.form_invalid(form)
             self.save_social_media_formset(self.profile)
             if form.has_changed():
                 form.instance.log_action('eventyay.user.profile.update', person=self.request.user, orga=True)

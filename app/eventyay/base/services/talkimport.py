@@ -1728,6 +1728,15 @@ def _import_submission_row(event, settings, record, acting_user, speaker_cache=N
             if speaker_cache is None:
                 speaker_cache = {}
             speaker_pairs = _zip_speaker_refs_and_names(linked_speakers, speakers_val)
+            speaker_emails = sorted(
+                {
+                    normalized
+                    for speaker_ref, _speaker_name in speaker_pairs
+                    if (normalized := _normalize_email_address(speaker_ref.strip()) if speaker_ref else '')
+                }
+            )
+            for speaker_email in speaker_emails:
+                acquire_email_claim_lock(speaker_email)
             for speaker_ref, speaker_name in speaker_pairs:
                 cache_key = _speaker_cache_key(speaker_ref, speaker_name)
                 if not cache_key:
