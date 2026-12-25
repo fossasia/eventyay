@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from rest_framework.serializers import ModelSerializer
 from rest_framework.settings import api_settings
 
-from eventyay.api.versions import get_api_version_from_request, get_serializer_by_version
+from eventyay.api.versions import LEGACY, get_api_version_from_request, get_serializer_by_version
 from eventyay.base.models import Answer, SpeakerProfile, User
 from eventyay.base.models.question import TalkQuestionTarget
 from eventyay.base.services.stale_cache import (
@@ -22,6 +22,8 @@ from eventyay.base.services.stale_cache import (
     api_locale_key,
     get_cached_catalog_list,
 )
+from eventyay.talk_rules.agenda import early_public_submissions, is_early_speakers_page_open
+from eventyay.talk_rules.submission import can_list_submissions
 
 
 class ApiVersionException(exceptions.APIException):
@@ -85,6 +87,31 @@ class PretalxViewSetMixin:
 
     def check_expanded_fields(self, *args):
         return [arg for arg in args if is_expanded(self.request, arg)]
+
+
+class EarlySpeakersReadMixin:
+    """Let the public early speaker and session pages load their public fields.
+
+    Applies to single objects only: lists keep following the public schedule.
+    Callers who may see non-public submission data keep their own querysets.
+    """
+
+    @cached_property
+    def is_early_public_read(self) -> bool:
+        return bool(
+            self.event
+            and self.action == 'retrieve'
+            and self.api_version != LEGACY
+            and not can_list_submissions(self.request, self.event)
+            and is_early_speakers_page_open(self.event)
+        )
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context['early_public_read'] = self.is_early_public_read
+        if self.is_early_public_read:
+            context['submissions'] = early_public_submissions(self.event).select_related('event')
+        return context
 
 
 class WriteRulesMixin:

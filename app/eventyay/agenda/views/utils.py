@@ -529,7 +529,7 @@ def _empty_widget_schedule_meta(event, *, speakers_list_public=False):
         'timezone': event.timezone,
         'event_start': event.date_from.isoformat(),
         'event_end': event.date_to.isoformat(),
-        'content_locales': event.content_locales,
+        'content_locales': event.content_locales if speaker_public_content_locale_enabled(event) else [],
         'speakers_list_public': speakers_list_public,
         'feature_flags': event.schedule_client_feature_flags(),
     }
@@ -1172,7 +1172,7 @@ def build_featured_schedule_payload(request: HttpRequest) -> dict:
             include_featured_speaker_metadata=featured,
         )
         if not public_times:
-            _withhold_unpublished_schedule_details(data)
+            _withhold_unpublished_schedule_details(data, event)
     else:
         wip = event.wip_schedule
         if wip and page_codes:
@@ -1183,7 +1183,7 @@ def build_featured_schedule_payload(request: HttpRequest) -> dict:
                 include_featured_speaker_metadata=featured,
                 respect_public_visibility=False,
             )
-            _withhold_unpublished_schedule_details(data)
+            _withhold_unpublished_schedule_details(data, event)
         else:
             data = _empty_featured_schedule_data(event)
 
@@ -1233,7 +1233,7 @@ def _load_pending_speaker_talks(event, user, schedule, speaker_user_codes, *, fe
             respect_public_visibility=False,
         )
     filtered = filter_schedule_data_to_featured_speakers(schedule_data, speaker_user_codes)
-    _withhold_unpublished_schedule_details(filtered)
+    _withhold_unpublished_schedule_details(filtered, event)
     return filtered
 
 
@@ -1283,6 +1283,8 @@ def _empty_featured_schedule_data(event):
         respect_public_visibility=False,
     )
     data['talks'] = []
+    if not speaker_public_content_locale_enabled(event):
+        data['content_locales'] = []
     return data
 
 
@@ -1325,10 +1327,15 @@ def _mark_talk_schedule_pending(talk_data):
     return talk_data
 
 
-def _withhold_unpublished_schedule_details(data):
-    """Remove room and stream metadata from a coming-soon featured payload."""
+def _withhold_unpublished_schedule_details(data, event):
+    """Remove room, stream, and non-public language metadata from a coming-soon payload."""
+    show_content_locale = speaker_public_content_locale_enabled(event)
     for talk in data.get('talks', []):
         _mark_talk_schedule_pending(talk)
+        if not show_content_locale:
+            talk['content_locale'] = ''
+    if not show_content_locale:
+        data['content_locales'] = []
     data['rooms'] = []
     return data
 
@@ -1412,7 +1419,10 @@ def build_pre_agenda_featured_talk_schedule_json(event, user, submission_code):
     featured = include_public_featured_speaker_metadata(user, event)
     data = _empty_featured_schedule_data(event)
     data['rooms'] = []
-    data['talks'] = [_pending_featured_talk_data(submission, event)]
+    talk = _pending_featured_talk_data(submission, event)
+    if event.cfp.public_description:
+        talk['description'] = submission.description
+    data['talks'] = [talk]
     _ensure_schedule_speakers(data, event, featured)
     return serialize_widget_schedule_data(data, event=event)
 

@@ -11,12 +11,17 @@ from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import (
+    Answer,
     Feedback,
     FeedbackReaction,
+    Resource,
     Room,
     SpeakerProfile,
     Submission,
     SubmissionStates,
+    TalkQuestion,
+    TalkQuestionTarget,
+    TalkQuestionVariant,
     TalkSlot,
     Track,
     User,
@@ -430,3 +435,150 @@ def test_reenabling_the_setting_lists_speakers_confirmed_while_it_was_off(client
     early_event.feature_flags[FLAG] = True
     early_event.save()
     assert names(client, early_event) == ['Ada', 'Bob']
+
+
+def open_early(event, submission, *, released):
+    event.talks_published = True
+    event.feature_flags['show_schedule'] = False
+    event.save()
+    if released:
+        place_and_release(event, submission)
+
+
+def api_get(client, event, path, **params):
+    return client.get(f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/{path}/', params)
+
+
+def add_answers(event, target, **owner):
+    for is_public in (True, False):
+        label = 'public' if is_public else 'private'
+        question = TalkQuestion.objects.create(
+            event=event,
+            question=f'{label} question',
+            variant=TalkQuestionVariant.STRING,
+            target=target,
+            is_public=is_public,
+        )
+        Answer.objects.create(question=question, answer=f'{label} answer', **owner)
+
+
+@pytest.mark.parametrize('released', (False, True))
+@pytest.mark.parametrize('is_public', (False, True))
+def test_early_pages_follow_the_public_language_setting(client, early_event, released, is_public):
+    user, submission = add_speaker(early_event, 'Ada')
+    with scope(event=early_event):
+        early_event.cfp.fields['content_locale'] = {'visibility': 'optional', 'public': is_public}
+        early_event.cfp.save()
+    open_early(early_event, submission, released=released)
+
+    for page in (url(early_event, 'speaker', code=user.code), url(early_event, 'talk.detail', slug=submission.code)):
+        data = json.loads(client.get(page).context['schedule_json'])
+        [talk] = data['talks']
+        assert talk['content_locale'] == ('en' if is_public else ''), page
+        assert bool(data['content_locales']) is is_public, page
+
+
+@pytest.mark.parametrize('released', (False, True))
+@pytest.mark.parametrize('is_public', (False, True))
+def test_early_session_api_serves_only_public_fields(client, early_event, released, is_public):
+    ada, submission = add_speaker(early_event, 'Ada')
+    with scope(event=early_event):
+        for field in ('description', 'content_locale', 'slides'):
+            early_event.cfp.fields[field] = {'visibility': 'optional', 'public': is_public}
+        early_event.cfp.save()
+        submission.description = 'Long text'
+        submission.internal_notes = 'Organizer note'
+        submission.save()
+        SpeakerProfile.objects.create(
+            event=early_event, user=ada, biography='Removed bio', removed_at=early_event.datetime_from
+        )
+        Resource.objects.create(submission=submission, link='https://example.com/handout.pdf', description='Handout')
+        Resource.objects.create(
+            submission=submission, link='https://example.com/slides.pdf', description='Slides', kind='slides'
+        )
+        add_answers(early_event, TalkQuestionTarget.SUBMISSION, submission=submission)
+    open_early(early_event, submission, released=released)
+
+    response = api_get(
+        client,
+        early_event,
+        f'submissions/{submission.code}',
+        expand='answers.question,resources,speakers,slots,slots.room',
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert [answer['answer'] for answer in data['answers']] == ['public answer']
+    assert {resource['description'] for resource in data['resources']} == (
+        {'Handout', 'Slides'} if is_public else {'Handout'}
+    )
+    assert data['slots'] == []
+    assert [speaker['biography'] for speaker in data['speakers']] == ['Ada bio']
+    assert ('description' in data) is is_public
+    assert ('content_locale' in data) is is_public
+    for hidden in ('Secret Room', 'Organizer note', 'private answer', 'Removed bio', '@example.com'):
+        assert hidden not in response.text
+
+    page = client.get(url(early_event, 'talk.detail', slug=submission.code))
+    [talk] = json.loads(page.context['schedule_json'])['talks']
+    assert talk['description'] == ('Long text' if is_public else '')
+
+
+@pytest.mark.parametrize('released', (False, True))
+def test_early_speaker_api_serves_only_public_fields(client, early_event, released):
+    ada, submission = add_speaker(early_event, 'Ada')
+    with scope(event=early_event):
+        pending = Submission.objects.create(
+            event=early_event,
+            title='Unconfirmed talk',
+            submission_type=early_event.cfp.default_type,
+            state=SubmissionStates.ACCEPTED,
+        )
+        pending.speakers.add(ada)
+        SpeakerProfile.objects.create(
+            event=early_event, user=ada, biography='Removed bio', removed_at=early_event.datetime_from
+        )
+        add_answers(early_event, TalkQuestionTarget.SPEAKER, person=ada)
+    open_early(early_event, submission, released=released)
+
+    response = api_get(
+        client, early_event, f'speakers/{ada.code}', expand='answers.question,submissions,submissions.slots'
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data['biography'] == 'Ada bio'
+    assert [answer['answer'] for answer in data['answers']] == ['public answer']
+    assert [(session['code'], session['slots']) for session in data['submissions']] == [(submission.code, [])]
+    nested = api_get(client, early_event, f'submissions/{submission.code}', expand='speakers.submissions')
+    [speaker] = nested.json()['speakers']
+    assert [session['code'] for session in speaker['submissions']] == [submission.code]
+    for hidden in ('Secret Room', 'private answer', 'Unconfirmed talk', 'ada@example.com'):
+        assert hidden not in response.text
+        assert hidden not in nested.text
+
+
+def test_early_api_stays_closed_outside_the_early_pages(client, early_event):
+    ada, confirmed = add_speaker(early_event, 'Ada')
+    bob, accepted = add_speaker(early_event, 'Bob', state=SubmissionStates.ACCEPTED)
+    eve, removed = add_speaker(early_event, 'Eve', removed_at=early_event.datetime_from)
+    open_early(early_event, confirmed, released=True)
+
+    def status(path):
+        return api_get(client, early_event, path).status_code
+
+    for submission, speaker in ((accepted, bob), (removed, eve)):
+        assert status(f'submissions/{submission.code}') == 404
+        assert status(f'speakers/{speaker.code}') == 404
+    # Lists keep following the public schedule.
+    assert api_get(client, early_event, 'submissions').json()['results'] == []
+    assert api_get(client, early_event, 'speakers').json()['results'] == []
+
+    assert status(f'submissions/{confirmed.code}') == 200
+    early_event.private_testmode = True
+    early_event.settings.private_testmode_talks = True
+    early_event.save()
+    assert status(f'submissions/{confirmed.code}') == 404
+    early_event.settings.private_testmode_talks = False
+    early_event.feature_flags[FLAG] = False
+    early_event.save()
+    assert status(f'submissions/{confirmed.code}') == 404
+    assert status(f'speakers/{ada.code}') == 404

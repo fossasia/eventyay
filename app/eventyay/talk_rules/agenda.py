@@ -108,6 +108,24 @@ def early_public_speaker_profiles(event):
     return active.filter(user__in=User.objects.filter(submissions__in=confirmed), pk=Subquery(shown_profile))
 
 
+def early_public_submissions(event):
+    """Sessions whose pages are open through the early speakers page.
+
+    Queryset counterpart of ``submission_belongs_to_early_public_speaker``.
+    """
+    # These models import this module while they are being defined.
+    from eventyay.base.models import SpeakerProfile, SubmissionStates, User
+
+    if not is_early_speakers_page_open(event):
+        return event.submissions.none()
+    active = SpeakerProfile.objects.filter(event=event, removed_at__isnull=True)
+    speakers = User.objects.filter(pk__in=active.values('user'))
+    return event.submissions.filter(
+        state=SubmissionStates.CONFIRMED,
+        pk__in=event.submissions.filter(speakers__in=speakers).values('pk'),
+    )
+
+
 def submission_belongs_to_early_public_speaker(submission) -> bool:
     """A confirmed session linked from the early speakers page, shown without date or room."""
     if not submission or not is_early_speakers_page_open(submission.event):
