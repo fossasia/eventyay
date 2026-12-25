@@ -1,20 +1,21 @@
 import logging
 from urllib.parse import quote, urlsplit
 
-from django.conf import settings
 from django import template
+from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.http import QueryDict
 from django.urls import reverse
-
 from django_scopes import scope, scopes_disabled
 
+from eventyay.agenda.views.utils import event_has_public_featured_schedule_talks
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Order, OrderPosition
-from eventyay.common.urls import is_http_url
 from eventyay.common.permissions import is_admin_mode_active, user_has_cfp_submissions
+from eventyay.common.urls import is_http_url
 from eventyay.talk_rules.agenda import (
     accepted_sessions_publicly_visible,
+    can_view_schedule,
     is_agenda_visible,
     is_wip_agenda_url,
     public_speakers_nav_available,
@@ -24,7 +25,7 @@ from eventyay.talk_rules.submission import (
     event_has_featured_submissions,
     show_featured_always,
 )
-from eventyay.agenda.views.utils import event_has_public_featured_schedule_talks
+
 
 register = template.Library()
 logger = logging.getLogger(__name__)
@@ -207,6 +208,9 @@ def can_list_schedule(context, event=None):
             return True
         if user.has_perm('base.list_schedule', event):
             return True
+        if event.private_testmode_talks_enabled:
+            if can_view_schedule(user, event) and event.current_schedule:
+                return True
 
     timetable_public = bool(
         event.talks_published
@@ -229,7 +233,8 @@ def show_public_speakers_list(context, event=None):
     event = event or getattr(request, 'event', None)
     if not request or not event:
         return False
-    return public_speakers_nav_available(AnonymousUser(), event)
+    user = getattr(request, 'user', None) or AnonymousUser()
+    return public_speakers_nav_available(user, event)
 
 
 @register.simple_tag(takes_context=True)

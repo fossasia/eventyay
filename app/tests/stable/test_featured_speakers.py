@@ -1,3 +1,4 @@
+import datetime as dt
 from urllib.parse import urlparse
 
 import pytest
@@ -6,7 +7,7 @@ from django.contrib.messages import get_messages
 from django.urls import reverse
 from django_scopes import scope
 
-from eventyay.base.models import SpeakerProfile
+from eventyay.base.models import SpeakerProfile, Submission
 from eventyay.talk_rules.agenda import is_pre_agenda_featured_public, is_speaker_viewable
 
 User = get_user_model()
@@ -197,11 +198,13 @@ def test_speakers_list_blocked_when_featured_visible_without_schedule(client, ev
 
 
 @pytest.mark.django_db
-def test_speakers_list_blocked_for_organiser_until_public_release(organizer_client, event):
-    """Organisers use orga/WIP preview; the public speakers page redirects until release."""
+def test_speakers_list_available_to_organiser_in_private_testmode(
+    organizer_client, event, room
+):
+    """Organisers can view scheduled speakers while talks are in private test mode."""
     with scope(event=event):
         user = User.objects.create_user(
-            email='featured-orga-pre-release@example.com',
+            email='featured-orga-private@example.com',
             password='testpass123',
             fullname='Organiser Pre Release Speaker',
         )
@@ -211,19 +214,41 @@ def test_speakers_list_blocked_for_organiser_until_public_release(organizer_clie
             biography='Featured biography.',
             is_featured=True,
         )
+        submission = Submission.objects.create(
+            title='Private test mode talk',
+            event=event,
+            submission_type=event.cfp.default_type,
+            description='A scheduled talk.',
+            abstract='Talk abstract.',
+            content_locale='en',
+        )
+        submission.speakers.add(user)
+        submission.accept()
+        submission.confirm()
+        slot = event.wip_schedule.talks.get(submission=submission)
+        slot.room = room
+        slot.start = event.datetime_from
+        slot.end = event.datetime_from + dt.timedelta(minutes=30)
+        slot.save()
+
         event.talks_published = True
         event.private_testmode = True
         event.settings.private_testmode_talks = True
         event.feature_flags['show_featured_speakers'] = 'always'
         event.feature_flags['show_schedule'] = True
-        event.save(update_fields=['talks_published', 'private_testmode', 'feature_flags'])
+        event.save()
         event.release_schedule('v1')
 
-    _assert_speakers_list_redirects(
-        organizer_client,
-        event,
-        expected_message='No published schedule.',
+    speakers_list_url = reverse(
+        'agenda:speakers',
+        kwargs={
+            'event': event.slug,
+            'organizer': event.organizer.slug,
+        },
     )
+    response = organizer_client.get(speakers_list_url, {'format': 'json'})
+    assert response.status_code == 200
+    assert user.code in [speaker['code'] for speaker in response.json()['results']]
 
 
 @pytest.mark.django_db
@@ -246,7 +271,7 @@ def test_speakers_list_blocked_in_private_talk_testmode(client, event):
         event.settings.private_testmode_talks = True
         event.feature_flags['show_featured_speakers'] = 'always'
         event.feature_flags['show_schedule'] = True
-        event.save(update_fields=['talks_published', 'private_testmode', 'feature_flags'])
+        event.save()
         event.release_schedule('v1')
 
     landing = client.get(event.urls.base)

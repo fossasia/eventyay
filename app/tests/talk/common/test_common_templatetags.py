@@ -1,13 +1,17 @@
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django_scopes import scope
-
-from eventyay.common.templatetags.event_tags import can_list_schedule, can_view_featured_sessions_public
-from eventyay.common.templatetags.copyable import copyable
-from eventyay.common.templatetags.html_signal import html_signal
 from eventyay.base.templatetags.rich_text import rich_text
+from eventyay.common.templatetags.copyable import copyable
+from eventyay.common.templatetags.event_tags import (
+    can_list_schedule,
+    can_view_featured_sessions_public,
+    show_public_speakers_list,
+)
+from eventyay.common.templatetags.html_signal import html_signal
 from eventyay.common.templatetags.times import times
 from eventyay.common.templatetags.xmlescape import xmlescape
+
 
 @pytest.mark.parametrize(
     "number,output",
@@ -160,3 +164,43 @@ def test_can_list_schedule_anonymous_respects_show_schedule(event, rf, show_sche
     request.user = AnonymousUser()
 
     assert can_list_schedule({'request': request}, event=event) is expected
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures('slot')
+def test_private_talk_testmode_navigation_visible_to_organizer(
+    event, rf, orga_user
+):
+    with scope(event=event):
+        event.talks_published = True
+        event.private_testmode = True
+        event.settings.private_testmode_talks = True
+        event.feature_flags['show_schedule'] = True
+        event.save(update_fields=['talks_published', 'private_testmode', 'feature_flags'])
+
+    request = rf.get('/')
+    request.event = event
+    request.user = orga_user
+    context = {'request': request}
+
+    assert can_list_schedule(context, event=event) is True
+    assert show_public_speakers_list(context, event=event) is True
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures('slot')
+def test_private_talk_testmode_navigation_hidden_from_visitor(event, rf):
+    with scope(event=event):
+        event.talks_published = True
+        event.private_testmode = True
+        event.settings.private_testmode_talks = True
+        event.feature_flags['show_schedule'] = True
+        event.save(update_fields=['talks_published', 'private_testmode', 'feature_flags'])
+
+    request = rf.get('/')
+    request.event = event
+    request.user = AnonymousUser()
+    context = {'request': request}
+
+    assert can_list_schedule(context, event=event) is False
+    assert show_public_speakers_list(context, event=event) is False

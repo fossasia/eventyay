@@ -288,6 +288,8 @@ def can_list_released_schedule_speakers(user, event):
         return False
     if not event_obj.get_feature_flag('show_schedule'):
         return False
+    if event_obj.private_testmode_talks_enabled:
+        return event_obj.user_can_view_talks(user)
     return is_agenda_visible(user, event_obj)
 
 
