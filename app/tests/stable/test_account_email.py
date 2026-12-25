@@ -263,6 +263,19 @@ def test_cancel_code_verification_ends_pending_stage(client, flow):
     assert browser.get(response.url, secure=True).url == reverse('account_email')
 
 
+@override_settings(SITE_URL='https://testserver', SITE_NETLOC='testserver')
+def test_logout_clears_signup_preference_without_verification_code(client):
+    # Link verification and expired codes can leave only the signup preference behind.
+    session = client.session
+    session[KEY_SIGNUP_KEEP_LOGGED_IN] = True
+    session.save()
+
+    response = client.post(reverse('account_logout'), {'next': reverse('auth.login')}, secure=True)
+
+    assert response.status_code == 302
+    assert KEY_SIGNUP_KEEP_LOGGED_IN not in client.session
+
+
 @pytest.mark.parametrize('conflict', ['precheck', 'verified_secondary', 'primary'])
 @override_settings(ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED=True)
 def test_code_verification_rejects_late_conflict(client, user, email_url, mailoutbox, mocker, settings, conflict):

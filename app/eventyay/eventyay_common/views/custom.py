@@ -214,10 +214,9 @@ class SignupView(_SignupView):
 
 
 class LogoutView(_LogoutView):
-    """Clear pending email-code verification state when cancelling via logout."""
+    """Clear pending verification and signup preferences on logout."""
 
     def post(self, *args, **kwargs) -> HttpResponse:
-        if EMAIL_VERIFICATION_CODE_SESSION_KEY in self.request.session:
-            self.request.session.pop(EMAIL_VERIFICATION_CODE_SESSION_KEY, None)
-            self.request.session.pop(KEY_SIGNUP_KEEP_LOGGED_IN, None)
+        self.request.session.pop(EMAIL_VERIFICATION_CODE_SESSION_KEY, None)
+        self.request.session.pop(KEY_SIGNUP_KEEP_LOGGED_IN, None)
         return super().post(*args, **kwargs)
