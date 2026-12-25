@@ -1,5 +1,5 @@
 import rules
-from django.db.models import BooleanField, Case, Count, Exists, OuterRef, Q, Subquery, Value, When
+from django.db.models import BooleanField, Case, Count, Exists, F, OrderBy, OuterRef, Q, Subquery, Value, When
 from django_scopes import scope
 
 from eventyay.talk_rules.tracks import apply_team_track_limit, apply_track_limit, get_allowed_tracks
@@ -122,12 +122,7 @@ def _event_has_published_schedule(event):
 
 def are_featured_exports_available(event):
     """Public calendar/file exports require the same release as the main agenda."""
-    return bool(
-        event
-        and event.talks_published
-        and event.get_feature_flag('show_schedule')
-        and event.current_schedule
-    )
+    return bool(event and event.talks_published and event.get_feature_flag('show_schedule') and event.current_schedule)
 
 
 def _after_schedule_featured_speakers_visible(event):
@@ -219,9 +214,6 @@ def are_featured_speakers_visible(user, event):
 def include_public_featured_speaker_metadata(user, event):
     """Whether schedule JSON should expose ``is_featured`` / ``featured_position``."""
     return are_featured_speakers_visible(user, event)
-
-
-
 
 
 @rules.predicate
@@ -471,9 +463,31 @@ def can_list_submissions(request, event):
     """Whether the caller may see non-public submission data, including team API tokens."""
     if request.user.has_perm('base.orga_list_submission', event):
         return True
-    return get_request_team(request) is not None and 'can_change_submissions' in getattr(
-        request, 'eventpermset', ()
-    )
+    return get_request_team(request) is not None and 'can_change_submissions' in getattr(request, 'eventpermset', ())
+
+
+def can_view_schedule_slots(request, event):
+    """Whether slot rooms and times of the current schedule may be serialized for the caller.
+
+    Featured sessions can be public before the schedule is, so being able to read a
+    submission does not imply being able to read where and when it takes place.
+    """
+    if not request or not event:
+        return False
+    return can_list_submissions(request, event) or request.user.has_perm('base.list_schedule', event)
+
+
+def can_see_stored_featured_speaker_flags(request, event):
+    """Speaker managers see stored featured flags when the public setting hides them.
+
+    Team API tokens authenticate as anonymous users. A token that can change
+    submissions has the same access as a speaker manager for these flags.
+    """
+    if not request or not event:
+        return False
+    if request.user.has_perm('base.orga_list_speakerprofile', event):
+        return True
+    return get_request_team(request) is not None and 'can_change_submissions' in getattr(request, 'eventpermset', ())
 
 
 def submissions_for_user(event, user, eventpermset=None, team=None):
@@ -501,17 +515,66 @@ def submissions_for_user(event, user, eventpermset=None, team=None):
             pk__in=wip.talks.filter(submission__isnull=False).values_list('submission_id', flat=True)
         )
 
-    if user.has_perm('base.list_schedule', event):
+    if user.has_perm('base.list_schedule', event) and event.current_schedule:
         schedule = event.current_schedule
-        if not schedule:
-            return event.submissions.none()
         return event.submissions.filter(
             pk__in=schedule.talks.filter(
                 is_visible=True,
                 submission__isnull=False,
             ).values_list('submission_id', flat=True)
         )
+
+    if not event.private_testmode_talks_enabled and are_featured_submissions_visible(user, event):
+        return accepted_featured_submissions(event)
+
     return event.submissions.none()
+
+
+def accepted_featured_submissions(event):
+    """Accepted featured sessions that may be public before a schedule is released."""
+    from eventyay.base.models import SubmissionStates
+
+    return event.submissions.filter(
+        is_featured=True,
+        state__in=SubmissionStates.accepted_states,
+    )
+
+
+def public_featured_speaker_profiles(event):
+    """Featured speakers the public API may list before a schedule is public.
+
+    The profile itself must be featured. An accepted session on this event qualifies
+    the speaker whether or not that session is featured. A featured profile with no
+    submissions on this event is included too. Removed profiles, speakers who are
+    not marked featured, and profiles whose only proposals are unaccepted stay hidden.
+
+    ``SpeakerProfile`` has no ``(event, user)`` uniqueness constraint, so exactly one
+    qualifying profile is returned per speaker to keep codes unique for detail lookups.
+    """
+    from eventyay.base.models import SpeakerProfile, SubmissionStates
+
+    accepted_on_event = Q(
+        user__submissions__event=event,
+        user__submissions__state__in=SubmissionStates.accepted_states,
+    )
+    qualifying = SpeakerProfile.objects.filter(
+        event=event,
+        is_featured=True,
+        removed_at__isnull=True,
+        user__isnull=False,
+    ).filter(accepted_on_event | ~Q(user__submissions__event=event))
+    first_per_speaker = (
+        qualifying.filter(user_id=OuterRef('user_id'))
+        .order_by(OrderBy(F('position'), nulls_last=True), 'pk')
+        .values('pk')[:1]
+    )
+    return SpeakerProfile.objects.filter(
+        pk__in=qualifying.filter(pk=Subquery(first_per_speaker)).values('pk'),
+    ).order_by(
+        OrderBy(F('position'), nulls_last=True),
+        'user__fullname',
+        'pk',
+    )
 
 
 @rules.predicate

@@ -24,7 +24,11 @@ from eventyay.api.versions import LEGACY
 from eventyay.base.i18n import language
 from eventyay.base.models.profile import SpeakerProfile
 from eventyay.base.services.talkimport import import_speaker_records
+from eventyay.talk_rules.agenda import can_view_wip_schedule
+from eventyay.talk_rules.person import is_only_reviewer
 from eventyay.talk_rules.submission import (
+    are_featured_speakers_visible,
+    public_featured_speaker_profiles,
     questions_for_user,
     speaker_profiles_for_user,
     submissions_for_user,
@@ -104,6 +108,13 @@ class SpeakerImportView(APIView):
 @extend_schema_view(
     list=extend_schema(
         summary='List Speakers',
+        description=(
+            'List speakers for this event. For organizers, all event speakers are returned. '
+            'Before the schedule is released, if "show featured speakers" is enabled on the event, '
+            'featured speakers of accepted sessions are publicly returned in organizer-configured order '
+            'without requiring organizer permissions. Once the schedule is released, all public schedule '
+            'speakers are returned.'
+        ),
         parameters=[
             build_search_docs(
                 'name',
@@ -154,28 +165,40 @@ class SpeakerViewSet(
 
     def get_legacy_queryset(self):  # pragma: no cover
         if self.request.user.has_perm('base.orga_list_speakerprofile', self.event):
-            return SpeakerProfile.objects.filter(event=self.event, user__isnull=False)
+            return SpeakerProfile.objects.filter(event=self.event, user__isnull=False).order_by('pk')
         if self.event.current_schedule and self.event.get_feature_flag('show_schedule'):
-            return SpeakerProfile.objects.filter(
-                event=self.event,
-                user__submissions__pk__in=self.event.current_schedule.talks.all().values_list(
-                    'submission_id', flat=True
-                ),
-            ).distinct()
+            return (
+                SpeakerProfile.objects.filter(
+                    event=self.event,
+                    user__submissions__pk__in=self.event.current_schedule.talks.filter(is_visible=True).values_list(
+                        'submission_id', flat=True
+                    ),
+                )
+                .distinct()
+                .order_by('pk')
+            )
+        if not self.event.private_testmode_talks_enabled and are_featured_speakers_visible(
+            self.request.user, self.event
+        ):
+            return public_featured_speaker_profiles(self.event)
         return SpeakerProfile.objects.none()
 
     def get_serializer(self, *args, **kwargs):
         if self.api_version == LEGACY:  # pragma: no cover
             kwargs['questions'] = (self.request.query_params.get('questions') or '').split(',')
+            kwargs['event'] = self.event
         return super().get_serializer(*args, **kwargs)
 
     @cached_property
     def is_orga(self):
         return self.event and self.request.user.has_perm('base.orga_list_submission', self.event)
 
-    def get_unversioned_serializer_class(self):
+    def get_serializer_class(self):
         if self.api_version == LEGACY:  # pragma: no cover
             return self.get_legacy_serializer_class()
+        return super().get_serializer_class()
+
+    def get_unversioned_serializer_class(self):
         if self.is_orga:
             if self.request.method not in SAFE_METHODS:
                 return SpeakerUpdateSerializer
@@ -196,6 +219,20 @@ class SpeakerViewSet(
         context['submissions'] = self.submissions_for_user
         return context
 
+    def list_speakers_from_public_rules(self):
+        """Public callers who are not reading a schedule, review queue, or WIP list."""
+        user = self.request.user
+        if self.is_orga:
+            return False
+        if self.event.current_schedule and user.has_perm('base.list_schedule', self.event):
+            return False
+        if not user.is_anonymous and is_only_reviewer(user, self.event):
+            return False
+        wip = self.event.wip_schedule
+        if not user.is_anonymous and wip and can_view_wip_schedule(user, self.event):
+            return False
+        return True
+
     def get_queryset(self):
         if self.api_version == LEGACY:  # pragma: no cover
             queryset = self.get_legacy_queryset() or self.queryset
@@ -203,10 +240,22 @@ class SpeakerViewSet(
         if not self.event:
             # This is just during api doc creation
             return self.queryset
+        if self.list_speakers_from_public_rules():
+            # Featured sessions must not fill the speaker list when featured speakers are hidden.
+            if not self.event.private_testmode_talks_enabled and are_featured_speakers_visible(
+                self.request.user, self.event
+            ):
+                queryset = public_featured_speaker_profiles(self.event)
+            else:
+                queryset = SpeakerProfile.objects.none()
+        else:
+            queryset = speaker_profiles_for_user(
+                self.event, self.request.user, submissions=self.submissions_for_user
+            ).order_by('pk')
         queryset = prefetch_speaker_profiles(
-            speaker_profiles_for_user(self.event, self.request.user, submissions=self.submissions_for_user),
+            queryset,
             self.event,
-        ).order_by('pk')
+        )
         if fields := self.check_expanded_fields(
             'answers.question',
             'answers.question.tracks',

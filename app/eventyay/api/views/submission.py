@@ -34,6 +34,7 @@ from eventyay.api.mixins import (
     CachedCatalogListMixin,
     PretalxViewSetMixin,
     WriteRulesMixin,
+    prefetch_legacy_submission_speakers,
     prefetch_submission_relations,
 )
 from eventyay.api.serializers.legacy import (
@@ -65,8 +66,16 @@ from eventyay.common import exceptions
 from eventyay.common.auth import TokenAuthentication
 from eventyay.common.exceptions import SubmissionError
 from eventyay.common.text.rich_text import is_empty_rich_text
+from eventyay.talk_rules.orga import (
+    can_view_speaker_names,
+    enforces_hide_speaker_names,
+    is_reviewer_only_for_event,
+)
 from eventyay.talk_rules.submission import (
+    accepted_featured_submissions,
+    are_featured_submissions_visible,
     can_list_submissions,
+    can_view_schedule_slots,
     get_request_team,
     questions_for_user,
     speaker_profiles_for_user,
@@ -192,6 +201,12 @@ with scopes_disabled():
 @extend_schema_view(
     list=extend_schema(
         summary='List Submissions',
+        description=(
+            'List submissions for this event. For organizers, all event submissions are returned. '
+            'Before the schedule is released, if "show featured sessions" is enabled on the event, '
+            'accepted featured sessions are publicly returned without requiring organizer permissions. '
+            'Once the schedule is released, all public schedule sessions are returned.'
+        ),
         parameters=[
             build_search_docs('title', 'speaker.fullname'),
             build_expand_docs(
@@ -285,17 +300,28 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
     }
     endpoint = 'submissions'
 
+    def prefetch_legacy_queryset(self, queryset):
+        return prefetch_legacy_submission_speakers(
+            queryset.prefetch_related('resources'),
+            self.event,
+        ).order_by('code')
+
     def get_legacy_queryset(self):  # pragma: no cover
-        base_qs = self.event.submissions.all().prefetch_related('resources').order_by('code')
+        base_qs = self.prefetch_legacy_queryset(self.event.submissions.all())
         if get_request_team(self.request) is not None and can_list_submissions(self.request, self.event):
             # Team tokens are anonymous users, so go through the track-limit aware queryset.
-            return self._visible_submissions().prefetch_related('resources').order_by('code')
+            return self.prefetch_legacy_queryset(self._visible_submissions())
         if not self.request.user.has_perm('base.orga_list_submission', self.event):
-            if not self.request.user.has_perm('base.list_schedule', self.event) or not self.event.current_schedule:
-                return Submission.objects.none()
-            return base_qs.filter(
-                pk__in=self.event.current_schedule.talks.filter(is_visible=True).values_list('submission_id', flat=True)
-            )
+            if self.request.user.has_perm('base.list_schedule', self.event) and self.event.current_schedule:
+                talk_submission_ids = self.event.current_schedule.talks.filter(is_visible=True).values_list(
+                    'submission_id', flat=True
+                )
+                return base_qs.filter(pk__in=talk_submission_ids)
+            if not self.event.private_testmode_talks_enabled and are_featured_submissions_visible(
+                self.request.user, self.event
+            ):
+                return base_qs.filter(pk__in=accepted_featured_submissions(self.event))
+            return Submission.objects.none()
         return base_qs
 
     def get_legacy_serializer_class(self):  # pragma: no cover
@@ -312,12 +338,11 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
         can_view_speakers = self.request.user.has_perm(
             'schedule.list_schedule', self.event
         ) or self.request.user.has_perm('base.orga_list_speakerprofile', self.event)
-        from eventyay.talk_rules.orga import can_view_speaker_names, enforces_hide_speaker_names
-
-        if self.request.user.has_perm('base.orga_list_submission', self.event) and (
-            enforces_hide_speaker_names(self.request.user, self.event)
-            or not can_view_speaker_names(self.request.user, self.event)
-        ):
+        hide_speaker_names = enforces_hide_speaker_names(self.request.user, self.event) or (
+            is_reviewer_only_for_event(self.request.user, self.event)
+            and not can_view_speaker_names(self.request.user, self.event)
+        )
+        if self.request.user.has_perm('base.orga_list_submission', self.event) and hide_speaker_names:
             can_view_speakers = False
         elif get_request_team(self.request) is not None and can_list_submissions(self.request, self.event):
             # The serializer applies the team's force_hide_speaker_* policy.
@@ -369,10 +394,12 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
         context = super().get_serializer_context()
         if not self.event:
             return context
-        context["questions"] = questions_for_user(self.request, self.event, self.request.user)
-        context["speakers"] = self.speaker_profiles_for_user
-        context["schedule"] = self.event.current_schedule
-        context["public_slots"] = not self.has_perm("delete")
+        context['questions'] = questions_for_user(self.request, self.event, self.request.user)
+        context['speakers'] = self.speaker_profiles_for_user
+        context['schedule'] = (
+            self.event.current_schedule if can_view_schedule_slots(self.request, self.event) else None
+        )
+        context['public_slots'] = not self.has_perm('delete')
         return context
 
     def _visible_submissions(self):
@@ -465,10 +492,7 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             data['biography'] = provided_bio
 
         submission.add_speaker(
-            email=data['email'],
-            name=data.get('name'),
-            locale=data.get('locale'),
-            biography=data.get('biography')
+            email=data['email'], name=data.get('name'), locale=data.get('locale'), biography=data.get('biography')
         )
         submission.refresh_from_db()
         return Response(SubmissionOrgaSerializer(submission).data)
