@@ -8,6 +8,7 @@ from django.urls import reverse
 
 from eventyay.base.models import User
 from eventyay.eventyay_common.services.email import EMAIL_UNAVAILABLE
+from eventyay.person.forms.auth import LoginInfoForm
 
 
 pytestmark = pytest.mark.django_db
@@ -210,3 +211,57 @@ def test_signup_rechecks_an_address_claimed_after_validation(client, user, mocke
     assert response.url == reverse('account_email_verification_sent')
     assert not User.objects.filter(email=email).exists()
     notify.assert_called_once_with(email)
+
+
+@pytest.fixture
+def login_data(user):
+    return {
+        'form': 'login',
+        'old_password': 'testpass123',
+        'password': 'New-Password-123!',
+        'password_repeat': 'New-Password-123!',
+        'email': user.email,
+    }
+
+
+@pytest.mark.parametrize('late_claim', [False, True])
+@override_settings(SITE_URL='https://testserver', SITE_NETLOC='testserver')
+def test_organizer_login_rejects_another_accounts_verified_email(
+    authenticated_client, user, login_data, mocker, late_claim
+):
+    owner = User.objects.create_user(email='owner@example.com')
+    email = 'verified-secondary@example.com'
+    EmailAddress.objects.create(user=owner, email=email, verified=True)
+    if late_claim:
+        mocker.patch('eventyay.person.forms.auth.is_email_claimed_elsewhere', side_effect=[False, True])
+
+    login_data['email'] = email.upper()
+    response = authenticated_client.post(reverse('orga:user.view'), login_data, secure=True)
+
+    assert response.status_code == 200
+    assert response.context['login_form'].has_error('email', 'email_taken')
+    saved_user = User.objects.get(pk=user.pk)
+    assert saved_user.email == user.email
+    assert saved_user.password == user.password
+
+
+@override_settings(SITE_URL='https://testserver', SITE_NETLOC='testserver')
+def test_organizer_login_can_change_email_and_password(authenticated_client, user, login_data):
+    login_data['email'] = 'new-login@example.com'
+    response = authenticated_client.post(reverse('orga:user.view'), login_data, secure=True)
+
+    assert response.status_code == 302
+    user.refresh_from_db()
+    assert user.email == login_data['email']
+    assert user.check_password(login_data['password'])
+
+
+def test_organizer_password_change_preserves_a_concurrent_email_change(user, login_data):
+    form = LoginInfoForm(user=user, data=login_data)
+    assert form.is_valid()
+    User.objects.filter(pk=user.pk).update(email='changed-elsewhere@example.com')
+
+    assert form.save()
+    user.refresh_from_db()
+    assert user.email == 'changed-elsewhere@example.com'
+    assert user.check_password(login_data['password'])
