@@ -5,6 +5,7 @@ from django.db import IntegrityError
 from django.urls import reverse
 
 from eventyay.base.models import User
+from eventyay.eventyay_common.services.email import EMAIL_UNAVAILABLE
 
 
 pytestmark = pytest.mark.django_db
@@ -21,6 +22,14 @@ def email_url(client, user, settings):
 
 def confirmation_url(address):
     return reverse('account_confirm_email', args=[EmailConfirmationHMAC(address).key])
+
+
+def assert_unavailable(response):
+    assert response.status_code == 302
+    assert any(
+        message.level == messages.ERROR and str(message) == str(EMAIL_UNAVAILABLE)
+        for message in messages.get_messages(response.wsgi_request)
+    )
 
 
 @pytest.mark.parametrize('verified', [False, True])
@@ -47,10 +56,49 @@ def test_add_checks_user_email_even_without_an_allauth_address(client, email_url
     assert response.context_data['form'].has_error('email', 'email_taken')
 
 
-def test_confirmation_rechecks_the_account_on_the_link(client, user, email_url):
+def test_verified_secondary_cannot_be_added_or_promoted_by_another_account(client, user, email_url, mailoutbox):
+    owner = User.objects.create_user(email='owner@example.com')
+    email = 'secondary@example.com'
+    EmailAddress.objects.create(user=owner, email=email, verified=True)
+    # Without a verified address, allauth normally allows promotion before confirmation.
+    user.emailaddress_set.update(verified=False)
+
+    response = client.post(email_url, {'email': email.upper(), 'action_add': ''}, secure=True)
+    assert response.status_code == 200
+    assert response.context_data['form'].has_error('email', 'email_taken')
+    assert not user.emailaddress_set.filter(email=email).exists()
+    assert not mailoutbox
+
+    pending = EmailAddress.objects.create(user=user, email=email)
+    assert_unavailable(client.post(email_url, {'email': email, 'action_primary': ''}, secure=True))
+    pending.refresh_from_db()
+    assert not pending.primary
+    assert User.objects.get(pk=user.pk).email == user.email
+
+
+@pytest.mark.parametrize('verified', [False, True])
+def test_conflicting_address_cannot_resend_or_offer_confirmation(client, user, email_url, mailoutbox, verified):
+    owner = User.objects.create_user(email='claimed@example.com')
+    EmailAddress.objects.create(user=owner, email=owner.email, primary=True, verified=verified)
+    pending = EmailAddress.objects.create(user=user, email=owner.email)
+
+    assert_unavailable(client.post(email_url, {'email': pending.email, 'action_send': ''}, secure=True))
+    assert not mailoutbox
+    link = confirmation_url(pending)
+    response = client.get(link, secure=True)
+    assert response.status_code == 200
+    assert f'action="{link}"' not in response.content.decode()
+    expected = 'already confirmed by a different account' if verified else str(EMAIL_UNAVAILABLE)
+    assert expected in response.content.decode()
+
+    # Conflicting entries must remain removable.
+    assert client.post(email_url, {'email': pending.email, 'action_remove': ''}, secure=True).status_code == 302
+    assert not EmailAddress.objects.filter(pk=pending.pk).exists()
+
+
+def test_confirmation_rechecks_the_account_on_the_link(client, user, email_url, mailoutbox):
     email = 'pending@example.com'
-    assert client.post(email_url, {'email': email, 'action_add': ''}, secure=True).status_code == 302
-    pending = EmailAddress.objects.get(user=user, email=email)
+    pending = EmailAddress.objects.create(user=user, email=email)
     link = confirmation_url(pending)
     owner = User.objects.create_user(email=pending.email)
     primary = EmailAddress.objects.create(user=owner, email=owner.email, primary=True)
@@ -59,13 +107,31 @@ def test_confirmation_rechecks_the_account_on_the_link(client, user, email_url):
     client.force_login(owner)
     response = client.post(link, secure=True)
 
-    assert response.status_code == 302
-    assert any(message.level == messages.ERROR for message in messages.get_messages(response.wsgi_request))
+    assert_unavailable(response)
     pending.refresh_from_db()
     assert not pending.verified
+    assert client.post(email_url, {'email': email, 'action_send': ''}, secure=True).status_code == 302
+    assert [mail.to for mail in mailoutbox] == [[email]]
     assert client.post(confirmation_url(primary), secure=True).status_code == 302
     primary.refresh_from_db()
     assert primary.verified
+
+
+def test_confirmation_rolls_back_a_late_verified_email_conflict(client, user, email_url, mocker):
+    owner = User.objects.create_user(email='other@example.com')
+    email = 'verified@example.com'
+    EmailAddress.objects.create(user=owner, email=email, verified=True)
+    pending = EmailAddress.objects.create(user=user, email=email)
+    # Simulate a claim that neither precheck saw and let PostgreSQL enforce unique_verified_email.
+    mocker.patch('eventyay.eventyay_common.adapter.is_email_claimed_elsewhere', return_value=False)
+    mocker.patch.object(EmailAddress, 'can_set_verified', return_value=True)
+
+    assert_unavailable(client.post(confirmation_url(pending), secure=True))
+
+    pending.refresh_from_db()
+    assert not pending.verified
+    assert not pending.primary
+    assert EmailAddress.objects.get(email=email, verified=True).user_id == owner.pk
 
 
 def test_can_add_confirm_and_make_unused_email_primary(client, user, email_url, mailoutbox):
@@ -96,12 +162,11 @@ def test_conflicting_primary_change_preserves_both_accounts(client, user, email_
     set_primary = mocker.spy(EmailAddress, 'set_as_primary')
     if race:
         # Simulate a stale precheck, letting PostgreSQL enforce the actual unique constraint.
-        mocker.patch('eventyay.eventyay_common.views.account.email.is_primary_email_elsewhere', return_value=False)
+        mocker.patch('eventyay.eventyay_common.views.account.email.is_email_claimed_elsewhere', return_value=False)
 
     response = client.post(email_url, {'email': owner.email, 'action_primary': ''}, secure=True)
 
-    assert response.status_code == 302
-    assert any(message.level == messages.ERROR for message in messages.get_messages(response.wsgi_request))
+    assert_unavailable(response)
     assert set_primary.call_count == (1 if race else 0)
     assert response.wsgi_request.user.email == old_email
     user.refresh_from_db()

@@ -5,11 +5,15 @@ from django.db import IntegrityError, transaction
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
-from psycopg.errors import UniqueViolation
 
 from eventyay.base.models import User
 from eventyay.eventyay_common.forms.email import AddAccountEmailForm
-from eventyay.eventyay_common.services.email import EMAIL_UNAVAILABLE, is_primary_email_elsewhere
+from eventyay.eventyay_common.services.email import (
+    EMAIL_UNAVAILABLE,
+    is_email_claimed_elsewhere,
+    is_email_conflict_error,
+    lock_email,
+)
 
 from .common import AccountMenuMixIn
 
@@ -37,18 +41,27 @@ class EmailAddressManagementView(LoginRequiredMixin, AccountMenuMixIn, EmailView
 
         return super().post(request, *args, **kwargs)
 
+    def _action_send(self, request, *args, **kwargs):
+        address = self._get_email_address(request)
+        if address is None:
+            return None
+        if is_email_claimed_elsewhere(address.email, address.user_id):
+            messages.error(request, EMAIL_UNAVAILABLE)
+            return redirect(self.get_success_url())
+        return super()._action_send(request, *args, **kwargs)
+
     def _action_primary(self, request, *args, **kwargs):
+        address = self._get_email_address(request)
+        if address is None:
+            return None
         try:
             with transaction.atomic():
+                lock_email(address.email)
                 User.objects.select_for_update().only('pk').get(pk=request.user.pk)
-                address = self._get_email_address(request)
-                if address is None:
-                    return None
-                if not is_primary_email_elsewhere(address.email, address.user_id):
+                if not is_email_claimed_elsewhere(address.email, address.user_id):
                     return super()._action_primary(request, *args, **kwargs)
         except IntegrityError as exc:
-            cause = exc.__cause__
-            if not isinstance(cause, UniqueViolation) or cause.diag.constraint_name != 'base_user_email_key':
+            if not is_email_conflict_error(exc):
                 raise
             # Allauth also changed the in-memory user before the failed save.
             request.user.refresh_from_db()
