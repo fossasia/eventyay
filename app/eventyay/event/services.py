@@ -29,7 +29,7 @@ def task_periodic_event_services(event_slug):
         if not event.settings.sent_mail_event_created and last_log_entry and (
             dt.timedelta(0) <= (_now - last_log_entry.timestamp) <= dt.timedelta(days=1)
         ):
-            if event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED):
+            if event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED, stats=True):
                 event.settings.sent_mail_event_created = True
 
         if (

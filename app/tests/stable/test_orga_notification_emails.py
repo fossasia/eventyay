@@ -304,3 +304,25 @@ def test_withdraw_of_already_withdrawn_does_not_renotify(event, team, user, clie
         client.post(url)
         create_mock.assert_not_called()
         deliver_mock.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_event_created_orga_notice_renders_count_placeholders(event, team, user):
+    template = event.get_mail_template(MailTemplateRoles.EVENT_CREATED)
+    with scope(event=event):
+        template.text.data[event.locale] = (
+            'Counts: {submission_count}/{talk_count}/{review_count}/{schedule_count}/{mail_count}'
+        )
+        template.save(update_fields=['text'])
+        expected = event._orga_notice_stats_context()
+
+    mails = event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED, stats=True)
+
+    assert len(mails) == 1
+    assert mails[0].text == 'Counts: {}/{}/{}/{}/{}'.format(
+        expected['submission_count'],
+        expected['talk_count'],
+        expected['review_count'],
+        expected['schedule_count'],
+        expected['mail_count'],
+    )

@@ -98,8 +98,8 @@ def _withdraw_orga_placeholders():
     return {
         'speaker': SimpleFunctionalMailTextPlaceholder(
             'speaker',
-            ['user'],
-            lambda user: user.get_display_name(),
+            ['submission', 'user'],
+            lambda submission, user: submission.speaker_event_name(user),
             'Jane Smith',
             _('The speaker who withdrew'),
         ),
@@ -121,7 +121,7 @@ def _withdraw_orga_placeholders():
         'session_link': SimpleFunctionalMailTextPlaceholder(
             'session_link',
             ['submission'],
-            lambda submission: submission.orga_urls.edit.full(),
+            lambda submission: submission.orga_urls.base.full(),
             'https://eventyay.example.com/orga/event/org/event/submissions/AB12/',
             _('Link to the organizer session page'),
         ),
@@ -362,6 +362,14 @@ class MailTemplate(PretalxModel):
             context_kwargs = context_kwargs or {}
             context_kwargs['event'] = event
             default_context = get_mail_context(**context_kwargs)
+            # Role-specific placeholders are declared on the template itself, not via
+            # talk_register_mail_placeholders, so render the callable ones here too.
+            role_placeholders = self.valid_placeholders if self.event_id else {}
+            for identifier, placeholder in role_placeholders.items():
+                if identifier in default_context or not callable(getattr(placeholder, '_func', None)):
+                    continue
+                if all(required in context_kwargs for required in placeholder.required_context):
+                    default_context[identifier] = placeholder.render(context_kwargs)
             default_context.update(context or {})
             context = default_context
             used = get_used_placeholders(self.subject) | get_used_placeholders(self.text)
@@ -433,31 +441,36 @@ class MailTemplate(PretalxModel):
                 'url',
                 ['event', 'user'],
                 None,
-                'https://eventyay.example.com/democon/me/submissions/',
+                'https://eventyay.example.com/org/democon/me/submissions/',
                 is_visible=False,
             )
-            kwargs = ['event', 'user']
         elif self.role == MailTemplateRoles.NEW_SPEAKER_INVITE:
             placeholders['invitation_link'] = SimpleFunctionalMailTextPlaceholder(
                 'invitation_link',
                 ['event', 'user'],
                 None,
-                'https://eventyay.example.com/democon/invitation/123abc/',
+                'https://eventyay.example.com/org/democon/invite/123abc/',
             )
         elif self.role == MailTemplateRoles.NEW_SUBMISSION_INTERNAL:
             placeholders['orga_url'] = SimpleFunctionalMailTextPlaceholder(
                 'orga_url',
-                ['event', 'submission'],
+                ['submission'],
+                lambda submission: submission.orga_urls.base.full(),
+                'https://eventyay.example.com/orga/event/org/democon/submissions/124ABCD/',
+            )
+        elif self.role == MailTemplateRoles.NEW_SUBMISSION:
+            placeholders['full_submission_content'] = SimpleFunctionalMailTextPlaceholder(
+                'full_submission_content',
+                [],
                 None,
-                'https://eventyay.example.com/orga/events/democon/submissions/124ABCD/',
+                _('The proposal details'),
+                _('The full proposal content'),
             )
         elif self.role == MailTemplateRoles.SUBMISSION_WITHDRAWN:
             placeholders.update(_withdraw_orga_placeholders())
-        elif self.role in (
-            MailTemplateRoles.EVENT_CREATED,
-            MailTemplateRoles.CFP_CLOSED,
-            MailTemplateRoles.EVENT_OVER,
-        ):
+        elif self.role == MailTemplateRoles.EVENT_CREATED:
+            placeholders.update(_orga_lifecycle_placeholders())
+        elif self.role in (MailTemplateRoles.CFP_CLOSED, MailTemplateRoles.EVENT_OVER):
             placeholders.update(_orga_lifecycle_placeholders())
         elif self.role == MailTemplateRoles.SPEAKER_VOUCHER:
             placeholders['voucher_code'] = SimpleFunctionalMailTextPlaceholder(
@@ -471,7 +484,7 @@ class MailTemplate(PretalxModel):
                 'voucher_url',
                 ['event', 'user'],
                 None,
-                'https://eventyay.example.com/democon/redeem/?voucher=SPEAKER-EXAMPLE',
+                'https://eventyay.example.com/org/democon/redeem/?voucher=SPEAKER-EXAMPLE',
                 _('Link to the ticket shop with this voucher applied'),
             )
 
