@@ -28,6 +28,7 @@ from eventyay.base.services.turnstile import (
     verify_turnstile_token,
 )
 from eventyay.common.consts import KEY_SIGNUP_KEEP_LOGGED_IN, KEY_SOCIAL_KEEP_LOGGED_IN
+from eventyay.eventyay_common.adapter import is_email_claimed_by_other_user
 from eventyay.eventyay_common.views.auth import process_login, set_cookie_after_logged_in
 from eventyay.helpers.http import get_client_ip
 
@@ -124,6 +125,10 @@ class ConfirmEmailView(_ConfirmEmailView):
             context['already_confirmed_message'] = _(
                 'Unable to confirm %(email)s because it is already confirmed by a different account.'
             ) % {'email': email}
+            if confirmation.email_address.user_id is not None and is_email_claimed_by_other_user(
+                email, confirmation.email_address.user_id
+            ):
+                context['can_confirm'] = False
 
         email_url = reverse('eventyay_common:account.email')
         context['email_url'] = email_url
