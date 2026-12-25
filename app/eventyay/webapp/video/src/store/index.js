@@ -26,6 +26,14 @@ import {
 	usesHttpStreamFallback,
 } from './streamPolling'
 
+export function getLoginRedirectUrl() {
+	const loginUrl = window.eventyay?.loginUrl
+	if (!loginUrl) return null
+	const nextUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+	const separator = loginUrl.includes('?') ? '&' : '?'
+	return `${loginUrl}${separator}next=${encodeURIComponent(nextUrl)}`
+}
+
 const CAPTION_SIZE_MIN = 12
 const CAPTION_SIZE_MAX = 18
 const CAPTION_SIZE_DEFAULT = 13
@@ -334,12 +342,36 @@ export default new Vuex.Store({
 				case 'world.unknown_world':
 				case 'auth.invalid_token':
 				case 'auth.denied':
-				case 'auth.missing_token':
 				case 'auth.expired_token':
-				case 'auth.missing_id_or_token':
 				case 'connection.replaced':
 					state.fatalConnectionError = error
 					api.close()
+					break
+				case 'auth.missing_token':
+					api.close()
+					if (
+						!window.eventyay?.isAuthenticated &&
+						!state.inviteToken &&
+						!state.clientId
+					) {
+						const loginRedirectUrl = getLoginRedirectUrl()
+						if (loginRedirectUrl) {
+							window.location.replace(loginRedirectUrl)
+							break
+						}
+					}
+					state.fatalConnectionError = error
+					break
+				case 'auth.missing_id_or_token':
+					api.close()
+					if (!state.inviteToken && !state.clientId) {
+						const loginRedirectUrl = getLoginRedirectUrl()
+						if (loginRedirectUrl) {
+							window.location.replace(loginRedirectUrl)
+							break
+						}
+					}
+					state.fatalConnectionError = error
 					break
 				case 'server.fatal': {
 					const roomId = state.activeRoom?.id ?? null

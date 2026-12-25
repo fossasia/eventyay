@@ -257,6 +257,7 @@ class VideoSPAView(View):
                 # Extra values expected by config.js/theme
                 'eventUrl': str(event.urls.base),
                 'dashboardUrl': safe_reverse('eventyay_common:dashboard') or '/common/',
+                'loginUrl': safe_reverse('auth.login'),
                 'isAuthenticated': bool(request.user.is_authenticated),
                 'showPublicly': bool(request.user.is_authenticated and request.user.show_publicly),
                 'accountName': (request.user.fullname or '') if request.user.is_authenticated else '',

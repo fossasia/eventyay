@@ -173,7 +173,7 @@ async function init({ token, inviteToken }) {
   }
 
   // Handle kiosk mode
-  if (store.state.token && jwtDecode(store.state.token).traits?.includes?.('-kiosk')) {
+  if (store.state.token && tokenTraits.includes?.('-kiosk')) {
     store.watch(
       state => state.user,
       (user) => {
