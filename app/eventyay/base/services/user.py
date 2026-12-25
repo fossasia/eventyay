@@ -181,6 +181,21 @@ def refresh_account_hash_cache(email, wikimedia_username=''):
     _cache_account_hash_hits(normalized, wikimedia_username)
 
 
+def refresh_account_hash_cache_for_user(user_id: int, *, using: str) -> None:
+    """Refresh from the latest row even if an older on_commit callback runs last."""
+    # Keep the lock until the cache write finishes so a newer save cannot overtake it.
+    with atomic(using=using):
+        identity = (
+            User.objects.using(using)
+            .select_for_update()
+            .filter(pk=user_id, event__isnull=True)
+            .values_list('email', 'wikimedia_username')
+            .first()
+        )
+        if identity is not None:
+            refresh_account_hash_cache(*identity)
+
+
 def _unresolved_hash_tokens(token_ids, ticket_by_token):
     return [
         t

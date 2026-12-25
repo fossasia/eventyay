@@ -5,6 +5,7 @@ from django.test import override_settings
 from eventyay.base.services.user import (
     _EMAIL_HASH_CACHE_MISS,
     _account_hash_cache_key,
+    refresh_account_hash_cache_for_user,
     resolve_account_fields_by_token_ids,
 )
 from eventyay.eventyay_common.utils import encode_email
@@ -77,6 +78,7 @@ def test_login_change_publishes_identity_only_on_commit(user, mocker, django_cap
 
 @override_settings(CACHES=LOCMEM_CACHE)
 def test_account_hash_refresh_uses_saved_values(user, django_capture_on_commit_callbacks):
+    cache.clear()
     email = 'committed@example.com'
     with django_capture_on_commit_callbacks(execute=True):
         user.email = email
@@ -90,3 +92,37 @@ def test_account_hash_refresh_uses_saved_values(user, django_capture_on_commit_c
         'wikimedia_username': 'CommittedWiki',
     }
     assert cache.get(_account_hash_cache_key(encode_email(user.email))) is None
+
+
+@pytest.mark.parametrize(
+    ('field', 'first', 'latest'),
+    [('email', 'first@example.com', 'latest@example.com'), ('wikimedia_username', 'FirstWiki', 'LatestWiki')],
+)
+@override_settings(CACHES=LOCMEM_CACHE)
+def test_delayed_refresh_publishes_current_identity(user, django_capture_on_commit_callbacks, field, first, latest):
+    cache.clear()
+    original_token = encode_email(user.email)
+    resolve_account_fields_by_token_ids([original_token])
+    with django_capture_on_commit_callbacks(execute=False) as delayed:
+        setattr(user, field, first)
+        user.save(update_fields=[field])
+
+    # Cache a lookup between writes, then let the second transaction's callbacks run first.
+    intermediate_token = encode_email(user.email)
+    resolve_account_fields_by_token_ids([intermediate_token])
+    with django_capture_on_commit_callbacks(execute=True):
+        setattr(user, field, latest)
+        user.save(update_fields=[field])
+    for callback in delayed:
+        callback()
+
+    current_token = encode_email(user.email)
+    assert cache.get(_account_hash_cache_key(current_token))[field] == latest
+    for stale_token in {original_token, intermediate_token} - {current_token}:
+        assert cache.get(_account_hash_cache_key(stale_token)) is None
+
+
+def test_refresh_skips_missing_account(mocker):
+    publish = mocker.patch('eventyay.base.services.user.refresh_account_hash_cache')
+    refresh_account_hash_cache_for_user(-1, using='default')
+    publish.assert_not_called()

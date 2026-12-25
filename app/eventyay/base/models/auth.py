@@ -511,7 +511,7 @@ class User(
         # Platform accounts back Video JWT uids via email hash. Refresh cached
         # hash→account entries when identity fields change (or on create, so a
         # prior negative miss cannot hide a newly registered account).
-        account_hash_refresh = None
+        account_hash_refresh = False
         account_hash_invalidate = None
         if self.event_id is None:
             identity_fields = ('email', 'wikimedia_username')
@@ -522,8 +522,7 @@ class User(
                 new_email = (self.email or '').strip()
                 new_wiki = (self.wikimedia_username or '').strip()
                 if is_new:
-                    if new_email:
-                        account_hash_refresh = (new_email, new_wiki)
+                    account_hash_refresh = bool(new_email)
                 else:
                     old = (
                         type(self)
@@ -534,15 +533,10 @@ class User(
                     if old:
                         old_email = (old[0] or '').strip()
                         old_wiki = (old[1] or '').strip()
-                        if old_email != new_email or old_wiki != new_wiki:
-                            stale = set()
-                            if old_email and old_email != new_email:
-                                stale.add(old_email)
-                            account_hash_invalidate = stale or None
-                            if new_email:
-                                account_hash_refresh = (new_email, new_wiki)
-                            elif stale:
-                                account_hash_invalidate = stale
+                        if old_email and old_email != new_email:
+                            account_hash_invalidate = {old_email}
+                        if new_email and (old_email != new_email or old_wiki != new_wiki):
+                            account_hash_refresh = True
 
         should_invalidate_avatar_caches = not is_new and (
             update_fields is None
@@ -572,16 +566,18 @@ class User(
         if account_hash_invalidate or account_hash_refresh:
             from eventyay.base.services.user import (
                 invalidate_account_hash_cache_for_emails,
-                refresh_account_hash_cache,
+                refresh_account_hash_cache_for_user,
             )
 
-            # Publish only committed identity values, even if the instance changes again before commit.
             if account_hash_invalidate:
                 transaction.on_commit(
                     partial(invalidate_account_hash_cache_for_emails, account_hash_invalidate), using=self._state.db
                 )
             if account_hash_refresh:
-                transaction.on_commit(partial(refresh_account_hash_cache, *account_hash_refresh), using=self._state.db)
+                transaction.on_commit(
+                    partial(refresh_account_hash_cache_for_user, self.pk, using=self._state.db),
+                    using=self._state.db,
+                )
         if is_new and self.email:  # only create notifications if an email-backed account
             self.notification_settings.create(
                 action_type='eventyay.event.order.refund.requested',
