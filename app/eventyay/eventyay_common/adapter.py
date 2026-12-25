@@ -8,31 +8,19 @@ from allauth.core.exceptions import ImmediateHttpResponse
 from django.conf import settings
 from django.contrib import messages
 from django.db import IntegrityError, transaction
-from django.db.models import Q
 from django.http import HttpRequest, HttpResponseRedirect
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from pydantic import ValidationError
 
 from eventyay.base.auth import SPAM_ACCOUNT_ERROR, get_auth_backends
-from eventyay.base.models import User
+from eventyay.base.services.email_claims import (
+    acquire_email_claim_lock,
+    is_email_claimed_by_other_user,
+    is_email_uniqueness_integrity_error,
+)
 from eventyay.common.consts import KEY_LAST_FORCE_LOGIN, KEY_LONG_SESSION, KEY_SOCIAL_KEEP_LOGGED_IN
 from eventyay.plugins.socialauth.schemas.oauth2_params import OAuth2Params
-
-
-def is_email_claimed_by_other_user(email: str, user_id: int) -> bool:
-    """Return True if another account owns ``email`` as primary or verified."""
-    normalized = (email or '').strip().lower()
-    if not normalized:
-        return False
-    if User.objects.filter(email__iexact=normalized).exclude(pk=user_id).exists():
-        return True
-    return (
-        EmailAddress.objects.filter(email__iexact=normalized)
-        .filter(Q(primary=True) | Q(verified=True))
-        .exclude(user_id=user_id)
-        .exists()
-    )
 
 
 class CustomAccountAdapter(DefaultAccountAdapter):
@@ -118,6 +106,14 @@ class CustomAccountAdapter(DefaultAccountAdapter):
             redirect_url=redirect_url,
         )
 
+    def save_user(self, request: HttpRequest, user, form, commit: bool = True):
+        email = form.cleaned_data.get('email') if hasattr(form, 'cleaned_data') else None
+        if commit and email:
+            with transaction.atomic():
+                acquire_email_claim_lock(email)
+                return super().save_user(request, user, form, commit=commit)
+        return super().save_user(request, user, form, commit=commit)
+
     def _add_confirmation_failed_message(self, request: HttpRequest | None, email: str) -> None:
         if request is not None:
             self.add_message(
@@ -129,6 +125,7 @@ class CustomAccountAdapter(DefaultAccountAdapter):
 
     def confirm_email(self, request: HttpRequest, email_address: EmailAddress) -> bool:
         with transaction.atomic():
+            acquire_email_claim_lock(email_address.email)
             if email_address.pk is not None:
                 locked = (
                     EmailAddress.objects.select_for_update()
@@ -146,7 +143,9 @@ class CustomAccountAdapter(DefaultAccountAdapter):
             try:
                 with transaction.atomic():
                     return super().confirm_email(request, email_address)
-            except IntegrityError:
+            except IntegrityError as exc:
+                if not is_email_uniqueness_integrity_error(exc):
+                    raise
                 self._add_confirmation_failed_message(request, email_address.email)
                 return False
 

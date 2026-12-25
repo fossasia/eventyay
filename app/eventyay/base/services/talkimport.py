@@ -46,6 +46,11 @@ from eventyay.base.models.resource import create_slide_resource, delete_slide_re
 from eventyay.base.models.submission import SpeakerRole, SubmissionStates
 from eventyay.base.models.type import SubmissionType
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.base.services.email_claims import (
+    acquire_email_claim_lock,
+    find_email_claim_owner,
+    is_email_claimed_by_other_user,
+)
 from eventyay.base.services.orderimport import parse_csv
 from eventyay.base.services.tasks import ProfiledEventTask
 from eventyay.celery_app import app
@@ -848,48 +853,50 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
     if normalized_ref and not normalized_email:
         normalized_identifier = _normalize_speaker_identifier(normalized_ref)
 
-    if user:
-        update_fields = []
-        if (
-            normalized_email
-            and not user.email
-            and not User.objects.filter(email__iexact=normalized_email).exclude(pk=user.pk).exists()
-        ):
-            user.email = normalized_email
-            update_fields.append('email')
-        if (
-            normalized_identifier
-            and not user.code
-            and not User.objects.filter(code__iexact=normalized_identifier).exclude(pk=user.pk).exists()
-        ):
-            user.code = normalized_identifier
-            update_fields.append('code')
-        if update_fields:
-            user.save(update_fields=update_fields)
-        give_account_first_name(user, normalized_name)
-    else:
-        fallback_name = normalized_name
-        if not fallback_name:
-            fallback_name = normalized_identifier or (normalized_email.split('@', 1)[0] if normalized_email else '')
-        if not fallback_name:
-            return None
-        # Pre-check explicit email/code values to avoid unique constraint violations during user creation.
-        create_email = normalized_email or None
-        existing_user = User.objects.filter(email__iexact=create_email).first() if create_email else None
-        if existing_user:
-            user = existing_user
+    with transaction.atomic():
+        if normalized_email:
+            acquire_email_claim_lock(normalized_email)
+        if user:
+            update_fields = []
+            if (
+                normalized_email
+                and not user.email
+                and not is_email_claimed_by_other_user(normalized_email, user.pk)
+            ):
+                user.email = normalized_email
+                update_fields.append('email')
+            if (
+                normalized_identifier
+                and not user.code
+                and not User.objects.filter(code__iexact=normalized_identifier).exclude(pk=user.pk).exists()
+            ):
+                user.code = normalized_identifier
+                update_fields.append('code')
+            if update_fields:
+                user.save(update_fields=update_fields)
+            give_account_first_name(user, normalized_name)
         else:
-            create_code = normalized_identifier or None
-            if create_code and User.objects.filter(code__iexact=create_code).exists():
-                create_code = None
-            user = User.objects.create_user(
-                password=get_random_string(32),
-                email=create_email,
-                fullname=fallback_name[:USER_FULLNAME_MAX_LENGTH],
-                code=create_code,
-                pw_reset_token=get_random_string(32),
-                pw_reset_time=now() + dt.timedelta(days=60),
-            )
+            fallback_name = normalized_name
+            if not fallback_name:
+                fallback_name = normalized_identifier or (normalized_email.split('@', 1)[0] if normalized_email else '')
+            if not fallback_name:
+                return None
+            create_email = normalized_email or None
+            existing_user = find_email_claim_owner(create_email) if create_email else None
+            if existing_user:
+                user = existing_user
+            else:
+                create_code = normalized_identifier or None
+                if create_code and User.objects.filter(code__iexact=create_code).exists():
+                    create_code = None
+                user = User.objects.create_user(
+                    password=get_random_string(32),
+                    email=create_email,
+                    fullname=fallback_name[:USER_FULLNAME_MAX_LENGTH],
+                    code=create_code,
+                    pw_reset_token=get_random_string(32),
+                    pw_reset_time=now() + dt.timedelta(days=60),
+                )
 
     profile, _created = SpeakerProfile.objects.get_or_create(user=user, event=event)
     if normalized_name and not profile.removed_at and profile.display_name != normalized_name:
@@ -1302,6 +1309,10 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
     finalized = False
     try:
         with transaction.atomic():
+            if normalized_email:
+                acquire_email_claim_lock(normalized_email)
+            if not user and normalized_email:
+                user = find_email_claim_owner(normalized_email)
             if user:
                 # The imported name belongs to this event. An account only takes its first one.
                 give_account_first_name(user, name)
@@ -1309,7 +1320,7 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
                 if (
                     normalized_email
                     and not user.email
-                    and not User.objects.filter(email__iexact=normalized_email).exclude(pk=user.pk).exists()
+                    and not is_email_claimed_by_other_user(normalized_email, user.pk)
                 ):
                     user.email = normalized_email
                     update_fields.append('email')

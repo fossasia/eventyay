@@ -12,6 +12,7 @@ from django.utils.translation import gettext as _
 
 from eventyay.base.forms.organizer_request import validate_request_slug
 from eventyay.base.models import Organizer, OrganizerRequest, User
+from eventyay.base.services.email_claims import acquire_email_claim_lock, find_email_claim_owner
 from eventyay.base.services.mail import SendMailException, mail
 from eventyay.base.services.organizer_creation import create_core_team
 
@@ -92,7 +93,8 @@ def review_request(
         raise ValidationError(_('This request has already been reviewed.'))
     if approve:
         validate_request_slug(slug, exclude_request_id=application.pk)
-        user = User.objects.filter(email__iexact=application.email).first()
+        acquire_email_claim_lock(application.email)
+        user = find_email_claim_owner(application.email)
         if user and (not user.is_active or user.is_spam):
             raise ValidationError(_('This account is inactive or marked as spam and cannot be granted access.'))
         application.new_account = user is None

@@ -2,10 +2,15 @@ import pytest
 from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from django.contrib import messages
 from django.core import mail
-from django.db import IntegrityError
+from django.db import IntegrityError, connection, transaction
 from django.urls import reverse
+from django_scopes import scope
 
-from eventyay.base.models import User
+from eventyay.base.models import OrganizerRequest, User
+from eventyay.base.services.email_claims import acquire_email_claim_lock
+from eventyay.base.services.organizer_requests import review_request
+from eventyay.base.services.talkimport import _upsert_session_speaker
+from eventyay.person.forms.profile import SpeakerProfileForm
 
 
 pytestmark = pytest.mark.django_db
@@ -105,8 +110,10 @@ def test_confirm_email_rejects_existing_conflict_with_other_accounts_unverified_
 
     get_response = client.get(confirm_url, secure=True)
     assert get_response.status_code == 200
-    assert f'action="{confirm_url}"' not in get_response.content.decode()
-    assert 'already confirmed by a different account' in get_response.content.decode()
+    body = get_response.content.decode()
+    assert f'action="{confirm_url}"' not in body
+    assert 'already associated with a different account' in body
+    assert 'already confirmed by a different account' not in body
 
     post_response = client.post(confirm_url, secure=True, follow=True)
     assert post_response.status_code == 200
@@ -122,6 +129,21 @@ def test_confirm_email_rejects_existing_conflict_with_other_accounts_unverified_
     assert alice_address.primary is True
     assert alice.email == 'alice@example.com'
     assert bob.email == 'bob@example.com'
+
+
+def test_confirm_email_preserves_already_confirmed_message_for_verified_conflict(client):
+    _alice = _create_user('alice@example.com', verified=True)
+    bob = _create_user('bob@example.com', verified=False)
+    bob_conflict = EmailAddress.objects.create(user=bob, email='alice@example.com', verified=False, primary=False)
+
+    confirm_url = reverse('account_confirm_email', args=[EmailConfirmationHMAC(bob_conflict).key])
+    client.force_login(bob)
+
+    get_response = client.get(confirm_url, secure=True)
+    assert get_response.status_code == 200
+    body = get_response.content.decode()
+    assert f'action="{confirm_url}"' not in body
+    assert 'already confirmed by a different account' in body
 
 
 def test_make_primary_detects_conflict_and_shows_validation_message(client):
@@ -189,13 +211,27 @@ def test_confirm_email_handles_concurrent_integrity_error_cleanly(client, mocker
     assert bob_secondary.verified is False
 
 
+def test_confirm_email_reraises_unrelated_integrity_error(client, mocker):
+    bob = _create_user('bob@example.com', verified=True)
+    bob_secondary = EmailAddress.objects.create(user=bob, email='other@example.com', verified=False, primary=False)
+    confirm_url = reverse('account_confirm_email', args=[EmailConfirmationHMAC(bob_secondary).key])
+
+    mocker.patch(
+        'allauth.account.adapter.DefaultAccountAdapter.confirm_email',
+        side_effect=IntegrityError('NOT NULL constraint failed: unrelated_table.col'),
+    )
+    client.force_login(bob)
+    with pytest.raises(IntegrityError, match='unrelated_table'):
+        client.post(confirm_url, secure=True)
+
+
 def test_make_primary_handles_concurrent_integrity_error_cleanly(client, mocker):
     bob = _create_user('bob@example.com', verified=False)
     bob_secondary = EmailAddress.objects.create(user=bob, email='race@example.com', verified=False, primary=False)
 
     mocker.patch(
         'allauth.account.views.EmailView._action_primary',
-        side_effect=IntegrityError('unique_user_email'),
+        side_effect=IntegrityError('UNIQUE constraint failed: base_user.email'),
     )
     client.force_login(bob)
     response = client.post(
@@ -212,3 +248,97 @@ def test_make_primary_handles_concurrent_integrity_error_cleanly(client, mocker)
     bob_secondary.refresh_from_db()
     assert bob.email == 'bob@example.com'
     assert bob_secondary.primary is False
+
+
+def test_make_primary_reraises_unrelated_integrity_error(client, mocker):
+    bob = _create_user('bob@example.com', verified=False)
+    EmailAddress.objects.create(user=bob, email='other@example.com', verified=False, primary=False)
+
+    mocker.patch(
+        'allauth.account.views.EmailView._action_primary',
+        side_effect=IntegrityError('NOT NULL constraint failed: unrelated_table.col'),
+    )
+    client.force_login(bob)
+    with pytest.raises(IntegrityError, match='unrelated_table'):
+        client.post(
+            reverse('eventyay_common:account.email'),
+            {'email': 'other@example.com', 'action_primary': ''},
+            secure=True,
+        )
+
+
+def test_acquire_email_claim_lock_uses_normalized_key_on_postgresql(mocker):
+    cursor = mocker.MagicMock()
+    cursor_cm = mocker.MagicMock()
+    cursor_cm.__enter__.return_value = cursor
+    mocker.patch.object(connection, 'vendor', 'postgresql')
+    mocker.patch.object(connection, 'cursor', return_value=cursor_cm)
+
+    with transaction.atomic():
+        acquire_email_claim_lock('Alice@Example.com')
+        acquire_email_claim_lock(' alice@example.com ')
+
+    lock_calls = [
+        call.args for call in cursor.execute.call_args_list if call.args[0] == 'SELECT pg_advisory_xact_lock(%s)'
+    ]
+    assert len(lock_calls) == 2
+    assert lock_calls[0][1] == lock_calls[1][1]
+
+
+def test_speaker_profile_form_rejects_other_accounts_verified_secondary_email(event):
+    alice = _create_user('alice@example.com', verified=True)
+    EmailAddress.objects.create(user=alice, email='alice-secondary@example.com', verified=True, primary=False)
+    bob = _create_user('bob@example.com', verified=True)
+
+    with scope(event=event, organizer=event.organizer):
+        form = SpeakerProfileForm(
+            data={'fullname': 'Bob', 'email': 'alice-secondary@example.com'},
+            event=event,
+            user=bob,
+            with_email=True,
+        )
+        assert not form.is_valid()
+        assert 'email' in form.errors
+
+
+def test_talkimport_does_not_assign_claimed_secondary_email_to_other_user(event):
+    alice = _create_user('alice@example.com', verified=True)
+    EmailAddress.objects.create(user=alice, email='alice-secondary@example.com', verified=True, primary=False)
+    no_email_speaker = User.objects.create_user(email=None, fullname='No Email Speaker', code='SPK123')
+
+    with scope(event=event, organizer=event.organizer):
+        matched = _upsert_session_speaker(event, 'SPK123', 'No Email Speaker')
+        assert matched == no_email_speaker
+
+        owner = _upsert_session_speaker(event, 'alice-secondary@example.com', 'Alice Secondary')
+        assert owner == alice
+
+    no_email_speaker.refresh_from_db()
+    assert no_email_speaker.email is None
+
+    with scope(event=event, organizer=event.organizer):
+        legit = _upsert_session_speaker(event, 'legit-speaker@example.com', 'Legit Speaker')
+        assert legit is not None
+        assert legit.email == 'legit-speaker@example.com'
+
+
+def test_organizer_request_review_reuses_owner_of_verified_secondary_email():
+    alice = _create_user('alice@example.com', verified=True)
+    EmailAddress.objects.create(user=alice, email='alice-secondary@example.com', verified=True, primary=False)
+    reviewer = _create_user('admin@example.com', verified=True)
+    application = OrganizerRequest.objects.create(
+        name='Alice',
+        email='alice-secondary@example.com',
+        organizer_name='Alice Org',
+        slug='alice-org',
+    )
+
+    reviewed = review_request(
+        application.pk,
+        reviewer,
+        approve=True,
+        organizer_name='Alice Org',
+        slug='alice-org',
+    )
+    assert reviewed.user == alice
+    assert reviewed.new_account is False

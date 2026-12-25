@@ -30,6 +30,7 @@ from eventyay.base.models.profile import (
     preserve_profile_display_names,
 )
 from eventyay.base.models.submission import SubmissionStates
+from eventyay.base.services.email_claims import acquire_email_claim_lock, is_email_claimed_by_other_user
 from eventyay.cfp.forms.cfp import CfPFormMixin
 from eventyay.common.forms.fields import (
     ImageField,
@@ -427,6 +428,8 @@ class SpeakerProfileForm(
                 )
             if existing_user.profiles.filter(event=self.event).exists():
                 raise ValidationError(get_email_address_error())
+        elif is_email_claimed_by_other_user(email, self.user.pk if self.user else None):
+            raise ValidationError(get_email_address_error())
         return email
 
     def clean_avatar(self):
@@ -739,8 +742,14 @@ class SpeakerProfileForm(
         email is left alone and only a missing name is filled in.
         """
         if 'email' in self.user_fields and not name_only:
-            self.user.email = self.cleaned_data.get('email')
-            self.user.save(update_fields=['email'])
+            email = self.cleaned_data.get('email')
+            with transaction.atomic():
+                if email:
+                    acquire_email_claim_lock(email)
+                    if is_email_claimed_by_other_user(email, self.user.pk):
+                        raise ValidationError(get_email_address_error())
+                self.user.email = email
+                self.user.save(update_fields=['email'])
         if 'fullname' in self.user_fields:
             give_account_first_name(self.user, self.cleaned_data.get('fullname'))
 
@@ -855,7 +864,7 @@ class LoginInfoForm(forms.ModelForm):
 
     def clean_email(self):
         email = self.cleaned_data.get('email')
-        if User.objects.exclude(pk=self.user.pk).filter(email__iexact=email):
+        if is_email_claimed_by_other_user(email, self.user.pk):
             raise ValidationError(get_email_address_error())
         return email
 
