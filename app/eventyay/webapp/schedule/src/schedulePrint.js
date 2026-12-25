@@ -1,6 +1,6 @@
 import moment from 'moment-timezone'
 import { daysOccupiedBySession } from './utils'
-import { getSliceName } from './sliceName'
+import { getSliceName } from './teamshifts-adapter/index.js'
 
 export { getSliceName }
 
