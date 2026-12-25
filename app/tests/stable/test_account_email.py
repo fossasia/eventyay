@@ -1,13 +1,16 @@
 import pytest
 from allauth.account.forms import SignupForm
 from allauth.account.internal.flows.email_verification_by_code import EMAIL_VERIFICATION_CODE_SESSION_KEY
+from allauth.account.internal.stagekit import LOGIN_SESSION_KEY
 from allauth.account.models import EmailAddress, EmailConfirmationHMAC
+from bs4 import BeautifulSoup
 from django.contrib import messages
 from django.db import IntegrityError
-from django.test import override_settings
+from django.test import Client, override_settings
 from django.urls import reverse
 
 from eventyay.base.models import User
+from eventyay.common.consts import KEY_SIGNUP_KEEP_LOGGED_IN
 from eventyay.eventyay_common.forms.email import AddAccountEmailForm
 from eventyay.eventyay_common.services.email import EMAIL_UNAVAILABLE
 from eventyay.person.forms.auth import LoginInfoForm
@@ -189,7 +192,10 @@ def test_code_verification_confirms_new_address(client, user, email_url, mailout
     url, code = request_email_code(client, email_url, mailoutbox, email)
     page = client.get(url, secure=True)
     assert page.status_code == 200
-    assert 'name="code"' in page.content.decode()
+    soup = BeautifulSoup(page.content, 'html.parser')
+    assert soup.find('input', attrs={'name': 'code'}) is not None
+    assert soup.find('a', href=reverse('account_email')).get_text(strip=True) == 'Cancel'
+    assert soup.find('form', action=reverse('account_logout')) is None
 
     invalid = client.post(url, {'code': 'wrong-code'}, secure=True)
     assert invalid.status_code == 200
@@ -202,6 +208,59 @@ def test_code_verification_confirms_new_address(client, user, email_url, mailout
     address = EmailAddress.objects.get(user=user, email=email)
     assert address.verified
     assert not address.primary
+
+
+@pytest.mark.parametrize('flow', ['signup', 'login'])
+@override_settings(
+    SITE_URL='https://testserver',
+    SITE_NETLOC='testserver',
+    ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED=True,
+    EVENTYAY_LONG_SESSIONS=True,
+)
+def test_cancel_code_verification_ends_pending_stage(client, flow):
+    email = f'pending-{flow}@example.com'
+    password = 'unique-password-776!'
+    if flow == 'login':
+        user = User.objects.create_user(email=email, password=password)
+        EmailAddress.objects.create(user=user, email=email, primary=True)
+        response = client.post(reverse('account_login'), {'login': email, 'password': password}, secure=True)
+    else:
+        response = client.post(
+            reverse('account_signup'),
+            {'email': email, 'password1': password, 'password2': password, 'keep_logged_in': 'on'},
+            secure=True,
+        )
+        assert client.session[KEY_SIGNUP_KEEP_LOGGED_IN]
+    assert response.status_code == 302
+    assert response.url == reverse('account_email_verification_sent')
+    assert LOGIN_SESSION_KEY in client.session
+    assert EMAIL_VERIFICATION_CODE_SESSION_KEY in client.session
+
+    page = client.get(response.url, secure=True)
+    soup = BeautifulSoup(page.content, 'html.parser')
+    form = soup.find('form', action=reverse('account_logout'))
+    assert form is not None and form['method'] == 'post'
+    assert form.find_parent('form') is None
+    button = soup.find('button', attrs={'form': form['id']})
+    assert button.get_text(strip=True) == 'Cancel'
+    data = {field['name']: field['value'] for field in form.find_all('input')}
+
+    # Submit the actual cancel form without entering a code.
+    browser = Client(enforce_csrf_checks=True, HTTP_ORIGIN='https://testserver')
+    browser.cookies.update(client.cookies)
+    assert browser.post(form['action'], secure=True).status_code == 403
+    assert LOGIN_SESSION_KEY in browser.session
+    cancelled = browser.post(form['action'], data, secure=True)
+    assert cancelled.status_code == 302
+    assert cancelled.url == reverse('auth.login')
+    assert LOGIN_SESSION_KEY not in browser.session
+    assert EMAIL_VERIFICATION_CODE_SESSION_KEY not in browser.session
+    assert KEY_SIGNUP_KEEP_LOGGED_IN not in browser.session
+    assert browser.get(cancelled.url, secure=True).status_code == 200
+
+    # A different user signing in on this browser must not resume the previous prompt.
+    browser.force_login(User.objects.create_user(email='another@example.com'))
+    assert browser.get(response.url, secure=True).url == reverse('account_email')
 
 
 @pytest.mark.parametrize('conflict', ['precheck', 'verified_secondary', 'primary'])

@@ -44,8 +44,19 @@
           <a href='{{ cancel_url }}' class='btn btn-grey'>
             {{ _('Cancel') }}
           </a>
+        {% else %}
+          <button type='submit' form='logout-from-stage' class='btn btn-grey'>
+            {{ _('Cancel') }}
+          </button>
         {% endif %}
       </div>
     </form>
+
+    {% if not cancel_url %}
+      <form id='logout-from-stage' method='post' action="{{ url_for('account_logout') }}" hidden>
+        <input type='hidden' name='csrfmiddlewaretoken' value='{{ csrf_token }}'>
+        <input type='hidden' name='next' value="{{ url_for('auth.login') }}">
+      </form>
+    {% endif %}
   </main>
 {% endblock content %}

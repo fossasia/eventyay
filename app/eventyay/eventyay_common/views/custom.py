@@ -3,12 +3,17 @@ from __future__ import annotations
 from functools import cached_property
 
 from allauth.account import app_settings as allauth_settings
+from allauth.account.internal.flows.email_verification_by_code import (
+    EMAIL_VERIFICATION_CODE_SESSION_KEY,
+)
 from allauth.account.stages import EmailVerificationStage, LoginStageController
 from allauth.account.views import ConfirmEmailView as _ConfirmEmailView
+from allauth.account.views import LogoutView as _LogoutView
 from allauth.account.views import SignupView as _SignupView
 from django import forms
 from django.conf import settings
 from django.contrib import messages
+from django.http import HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.html import conditional_escape, format_html
@@ -206,3 +211,13 @@ class SignupView(_SignupView):
         # instead of posting "keep_logged_in" directly.
         ctx['show_keep_logged_in'] = settings.EVENTYAY_LONG_SESSIONS
         return ctx
+
+
+class LogoutView(_LogoutView):
+    """Clear pending email-code verification state when cancelling via logout."""
+
+    def post(self, *args, **kwargs) -> HttpResponse:
+        if EMAIL_VERIFICATION_CODE_SESSION_KEY in self.request.session:
+            self.request.session.pop(EMAIL_VERIFICATION_CODE_SESSION_KEY, None)
+            self.request.session.pop(KEY_SIGNUP_KEEP_LOGGED_IN, None)
+        return super().post(*args, **kwargs)
