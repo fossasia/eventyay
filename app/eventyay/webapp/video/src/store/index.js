@@ -26,10 +26,16 @@ import {
 	usesHttpStreamFallback,
 } from './streamPolling'
 
+let initialLoginNextUrl = null
+
+export function setInitialLoginNextUrl(nextUrl) {
+	initialLoginNextUrl = nextUrl || null
+}
+
 export function getLoginRedirectUrl() {
 	const loginUrl = window.eventyay?.loginUrl
 	if (!loginUrl) return null
-	const nextUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+	const nextUrl = initialLoginNextUrl || `${window.location.pathname}${window.location.search}${window.location.hash}`
 	const separator = loginUrl.includes('?') ? '&' : '?'
 	return `${loginUrl}${separator}next=${encodeURIComponent(nextUrl)}`
 }
@@ -308,6 +314,7 @@ export default new Vuex.Store({
 		connect({state, dispatch, commit}) {
 			initApi({token: state.token, clientId: state.clientId, inviteToken: state.inviteToken, store: this})
 			api.on('joined', async(serverState) => {
+				setInitialLoginNextUrl(null)
 				markSocketConnected(state)
 				state.socketCloseCode = null
 				state.fatalConnectionError = null

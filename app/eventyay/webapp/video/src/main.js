@@ -8,7 +8,7 @@ import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
 import { v4 as uuid } from 'uuid'
 import moment from 'lib/timetravelMoment'
 import router from 'router'
-import store from 'store'
+import store, { setInitialLoginNextUrl } from 'store'
 import Scrollbars from 'components/Scrollbars'
 import LinkIconButton from 'components/link-icon-button'
 import MediaQueries from 'components/mixins/media-queries'
@@ -125,10 +125,18 @@ async function init({ token, inviteToken }) {
     }
   }
 
+  const initialHash = (token || inviteToken) ? '' : location.hash
+  setInitialLoginNextUrl(`${location.pathname}${location.search}${initialHash}`)
+
   // Ensure router's current route is set before mounting the app so that
   // named routes which depend on parent params (like `worldName`) can be
   // resolved when components (RouterLink) are rendered.
   await router.replace(relativePath).catch(() => {})
+  router.afterEach((to, from) => {
+    if (to.fullPath !== from.fullPath) {
+      setInitialLoginNextUrl(null)
+    }
+  })
 
   const route = router.resolve(relativePath)
   const anonymousRoomId = route?.name === 'standalone:anonymous' ? route?.params?.roomId : null
