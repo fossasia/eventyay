@@ -53,7 +53,12 @@ applyTo: 'app/**/*.{js,ts,vue}'
 
 ### DOM access
 
-- Be careful when using `.closest(selector)` because it makes the page fragile to DOM changes. Choose a `selector` carefully so that the code does not break when the DOM changes.
+- Be careful when using `.closest(selector)` because it makes the page fragile to DOM changes. Choose a `selector` carefully (prefer semantic attributes such as `data-*`) so that the code does not break when the DOM changes.
+
+### Styling
+
+- Avoid inline CSS where external stylesheets or CSS modules are the norm.
+- Avoid `!important` in CSS/styles unless strongly justified; specificity hacks hide structural layout issues.
 
 ## Comments
 
