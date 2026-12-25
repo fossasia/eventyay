@@ -1,7 +1,10 @@
 const DEFAULT_TILES = "https://a.tile.openstreetmap.org/{z}/{x}/{y}.png";
 const DEFAULT_ATTRIB =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+// Keep in sync with GEO_ZOOM_* in eventyay/consts.py and pretixcontrol/js/ui/geo.js.
 const DEFAULT_ZOOM = 15;
+const MIN_ZOOM = 0;
+const MAX_ZOOM = 18;
 const NULL_ISLAND_EPSILON = 1e-6;
 
 const maps = [];
@@ -15,6 +18,14 @@ function parseCoordinate(value) {
     return null;
   }
   return coordinate;
+}
+
+function parseZoom(value) {
+  const zoom = Number.parseInt(value ?? "", 10);
+  if (!Number.isInteger(zoom) || zoom < MIN_ZOOM || zoom > MAX_ZOOM) {
+    return DEFAULT_ZOOM;
+  }
+  return zoom;
 }
 
 function isValidCoordinatePair(lat, lon) {
@@ -47,11 +58,12 @@ function initMap(grp) {
     grp.appendChild(target);
   }
 
-  const map = L.map(target).setView([lat, lon], DEFAULT_ZOOM);
+  // Start at the organizer's saved zoom; visitors can still zoom freely.
+  const map = L.map(target).setView([lat, lon], parseZoom(grp.dataset.zoom));
 
   L.tileLayer(tiles, {
     attribution: attrib,
-    maxZoom: 18,
+    maxZoom: MAX_ZOOM,
   }).addTo(map);
 
   const markerOptions = {};
