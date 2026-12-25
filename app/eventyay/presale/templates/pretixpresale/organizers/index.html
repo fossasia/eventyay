@@ -31,6 +31,7 @@
         {% else %}
             <h2 class="content-header">{% trans "Upcoming events" %}</h2>
         {% endif %}
+        {% include 'pretixpresale/organizers/fragment_toggle_past.html' with link_class='organizer-toggle-past-inline' %}
     </div>
     <div class="event-list">
         <div class="row hidden-xs hidden-sm">
