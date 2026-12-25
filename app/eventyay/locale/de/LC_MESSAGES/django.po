@@ -5,9 +5,8 @@ msgstr ""
 "Project-Id-Version: 1\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-08-26 20:35+0000\n"
-"PO-Revision-Date: 2026-11-12 10:21+0000\n"
-"Last-Translator: Saksham Sirohi <saksham-"
-"sirohi@users.noreply.hosted.weblate.org>\n"
+"PO-Revision-Date: 2026-12-25 12:51+0000\n"
+"Last-Translator: Andreas Kleinert <andyk@users.noreply.hosted.weblate.org>\n"
 "Language-Team: German <https://hosted.weblate.org/projects/eventyay/eventyay/"
 "de/>\n"
 "Language: de\n"
@@ -15,7 +14,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n != 1;\n"
-"X-Generator: Weblate 2026.11.2.dev0\n"
+"X-Generator: Weblate 2027.1.0.dev0\n"
 "X-Poedit-Bookmarks: -1,-1,904,-1,-1,-1,-1,-1,-1,-1\n"
 
 #: data/templates/exhibitors/exhibitor_info.html:3
@@ -98,10 +97,8 @@ msgid "Booth"
 msgstr "Stand"
 
 #: data/templates/exhibitors/exhibitor_info.html:62
-#, fuzzy
-#| msgid "Title"
 msgid "Untitled"
-msgstr "Titel"
+msgstr "Ohne Titel"
 
 #: data/templates/exhibitors/exhibitor_info.html:71
 msgid "Copy exhibitor key"
@@ -1186,6 +1183,8 @@ msgid ""
 "Lead scanning, legacy integrations, and any API feature not covered by the "
 "restricted profiles below."
 msgstr ""
+"Lead-Erfassung, ältere Integrationen sowie alle API-Funktionen, die nicht "
+"durch die nachfolgend aufgeführten eingeschränkten Profile abgedeckt sind."
 
 #: eventyay/api/auth/devicesecurity.py:126
 #, fuzzy
@@ -5955,6 +5954,9 @@ msgid ""
 "Gmail support requires the Google API client libraries. Rebuild the "
 "application image or run `uv sync --all-extras --all-groups`."
 msgstr ""
+"Für die Gmail-Unterstützung sind die Google-API-Client-Bibliotheken "
+"erforderlich. Erstellen Sie das Anwendungs-Image neu oder führen Sie den "
+"Befehl „uv sync --all-extras --all-groups“ aus."
 
 #: eventyay/base/gmail/models.py:30 eventyay/base/models/event.py:840
 #: eventyay/base/models/orders.py:176 eventyay/base/models/orders.py:2692
@@ -6005,7 +6007,7 @@ msgstr "E-Mails verschicken"
 
 #: eventyay/base/gmail/models.py:50
 msgid "Gmail OAuth credential"
-msgstr ""
+msgstr "Gmail-OAuth-Anmeldedaten"
 
 #: eventyay/base/gmail/models.py:51
 #, fuzzy
@@ -6288,7 +6290,7 @@ msgstr "Video-URL / Stream-ID"
 
 #: eventyay/base/meetup.py:135
 msgid "YouTube video URL or HLS stream URL."
-msgstr ""
+msgstr "URL eines YouTube-Videos oder HLS-Streams."
 
 #: eventyay/base/meetup.py:143
 msgid "A URL is required when a video type is selected."
@@ -6614,6 +6616,8 @@ msgid ""
 "The default session type for new submissions. Leave empty to show no pre-"
 "selected type in the CFP form."
 msgstr ""
+"Der Standard-Sitzungstyp für neue Einreichungen. Lassen Sie das Feld leer, "
+"damit im CFP-Formular kein Typ vorausgewählt wird."
 
 #: eventyay/base/models/cfp.py:204 eventyay/base/models/question.py:147
 #: eventyay/base/models/type.py:42 eventyay/orga/views/submission.py:953
@@ -6658,6 +6662,9 @@ msgid ""
 "Assign gates to devices for automatic configuration. When per-gate check-in "
 "limits are enabled, the device gate is used to enforce them."
 msgstr ""
+"Weise Geräten Einlassbereiche zur automatischen Konfiguration zu. Wenn "
+"Einlasslimits pro Einlassbereich aktiviert sind, wird der dem Gerät "
+"zugewiesene Einlassbereich zur Durchsetzung dieser Limits verwendet."
 
 #: eventyay/base/models/checkin.py:41
 msgid "Allow re-entering after an exit scan"
@@ -6676,23 +6683,30 @@ msgstr ""
 
 #: eventyay/base/models/checkin.py:48
 msgid "Limit to one check-in per day"
-msgstr ""
+msgstr "Auf einen Check-in pro Tag beschränken"
 
 #: eventyay/base/models/checkin.py:50
 msgid ""
 "Each ticket can only be checked in once per calendar day on this list, even "
 "after an exit scan. Disable this to allow same-day re-entry after checkout."
 msgstr ""
+"Jedes Ticket kann in dieser Liste nur einmal pro Kalendertag eingecheckt "
+"werden, auch wenn zuvor ein Auschecken erfolgt ist. Deaktiviere diese "
+"Option, um nach dem Auschecken am selben Tag einen erneuten Einlass zu "
+"ermöglichen."
 
 #: eventyay/base/models/checkin.py:56
 msgid "Limit to one check-in per gate"
-msgstr ""
+msgstr "Auf einen Check-in pro Einlassbereich beschränken"
 
 #: eventyay/base/models/checkin.py:58
 msgid ""
 "Each ticket can only be checked in once per gate on this list. When combined "
 "with the per-day limit, the restriction is one entry per gate per day."
 msgstr ""
+"Jedes Ticket kann in dieser Liste pro Einlassbereich nur einmal eingecheckt "
+"werden. In Kombination mit dem Tageslimit ist somit nur ein Einlass pro "
+"Einlassbereich und Tag möglich."
 
 #: eventyay/base/models/checkin.py:67
 #, fuzzy
@@ -6705,6 +6719,8 @@ msgid ""
 "Additional attendee registration fields to display on the check-in success "
 "pop-up screen."
 msgstr ""
+"Zusätzliche Teilnehmerregistrierungsfelder, die im Bestätigungsfenster nach "
+"erfolgreichem Check-in angezeigt werden sollen."
 
 #: eventyay/base/models/checkin.py:72
 msgid "Automatically check out everyone at"
@@ -6729,7 +6745,7 @@ msgstr ""
 
 #: eventyay/base/models/checkin.py:232
 msgid "Display fields must be a list."
-msgstr ""
+msgstr "Die anzuzeigenden Felder müssen als Liste angegeben werden."
 
 #: eventyay/base/models/checkin.py:239
 #, fuzzy, python-brace-format
@@ -6746,7 +6762,7 @@ msgstr "Unzulässige Berechtigungen: {perms}"
 #: eventyay/base/models/checkin.py:249
 #, python-brace-format
 msgid "Unknown or inactive question field: {key}"
-msgstr ""
+msgstr "Unbekanntes oder inaktives Fragenfeld: {key}"
 
 #: eventyay/base/models/checkin.py:333
 msgid "Entry"
@@ -6984,6 +7000,8 @@ msgstr "Geplante Nutzungen"
 msgid ""
 "Users who are banned from submitting feedback or interacting with this event."
 msgstr ""
+"Benutzer, die keine Rückmeldungen einreichen oder mit dieser Veranstaltung "
+"interagieren dürfen."
 
 #: eventyay/base/models/event.py:626
 msgid ""
@@ -6997,6 +7015,12 @@ msgid ""
 "used. If left empty, no Reply-To will be added automatically and replies "
 "will go to the sender address (platform default if not customized)."
 msgstr ""
+"Gib eine E-Mail-Adresse des Veranstalters für veranstaltungsbezogene E-Mails "
+"an. Wenn diese Adresse festgelegt ist, wird sie als Antwortadresse (Reply-"
+"To) verwendet, sofern die Absenderadresse der Plattform genutzt wird. Bleibt "
+"das Feld leer, wird keine Antwortadresse automatisch hinzugefügt und "
+"Antworten gehen an die Absenderadresse (standardmäßig die Plattformadresse, "
+"sofern diese nicht angepasst wurde)."
 
 #: eventyay/base/models/event.py:637
 #: eventyay/eventyay_common/forms/event.py:266
@@ -7288,7 +7312,7 @@ msgstr "Der Standardwert muss gleichzeitig ein erlaubter Wert sein."
 
 #: eventyay/base/models/feedback.py:44
 msgid "Author"
-msgstr ""
+msgstr "Autor"
 
 #: eventyay/base/models/feedback.py:48
 #, fuzzy
@@ -7300,6 +7324,8 @@ msgstr "Nicht öffentlich"
 msgid ""
 "If disabled, the feedback is anonymous to the speaker and not shown publicly."
 msgstr ""
+"Wenn diese Option deaktiviert ist, wird das Feedback dem Sprecher anonym "
+"übermittelt und nicht öffentlich angezeigt."
 
 #: eventyay/base/models/feedback.py:53
 #, fuzzy
@@ -7309,7 +7335,7 @@ msgstr "Ist eingelöst"
 
 #: eventyay/base/models/feedback.py:54
 msgid "Indicates whether this feedback has been reported by a user."
-msgstr ""
+msgstr "Gibt an, ob dieses Feedback von einem Benutzer gemeldet wurde."
 
 #: eventyay/base/models/feedback.py:58
 #, fuzzy
@@ -7382,7 +7408,7 @@ msgstr "Plugin"
 
 #: eventyay/base/models/global_plugin_config.py:24
 msgid "The Python module path of the plugin."
-msgstr ""
+msgstr "Der Python-Modulpfad des Plugins."
 
 #: eventyay/base/models/global_plugin_config.py:29
 #, fuzzy
@@ -7411,7 +7437,7 @@ msgstr ""
 
 #: eventyay/base/models/global_plugin_config.py:38
 msgid "Show in organizer plugin list"
-msgstr ""
+msgstr "In der Plugin-Liste für Veranstalter anzeigen"
 
 #: eventyay/base/models/global_plugin_config.py:39
 msgid ""
