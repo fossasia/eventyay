@@ -3,7 +3,8 @@ from unittest.mock import DEFAULT
 import pytest
 from django.apps import apps
 from django.core.cache import cache, caches
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django_scopes import scope
 from redis.exceptions import RedisError
 
@@ -164,6 +165,102 @@ def test_account_cache_tracks_changes_to_event_membership(user, event, django_ca
         user.event = None
         user.save(update_fields=['event_id'])
     assert cache.get(key)['email'] == user.email
+
+
+@pytest.mark.parametrize(
+    ('field', 'updated'),
+    [('email', 'renamed@example.com'), ('wikimedia_username', 'UpdatedWiki')],
+)
+def test_delayed_lookup_does_not_republish_stale_identity(user, django_capture_on_commit_callbacks, field, updated):
+    old_token = encode_email(user.email)
+    new_token = encode_email(updated) if field == 'email' else old_token
+    with django_capture_on_commit_callbacks(execute=False) as delayed:
+        result = resolve_account_fields_by_token_ids([old_token, new_token])
+    assert result[old_token]['email'] == user.email
+    assert cache.get(_account_hash_cache_key(old_token)) is None
+
+    with django_capture_on_commit_callbacks(execute=True):
+        setattr(user, field, updated)
+        user.save(update_fields=[field])
+    for callback in delayed:
+        callback()
+
+    if old_token != new_token:
+        assert cache.get(_account_hash_cache_key(old_token)) is None
+    assert cache.get(_account_hash_cache_key(new_token))[field] == updated
+
+
+@pytest.mark.parametrize('renamed_email', ['moved@example.com', None])
+def test_delayed_rename_callbacks_preserve_reclaimed_email(user, django_capture_on_commit_callbacks, renamed_email):
+    reclaimed_email = user.email
+    reclaimed_token = encode_email(reclaimed_email)
+    reclaimed_key = _account_hash_cache_key(reclaimed_token)
+
+    with django_capture_on_commit_callbacks(execute=False) as rename_callbacks:
+        user.email = renamed_email
+        user.save(update_fields=['email'])
+    with django_capture_on_commit_callbacks(execute=False) as reader_callbacks:
+        assert resolve_account_fields_by_token_ids([reclaimed_token]) == {}
+    with django_capture_on_commit_callbacks(execute=True):
+        claimant = User.objects.create_user(email=reclaimed_email, wikimedia_username='ClaimantWiki')
+
+    expected = {'email': claimant.email, 'wikimedia_username': 'ClaimantWiki'}
+    assert cache.get(reclaimed_key) == expected
+    with CaptureQueriesContext(connection) as reconciliation:
+        for callback in rename_callbacks:
+            callback()
+    for callback in reader_callbacks:
+        callback()
+
+    assert len([query for query in reconciliation if 'FOR UPDATE' in query['sql']]) == 1
+    assert cache.get(reclaimed_key) == expected
+    if renamed_email:
+        assert cache.get(_account_hash_cache_key(encode_email(renamed_email))) == {
+            'email': renamed_email,
+            'wikimedia_username': (user.wikimedia_username or '').strip(),
+        }
+
+
+def test_lookup_rollback_discards_uncommitted_hit_and_miss(user, django_capture_on_commit_callbacks):
+    old_token = encode_email(user.email)
+    new_token = encode_email('rolled-back@example.com')
+    with django_capture_on_commit_callbacks(execute=True), transaction.atomic():
+        user.email = 'rolled-back@example.com'
+        user.save(update_fields=['email'])
+        assert set(resolve_account_fields_by_token_ids([old_token, new_token])) == {new_token}
+        transaction.set_rollback(True)
+
+    assert cache.get(_account_hash_cache_key(old_token)) is None
+    assert cache.get(_account_hash_cache_key(new_token)) is None
+
+
+def test_account_lookup_batches_matches_and_caches_misses(
+    user, django_capture_on_commit_callbacks, django_assert_num_queries
+):
+    other = User.objects.create_user(email='other@example.com')
+    tokens = [encode_email(email) for email in (user.email, other.email, 'absent@example.com')]
+    with CaptureQueriesContext(connection) as scan, django_capture_on_commit_callbacks(execute=False) as delayed:
+        result = resolve_account_fields_by_token_ids(tokens)
+
+    assert set(result) == set(tokens[:2])
+    assert all('FOR UPDATE' not in query['sql'] for query in scan)
+    with CaptureQueriesContext(connection) as fill:
+        for callback in delayed:
+            callback()
+    locks = [query['sql'] for query in fill if 'FOR UPDATE' in query['sql']]
+    assert len(locks) == 1
+    assert 'SKIP LOCKED' in locks[0]
+    with django_assert_num_queries(0):
+        assert resolve_account_fields_by_token_ids(tokens) == result
+
+
+@pytest.mark.parametrize('method', ['set_many', 'add'])
+def test_lookup_cache_failure_does_not_abort_commit(user, mocker, caplog, django_capture_on_commit_callbacks, method):
+    mocker.patch.object(caches['default'], method, side_effect=RedisError('redis unavailable'))
+    tokens = [encode_email(user.email), encode_email('absent@example.com')]
+    with django_capture_on_commit_callbacks(execute=True):
+        assert set(resolve_account_fields_by_token_ids(tokens)) == {tokens[0]}
+    assert 'Failed to cache account lookup results' in caplog.text
 
 
 @pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])

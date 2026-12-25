@@ -2,7 +2,7 @@ import logging
 import operator
 from collections import namedtuple
 from datetime import timedelta
-from functools import reduce
+from functools import partial, reduce
 from typing import Any, TypedDict
 
 from asgiref.sync import async_to_sync
@@ -11,7 +11,7 @@ from channels.exceptions import ChannelFull
 from channels.layers import get_channel_layer
 from django.core.cache import cache
 from django.core.paginator import InvalidPage, Paginator
-from django.db import DatabaseError, InterfaceError
+from django.db import DatabaseError, InterfaceError, router
 from django.db.models import Case, CharField, Exists, F, Func, OuterRef, Q, TextField, Value, When
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim, Upper
@@ -145,15 +145,23 @@ def _cache_email_hash_hits(event_id, email):
     )
 
 
-def _cache_account_hash_hits(email, wikimedia_username=''):
-    """Cache platform account fields for all email-hash variants of an address."""
-    payload = {
+class AccountHashPayload(TypedDict):
+    email: str
+    wikimedia_username: str
+
+
+def _account_hash_payload(email: str, wikimedia_username: str | None) -> AccountHashPayload:
+    return {
         'email': email,
         'wikimedia_username': (wikimedia_username or '').strip(),
     }
+
+
+def _cache_account_hash_hits(email, wikimedia_username=''):
+    """Cache platform account fields for all email-hash variants of an address."""
     _set_hash_cache_values(
         (_account_hash_cache_key(h) for h in _order_email_hash_keys(email)),
-        payload,
+        _account_hash_payload(email, wikimedia_username),
     )
 
 
@@ -367,6 +375,32 @@ def resolve_wikimedia_usernames_by_email(emails):
     return result
 
 
+def publish_account_hash_cache_fill(matches: dict[int, set[str]], misses: set[str], *, using: str) -> None:
+    """Only publish tokens that still belong to the accounts found by the unlocked scan."""
+    try:
+        if matches:
+            # A busy account can stay uncached. Never wait for it while holding other rows.
+            with atomic(using=using), scopes_disabled():
+                accounts = (
+                    User.objects.using(using)
+                    .select_for_update(skip_locked=True)
+                    .filter(pk__in=matches, event__isnull=True)
+                    .order_by('pk')
+                    .values_list('pk', 'email', 'wikimedia_username')
+                )
+                hits = {}
+                for pk, stored_email, wiki in accounts:
+                    email = (stored_email or '').strip()
+                    for token in matches[pk].intersection(_order_email_hash_keys(email)):
+                        hits[_account_hash_cache_key(token)] = _account_hash_payload(email, wiki)
+                if hits:
+                    cache.set_many(hits, _EMAIL_HASH_CACHE_TTL)
+        # A concurrent account creation or refresh takes precedence over a miss.
+        _add_hash_cache_misses(_account_hash_cache_key(h) for h in misses)
+    except (DatabaseError, InterfaceError, RedisError, OSError):
+        logger.exception('Failed to cache account lookup results after commit')
+
+
 def resolve_account_fields_by_token_ids(token_ids):
     """Map video JWT uid (email hash) to account email and Wikimedia username.
 
@@ -388,39 +422,29 @@ def resolve_account_fields_by_token_ids(token_ids):
             result[h] = val
 
     if uncached:
+        matches = {}
+        using = router.db_for_write(User)
         with scopes_disabled():
-            for row in (
-                User.objects.filter(event__isnull=True)
+            accounts = (
+                User.objects.using(using)
+                .filter(event__isnull=True)
                 .exclude(email__isnull=True)
-                .exclude(email__exact="")
-                .values("email", "wikimedia_username")
-                .iterator(chunk_size=2000)
-            ):
-                email = (row.get("email") or "").strip()
-                if not email:
-                    continue
-                email_hashes = _order_email_hash_keys(email)
-                matched_hashes = [
-                    h for h in email_hashes if h in uncached and h not in result
-                ]
+                .exclude(email__exact='')
+                .values_list('pk', 'email', 'wikimedia_username')
+            )
+            for pk, stored_email, wiki in accounts.iterator(chunk_size=2000):
+                email = stored_email.strip()
+                matched_hashes = uncached.intersection(_order_email_hash_keys(email))
                 if not matched_hashes:
                     continue
-                payload = {
-                    "email": email,
-                    "wikimedia_username": (
-                        row.get("wikimedia_username") or ""
-                    ).strip(),
-                }
+                payload = _account_hash_payload(email, wiki)
                 for h in matched_hashes:
                     result[h] = payload
-                _cache_account_hash_hits(email, payload["wikimedia_username"])
-                uncached.difference_update(email_hashes)
+                matches[pk] = matched_hashes
+                uncached.difference_update(matched_hashes)
                 if not uncached:
                     break
-        # Use add() so a concurrent account create/write-through wins over this miss.
-        _add_hash_cache_misses(
-            _account_hash_cache_key(h) for h in uncached
-        )
+        on_commit(partial(publish_account_hash_cache_fill, matches, uncached, using=using), using=using)
 
     return {
         token: result[token.upper()]
