@@ -3,7 +3,10 @@
 $(function () {
     const DEFAULT_TILES = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
     const DEFAULT_ATTRIB = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+    // Keep in sync with GEO_ZOOM_* in eventyay/consts.py and public_geo.js.
     const DEFAULT_ZOOM = 15;
+    const MIN_ZOOM = 0;
+    const MAX_ZOOM = 18;
 
     function cleanup(l) {
         return $.trim(l.replace(/\n/g, ", "));
@@ -48,13 +51,16 @@ $(function () {
     }
 
     $(".geodata-section").each(function () {
-        var $section = $(this);
+        var section = this;
+        var $section = $(section);
         // Geocoding
         var $geoLabel = $(".geodata-group label.control-label", $section).first();
         var $fallbackLabel = $geoLabel.length ? $geoLabel : $("label", $section).first();
         var $notifications = $(".geodata-autoupdate", $section).detach();
         var $lat = $("input[name$=geo_lat]", $section).first();
         var $lon = $("input[name$=geo_lon]", $section).first();
+        // Optional: only forms that store the zoom level render this input.
+        var zoomInput = section.querySelector("input[name$=geo_zoom]");
         var $grp = $(".geodata-group", $section);
         var geocodeUrl = $grp.attr("data-geocode-url") || "/control/geocode/";
         var lat;
@@ -87,6 +93,17 @@ $(function () {
                 return p;
             }
             return null;
+        }
+
+        function getZoom() {
+            if (!zoomInput) {
+                return DEFAULT_ZOOM;
+            }
+            var zoom = Number.parseInt(zoomInput.value, 10);
+            if (Number.isInteger(zoom) && zoom >= MIN_ZOOM && zoom <= MAX_ZOOM) {
+                return zoom;
+            }
+            return DEFAULT_ZOOM;
         }
 
         function showUpdatedConfirmation() {
@@ -146,7 +163,7 @@ $(function () {
             if ($notifications.attr("data-notify") === "confirm-pin") {
                 $notifications.attr("data-notify", "");
             }
-            center(DEFAULT_ZOOM);
+            center(getZoom());
         }).keyup(function () {
             window.clearTimeout(debounceLatLonChange);
             debounceLatLonChange = window.setTimeout(center, 300);
@@ -171,7 +188,7 @@ $(function () {
             $lat.val(lat);
             $lon.val(lon).trigger("change");// change-event is needed by bulk-edit
             touched = false;
-            center(DEFAULT_ZOOM);
+            center(getZoom());
             pendingPin = null;
             showUpdatedConfirmation();
         });
@@ -184,13 +201,13 @@ $(function () {
             $lon.val(pendingPin.lon).trigger("change");
             pendingPin = null;
             touched = true;
-            center(DEFAULT_ZOOM);
+            center(getZoom());
             showUpdatedConfirmation();
         });
 
         $resetPinButton.click(function () {
             pendingPin = null;
-            center(DEFAULT_ZOOM);
+            center(getZoom());
             $notifications.attr("data-notify", "");
         });
 
@@ -210,17 +227,36 @@ $(function () {
         var attrib = $grp.attr("data-attrib") || DEFAULT_ATTRIB;
 
         if (typeof L !== "undefined") {
-            var $map = $("<div>");
-            var $mapWrap = $("<div>").addClass("col-md-9 col-md-offset-3").append($map);
+            var mapElement = document.createElement("div");
+            mapElement.classList.add("geo-map-frame");
+            var $mapWrap = $("<div>").addClass("col-md-9 col-md-offset-3").append(mapElement);
             if ($notifications.length) {
                 $mapWrap.append($notifications);
             }
             $grp.append($mapWrap);
-            var map = L.map($map.get(0));
+            var map = L.map(mapElement);
+            // True while the code itself changes the view (e.g. fitWorld without
+            // coordinates), so that only the organizer's own zooming is recorded.
+            var ignoreZoomEvents = false;
             L.tileLayer(tiles, {
                 attribution: attrib,
-                maxZoom: 18,
+                maxZoom: MAX_ZOOM,
             }).addTo(map);
+
+            // Remember the zoom level the organizer picks, it is stored on save
+            // and used as the initial zoom of the public event page map.
+            map.on("zoomend", function () {
+                if (!zoomInput || ignoreZoomEvents) {
+                    return;
+                }
+                // The stored field is an integer, so never write a fractional zoom.
+                var zoom = Math.round(map.getZoom());
+                if (zoom !== getZoom()) {
+                    zoomInput.value = String(zoom);
+                    // Lets the unsaved-changes warning notice a zoom-only change.
+                    zoomInput.dispatchEvent(new Event("change", {bubbles: true}));
+                }
+            });
 
             var marker = L.marker(getPoint() || [0, 0], {
                 draggable: true,
@@ -255,7 +291,8 @@ $(function () {
             center = function(zoom) {
                 var p = getPoint();
                 if (p) {
-                    if (zoom) {
+                    // Zoom 0 (whole world) is valid; only an omitted zoom means "just pan".
+                    if (zoom !== undefined) {
                         map.setView(p, zoom);
                     } else {
                         map.panTo(p);
@@ -267,14 +304,17 @@ $(function () {
                         draggable: true
                     }).bindPopup(p[0].toFixed(7) + ", " + p[1].toFixed(7)).update();
                 } else {
-                    map.fitWorld();
+                    ignoreZoomEvents = true;
+                    // Without animation the zoom events fire synchronously, inside the guard.
+                    map.fitWorld({animate: false});
+                    ignoreZoomEvents = false;
                     if (map.hasLayer(marker)) {
                         map.removeLayer(marker);
                     }
                 }
             };
 
-            center(DEFAULT_ZOOM);
+            center(getZoom());
         } else {
             if ($notifications.length) {
                 $notifications.appendTo($fallbackLabel);
