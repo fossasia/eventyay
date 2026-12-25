@@ -203,7 +203,7 @@
 							.col-md-9
 								.i18n-form-group
 									template(v-for="locale of locales")
-										input.form-control(v-model="editorSession.title[locale]", :required="true", :lang="locale", type="text", :disabled="editorSessionWaiting")
+										input.form-control(v-model="editorSession.title[locale]", :required="!editorSession.code", :lang="locale", type="text", :disabled="editorSessionWaiting")
 						.data-row(v-if="editorSession.track && caps.showTracks").form-group.row
 							label.data-label.col-form-label.col-md-3 {{ $t('Track') }}
 							.col-md-9.data-value {{ getLocalizedString(editorSession.track.name) }}
@@ -1133,7 +1133,7 @@ watch(currentDay, (newDay) => {
   })
 })
 
-async function saveTalk(session: Talk): Promise<void> {
+async function saveTalk(session: Talk): Promise<Talk | undefined> {
   const response: any = await api.saveTalk(session as any)
   if (response && schedule.value) {
     if (session.code && Array.isArray(response.warnings)) {
@@ -1146,10 +1146,12 @@ async function saveTalk(session: Talk): Promise<void> {
         end: response.end,
         room: response.room,
         updated: response.updated,
+        ...(Array.isArray(response.roles) ? { roles: response.roles } : {}),
       })
       schedule.value.talks = [...schedule.value.talks]
     }
   }
+  return response
 }
 
 interface RescheduleEvent {
@@ -1301,6 +1303,20 @@ function removeEditorRole(index: number): void {
   editorSession.value.roles.splice(index, 1)
 }
 
+function applyEditorRoles(target: SessionData, roles: (RoleAssignment | EditorRoleEntry)[] | undefined): void {
+  if (!caps.canEditRoles) {
+    hasAutoRolePlaceholder.value = false
+    return
+  }
+  if (!roles || roles.length === 0) {
+    target.roles = [{ id: undefined, capacity: 1 }]
+    hasAutoRolePlaceholder.value = true
+  } else {
+    target.roles = roles.map((r) => ({ ...r }))
+    hasAutoRolePlaceholder.value = false
+  }
+}
+
 function editorStart(session: SessionData | Talk): void {
   if (editorSession.value || Date.now() - lastModalClosedAt < EDITOR_REOPEN_GUARD_MS) return
   if (String(session.id).startsWith('temp-')) return
@@ -1317,17 +1333,7 @@ function editorStart(session: SessionData | Talk): void {
     }
     newEditorSession.title = title
   }
-  if (caps.canEditRoles) {
-    if (!newEditorSession.roles || newEditorSession.roles.length === 0) {
-      newEditorSession.roles = [{ id: undefined, capacity: 1 }]
-      hasAutoRolePlaceholder.value = true
-    } else {
-      newEditorSession.roles = newEditorSession.roles.map((r) => ({ ...r }))
-      hasAutoRolePlaceholder.value = false
-    }
-  } else {
-    hasAutoRolePlaceholder.value = false
-  }
+  applyEditorRoles(newEditorSession, newEditorSession.roles)
   editorSession.value = newEditorSession
   void nextTick(() => {
     const form = document.getElementById('session-editor') as HTMLFormElement | null
@@ -1408,17 +1414,36 @@ async function editorSave(): Promise<void> {
     }
 
     if (caps.canEditRoles) {
-      talk.roles = activeEditor.roles?.filter((r) => r.id !== undefined)
+      talk.roles = activeEditor.roles?.filter((r): r is RoleAssignment => r.id !== undefined)
     }
 
-    await saveTalk(talk)
+    const savedResponse = await saveTalk(talk)
 
     const sessionInSchedule = schedule.value?.talks.find((s) => String(s.id) === String(activeEditor.id))
+    const savedRoles: RoleAssignment[] | undefined = caps.canEditRoles
+      ? (Array.isArray(savedResponse?.roles)
+          ? savedResponse.roles.map((r) => ({ ...r }))
+          : (talk.roles ?? []).map((r) => {
+              const existingRole = sessionInSchedule?.roles?.find((er) => er.id === r.id)
+              const scheduleRole = schedule.value?.roles?.find((sr) => sr.id === r.id)
+              return {
+                id: r.id,
+                name: existingRole?.name ?? scheduleRole?.name ?? { en: '' },
+                capacity: r.capacity,
+                assigned: existingRole?.assigned ? [...existingRole.assigned] : [],
+                is_restricted: existingRole?.is_restricted ?? scheduleRole?.is_restricted ?? false,
+              }
+            }))
+      : undefined
+
     if (sessionInSchedule) {
       sessionInSchedule.end = talk.end
       sessionInSchedule.duration = talk.duration
       if (!('submission' in sessionInSchedule)) {
         sessionInSchedule.title = talk.title as Record<string, string>
+      }
+      if (caps.canEditRoles && savedRoles) {
+        sessionInSchedule.roles = savedRoles.map((r) => ({ ...r }))
       }
     }
     // Invalidate any earlier refresh started before this save committed.
@@ -1427,9 +1452,12 @@ async function editorSave(): Promise<void> {
     if (reopenedEditor === activeEditor) {
       closeEditorModal()
     } else if (reopenedEditor && String(reopenedEditor.id) === recordKey) {
-      reopenedEditor.end = talk.end
+      reopenedEditor.end = talk.end ? moment(talk.end) : undefined
       reopenedEditor.duration = talk.duration
       if (!reopenedEditor.code) reopenedEditor.title = { ...talk.title } as Record<string, string>
+      if (caps.canEditRoles) {
+        applyEditorRoles(reopenedEditor, savedRoles)
+      }
     }
   } catch {
     if (editorSession.value === activeEditor) {
