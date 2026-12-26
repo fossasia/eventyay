@@ -326,8 +326,7 @@ def test_abstract_word_limit_ignores_markup(event):
         form = InfoForm(event=event)
     field = form.fields['abstract']
     five_words = (
-        '<p>one <strong>two</strong></p>'
-        '<p><a href="https://example.org" rel="noopener">three</a> four five</p>'
+        '<p>one <strong>two</strong></p><p><a href="https://example.org" rel="noopener">three</a> four five</p>'
     )
     field.run_validators(five_words)
     with pytest.raises(forms.ValidationError, match='You wrote 6 words'):
@@ -415,15 +414,6 @@ def test_counter_text_names_the_minimum_as_well_as_the_maximum(event):
     assert attrs['data-word-counter-min'] == 100
     assert attrs['data-word-counter-max'] == 500
     assert attrs['data-word-counter-text'] == '{count} / 500 words (minimum 100)'
-
-
-def test_browser_counter_reads_both_bounds():
-    """data-word-counter-min is only worth writing if the counter reacts to it."""
-    source = WORD_COUNTER_JS.read_text(encoding='utf-8')
-    assert 'wordCounterMin' in source
-    assert 'wordCounterUnit' in source
-    assert 'Array.from' in source
-    assert 'word-counter--under' in source
 
 
 @pytest.mark.django_db

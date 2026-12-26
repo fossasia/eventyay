@@ -104,6 +104,11 @@ urlpatterns = [
     ),
     url(r'^users/(?P<id>\d+)/anonymize', users.UserAnonymizeView.as_view(), name='admin.users.anonymize'),
     url(r'^global/settings/$', global_settings.GlobalSettingsView.as_view(), name='admin.global.settings'),
+    path(
+        'global/settings/platform-locale/remove/',
+        global_settings.PlatformBrandingLocaleRemoveView.as_view(),
+        name='admin.global.settings.platform_locale.remove',
+    ),
     path('global/business-legacy/', global_settings.LegacyBusinessSettingsRedirectView.as_view(), name='admin.global.business'),
     path(
         'global/ticketing/retention/',
