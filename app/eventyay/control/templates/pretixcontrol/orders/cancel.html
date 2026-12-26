@@ -23,6 +23,13 @@
     </div>
     <form action="" method="post" class="form-horizontal" data-asynctask data-asynctask-download data-asynctask-long>
         {% csrf_token %}
+        {% if needs_confirmation %}
+            <div class="alert alert-danger">
+                <strong>{% trans "Please confirm event cancellation." %}</strong>
+                {% trans "Review your selections below and submit again to start canceling and refunding orders." %}
+            </div>
+            <input type="hidden" name="confirm_cancel" value="1">
+        {% endif %}
         {% bootstrap_form_errors form %}
         {% if request.event.has_subevents %}
             <fieldset>

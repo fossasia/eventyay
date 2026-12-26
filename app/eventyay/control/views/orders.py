@@ -3588,6 +3588,8 @@ class EventCancel(EventPermissionRequiredMixin, AsyncAction, FormView):
         return k
 
     def form_valid(self, form):
+        if self.request.POST.get('confirm_cancel') != '1':
+            return self.render_to_response(self.get_context_data(form=form, needs_confirmation=True))
         return self.do(
             self.request.event.pk,
             subevent=form.cleaned_data['subevent'].pk if form.cleaned_data.get('subevent') else None,
