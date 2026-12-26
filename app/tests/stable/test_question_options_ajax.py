@@ -44,3 +44,44 @@ def test_question_options_ajax_is_unique_and_returns_options(organizer_client, e
         'type': Question.TYPE_CHOICE,
         'options': [{'identifier': 'general', 'answer': 'General'}],
     }
+
+    response = organizer_client.get(
+        reverse(
+            'control:event.products.questions.options',
+            kwargs={
+                'organizer': event.organizer.slug,
+                'event': event.slug,
+                'question': question.pk + 999999,
+            },
+        ),
+        secure=True,
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {'error': 'Question not found'}
+
+
+@pytest.mark.django_db
+def test_question_options_ajax_requires_change_items(organizer_client, event, team, settings):
+    settings.SITE_URL = 'https://testserver'
+    settings.SITE_NETLOC = 'testserver'
+
+    with scope(event=event, organizer=event.organizer):
+        question = event.questions.create(question='Ticket type', type=Question.TYPE_CHOICE)
+
+    team.can_change_items = False
+    team.save(update_fields=['can_change_items'])
+
+    response = organizer_client.get(
+        reverse(
+            'control:event.products.questions.options',
+            kwargs={
+                'organizer': event.organizer.slug,
+                'event': event.slug,
+                'question': question.pk,
+            },
+        ),
+        secure=True,
+    )
+
+    assert response.status_code == 403
