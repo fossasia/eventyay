@@ -1,0 +1,13 @@
+{% load i18n %}
+<span class='speaker-order-info-wrap'>
+  <button
+    type='button'
+    class='btn btn-link btn-sm speaker-order-info-btn'
+    aria-label="{% translate 'About custom speaker ordering' %}"
+    aria-describedby='speaker-order-tooltip'
+    aria-expanded='false'
+  >
+    <i class='fa fa-info-circle' aria-hidden='true'></i>
+  </button>
+</span>
+{% if show_label %}<span class='speaker-order-label'>{% translate 'Order' %}</span>{% endif %}
