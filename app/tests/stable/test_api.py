@@ -6,8 +6,9 @@ import pytest
 from django.contrib.auth.models import AnonymousUser
 from django_scopes import scope
 
+from eventyay.api.serializers.event import EventSerializer
 from eventyay.api.serializers.feedback import FeedbackSerializer
-from eventyay.base.models import Feedback, Organizer, Submission, SubmissionType, User
+from eventyay.base.models import Event, Feedback, Organizer, Submission, SubmissionType, User
 
 
 @pytest.mark.django_db
@@ -39,6 +40,26 @@ class TestAPIEndpoints:
         assert swagger_script_response.status_code == 200
         assert swagger_script_response['Content-Type'].startswith('application/javascript')
         assert redoc_response.status_code == 200
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('event_timezone', [None, 'Asia/Tokyo'])
+def test_cached_event_timezone_skips_organizer_lookup(event, settings, django_assert_num_queries, event_timezone):
+    settings.CACHES = {
+        'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'api-event-timezone'}
+    }
+    field = EventSerializer().fields['timezone']
+    with scope(event=event):
+        event.organizer.settings.timezone = 'Europe/Paris'
+        if event_timezone:
+            event.settings.timezone = event_timezone
+        expected = event_timezone or 'Europe/Paris'
+        assert field.get_attribute(Event.objects.get(pk=event.pk)) == expected
+
+        fresh_event = Event.objects.get(pk=event.pk)
+        assert fresh_event.cache.get('timezone_name') == expected
+        with django_assert_num_queries(0):
+            assert field.get_attribute(fresh_event) == expected
 
 
 @pytest.fixture
