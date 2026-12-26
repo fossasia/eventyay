@@ -688,5 +688,12 @@ def process_exit_all(sender, **kwargs):
                     datetime=cl.exit_all_at,
                 )
                 checkin_created.send(cl.event, checkin=ci)
-        cl.exit_all_at = cl.exit_all_at + timedelta(days=1)
+        from datetime import datetime
+
+        local_dt = cl.exit_all_at.astimezone(cl.event.timezone)
+        cl.exit_all_at = cl.event.timezone.localize(
+            datetime.combine(local_dt.date() + timedelta(days=1), local_dt.time())
+        ) if hasattr(cl.event.timezone, 'localize') else datetime.combine(
+            local_dt.date() + timedelta(days=1), local_dt.time(), tzinfo=cl.event.timezone
+        )
         cl.save(update_fields=['exit_all_at'])
