@@ -2001,14 +2001,21 @@ class FakeEl {
     cloneNode() {
         return new FakeEl(this.tagName.toLowerCase(), { ...this.attrs, value: this.value });
     }
-    addEventListener(t, fn) {
-        (this._listeners[t] = this._listeners[t] || []).push(fn);
+    addEventListener(t, fn, options = false) {
+        const once = typeof options === 'object' ? Boolean(options && options.once) : false;
+        (this._listeners[t] = this._listeners[t] || []).push({ fn, once });
     }
     removeEventListener(t, fn) {
-        this._listeners[t] = (this._listeners[t] || []).filter((f) => f !== fn);
+        this._listeners[t] = (this._listeners[t] || []).filter((entry) => entry.fn !== fn);
     }
     dispatchEvent(evt) {
-        (this._listeners[evt.type] || []).slice().forEach((fn) => fn(evt));
+        const list = this._listeners[evt.type] || [];
+        list.slice().forEach((entry) => {
+            if (entry.once) {
+                this._listeners[evt.type] = (this._listeners[evt.type] || []).filter((e) => e !== entry);
+            }
+            entry.fn(evt);
+        });
         return true;
     }
     closest(sel) {
@@ -2090,6 +2097,8 @@ settingsForm.action = '/control/admin/pages/';
 attachFormSubmit(settingsForm);
 
 const csrfInput = new FakeEl('input', { type: 'hidden', name: 'csrfmiddlewaretoken', value: 'tok123' });
+const existingLocaleEn = new FakeEl('input', { type: 'hidden', name: 'page_locales', value: 'en' });
+const existingLocaleDe = new FakeEl('input', { type: 'hidden', name: 'page_locales', value: 'de' });
 const invalidField = new FakeEl('input', { type: 'text', name: 'required_title', value: '', valid: false });
 const saveBtn = new FakeEl('button', { type: 'submit', id: 'save-btn' });
 const switcher = new FakeEl('div', {
@@ -2115,6 +2124,8 @@ const addSelect = new FakeEl('select', { class: 'page-language-add' });
 switcher.appendChild(pillsWrap);
 switcher.appendChild(addSelect);
 settingsForm.appendChild(csrfInput);
+settingsForm.appendChild(existingLocaleEn);
+settingsForm.appendChild(existingLocaleDe);
 settingsForm.appendChild(switcher);
 settingsForm.appendChild(invalidField);
 settingsForm.appendChild(saveBtn);
@@ -2177,16 +2188,23 @@ settingsForm.requestSubmit(saveBtn);
 assert.equal(submitted.length, 0, 'ordinary save must still respect browser validation');
 
 // (a) Adding a language while invalidField is invalid bypasses validation and submits page_locales.
-addSelect.value = 'de';
+addSelect.value = 'it';
 addSelect.dispatchEvent({ type: 'change', target: addSelect });
 assert.equal(submitted.length, 1, 'adding language submits even when another field is invalid');
 assert.equal(submitted[0].submitterNoValidate, true);
-assert.deepEqual(submitted[0].fields.find(([k]) => k === 'page_locales'), ['page_locales', 'de']);
+assert.deepEqual(
+    submitted[0].fields.filter(([k]) => k === 'page_locales'),
+    [['page_locales', 'en'], ['page_locales', 'de'], ['page_locales', 'it']],
+);
 assert.equal(settingsForm.noValidate, false, 'form.noValidate must remain false for ordinary saves');
 
 // Ordinary save is still blocked after adding a language.
 settingsForm.requestSubmit(saveBtn);
 assert.equal(submitted.length, 1, 'ordinary save still fails validation after language add action');
+
+// Isolate the second add from the first simulated submit's leftover cleanup artifacts.
+delete settingsForm._listeners['unsavedchanges:stay'];
+settingsForm.elements.filter((el) => el.hasAttribute('formnovalidate')).forEach((el) => el.remove());
 
 // (a2) Adding a language while another form is dirty prompts and cancelling removes staged input.
 otherInput.value = 'B';
@@ -2198,17 +2216,24 @@ addSelect.dispatchEvent({ type: 'change', target: addSelect });
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(modalCalls.length, 1, 'guard prompts when adding language with another dirty form');
 assert.equal(submitted.length, 1, 'cancelling confirmation blocks language add submission');
-assert.equal(
-    settingsForm.elements.some((el) => el.name === 'page_locales'),
-    false,
-    'cancelling confirmation removes staged hidden page_locales input',
+assert.deepEqual(
+    settingsForm.elements.filter((el) => el.name === 'page_locales').map((el) => el.value),
+    ['en', 'de'],
+    'cancelling confirmation removes only the staged page_locales input and keeps existing ones',
 );
+assert.equal(existingLocaleEn.parentElement, settingsForm, 'existing en locale input stays in form');
+assert.equal(existingLocaleDe.parentElement, settingsForm, 'existing de locale input stays in form');
 assert.equal(
     settingsForm.elements.some((el) => el.hasAttribute('formnovalidate')),
     false,
     'cancelling confirmation removes temporary formnovalidate submitter',
 );
 assert.equal(addSelect.value, '', 'cancelling confirmation resets add-language select');
+assert.equal(
+    (settingsForm._listeners['unsavedchanges:stay'] || []).length,
+    0,
+    'once-listener is removed after firing on unsavedchanges:stay',
+);
 
 // (b) Removing a language while another form is dirty prompts and cancelling leaves no hidden input.
 const frRemoveBtn = pillFr.querySelector('.page-language-pill-remove');
