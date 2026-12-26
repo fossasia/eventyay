@@ -1,0 +1,24 @@
+{% load eventurl presale_locale tz %}
+{% eventurl event 'presale:event.index' as event_url %}
+<a class="discovery-ticket" href="{{ event_url }}" aria-label="{{ event.name|event_localize }} · {{ event.get_date_range_display }}">
+  <span class="ticket-face">
+    <span class="ticket-art">
+      {% if event.preview_image_url_with_fallback %}
+        <img src="{{ event.preview_image_url_with_fallback }}" alt="" width="800" height="450" fetchpriority="high">
+      {% endif %}
+    </span>
+    <span class="ticket-caption">
+      <span>{{ event.name|event_localize }}</span>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M4 20L20 4M5 4h15v15"/>
+      </svg>
+    </span>
+  </span>
+  <span class="ticket-stub">
+    {% timezone event.settings.timezone %}
+      <span>{{ event.date_from|date:'M' }}</span>
+      <strong>{{ event.date_from|date:'d' }}</strong>
+      <span>{{ event.date_from|date:'Y' }}</span>
+    {% endtimezone %}
+  </span>
+</a>

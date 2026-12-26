@@ -1,0 +1,44 @@
+{% load i18n %}
+<nav class="discovery-nav" aria-label="{% trans 'Main navigation' %}">
+  {% if request.user.is_authenticated %}
+    <button type="button" id="sidebar-toggle" aria-label="{% trans 'Toggle sidebar' %}" aria-controls="startpage-sidebar" aria-expanded="false">
+      <i class="fa fa-bars" aria-hidden="true"></i>
+    </button>
+  {% endif %}
+  <a class="discovery-brand" href="{% url 'presale:index' %}">
+    <img src="{{ platform_icon_url }}" alt="" width="30" height="30">
+    <span dir="auto">{{ platform_name }}</span>
+  </a>
+  <ul>
+    {% if request.user.is_authenticated %}
+      <li>
+        <a href="{% url 'eventyay_common:dashboard' %}" aria-label="{% trans 'Dashboard' %}">
+          <i class="fa fa-tachometer" aria-hidden="true"></i>
+          <span class="hidden-xs">{% trans 'Dashboard' %}</span>
+        </a>
+      </li>
+    {% endif %}
+    {% if show_link_in_header_for_start_page %}
+      <li>
+        <details class="dropdown discovery-pages">
+          <summary class="header-nav" aria-label="{% trans 'Pages' %}">
+            <i class="fa fa-ellipsis-h" aria-hidden="true"></i>
+            <span class="hidden-xs">{% trans 'Pages' %}</span>
+          </summary>
+          <div class="dropdown-content">
+            {% for page in show_link_in_header_for_start_page %}
+              <a class="dropdown-item" href="{% url 'page' slug=page.slug %}">{{ page.title }}</a>
+            {% endfor %}
+          </div>
+        </details>
+      </li>
+    {% endif %}
+    {% include 'common/fragment_navbar_admin_session.html' %}
+    {% include 'common/fragment_language_switch_public.html' %}
+    {% if request.user.is_authenticated %}
+      {% include 'common/fragment_profile_dropdown.html' %}
+    {% else %}
+      <li><a class="discovery-login" href="{% url 'auth.login' %}?next={{ request.get_full_path|urlencode }}">{% trans 'Login' %}</a></li>
+    {% endif %}
+  </ul>
+</nav>
