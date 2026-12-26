@@ -368,6 +368,13 @@ class EmailQueue(models.Model):
 
         order = Order.objects.filter(pk=order_id, event=self.event).first() if order_id else None
         position = OrderPosition.objects.filter(pk=position_id).first() if position_id else None
+        if position is not None and (order is None or position.order_id != order.pk):
+            # orders and positions are stored from unordered sets, so the first entries can
+            # belong to different orders. Keep order-level placeholders such as {order_url}
+            # consistent with the ticket used for {ticket_url}.
+            position_order = Order.objects.filter(pk=position.order_id, event=self.event).first()
+            if position_order is not None:
+                order = position_order
 
         try:
             ia = order.invoice_address if order else None

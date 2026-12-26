@@ -1,4 +1,5 @@
 import logging
+from html import unescape as html_unescape
 from urllib.parse import urlencode
 
 import nh3
@@ -28,7 +29,7 @@ from eventyay.base.models.event import Event
 from eventyay.base.models.organizer import Organizer
 from eventyay.base.models.orders import OrderPosition
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
-from eventyay.base.services.mail import expand_email_variable_chips, mail
+from eventyay.base.services.mail import TolerantDict, expand_email_variable_chips, mail
 from eventyay.base.services.teams import (
     TEAM_INVITATION_MAIL_TEMPLATES,
     get_team_invitation_mail_template,
@@ -293,12 +294,26 @@ class SenderView(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin,
 
             try:
                 context_dict = build_email_preview_context(
-                    self.request.event, ['event', 'order', 'position_or_address']
+                    self.request.event, ['event', 'order', 'position', 'position_or_address']
                 )
+
+                # Preview samples are wrapped in <span class="placeholder"> markup for the
+                # HTML preview. Subjects are plain text, so strip markup only from the sample
+                # values without sanitizing the user's subject string as HTML.
+                locale = self.request.event.settings.locale
+                subject_val = form.cleaned_data['subject']
+                subject_text = subject_val.localize(locale) if subject_val else ''
+                subject_context = TolerantDict(
+                    {k: html_unescape(nh3.clean(str(v), tags=set())) for k, v in context_dict.items()}
+                )
+                test_subject = escape_stray_braces(str(subject_text)).format_map(subject_context)
+                # mail() formats the subject again, so double any braces left after rendering (for example
+                # the literal {attendee_name} produced by an escaped {{attendee_name}}) to keep them literal.
+                test_subject = test_subject.replace('{', '{{').replace('}', '}}')
 
                 mail(
                     email=test_email,
-                    subject=form.cleaned_data['subject'],
+                    subject=test_subject,
                     template=form.cleaned_data['text'],
                     context=context_dict,
                     event=self.request.event,
@@ -345,7 +360,7 @@ class SenderView(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin,
             for l in self.request.event.settings.locales:
                 with language(l, self.request.event.settings.region):
                     context_dict = build_email_preview_context(
-                        self.request.event, ['event', 'order', 'position_or_address']
+                        self.request.event, ['event', 'order', 'position', 'position_or_address']
                     )
                     subject_val = form.cleaned_data.get('subject')
                     subject = nh3.clean(subject_val.localize(l), tags=set()) if subject_val else ''
@@ -1093,7 +1108,7 @@ class EditEmailQueueView(EventPermissionRequiredMixin, UpdateView):
                     'Best regards,\nThe {event_name} team'
                 )
             else:
-                base_placeholders = ['event', 'order', 'position_or_address']
+                base_placeholders = ['event', 'order', 'position', 'position_or_address']
                 sample_body = _(
                     'Hello {attendee_name},\n\n'
                     'This is an example preview email for {event_name}.\n\n'

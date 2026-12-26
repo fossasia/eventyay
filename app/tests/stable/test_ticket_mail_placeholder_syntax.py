@@ -4,12 +4,17 @@ from datetime import timedelta
 import pytest
 from django.core import mail as djmail
 from django.utils import timezone
+from django.utils.safestring import SafeData
 from django_scopes import scope, scopes_disabled
 
-from eventyay.base.models import Order, Team
+from eventyay.base.email import get_available_placeholders
+from eventyay.base.models import Order, OrderPosition, Product, Team
 from eventyay.control.forms.orders import OrderMailForm
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholders
-from eventyay.plugins.sendmail.forms import TeamMailForm
+from eventyay.plugins.sendmail import views as sendmail_views
+from eventyay.plugins.sendmail.forms import EmailQueueEditForm, TeamMailForm, TicketMailTemplateForm
+from eventyay.plugins.sendmail.models import EmailQueue, EmailQueueToUser
+
 
 # The subject and message from the #6251 review recording.
 REVIEW_SUBJECT = 'TEST "{"    Chai ki Tapri "}"'
@@ -143,6 +148,136 @@ def test_team_mail_form_still_rejects_misspelled_placeholder(event):
 
 
 @pytest.mark.django_db
+def test_ticket_mail_template_accepts_attendee_name_placeholder(event):
+    with scope(event=event):
+        form = TicketMailTemplateForm(
+            event=event,
+            data={
+                'subject_0': 'Hello {attendee_name}',
+                'text_0': 'Hello {attendee_name}',
+            },
+        )
+        assert form.is_valid(), form.errors
+
+
+@pytest.mark.django_db
+def test_ticket_mail_preview_includes_online_event_button(event, settings):
+    settings.SITE_URL = 'https://eventyay.example'
+    with scope(event=event):
+        event.settings.set('venueless_url', 'https://video.example.com/')
+        event.settings.set('venueless_issuer', 'issuer')
+        event.settings.set('venueless_audience', 'audience')
+        event.settings.set('venueless_secret', 'a-test-secret-that-is-at-least-32-bytes')
+
+    preview = get_available_placeholders(event, ['event', 'order'])['join_online_event'].render_sample(event)
+    expected_url = f'https://eventyay.example/{event.organizer.slug}/{event.slug}/video/#token='
+    assert isinstance(preview, SafeData)
+    assert f'<a href="{expected_url}' in preview
+    assert 'class="button"' in preview
+    assert 'Join online event' in preview
+
+
+@pytest.mark.django_db
+def test_queued_ticket_mail_edit_accepts_position_placeholders(event, user):
+    with scope(event=event):
+        queued = EmailQueue.objects.create(
+            event=event,
+            user=user,
+            subject='Hello {attendee_name}',
+            message='Your ticket: {ticket_url}',
+        )
+        EmailQueueToUser.objects.create(mail=queued, email='attendee@example.org')
+        form = EmailQueueEditForm(
+            instance=queued,
+            event=event,
+            data={
+                'emails': 'attendee@example.org',
+                'subject_0': 'Hello {attendee_name}',
+                'text_0': 'Your ticket: {ticket_url}',
+            },
+        )
+        assert form.is_valid(), form.errors
+        form.save()
+        queued.refresh_from_db()
+        assert '{attendee_name}' in str(queued.subject)
+        assert '{ticket_url}' in str(queued.message)
+
+
+@pytest.mark.django_db
+def test_queued_ticket_mail_preview_renders_position_placeholders(mail_client, event, user):
+    with scope(event=event):
+        queued = EmailQueue.objects.create(
+            event=event,
+            user=user,
+            subject='Hello {attendee_name}',
+            message='Your ticket: {ticket_url}',
+        )
+        EmailQueueToUser.objects.create(mail=queued, email='attendee@example.org')
+
+    response = mail_client.post(
+        event_url(event, f'mails/{queued.pk}/'),
+        {
+            'action': 'preview',
+            'emails': 'attendee@example.org',
+            'subject_0': 'Hello {attendee_name}',
+            'text_0': 'Your ticket: {ticket_url}',
+        },
+        HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        secure=True,
+    )
+
+    assert response.status_code == 200
+    html = response.json()['html']
+    assert 'John Doe' in html
+    assert '{attendee_name}' not in html
+    assert '{ticket_url}' not in html
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('action', ['preview', 'test'])
+def test_ticket_mail_preview_and_test_include_position_context(mail_client, event, monkeypatch, action):
+    preview_context = sendmail_views.build_email_preview_context
+    calls = []
+
+    def capture_context(*args):
+        calls.append(args[1])
+        return preview_context(*args)
+
+    monkeypatch.setattr(sendmail_views, 'build_email_preview_context', capture_context)
+    data = {
+        'order_status': 'na',
+        'recipients': 'orders',
+        'subject_0': 'Hello {attendee_name}',
+        'text_0': 'Your ticket: {ticket_url}',
+        'action': action,
+    }
+    if action == 'test':
+        data['test_email'] = 'test@example.org'
+
+    # The preview button is submitted by mail-preview.js as an AJAX request. Without
+    # that header and with no matching orders, the view returns before building the preview.
+    extra = {'HTTP_X_REQUESTED_WITH': 'XMLHttpRequest'} if action == 'preview' else {}
+    response = mail_client.post(event_url(event, 'sendmail/'), data, secure=True, **extra)
+
+    assert response.status_code == 200
+    assert calls == [['event', 'order', 'position', 'position_or_address']]
+    if action == 'test':
+        # A failed send is caught by the view and still returns HTTP 200, so check the delivered email.
+        assert len(djmail.outbox) == 1
+        sent = djmail.outbox[0]
+        assert sent.to == ['test@example.org']
+        assert sent.subject == 'Hello John Doe'
+        assert '{attendee_name}' not in sent.body
+        assert '{ticket_url}' not in sent.body
+        assert '/ticket/F8VVL/123/' in sent.body
+    if action == 'preview':
+        html = response.json()['html']
+        assert 'John Doe' in html
+        assert '{attendee_name}' not in html
+        assert '{ticket_url}' not in html
+
+
+@pytest.mark.django_db
 def test_order_mail_form_accepts_braces_as_text(event, order):
     with scope(event=event):
         form = OrderMailForm(
@@ -252,3 +387,83 @@ def test_team_composer_requests_team_preview_context(mail_client, event):
     response = mail_client.get(event_url(event, 'mails/compose/teams/'), secure=True)
     assert response.status_code == 200
     assert 'editor/email-preview?context=team' in response.content.decode()
+
+
+def _paid_order_with_position(event, product, code):
+    order = Order.objects.create(
+        event=event,
+        code=code,
+        email='shared@example.org',
+        status=Order.STATUS_PAID,
+        datetime=timezone.now(),
+        expires=timezone.now() + timedelta(days=1),
+        total=10,
+        locale='en',
+    )
+    position = OrderPosition.all.create(order=order, product=product, price=10, attendee_email='shared@example.org')
+    return order, position
+
+
+@pytest.mark.django_db
+def test_queued_ticket_mail_pairs_order_with_selected_position(event, user):
+    with scopes_disabled():
+        product = Product.objects.create(event=event, name='Ticket', default_price=10, active=True)
+        order_a, position_a = _paid_order_with_position(event, product, 'ORDAA')
+        order_b, position_b = _paid_order_with_position(event, product, 'ORDBB')
+        queued = EmailQueue.objects.create(
+            event=event,
+            user=user,
+            subject='Your links',
+            message='Order: {order_url} Ticket: {ticket_url}',
+        )
+        # orders and positions are stored from unordered sets; list the orders so that the
+        # first order does not own the first position.
+        EmailQueueToUser.objects.create(
+            mail=queued,
+            email='shared@example.org',
+            orders=[order_a.pk, order_b.pk],
+            positions=[position_b.pk, position_a.pk],
+        )
+        djmail.outbox.clear()
+        queued.send(async_send=False)
+
+        assert len(djmail.outbox) == 1
+        body = djmail.outbox[0].body
+        position_b.refresh_from_db()
+        assert f'/order/{order_b.code}/{order_b.secret}/' in body
+        assert f'/order/{order_a.code}/' not in body
+        assert f'/ticket/{order_b.code}/{position_b.positionid}/' in body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('subject', 'sent_subject'),
+    [
+        ('Hello {attendee_name}', 'Hello John Doe'),
+        ('Re: {{attendee_name}}', 'Re: {attendee_name}'),
+        ('Mix {attendee_name} and {{attendee_name}}', 'Mix John Doe and {attendee_name}'),
+        ('Braces "{" x "}"', 'Braces "{" x "}"'),
+        ('R&D briefing', 'R&D briefing'),
+        ('Reminder <tomorrow>', 'Reminder <tomorrow>'),
+        ('R&D <briefing> for {attendee_name}', 'R&D <briefing> for John Doe'),
+    ],
+)
+def test_ticket_mail_test_email_subject_keeps_escaped_braces_literal(mail_client, event, subject, sent_subject):
+    djmail.outbox.clear()
+    response = mail_client.post(
+        event_url(event, 'sendmail/'),
+        {
+            'order_status': 'na',
+            'recipients': 'orders',
+            'subject_0': subject,
+            'text_0': 'Your ticket: {ticket_url}',
+            'action': 'test',
+            'test_email': 'test@example.org',
+        },
+        secure=True,
+    )
+    assert response.status_code == 200
+    assert len(djmail.outbox) == 1
+    sent = djmail.outbox[0]
+    assert sent.subject == sent_subject
+    assert '<span' not in sent.subject

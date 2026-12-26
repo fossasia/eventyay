@@ -575,7 +575,7 @@ PLACEHOLDER_GROUPS = {
         {'key': 'first_name', 'label': _('First name'), 'example': 'Jane'},
         {'key': 'last_name', 'label': _('Last name'), 'example': 'Doe'},
         {'key': 'email', 'label': _('Email address'), 'example': 'jane@example.com'},
-        {'key': 'account_url', 'label': _('Account URL'), 'example': 'https://eventyay.com/account/'},
+        {'key': 'account_url', 'label': _('Account URL'), 'example': 'https://eventyay.com/common/account/'},
     ],
     'platform': [
         {'key': 'platform_name', 'label': _('Platform name'), 'example': 'Eventyay'},
@@ -590,11 +590,11 @@ SAMPLE_CONTEXT = {
     'first_name': 'Jane',
     'last_name': 'Doe',
     'email': 'jane@example.com',
-    'account_url': '#',
+    'account_url': 'https://eventyay.com/common/account/',
     'platform_name': 'Eventyay',
-    'platform_url': '#',
+    'platform_url': 'https://eventyay.com/',
     'support_email': 'support@eventyay.com',
-    'support_url': '#',
+    'support_url': 'https://eventyay.com/support/',
 }
 
 

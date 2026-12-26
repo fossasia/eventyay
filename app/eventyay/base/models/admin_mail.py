@@ -308,6 +308,9 @@ class AdminEmailQueue(models.Model):
         return True
 
     def _build_context(self, recipient: 'AdminEmailQueueRecipient') -> dict[str, str]:
+        # Local import avoids the base-models ↔ multidomain-urlreverse import cycle.
+        from eventyay.multidomain.urlreverse import mainreverse
+
         context: dict[str, str] = {
             'platform_name': str(getattr(django_settings, 'PLATFORM_NAME', 'Eventyay')),
             'platform_url': str(getattr(django_settings, 'SITE_URL', '')),
@@ -321,13 +324,13 @@ class AdminEmailQueue(models.Model):
             context['first_name'] = (user.fullname or '').split(' ')[0] if user.fullname else ''
             context['last_name'] = ' '.join((user.fullname or '').split(' ')[1:]) if user.fullname else ''
             context['email'] = user.email or ''
-            context['account_url'] = ''
+            context['account_url'] = f'{django_settings.SITE_URL.rstrip("/")}{mainreverse("common:account")}'
         elif recipient.email:
             context['user_name'] = recipient.name or recipient.email
             context['first_name'] = ''
             context['last_name'] = ''
             context['email'] = recipient.email
-            context['account_url'] = ''
+            context['account_url'] = f'{django_settings.SITE_URL.rstrip("/")}{mainreverse("common:account")}'
 
         return context
 
