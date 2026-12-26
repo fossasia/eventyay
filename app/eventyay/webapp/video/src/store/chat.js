@@ -384,7 +384,8 @@ export default {
 		},
 		async 'api::chat.notification'({state, rootState, getters, dispatch}, data) {
 			const channelId = data.event.channel
-			const channel = state.joinedChannels.find(c => c.id === channelId) || getters.automaticallyJoinedChannels.includes(channelId) ? {id: channelId} : null
+			const joinedChannel = state.joinedChannels.find(c => c.id === channelId)
+			const channel = joinedChannel || (getters.automaticallyJoinedChannels.includes(channelId) ? {id: channelId} : null)
 			if (!channel) return
 			// Increment notification count
 			state.notificationCounts[channel.id] = (state.notificationCounts[channel.id] || 0) + 1
@@ -398,7 +399,7 @@ export default {
 			dispatch('notifications/createDesktopNotification', {
 				title: getters.channelName(channel),
 				body: await contentToPlainText(body),
-				tag: getters.channelName(channel),
+				tag: channel.id,
 				user: data.sender,
 				// TODO onClose?
 				onClick: () => {

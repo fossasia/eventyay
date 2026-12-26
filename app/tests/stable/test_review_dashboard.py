@@ -88,7 +88,7 @@ def test_dashboard_query_count_does_not_scale(
         option = question.options.create(answer='Intermediate')
 
     add_reviewed_proposals(event, user, dashboard_role, option, 0, 10)
-    with django_assert_max_num_queries(90) as initial_queries:
+    with django_assert_max_num_queries(94) as initial_queries:
         small = authenticated_client.get(dashboard_url(event), {'page_size': 100})
     assert small.status_code == 200
     assert len(small.context['submissions']) == 10

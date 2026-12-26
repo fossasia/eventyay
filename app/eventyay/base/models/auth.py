@@ -317,6 +317,18 @@ class User(
         verbose_name=_('Receive notifications according to my settings below'),
         help_text=_('If turned off, you will not get any notifications.'),
     )
+    desktop_notifications_enabled = models.BooleanField(
+        null=True,
+        blank=True,
+        default=None,
+        verbose_name=_('Enable desktop notifications'),
+    )
+    desktop_notification_sounds = models.BooleanField(
+        null=True,
+        blank=True,
+        default=None,
+        verbose_name=_('Play a sound for desktop notifications'),
+    )
     notifications_token = models.CharField(max_length=255, default=generate_notifications_token)
     auth_backend = models.CharField(max_length=255, default='native')
     session_token = models.CharField(max_length=32, default=generate_session_token)
@@ -616,6 +628,17 @@ class User(
             return self.fullname
         else:
             return self.email
+
+    def desktop_notification_settings(self) -> dict[str, bool] | None:
+        """Return saved desktop notification settings, or None if never saved."""
+        enabled = self.desktop_notifications_enabled
+        sounds = self.desktop_notification_sounds
+        if enabled is None and sounds is None:
+            return None
+        return {
+            'notify': True if enabled is None else bool(enabled),
+            'playSounds': False if sounds is None else bool(sounds),
+        }
 
     def get_full_name(self) -> str:
         """
@@ -1435,14 +1458,33 @@ the eventyay team"""
             d["show_publicly"] = bool(self.show_publicly)
             # Local import: services.user imports this module.
             from eventyay.base.services.user import (
+                account_desktop_notification_settings_for_video_user,
                 account_fullname_for_video_user,
                 account_profile_revision_for_video_user,
+                platform_user_for_video_user,
             )
+
+            platform_user = platform_user_for_video_user(self) if self.event_id else None
+            if self.event_id and getattr(self, "_account_fullname", None) is None:
+                self._account_fullname = (platform_user.fullname or "").strip() if platform_user else ""
+            if (
+                platform_user is not None
+                and getattr(self, "_account_profile_revision", None) is None
+            ):
+                profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+                self._account_profile_revision = int(profile.get("video_profile_revision") or 0)
 
             d["account_name"] = account_fullname_for_video_user(self)
             revision = account_profile_revision_for_video_user(self)
             if revision is not None:
                 d["profile_revision"] = revision
+            desktop_settings = (
+                platform_user.desktop_notification_settings()
+                if platform_user is not None
+                else account_desktop_notification_settings_for_video_user(self)
+            )
+            if desktop_settings is not None:
+                d["desktop_notification_settings"] = desktop_settings
         return d
 
     @property
