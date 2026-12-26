@@ -325,11 +325,9 @@ def send_webhook(self, logentry_id: int, action_type: str, webhook_id: int):
 
         try:
             try:
-                from eventyay.helpers.http import is_public_url
+                from eventyay.helpers.http import safe_outbound_request
 
-                if not is_public_url(webhook.target_url):
-                    raise requests.RequestException('Blocked non-public webhook target')
-                resp = requests.post(webhook.target_url, json=payload, allow_redirects=False)
+                resp = safe_outbound_request('POST', webhook.target_url, json=payload, allow_redirects=False)
                 WebHookCall.objects.create(
                     webhook=webhook,
                     action_type=logentry.action_type,
