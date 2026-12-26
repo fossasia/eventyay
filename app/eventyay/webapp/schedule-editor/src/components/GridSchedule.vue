@@ -10,8 +10,8 @@
 		.room(:style="cornerRoomStyle")
 		.room(v-for="room of visibleRooms", :key="room.id", :style="roomHeaderStyles.get(String(room.id))")
 			span.room-name(:title="getLocalizedString(room.name)") {{ getLocalizedString(room.name) }}
-			.hide-room.no-print(v-if="visibleRooms.length > 1", @click="hiddenRooms = rooms.filter(r => hiddenRooms.includes(r) || r === room)")
-				i.fa.fa-eye-slash
+			button.hide-room.no-print(type="button", v-if="visibleRooms.length > 1", @click.stop="hiddenRooms = rooms.filter(r => hiddenRooms.includes(r) || r === room)", :aria-label="$t('Hide room')", :title="$t('Hide room')")
+				i.fa.fa-eye-slash(aria-hidden="true")
 		.placing-preview-slot(v-show="draggedSession && hoverSlice", :style="previewStyle")
 			session.placing-preview(
 				v-if="draggedSession",
@@ -1150,9 +1150,15 @@ onUnmounted(() => {
 				cursor: pointer
 				padding: 4px 8px
 				border-radius: 4px
+				border: none
+				background: transparent
 
 				&:hover
 					background-color: $clr-grey-200
+
+				&:focus-visible
+					outline: 2px solid var(--color-primary, #2185d0)
+					outline-offset: 2px
 
 		.c-linear-schedule-session
 			min-width: 0
