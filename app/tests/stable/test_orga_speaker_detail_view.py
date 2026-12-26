@@ -1,12 +1,15 @@
 import datetime as dt
 from importlib import import_module
+from io import BytesIO
 
 import bs4
 import pytest
 from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.utils import timezone
 from django_scopes import scope
+from PIL import Image
 
 from eventyay.base.models import (
     Answer,
@@ -154,10 +157,12 @@ def test_speaker_page_opens_read_only_with_ordered_actions(orga_client, event, s
         'Reset password',
         'Send email',
         'Edit',
+        'Remove speaker',
     ]
     assert action_links[0]['href'] == reset_url
     assert f'?speakers={profile.user.code}' in action_links[1]['href']
     assert action_links[2]['href'] == edit_url
+    assert action_links[3]['href'] == profile.orga_urls.remove_details
 
 
 @pytest.mark.django_db
@@ -209,6 +214,36 @@ def test_speaker_edit_form_saves_and_returns_to_read_only_view(orga_client, even
     assert 'Updated speaker biography.' in after_text
     assert 'Principal Maintainer' in after_text
     assert 'Updated Org' in after_text
+
+
+@pytest.mark.django_db
+def test_speaker_photo_crop_on_organizer_forms(orga_client, event, speaker_profile, settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
+    profile, _ = speaker_profile
+    with scope(event=event):
+        edit_url = profile.orga_urls.edit
+        for url in (edit_url, f'{event.orga_urls.speakers}new/'):
+            response = orga_client.get(url)
+            soup = bs4.BeautifulSoup(response.content, 'html.parser')
+            assert soup.select_one('dialog.speaker-crop [data-apply]')
+            assert soup.select_one('input[name="avatar_crop"]')
+
+        image = BytesIO()
+        landscape = Image.new('RGB', (2000, 700), 'red')
+        landscape.paste('blue', (1250, 50, 1900, 700))
+        landscape.save(image, 'PNG')
+        response = orga_client.post(edit_url, {
+            'fullname': 'Alex Example',
+            'email': 'alex@example.org',
+            'biography': 'Speaker bio',
+            'avatar': SimpleUploadedFile('landscape.png', image.getvalue(), 'image/png'),
+            'avatar_crop': '{"x":1250,"y":50,"width":650,"height":650}',
+        })
+        assert response.status_code == 302
+        profile.refresh_from_db()
+        with Image.open(profile.photo) as photo:
+            assert photo.size == (650, 650)
+            assert photo.getextrema() == ((0, 0), (0, 0), (255, 255))
 
 
 @pytest.mark.django_db
