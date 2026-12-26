@@ -6,7 +6,10 @@ span.twitter-typeahead .tt-dropdown-menu {
   z-index: 1000;
   display: none;
   float: left;
-  min-width: 160px;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: unquote("min(100%, var(--dropdown-max-width, calc(100vw - 32px)))");
+  max-width: var(--dropdown-max-width, calc(100vw - 32px));
   padding: 5px 0;
   margin: 2px 0 0;
   list-style: none;
@@ -27,7 +30,9 @@ span.twitter-typeahead .tt-suggestion {
   font-weight: normal;
   line-height: 1.42857143;
   color: #333333;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 span.twitter-typeahead .tt-suggestion.tt-cursor,
 span.twitter-typeahead .tt-suggestion:hover,

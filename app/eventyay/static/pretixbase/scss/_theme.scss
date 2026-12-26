@@ -18,6 +18,20 @@
   }
 }
 
+// Bootstrap menus are shared by the ticketing control and public pages.
+.dropdown-menu:where(:has(> li > a)) {
+  width: max-content;
+  min-width: unquote("min(160px, var(--dropdown-max-width, calc(100vw - 32px)))");
+  max-width: var(--dropdown-max-width, calc(100vw - 32px));
+
+  > li > a,
+  > .dropdown-header {
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+}
+
 .btn {
   border-width: 0px;
 }

@@ -21,6 +21,60 @@
 @import "../../eventyay-common/scss/_voucher.scss";
 @import "../../eventyay-common/scss/custom.scss";
 
+// Override Select2's fixed-height and ellipsis styles without changing the
+// vendored library or its keyboard and search behavior.
+.select2-container {
+    max-width: 100%;
+
+    .select2-selection--single {
+        min-height: 28px;
+        height: auto;
+    }
+
+    .select2-selection--single .select2-selection__rendered,
+    .select2-selection--multiple .select2-selection__rendered,
+    .select2-selection__choice,
+    .select2-results__option,
+    .select2-results__group {
+        white-space: normal;
+        word-break: normal;
+        overflow-wrap: break-word;
+        text-overflow: clip;
+    }
+
+    .select2-selection__choice {
+        max-width: calc(100% - 8px);
+    }
+
+    .select2-dropdown {
+        // Select2 writes the field width inline; dropdown.js replaces that with max-content.
+        width: max-content;
+        min-width: unquote("min(var(--select2-field-width, 0px), var(--dropdown-max-width, calc(100vw - 32px)))");
+        max-width: var(--dropdown-max-width, calc(100vw - 32px));
+    }
+}
+
+.select2-container--bootstrap {
+    .select2-selection--single {
+        height: auto;
+        min-height: $s2bs-input-height-base;
+    }
+
+    .select2-selection--single.input-sm,
+    .input-group-sm & .select2-selection--single,
+    .form-group-sm & .select2-selection--single {
+        height: auto;
+        min-height: $s2bs-input-height-small;
+    }
+
+    .select2-selection--single.input-lg,
+    .input-group-lg & .select2-selection--single,
+    .form-group-lg & .select2-selection--single {
+        height: auto;
+        min-height: $s2bs-input-height-large;
+    }
+}
+
 /* See https://github.com/pretix/pretix/pull/761 */
 .bootstrap-datetimepicker-widget table td span {
     line-height: 1.8em;
@@ -309,9 +363,9 @@ p.bigger {
     }
     span.event-name-full, span.event-daterange, span.event-organizer, span.secondary {
         width: 100%;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        overflow: hidden;
+        white-space: normal;
+        word-break: normal;
+        overflow-wrap: break-word;
     }
 }
 
