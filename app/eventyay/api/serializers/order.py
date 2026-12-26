@@ -1327,7 +1327,8 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
 
             for i, pos_data in enumerate(positions_data):
                 if pos_data.get('voucher'):
-                    v = pos_data['voucher']
+                    v = Voucher.objects.select_for_update().get(pk=pos_data['voucher'].pk)
+                    pos_data['voucher'] = v
 
                     if pos_data.get('addon_to'):
                         errs[i]['voucher'] = ['Vouchers are currently not supported for add-on products.']
