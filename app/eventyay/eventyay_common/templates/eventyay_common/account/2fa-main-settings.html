@@ -168,12 +168,11 @@
             <p>
                 {{ _('If you lose access to your devices, you can use one of the following keys to log in. We recommend to store them in a safe place, e.g. printed out or in a password manager. Every token can be used at most once.') }}
             </p>
-            <p>{{ _('Unused tokens:') }}</p>
-            <ul>
-                {% for t in static_tokens %}
-                    <li><code>{{ t.token }}</code></li>
-                {% endfor %}
-            </ul>
+            <p>
+                {% blocktrans trimmed with count=static_tokens|length %}
+                    You have {{ count }} unused emergency tokens. Regenerate them to view and store a fresh set.
+                {% endblocktrans %}
+            </p>
             <a href="{% url 'eventyay_common:account.2fa.regenemergency' %}" class='btn btn-default'>
                 <span class='fa fa-refresh'></span>
                 {{ _('Generate new emergency tokens') }}
