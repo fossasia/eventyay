@@ -458,8 +458,17 @@ let breakDeleteIds: (number | string)[] = []
 const pendingBreakCreations = new Map<string, { dismissed: boolean }>()
 const pendingBreakDeletions = new Set<string>()
 const deletedBreakIds = new Set<string>()
+const confirmedDeletedAtSeq = new Map<string, number>()
+const pendingTalkUpdates = new Map<string, Partial<Talk>>()
+const confirmedTalkUpdates = new Map<string, { seq: number; patch: Partial<Talk> }>()
+const pendingOptimisticTalks = new Map<string, Talk>()
+const confirmedCreatedTalks = new Map<string, { seq: number; talk: Talk }>()
 let activeGroupOps = 0
 let reconcileEpoch = 0
+let writeSeq = 0
+let fetchCounter = 0
+let lastReconciledFetchTicket = 0
+let tempIdSeq = 0
 const inFlightGroupTalkIds = new Set<string>()
 
 function acquireGroupIds(ids: (number | string)[]): string[] | null {
@@ -589,6 +598,37 @@ function cloneTalkSnapshot(talk: Talk): Talk {
   }
 }
 
+function beginReconcileFetch(): { fetchTicket: number; fetchStartedAtSeq: number } {
+  return { fetchTicket: ++fetchCounter, fetchStartedAtSeq: writeSeq }
+}
+
+function markTalkDeleted(idStr: string, numericId?: number): void {
+  const seq = ++writeSeq
+  const keys = numericId && !isNaN(numericId) ? new Set([idStr, String(numericId)]) : new Set([idStr])
+  for (const key of keys) {
+    deletedBreakIds.add(key)
+    confirmedDeletedAtSeq.set(key, seq)
+    confirmedTalkUpdates.delete(key)
+    confirmedCreatedTalks.delete(key)
+  }
+  if (schedule.value) {
+    schedule.value.talks = schedule.value.talks.filter((t) => !keys.has(String(t.id)))
+  }
+}
+
+function applyTalkPatch(talk: Talk, patch: Partial<Talk>): void {
+  Object.assign(talk, {
+    ...patch,
+    title: patch.title !== undefined && typeof patch.title === 'object' && patch.title !== null
+      ? { ...patch.title }
+      : (patch.title ?? talk.title),
+  })
+}
+
+function findLiveTalk(idStr: string, fallback: Talk): Talk {
+  return schedule.value?.talks.find((t) => String(t.id) === idStr) ?? fallback
+}
+
 function findMatchingServerTalk(
   freshTalks: Talk[],
   expected: Talk,
@@ -601,17 +641,74 @@ function findMatchingServerTalk(
   })
 }
 
-function reconcileScheduleFromServer(freshSchedule: Schedule): void {
+function reconcileScheduleFromServer(
+  freshSchedule: Schedule,
+  fetchToken?: { fetchTicket: number; fetchStartedAtSeq: number }
+): void {
   if (!schedule.value) return
-  reconcileEpoch += 1
   if (freshSchedule.version !== schedule.value.version) {
     window.location.reload()
     return
   }
-  for (const talk of freshSchedule.talks) {
-    deletedBreakIds.delete(String(talk.id))
+  const token = fetchToken ?? { fetchTicket: ++fetchCounter, fetchStartedAtSeq: writeSeq }
+  if (token.fetchTicket < lastReconciledFetchTicket) return
+  lastReconciledFetchTicket = token.fetchTicket
+  reconcileEpoch += 1
+
+  const reconciledTalks: Talk[] = []
+  const seenIds = new Set<string>()
+
+  for (const rawTalk of freshSchedule.talks) {
+    const idStr = String(rawTalk.id)
+    const deletedSeq = confirmedDeletedAtSeq.get(idStr) ?? 0
+    if (pendingBreakDeletions.has(idStr) || deletedSeq > token.fetchStartedAtSeq) {
+      continue
+    }
+    deletedBreakIds.delete(idStr)
+    confirmedDeletedAtSeq.delete(idStr)
+
+    const talk = cloneTalkSnapshot(rawTalk)
+    const pendingPatch = pendingTalkUpdates.get(idStr)
+    if (pendingPatch) {
+      applyTalkPatch(talk, pendingPatch)
+    } else {
+      const confirmed = confirmedTalkUpdates.get(idStr)
+      if (confirmed && confirmed.seq > token.fetchStartedAtSeq) {
+        applyTalkPatch(talk, confirmed.patch)
+      }
+    }
+    reconciledTalks.push(talk)
+    seenIds.add(idStr)
   }
-  schedule.value.talks = freshSchedule.talks
+
+  for (const [idStr, optTalk] of pendingOptimisticTalks) {
+    if (!seenIds.has(idStr) && !pendingBreakDeletions.has(idStr)) {
+      reconciledTalks.push(cloneTalkSnapshot(optTalk))
+      seenIds.add(idStr)
+    }
+  }
+
+  for (const [idStr, entry] of confirmedCreatedTalks) {
+    const deletedSeq = confirmedDeletedAtSeq.get(idStr) ?? 0
+    if (
+      entry.seq > token.fetchStartedAtSeq &&
+      !seenIds.has(idStr) &&
+      !pendingBreakDeletions.has(idStr) &&
+      deletedSeq <= entry.seq
+    ) {
+      reconciledTalks.push(cloneTalkSnapshot(entry.talk))
+      seenIds.add(idStr)
+    }
+  }
+
+  for (const [idStr, entry] of confirmedTalkUpdates) {
+    if (entry.seq <= token.fetchStartedAtSeq) confirmedTalkUpdates.delete(idStr)
+  }
+  for (const [idStr, entry] of confirmedCreatedTalks) {
+    if (entry.seq <= token.fetchStartedAtSeq) confirmedCreatedTalks.delete(idStr)
+  }
+
+  schedule.value.talks = reconciledTalks
   if (freshSchedule.now) since.value = freshSchedule.now
 }
 
@@ -673,8 +770,7 @@ async function deleteBreakIdsAtomically(
       const numericId = Number(strId)
       if (!numericId || isNaN(numericId)) continue
       await api.deleteTalk({ id: numericId })
-      deletedBreakIds.add(strId)
-      deletedBreakIds.add(String(numericId))
+      markTalkDeleted(strId, numericId)
       const snap = snapshotMap.get(strId)
       if (snap) {
         deletedRecords.push({ snapshot: snap })
@@ -696,15 +792,22 @@ async function deleteBreakIdsAtomically(
           end: snapshot.end ?? undefined,
           duration: snapshot.duration,
         })
-        recreatedByOldId.set(String(snapshot.id), toScheduleTalk(recreated, snapshot))
+        const recreatedTalk = toScheduleTalk(recreated, snapshot)
+        confirmedCreatedTalks.set(String(recreatedTalk.id), { seq: ++writeSeq, talk: cloneTalkSnapshot(recreatedTalk) })
+        recreatedByOldId.set(String(snapshot.id), recreatedTalk)
       } catch (rollbackErr) {
         console.error('Failed to roll back deleted break slot', { id: snapshot.id, error: rollbackErr })
       }
     }
 
+    for (const strId of trackedPendingIds) {
+      pendingBreakDeletions.delete(strId)
+    }
+
     try {
+      const fetchToken = beginReconcileFetch()
       const freshSchedule = await fetchSchedule()
-      reconcileScheduleFromServer(freshSchedule)
+      reconcileScheduleFromServer(freshSchedule, fetchToken)
       const freshById = new Map(freshSchedule.talks.map((t) => [String(t.id), t]))
       const consumedIds = new Set<string>()
       const remainingIds: (number | string)[] = []
@@ -739,9 +842,10 @@ async function deleteBreakIdsAtomically(
         const existingIds = new Set(schedule.value.talks.map((t) => String(t.id)))
         const restored = [...schedule.value.talks]
         for (const talk of [...remainingMap.values(), ...recreatedByOldId.values()]) {
-          if (!existingIds.has(String(talk.id))) {
+          const idStr = String(talk.id)
+          if (!existingIds.has(idStr) && !pendingBreakDeletions.has(idStr)) {
             restored.push(talk)
-            existingIds.add(String(talk.id))
+            existingIds.add(idStr)
           }
         }
         schedule.value.talks = restored
@@ -1447,14 +1551,19 @@ async function applyGroupedTalkSaves(
   }
   const snapshots = new Map<string, Talk>()
   for (const item of updates) {
-    snapshots.set(String(item.talk.id), cloneTalkSnapshot(item.talk))
-    Object.assign(item.talk, {
+    const idStr = String(item.talk.id)
+    snapshots.set(idStr, cloneTalkSnapshot(item.talk))
+    const optimisticPatch: Partial<Talk> = {
       start: item.payload.start,
       end: item.payload.end,
       room: item.payload.room,
       duration: item.payload.duration ?? item.talk.duration,
-      title: item.payload.title ?? item.talk.title,
-    })
+      title: typeof item.payload.title === 'object' && item.payload.title !== null
+        ? { ...item.payload.title }
+        : (item.payload.title ?? item.talk.title),
+    }
+    pendingTalkUpdates.set(idStr, optimisticPatch)
+    applyTalkPatch(findLiveTalk(idStr, item.talk), optimisticPatch)
   }
   if (schedule.value) {
     schedule.value.talks = [...schedule.value.talks]
@@ -1474,16 +1583,37 @@ async function applyGroupedTalkSaves(
     for (const item of ordered) {
       attemptedCount += 1
       const response = await saveTalk(item.payload, { commitLocal: false })
+      const idStr = String(item.talk.id)
+      const confirmedPatch: Partial<Talk> = response
+        ? {
+            start: response.start,
+            end: response.end,
+            room: response.room,
+            duration: response.duration ?? item.payload.duration ?? item.talk.duration,
+            title: response.title ?? item.payload.title ?? item.talk.title,
+            updated: response.updated,
+          }
+        : {
+            start: item.payload.start,
+            end: item.payload.end,
+            room: item.payload.room,
+            duration: item.payload.duration ?? item.talk.duration,
+            title: item.payload.title ?? item.talk.title,
+          }
+      confirmedTalkUpdates.set(idStr, { seq: ++writeSeq, patch: confirmedPatch })
       succeeded.push({ item, response })
     }
+    for (const idStr of lockedIds) pendingTalkUpdates.delete(idStr)
     for (const { item, response } of succeeded) {
       if (response) {
-        Object.assign(item.talk, {
+        const idStr = String(item.talk.id)
+        const liveTalk = findLiveTalk(idStr, item.talk)
+        applyTalkPatch(liveTalk, {
           start: response.start,
           end: response.end,
           room: response.room,
-          duration: response.duration ?? item.talk.duration,
-          title: response.title ?? item.talk.title,
+          duration: response.duration ?? liveTalk.duration,
+          title: response.title ?? liveTalk.title,
           updated: response.updated,
         })
       }
@@ -1501,19 +1631,33 @@ async function applyGroupedTalkSaves(
     const rollbackFailedIds = new Set<string>()
     for (let i = succeeded.length - 1; i >= 0; i--) {
       const { item } = succeeded[i]
-      const snap = snapshots.get(String(item.talk.id))
+      const idStr = String(item.talk.id)
+      const snap = snapshots.get(idStr)
       if (!snap) continue
       try {
         await saveTalk(snap, { commitLocal: false })
+        confirmedTalkUpdates.set(idStr, {
+          seq: ++writeSeq,
+          patch: {
+            start: snap.start,
+            end: snap.end,
+            room: snap.room,
+            duration: snap.duration,
+            title: snap.title,
+            updated: snap.updated,
+          },
+        })
       } catch (rollbackErr) {
-        rollbackFailedIds.add(String(item.talk.id))
+        rollbackFailedIds.add(idStr)
         console.error('Failed to roll back talk save', { id: item.talk.id, error: rollbackErr })
       }
     }
+    for (const idStr of lockedIds) pendingTalkUpdates.delete(idStr)
 
     try {
+      const fetchToken = beginReconcileFetch()
       const freshSchedule = await fetchSchedule()
-      reconcileScheduleFromServer(freshSchedule)
+      reconcileScheduleFromServer(freshSchedule, fetchToken)
       const freshById = new Map(freshSchedule.talks.map((t) => [String(t.id), t]))
       const matchesSnapshot = updates.every((item) => {
         const freshTalk = freshById.get(String(item.talk.id))
@@ -1535,7 +1679,7 @@ async function applyGroupedTalkSaves(
         const idStr = String(item.talk.id)
         if (idStr === failedId || rollbackFailedIds.has(idStr)) continue
         const snap = snapshots.get(idStr)
-        if (snap) Object.assign(item.talk, snap)
+        if (snap) Object.assign(findLiveTalk(idStr, item.talk), snap)
       }
       if (schedule.value) {
         schedule.value.talks = [...schedule.value.talks]
@@ -1543,6 +1687,7 @@ async function applyGroupedTalkSaves(
       return { ok: false, reconciled: false, matchesSnapshot: false, error }
     }
   } finally {
+    for (const idStr of lockedIds) pendingTalkUpdates.delete(idStr)
     activeGroupOps = Math.max(0, activeGroupOps - 1)
     releaseGroupIds(lockedIds)
   }
@@ -1695,10 +1840,11 @@ async function stretchBreakRooms(e: StretchBreakRoomsEvent): Promise<void> {
   const trackedPendingIds: string[] = []
   const optimisticTempIds: string[] = []
   const removedIds = new Set(talksToRemove.map((t) => String(t.id)))
-  const optimisticPlaceholders: Talk[] = roomsToAdd.map((room, idx) => {
-    const tempId = -(Date.now() + idx)
-    optimisticTempIds.push(String(tempId))
-    return {
+  const optimisticPlaceholders: Talk[] = roomsToAdd.map((room) => {
+    const tempId = -(Date.now() * 1000 + ++tempIdSeq)
+    const tempIdStr = String(tempId)
+    optimisticTempIds.push(tempIdStr)
+    const placeholder: Talk = {
       id: tempId,
       title: normalizedTitle,
       abstract: e.description ?? refTalk?.abstract,
@@ -1708,6 +1854,8 @@ async function stretchBreakRooms(e: StretchBreakRoomsEvent): Promise<void> {
       duration,
       speakers: [],
     }
+    pendingOptimisticTalks.set(tempIdStr, cloneTalkSnapshot(placeholder))
+    return placeholder
   })
 
   schedule.value.talks = [
@@ -1732,25 +1880,27 @@ async function stretchBreakRooms(e: StretchBreakRoomsEvent): Promise<void> {
         end: e.end,
         duration,
       })
-      createdTalks.push(toScheduleTalk(created, {
+      const createdTalk = toScheduleTalk(created, {
         title: normalizedTitle,
         abstract: e.description ?? refTalk?.abstract,
         room: room.id,
         start: e.start,
         end: e.end,
         duration,
-      }))
+      })
+      confirmedCreatedTalks.set(String(createdTalk.id), { seq: ++writeSeq, talk: cloneTalkSnapshot(createdTalk) })
+      createdTalks.push(createdTalk)
     }
 
     for (const talk of talksToRemove) {
       const strId = String(talk.id)
       const numericId = Number(talk.id)
       await api.deleteTalk({ id: numericId })
-      deletedBreakIds.add(strId)
-      deletedBreakIds.add(String(numericId))
+      markTalkDeleted(strId, numericId)
       deletedSnapshots.push(cloneTalkSnapshot(talk))
     }
 
+    for (const tempIdStr of optimisticTempIds) pendingOptimisticTalks.delete(tempIdStr)
     if (schedule.value) {
       const tempSet = new Set(optimisticTempIds)
       const createdIdSet = new Set(createdTalks.map((t) => String(t.id)))
@@ -1768,7 +1918,7 @@ async function stretchBreakRooms(e: StretchBreakRoomsEvent): Promise<void> {
       const created = createdTalks[i]
       try {
         await api.deleteTalk({ id: created.id })
-        deletedBreakIds.add(String(created.id))
+        markTalkDeleted(String(created.id), created.id)
       } catch (rollbackErr) {
         console.error('Failed to roll back added break room', { id: created.id, error: rollbackErr })
       }
@@ -1787,16 +1937,22 @@ async function stretchBreakRooms(e: StretchBreakRoomsEvent): Promise<void> {
           end: snap.end ?? undefined,
           duration: snap.duration,
         })
-        restoredDeleted.push(toScheduleTalk(recreated, snap))
+        const recreatedTalk = toScheduleTalk(recreated, snap)
+        confirmedCreatedTalks.set(String(recreatedTalk.id), { seq: ++writeSeq, talk: cloneTalkSnapshot(recreatedTalk) })
+        restoredDeleted.push(recreatedTalk)
         successfullyRecreatedIds.add(String(snap.id))
       } catch (rollbackErr) {
         console.error('Failed to restore removed break room', { id: snap.id, error: rollbackErr })
       }
     }
 
+    for (const tempIdStr of optimisticTempIds) pendingOptimisticTalks.delete(tempIdStr)
+    for (const strId of trackedPendingIds) pendingBreakDeletions.delete(strId)
+
     try {
+      const fetchToken = beginReconcileFetch()
       const freshSchedule = await fetchSchedule()
-      reconcileScheduleFromServer(freshSchedule)
+      reconcileScheduleFromServer(freshSchedule, fetchToken)
       const freshById = new Map(freshSchedule.talks.map((t) => [String(t.id), t]))
       const consumedIds = new Set<string>()
       const allBaselinePresent = baselineSnapshots.every((snap) => {
@@ -1839,6 +1995,7 @@ async function stretchBreakRooms(e: StretchBreakRoomsEvent): Promise<void> {
       showScheduleActionError(getGroupedWriteErrorMessage({ ok: false, reconciled: false, matchesSnapshot: false, error }))
     }
   } finally {
+    for (const tempIdStr of optimisticTempIds) pendingOptimisticTalks.delete(tempIdStr)
     activeGroupOps = Math.max(0, activeGroupOps - 1)
     releaseGroupIds(lockedIds)
     for (const strId of trackedPendingIds) {
@@ -1872,6 +2029,7 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
   }
   delete optimisticSession.uncreated
 
+  pendingOptimisticTalks.set(tempId, cloneTalkSnapshot(optimisticSession))
   if (schedule.value) {
     schedule.value.talks = [...schedule.value.talks, optimisticSession]
   }
@@ -1880,6 +2038,7 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
     const response: any = await api.createTalk(e.session as any)
     const pending = pendingBreakCreations.get(tempId)
     pendingBreakCreations.delete(tempId)
+    pendingOptimisticTalks.delete(tempId)
 
     if (pending?.dismissed) {
       if (schedule.value) {
@@ -1890,10 +2049,7 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
         pendingBreakDeletions.add(String(realId))
         try {
           await api.deleteTalk({ id: realId })
-          deletedBreakIds.add(String(realId))
-          if (schedule.value) {
-            schedule.value.talks = schedule.value.talks.filter((s) => String(s.id) !== String(realId))
-          }
+          markTalkDeleted(String(realId), realId)
         } catch (err) {
           console.error('Failed to delete cancelled break', err)
           const restoredSession = {
@@ -1927,6 +2083,7 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
       end: response.end ?? endStr,
     }
     delete realSession.uncreated
+    confirmedCreatedTalks.set(String(realSession.id), { seq: ++writeSeq, talk: cloneTalkSnapshot(realSession) })
     if (schedule.value) {
       const idx = schedule.value.talks.findIndex((s) => String(s.id) === tempId)
       if (idx !== -1) {
@@ -1941,6 +2098,7 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
     }
   } catch (error) {
     pendingBreakCreations.delete(tempId)
+    pendingOptimisticTalks.delete(tempId)
     if (schedule.value) {
       schedule.value.talks = schedule.value.talks.filter((s) => String(s.id) !== tempId)
     }
