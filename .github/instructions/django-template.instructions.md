@@ -30,3 +30,8 @@ applyTo: "app/eventyay/**/templates/**/*.html"
 
 - Avoid complex code (like `if` chains) inside HTML attributes (like inside `href` of `<a>` elements),
 because that code cannot be highlighted and is difficult to review.
+
+## Styling and i18n
+
+- Avoid inline CSS (`style="..."`) and `!important`; place styles in external stylesheets.
+- Wrap user-facing strings with `{% trans %}` or `{% blocktrans %}` instead of hard-coding English copy.

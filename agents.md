@@ -51,6 +51,10 @@ Always apply the matching scoped rule file before editing:
 - TOML: `.github/instructions/toml.instructions.md`
 - Git commits: `.github/instructions/git-commit.instructions.md`
 
+## PR Review Policy
+
+For PR reviews (AI and human), apply `.github/skills/code-review/SKILL.md`. It encodes mandatory review checks for logging privacy, migrations/schema safety, i18n/`.pot` hygiene, AJAX contracts, frontend/CSS rules, cross-cutting platform practices, user-flow-first tests, and engineering quality.
+
 ## Verified Commands
 
 Run from `app/` unless noted:
