@@ -160,13 +160,14 @@ class InvoiceVoucherForm(I18nModelForm):
             data['value'] = Decimal('100.00')
         elif waiver_type == 'percent':
             data['price_mode'] = 'percent'
-            if not data.get('value'):
-                self.add_error('value', _('Please enter a percentage value.'))
-            elif data['value'] < 0 or data['value'] > 100:
-                self.add_error('value', _('Percentage values must be between 0 and 100.'))
+            if 'value' not in self._errors:
+                if data.get('value') is None:
+                    self.add_error('value', _('Please enter a percentage value.'))
+                elif data['value'] < 0 or data['value'] > 100:
+                    self.add_error('value', _('Percentage values must be between 0 and 100.'))
         elif waiver_type == 'subtract':
             data['price_mode'] = 'subtract'
-            if not data.get('value'):
+            if 'value' not in self._errors and data.get('value') is None:
                 self.add_error('value', _('Please enter a fee credit amount.'))
         else:
             data['price_mode'] = 'none'
@@ -196,12 +197,15 @@ class InvoiceVoucherForm(I18nModelForm):
                     _('Select at least one event or organiser, or explicitly choose platform-wide scope.'),
                 )
 
-        Voucher.clean_value_and_budget(data)
+        Voucher.clean_value_and_budget(data, require_value='value' not in self._errors)
 
         return data
 
     def _post_clean(self):
+        existing_value_errors = list(self._errors.get('value', ()))
         super()._post_clean()
+        if existing_value_errors:
+            self._errors['value'] = self.error_class(existing_value_errors, renderer=self.renderer)
         for field, error_list in list(self._errors.items()):
             seen = set()
             unique_errors = []

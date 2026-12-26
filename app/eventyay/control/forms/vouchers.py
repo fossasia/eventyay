@@ -331,7 +331,21 @@ class VoucherForm(I18nModelForm):
                 limit_variations=getattr(self, '_limit_variations', []),
             )
         Voucher.clean_voucher_code(data, self.instance.event, self.instance.pk)
-        Voucher.clean_value_and_budget(data)
+        mixed_fields = getattr(self, 'mixed_fields', ())
+        keep_mixed_value = (
+            'value' in mixed_fields
+            and data.get('value') is None
+            and 'price_mode' not in self.changed_data
+        )
+        require_value = 'value' not in self._errors and not keep_mixed_value
+        Voucher.clean_value_and_budget(data, require_value=require_value)
+        if (
+            require_value
+            and 'price_mode' in mixed_fields
+            and not data.get('price_mode')
+            and data.get('value') is None
+        ):
+            self.add_error('value', _('Please enter a value for this price effect.'))
         if 'seat' in self.fields and data.get('seat'):
             limit_products = getattr(self, '_limit_products', [])
             limit_variations = getattr(self, '_limit_variations', [])
@@ -353,7 +367,21 @@ class VoucherForm(I18nModelForm):
         return data
 
     def _post_clean(self):
+        existing_value_errors = list(self._errors.get('value', ()))
+        keep_mixed_value = (
+            'value' in getattr(self, 'mixed_fields', ())
+            and 'value' not in self._errors
+            and self.cleaned_data.get('value') is None
+            and 'price_mode' not in self.changed_data
+        )
+        original_value = self.instance.value if keep_mixed_value else None
         super()._post_clean()
+        if keep_mixed_value:
+            self.instance.value = original_value
+            if 'value' in self._errors:
+                del self._errors['value']
+        elif existing_value_errors:
+            self._errors['value'] = self.error_class(existing_value_errors, renderer=self.renderer)
         for field, error_list in list(self._errors.items()):
             seen = set()
             unique_errors = []
