@@ -126,12 +126,22 @@ function initGroup(lists, options) {
         list.setAttribute('aria-busy', 'true')
         let response
         let settle
+        let outcome = { uncertain: false }
         const pending = pendingSaves.get(url)
         const completion = new Promise(resolve => { settle = resolve })
         pendingSaves.set(url, completion)
         try {
             // Serialize saves per URL across DOM replacements without forging `previous` for stale markup.
-            if (pending) await pending
+            if (pending) {
+                const prior = await pending
+                if (needsReload || prior?.uncertain) {
+                    needsReload = true
+                    outcome = { uncertain: Boolean(prior?.uncertain) }
+                    list.insertBefore(row, next)
+                    syncFormOrder(list)
+                    return
+                }
+            }
             response = await fetch(url, {
                 method: 'POST',
                 headers: {
@@ -183,6 +193,7 @@ function initGroup(lists, options) {
                 alert.textContent = gettext('The save response could not be confirmed. The saved order is shown below.')
             } else if (uncertain) {
                 needsReload = true
+                outcome = { uncertain: true }
                 if (active && active !== group) active.requireReload()
                 alert.textContent = gettext('The save could not be confirmed. Reload the page to check the saved order before making more changes.')
             } else {
@@ -201,7 +212,7 @@ function initGroup(lists, options) {
             }
         } finally {
             if (pendingSaves.get(url) === completion) pendingSaves.delete(url)
-            settle()
+            settle(outcome)
             list.removeAttribute('aria-busy')
             if (!needsReload) {
                 for (const sortable of sortables) sortable.option('disabled', false)
