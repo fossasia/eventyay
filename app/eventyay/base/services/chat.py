@@ -215,7 +215,8 @@ class ChatService:
         # there is probably no harm in ignoring it.
         with suppress(User.DoesNotExist):
             with transaction.atomic():
-                m, created = Membership.objects.get_or_create(
+                # Lock the row so that an explicit join wins over a simultaneous forced one.
+                m, created = Membership.objects.select_for_update().get_or_create(
                     channel_id=channel_id,
                     user=user,
                     defaults={"volatile": volatile, "joined_by_force": forced},

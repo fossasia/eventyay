@@ -1,9 +1,14 @@
+from concurrent.futures import ThreadPoolExecutor
 from inspect import unwrap
+from queue import Queue
+from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from django_scopes import scopes_disabled
+from django.apps import apps
+from django.db import connection, connections, transaction
+from django_scopes import scope
 
 from eventyay.base.models import Channel, ChatEvent, Event, Membership, Room, User
 from eventyay.base.services.chat import ChatService
@@ -15,10 +20,10 @@ from eventyay.features.live.modules.auth import AuthModule
 search = getattr(list_users, 'func', list_users)
 
 
-@pytest.fixture(autouse=True)
-def no_scopes():
-    with scopes_disabled():
-        yield
+@pytest.fixture
+def event(event):
+    with scope(event=event):
+        yield event
 
 
 def make_user(event, name, **kwargs):
@@ -142,6 +147,63 @@ def test_forced_join_provenance_survives_disabling_force_join(event, monkeypatch
     add(service, channel.pk, old_unknown, volatile=False)
     assert Membership.objects.get(channel=channel, user=old_unknown).joined_by_force is False
     assert str(old_unknown.pk) in visible(event, requester)
+
+
+def wait_until_blocked(pid):
+    deadline = monotonic() + 10
+    while monotonic() < deadline:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT cardinality(pg_blocking_pids(%s))', [pid])
+            if cursor.fetchone()[0]:
+                return
+        sleep(0.02)
+    pytest.fail('The second join did not wait for the first one.')
+
+
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+@pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row locks.')
+@pytest.mark.parametrize('forced_first', [True, False], ids=['forced-first', 'explicit-first'])
+def test_explicit_join_wins_over_concurrent_forced_join(event, mocker, forced_first):
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
+    user = make_user(event, 'Joins twice')
+    channel = make_room_channel(event, 'Volatile', volatile=True, force_join=True)
+    member(channel, user, volatile=True)
+    service = ChatService(event)
+    add = unwrap(ChatService.add_channel_user)
+    pids = Queue()
+
+    def second_join():
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT pg_backend_pid()')
+                pids.put(cursor.fetchone()[0])
+            with scope(event=event):
+                add(service, channel.pk, User.objects.get(pk=user.pk), volatile=False, forced=not forced_first)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        with transaction.atomic():
+            add(service, channel.pk, user, volatile=False, forced=forced_first)
+            second = executor.submit(second_join)
+            wait_until_blocked(pids.get(timeout=10))
+        second.result(timeout=10)
+
+    membership = Membership.objects.get(channel=channel, user=user)
+    assert membership.volatile is False
+    assert membership.joined_by_force is False
+
+
+@pytest.mark.django_db
+def test_room_with_null_chat_config_does_not_break_search(event, monkeypatch):
+    requester = make_user(event, 'Requester')
+    writer = make_user(event, 'Writer')
+    channel = make_room_channel(event, 'Imported')
+    channel.room.module_config = [{'type': 'chat.native', 'config': None}]
+    channel.room.save(update_fields=['module_config'])
+    message(channel, writer, 1)
+    monkeypatch.setattr(Event, 'has_permission', lambda self, **kwargs: True)
+    assert visible(event, requester) == {str(writer.pk)}
 
 
 @pytest.mark.django_db

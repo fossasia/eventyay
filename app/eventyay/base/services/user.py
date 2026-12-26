@@ -1873,7 +1873,9 @@ def _chat_contacts_q(user):
             readable_room_ids.append(room.pk)
             # Historical memberships lack forced-join provenance. Only use them where
             # the room's membership events are actually visible in chat history.
-            if not room.force_join and not native.get("config", {}).get("volatile", False):
+            config = native.get("config")
+            volatile = isinstance(config, dict) and config.get("volatile", False)
+            if not room.force_join and not volatile:
                 legacy_member_room_ids.append(room.pk)
 
         direct_enabled = (event.config or {}).get("live_features", {}).get("direct_messaging", False)
