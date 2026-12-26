@@ -59,9 +59,7 @@ def task_periodic_schedule_export(event_slug):
     )
 
     with scopes_disabled():
-        event = (
-            Event.objects.filter(slug=event_slug).prefetch_related('_settings_objects', 'submissions__slots').first()
-        )
+        event = Event.objects.filter(slug=event_slug).prefetch_related('_settings_objects').first()
     with scope(event=event):
         if not event.get_feature_flag('export_html_on_release'):
             return
