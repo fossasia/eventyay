@@ -26,7 +26,7 @@
 				.now-arrow
 					svg(viewBox="0 0 10 10", :title="nowHoverTime")
 						path(d="M 0 0 L 10 5 L 0 10 z")
-			template(v-for="session of gridSessions")
+			template(v-for="session of groupedGridBreaks.sessions")
 				component(
 					:is="SessionComponent",
 					v-if="isProperSession(session)",
@@ -82,7 +82,7 @@
 										:now="now",
 										:locale="locale",
 										:timezone="timezone",
-										:style="getChunkSessionStyle(session, chunk.rooms)",
+										:style="getChunkSessionStyle(session, chunk.rooms, block.breakSpans)",
 										:showAbstract="false", :showRoom="false",
 										:showSessionType="true",
 										:showFavCount="showFavCount",
@@ -97,7 +97,7 @@
 										:session="session",
 										:timezone="timezone",
 										:hasAmPm="hasAmPm",
-										:style="getChunkSessionStyle(session, chunk.rooms)"
+										:style="getChunkSessionStyle(session, chunk.rooms, block.breakSpans)"
 									)
 </template>
 <script>
@@ -111,6 +111,75 @@ import GridBreak from './GridBreak'
 import { getLocalizedString, daysOccupiedBySession, isDocumentScroller, readScrollOffset, writeScrollOffset, runWithoutSmoothScroll, bindPassiveScroll, shouldAutoScrollSchedule } from '../utils'
 import { buildPrintChunks, chunkSessionStyle, getSliceName } from '../schedulePrint'
 import { isShiftSchedule, computeShiftOverlapPlacement, computeShiftColumnLayout, buildShiftGridTemplateColumns } from '../teamshifts-adapter'
+
+function canonicalBreakTitleKey (title) {
+	if (typeof title === 'string') return title ? `s:${title}` : ''
+	if (!title || typeof title !== 'object') return ''
+	const entries = Object.entries(title)
+		.filter(([, value]) => value !== undefined && value !== null && value !== '')
+		.sort(([a], [b]) => a.localeCompare(b))
+	return entries.length ? `o:${JSON.stringify(entries)}` : ''
+}
+
+function findBreakRoomIndex (room, rooms) {
+	if (!room || !Array.isArray(rooms)) return -1
+	const direct = rooms.indexOf(room)
+	if (direct > -1) return direct
+	const roomId = typeof room === 'object' ? room.id : room
+	if (roomId == null) return -1
+	return rooms.findIndex(candidate => {
+		const candId = typeof candidate === 'object' && candidate !== null ? candidate.id : candidate
+		return candId != null && String(candId) === String(roomId)
+	})
+}
+
+function groupContiguousBreaks ({ sessions, displayedRooms, fullRooms, isProperSession }) {
+	const list = Array.isArray(sessions) ? sessions : []
+	const visibleRooms = Array.isArray(displayedRooms) ? displayedRooms : []
+	const referenceRooms = Array.isArray(fullRooms) && fullRooms.length ? fullRooms : visibleRooms
+	const spans = new Map()
+	if (!list.length || !visibleRooms.length) return { sessions: list, spans }
+
+	const buckets = new Map()
+	list.forEach((session, index) => {
+		if (!session || isProperSession(session) || !session.room || !session.start || !session.end) return
+		const displayedIndex = findBreakRoomIndex(session.room, visibleRooms)
+		if (displayedIndex < 0) return
+		const fullIndex = findBreakRoomIndex(session.room, referenceRooms)
+		const tsKey = v => (typeof v?.valueOf === 'function' ? String(v.valueOf()) : String(v ?? ''))
+		const key = `${tsKey(session.start)}|${tsKey(session.end)}|${canonicalBreakTitleKey(session.title)}`
+		const entry = { session, index, displayedIndex, fullIndex }
+		const bucket = buckets.get(key)
+		if (bucket) bucket.push(entry)
+		else buckets.set(key, [entry])
+	})
+
+	const hiddenIndices = new Set()
+	for (const bucket of buckets.values()) {
+		if (bucket.length < 2) continue
+		bucket.sort((a, b) => (a.displayedIndex - b.displayedIndex) || (a.index - b.index))
+		let run = [bucket[0]]
+		const flushRun = () => {
+			if (run.length > 1) {
+				spans.set(run[0].session, { startIndex: run[0].displayedIndex, endIndex: run[run.length - 1].displayedIndex })
+				for (let i = 1; i < run.length; i++) hiddenIndices.add(run[i].index)
+			}
+		}
+		for (let i = 1; i < bucket.length; i++) {
+			const prev = run[run.length - 1]
+			const curr = bucket[i]
+			if (curr.displayedIndex === prev.displayedIndex + 1 && prev.fullIndex > -1 && curr.fullIndex === prev.fullIndex + 1) {
+				run.push(curr)
+			} else {
+				flushRun()
+				run = [curr]
+			}
+		}
+		flushRun()
+	}
+
+	return hiddenIndices.size ? { sessions: list.filter((_, index) => !hiddenIndices.has(index)), spans } : { sessions: list, spans }
+}
 
 const sliceDayKey = function (date, timezone) {
 	const zoned = timezone ? date.clone().tz(timezone) : date.clone()
@@ -279,12 +348,27 @@ export default {
 				return windowDays.has((tz ? start.tz(tz) : start).format('YYYY-MM-DD'))
 			})
 		},
+		fullScheduleRooms () {
+			const data = this.scheduleData?.value ?? this.scheduleData
+			return data?.schedule?.rooms || data?.rooms || this.rooms
+		},
+		groupedGridBreaks () {
+			if (this.isShiftMode) {
+				return { sessions: this.gridSessions, spans: new Map() }
+			}
+			return groupContiguousBreaks({
+				sessions: this.gridSessions,
+				displayedRooms: this.rooms,
+				fullRooms: this.fullScheduleRooms,
+				isProperSession: session => this.isProperSession(session),
+			})
+		},
 		hasSessionsWithoutRoom () {
 			return this.gridSessions.some(s => !s.room)
 		},
 		printChunks () {
 			if (!this.printOnly && !this.renderPrint) return []
-			return buildPrintChunks({
+			const chunks = buildPrintChunks({
 				sessions: this.sessions,
 				rooms: this.rooms,
 				timeslices: this.timeslices,
@@ -294,6 +378,24 @@ export default {
 				limitDays: this.limitDays,
 				isProperSession: session => this.isProperSession(session),
 			})
+			if (this.isShiftMode) return chunks
+			const fullRooms = this.fullScheduleRooms
+			return chunks.map(chunk => ({
+				...chunk,
+				blocks: chunk.blocks.map(block => {
+					const grouped = groupContiguousBreaks({
+						sessions: block.sessions,
+						displayedRooms: chunk.rooms,
+						fullRooms,
+						isProperSession: session => this.isProperSession(session),
+					})
+					return {
+						...block,
+						sessions: grouped.sessions,
+						breakSpans: grouped.spans,
+					}
+				}),
+			}))
 		},
 		timeslices () {
 			const minimumSliceMins = this.timeDensityMinutes || 30
@@ -561,10 +663,24 @@ export default {
 				'grid-column': `${layout.colStart} / ${layout.colStart + layout.colSpan}`,
 			}
 		},
-		getChunkSessionStyle (session, chunkRooms) {
+		getChunkSessionStyle (session, chunkRooms, breakSpans) {
+			const span = !this.isShiftMode && breakSpans?.get(session)
+			if (span) {
+				return {
+					'grid-row': `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
+					'grid-column': `${span.startIndex + 2} / ${span.endIndex + 3}`,
+				}
+			}
 			return chunkSessionStyle(session, chunkRooms)
 		},
 		getSessionStyle (session) {
+			const span = !this.isShiftMode && this.groupedGridBreaks.spans.get(session)
+			if (span) {
+				return {
+					'grid-row': `${getSliceName(session.start)} / ${getSliceName(session.end)}`,
+					'grid-column': `${span.startIndex + 2} / ${span.endIndex + 3}`,
+				}
+			}
 			const roomIndex = this.roomIndexLookup.has(session.room) ? this.roomIndexLookup.get(session.room) : -1
 			const data = this.scheduleData?.value ?? this.scheduleData
 			if (isShiftSchedule(data) && session.start && session.end) {

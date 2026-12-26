@@ -30,6 +30,46 @@
 			p(v-for="warning of warnings") {{ warning.message }}
 	button.unschedule-btn.no-print(v-if="showUnschedule", type="button", @pointerdown.stop, @pointerup.stop, @click.stop="onUnschedule", :aria-label="$t('Remove from schedule')", :title="$t('Remove from schedule')")
 		i.fa.fa-times(aria-hidden="true")
+	.break-hover-frame.no-print(v-if="showBreakHandles", aria-hidden="true")
+	.break-stretch-handle.handle-left.no-print(
+		v-if="showBreakHandles",
+		role="separator",
+		aria-orientation="vertical",
+		tabindex="0",
+		:aria-label="$t('Extend or shrink break to the left room')",
+		@pointerdown.stop.prevent="onStretchPointerDown('left', $event)",
+		@click.stop="",
+		@keydown.stop="onStretchKeydown('left', $event)"
+	)
+		svg.break-corner-arc(v-for="corner in STRETCH_CORNERS", :key="corner", :class="corner", viewBox="0 0 12 12", width="12", height="12", aria-hidden="true")
+			path.arc-outline(:d="CORNER_ARC_PATH")
+			path.arc-fill(:d="CORNER_ARC_PATH")
+		span.break-stretch-indicator(aria-hidden="true")
+	.break-stretch-handle.handle-right.no-print(
+		v-if="showBreakHandles",
+		role="separator",
+		aria-orientation="vertical",
+		tabindex="0",
+		:aria-label="$t('Extend or shrink break to the right room')",
+		@pointerdown.stop.prevent="onStretchPointerDown('right', $event)",
+		@click.stop="",
+		@keydown.stop="onStretchKeydown('right', $event)"
+	)
+		svg.break-corner-arc(v-for="corner in STRETCH_CORNERS", :key="corner", :class="corner", viewBox="0 0 12 12", width="12", height="12", aria-hidden="true")
+			path.arc-outline(:d="CORNER_ARC_PATH")
+			path.arc-fill(:d="CORNER_ARC_PATH")
+		span.break-stretch-indicator(aria-hidden="true")
+	.break-stretch-handle.handle-bottom.no-print(
+		v-if="showBreakHandles",
+		role="separator",
+		aria-orientation="horizontal",
+		tabindex="0",
+		:aria-label="$t('Extend or shrink break duration')",
+		@pointerdown.stop.prevent="onStretchPointerDown('bottom', $event)",
+		@click.stop="",
+		@keydown.stop="onStretchKeydown('bottom', $event)"
+	)
+		span.break-stretch-indicator(aria-hidden="true")
 </template>
 
 <script lang="ts" setup>
@@ -82,6 +122,7 @@ const props = defineProps<{
   isDragged?: boolean
   isDragClone?: boolean
   overrideStart?: Moment | null
+  overrideEnd?: Moment | null
   allowUnschedule?: boolean
 }>()
 
@@ -90,11 +131,25 @@ const emit = defineEmits<{
   (e: 'editSession', payload: Session): void
   (e: 'deleteSession', payload: Session): void
   (e: 'unscheduleSession', payload: Session): void
+  (e: 'startStretch', payload: { session: Session; edge: 'left' | 'right' | 'bottom'; event: PointerEvent }): void
+  (e: 'stepStretch', payload: { session: Session; edge: 'left' | 'right' | 'bottom'; delta: -1 | 1 }): void
 }>()
+
+const STRETCH_CORNERS = ['corner-top', 'corner-bottom'] as const
+const CORNER_ARC_PATH = 'M 2 8.5 L 2 8 A 6 6 0 0 1 8 2 L 8.5 2'
 
 const mode = resolveMode()
 const isBreak = computed(() => resolveSessionKind(mode, props.session) === 'break')
 const showUnschedule = computed(() => Boolean(props.allowUnschedule && !isBreak.value && !props.isDragClone && props.session.code))
+const showBreakHandles = computed(() =>
+  Boolean(
+    isBreak.value &&
+    !props.isDragClone &&
+    props.session.room &&
+    !String(props.session.id).startsWith('temp-') &&
+    Number(props.session.id) >= 0
+  )
+)
 
 const sessionType = computed<string>(() => {
   if (isBreak.value) return ''
@@ -164,6 +219,9 @@ const startTime = computed<{ time: string; ampm?: string } | undefined>(() => {
 })
 
 const durationMinutes = computed<number>(() => {
+  if (props.overrideStart && props.overrideEnd) {
+    return moment(props.overrideEnd).diff(props.overrideStart, 'minutes')
+  }
   if (!props.session.start || !props.session.end) return props.session.duration
   return moment(props.session.end).diff(props.session.start, 'minutes')
 })
@@ -190,21 +248,44 @@ const durationPretty = computed<string | undefined>(() => {
   return `${hours}${hourLabel}`
 })
 
-function onPointerDown(event: PointerEvent): void {
-  if (!event.isPrimary || event.button !== 0) return
-  const el = event.target as HTMLElement
-  if (el && el.releasePointerCapture) {
+function releaseCaptureIfHeld(el: HTMLElement | null, pointerId: number): void {
+  if (el?.releasePointerCapture && el.hasPointerCapture?.(pointerId)) {
     try {
-      el.releasePointerCapture(event.pointerId)
-    } catch {
-      // ignore pointer capture release failure
+      el.releasePointerCapture(pointerId)
+    } catch (error) {
+      console.warn('Failed to release pointer capture', { pointerId, error })
     }
   }
+}
+
+function onPointerDown(event: PointerEvent): void {
+  if (!event.isPrimary || event.button !== 0) return
+  releaseCaptureIfHeld(event.target as HTMLElement | null, event.pointerId)
   emit('startDragging', { session: props.session, event })
 }
 
 function onUnschedule(): void {
   emit('unscheduleSession', props.session)
+}
+
+function onStretchPointerDown(edge: 'left' | 'right' | 'bottom', event: PointerEvent): void {
+  if (!event.isPrimary || event.button !== 0) return
+  releaseCaptureIfHeld(event.target as HTMLElement | null, event.pointerId)
+  emit('startStretch', { session: props.session, edge, event })
+}
+
+function onStretchKeydown(edge: 'left' | 'right' | 'bottom', event: KeyboardEvent): void {
+  if (edge === 'bottom') {
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      emit('stepStretch', { session: props.session, edge, delta: event.key === 'ArrowUp' ? -1 : 1 })
+    }
+    return
+  }
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    emit('stepStretch', { session: props.session, edge, delta: event.key === 'ArrowLeft' ? -1 : 1 })
+  }
 }
 </script>
 
@@ -234,6 +315,17 @@ sessionTextExpand()
 	word-break: break-word
 	text-overflow: clip
 
+stretchHandleActive(borderAlpha)
+	.break-stretch-indicator
+		background-color: #e5e7eb
+		border-color: rgba(0, 0, 0, borderAlpha)
+		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14)
+	.break-corner-arc
+		.arc-outline
+			stroke: rgba(0, 0, 0, borderAlpha)
+		.arc-fill
+			stroke: #e5e7eb
+
 .c-linear-schedule-session
 	display: flex
 	min-width: 300px
@@ -251,9 +343,132 @@ sessionTextExpand()
 	&.dragging
 		opacity: 0.3
 		cursor: inherit
+	.break-hover-frame
+		position: absolute
+		inset: 0
+		border: 1px solid rgba(0, 0, 0, 0.1)
+		border-radius: 6px
+		pointer-events: none
+		z-index: 9
+		opacity: 0
+		transition: opacity 0.15s ease
+	.break-stretch-handle
+		position: absolute
+		top: -2px
+		bottom: -2px
+		width: 14px
+		box-sizing: border-box
+		padding: 0
+		margin: 0
+		cursor: ew-resize
+		touch-action: none
+		z-index: 10
+		opacity: 0
+		transition: opacity 0.15s ease
+		&::before
+			content: ''
+			position: absolute
+			inset: -4px
+			cursor: ew-resize
+		.break-stretch-indicator
+			position: absolute
+			top: 50%
+			width: 3.5px
+			height: 14px
+			box-sizing: border-box
+			border-radius: 999px
+			background-color: rgba(248, 250, 252, 0.94)
+			border: 1px solid rgba(0, 0, 0, 0.15)
+			box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06)
+			pointer-events: none
+			transform: translateY(-50%) scaleY(0.85)
+			transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease
+		.break-corner-arc
+			position: absolute
+			width: 12px
+			height: 12px
+			pointer-events: none
+			overflow: visible
+			.arc-outline
+				fill: none
+				stroke: rgba(0, 0, 0, 0.15)
+				stroke-width: 3.4
+				stroke-linecap: round
+				transition: stroke 0.15s ease
+			.arc-fill
+				fill: none
+				stroke: rgba(248, 250, 252, 0.94)
+				stroke-width: 1.8
+				stroke-linecap: round
+				transition: stroke 0.15s ease
+		&.handle-left
+			left: -2px
+			.break-stretch-indicator
+				left: 0.25px
+			.break-corner-arc.corner-top
+				top: 0
+				left: 0
+			.break-corner-arc.corner-bottom
+				bottom: 0
+				left: 0
+				transform: scaleY(-1)
+		&.handle-right
+			right: -2px
+			.break-stretch-indicator
+				right: 0.25px
+			.break-corner-arc.corner-top
+				top: 0
+				right: 0
+				transform: scaleX(-1)
+			.break-corner-arc.corner-bottom
+				bottom: 0
+				right: 0
+				transform: scale(-1)
+		&.handle-bottom
+			top: auto
+			bottom: -3px
+			left: 12px
+			right: 12px
+			width: auto
+			height: 7px
+			cursor: ns-resize
+			&::before
+				inset: 0 0 -4px 0
+				cursor: ns-resize
+			.break-stretch-indicator
+				top: auto
+				bottom: 0.25px
+				left: 50%
+				width: 14px
+				height: 3.5px
+				transform: translateX(-50%) scaleX(0.85)
+			&:hover,
+			&:focus-visible
+				.break-stretch-indicator
+					transform: translateX(-50%) scaleX(1.08)
+		&:hover,
+		&:focus-visible
+			stretchHandleActive(0.34)
+			.break-stretch-indicator
+				transform: translateY(-50%) scaleY(1.08)
+		&:focus-visible
+			outline: 2px solid rgba(55, 65, 81, 0.6)
+			outline-offset: 0
+			border-radius: 6px
 	&.isbreak
 		background-color: $clr-grey-200
 		border-radius: 6px
+		&:hover:not(.dragging):not(.clone),
+		&:focus-within:not(.dragging):not(.clone)
+			overflow: visible
+			.break-hover-frame
+				opacity: 1
+			.break-stretch-handle
+				opacity: 1
+				.break-stretch-indicator
+					transform: translateY(-50%) scaleY(1)
+				&.handle-bottom .break-stretch-indicator
+					transform: translateX(-50%) scaleX(1)
 		.time-box
 			background-color: $clr-grey-500
 			.start
@@ -542,6 +757,8 @@ html.rtl
 
 @media print
 	.c-linear-schedule-session .unschedule-btn,
+	.c-linear-schedule-session .break-hover-frame,
+	.c-linear-schedule-session .break-stretch-handle,
 	.c-linear-schedule-session .warning-tooltip
 		display: none
 	.c-linear-schedule-session.isbreak
