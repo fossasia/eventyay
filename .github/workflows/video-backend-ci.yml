@@ -86,6 +86,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test video playback, captions and audio recovery
+        run: node --test src/lib/*.test.js src/lib/webrtc/*.test.js src/store/*.test.js
+
       - name: Build video
         run: npm run build
 
