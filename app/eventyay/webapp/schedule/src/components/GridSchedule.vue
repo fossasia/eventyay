@@ -473,7 +473,7 @@ export default {
 				}
 				return {
 					slice,
-					offset: this.now.diff(slice.date, 'minutes') / nextSlice.date.diff(slice.date, 'minutes')
+					offset: this.now.diff(slice.date) / nextSlice.date.diff(slice.date)
 				}
 			}
 			return null

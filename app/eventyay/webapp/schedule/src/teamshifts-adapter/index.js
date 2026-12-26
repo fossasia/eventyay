@@ -322,6 +322,6 @@ export function computeShiftOverlapPlacement (session, allSessions, columnLayout
 	}
 }
 
-function getSliceName (date) {
-	return `slice-${date.format('MM-DD-HH-mm')}`
+export function getSliceName (date) {
+	return `slice-${date.valueOf()}`
 }
