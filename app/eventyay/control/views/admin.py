@@ -673,10 +673,13 @@ class AdminEventList(AdministratorPermissionRequiredMixin, EventList):
 
     def get_queryset(self):
         # Keep settings prefetched for component test-mode state checks in the list.
-        return super().get_queryset().prefetch_related('_settings_objects')
+        return Event.with_overview_status_annotations(
+            super().get_queryset().prefetch_related('_settings_objects')
+        )
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        Event.attach_overview_ticket_availability(ctx.get('events') or ())
         for event in ctx.get('events', []):
             event.component_testmode = event.has_component_testmode
             event.startpage_toggle_locked = bool(event.component_testmode or not event.live)

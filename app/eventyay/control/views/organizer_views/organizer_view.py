@@ -394,7 +394,7 @@ class OrganizerDetail(OrganizerDetailViewMixin, OrganizerPermissionRequiredMixin
         )
         if self.filter_form.is_valid():
             qs = self.filter_form.filter_qs(qs)
-        return qs
+        return Event.with_overview_status_annotations(qs)
 
     @cached_property
     def filter_form(self):
@@ -408,6 +408,7 @@ class OrganizerDetail(OrganizerDetailViewMixin, OrganizerPermissionRequiredMixin
         ctx['event_series_creation_enabled'] = is_event_series_creation_enabled(self.request)
         ctx['meetup_creation_enabled'] = is_meetup_creation_enabled(self.request)
         ctx['cloneable_event_ids'] = get_cloneable_event_ids(self.request, ctx.get('events') or ())
+        Event.attach_overview_ticket_availability(ctx.get('events') or ())
         return ctx
 
 
