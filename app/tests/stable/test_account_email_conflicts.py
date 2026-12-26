@@ -1,8 +1,13 @@
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from allauth.account.models import EmailAddress, EmailConfirmationHMAC
+from django.apps import apps
 from django.contrib import messages
 from django.core import mail
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, connection, connections, transaction
+from django.test import Client
 from django.urls import reverse
 from django_scopes import scope
 
@@ -10,7 +15,9 @@ from eventyay.base.models import OrganizerRequest, SpeakerProfile, SubmissionTyp
 from eventyay.base.services.email_claims import acquire_email_claim_lock
 from eventyay.base.services.organizer_requests import review_request
 from eventyay.base.services.talkimport import _import_submission_row, _upsert_session_speaker
-from eventyay.person.forms.profile import SpeakerProfileForm
+from eventyay.eventyay_common.views.account.email import EmailAddressManagementView
+from eventyay.person.forms.auth import EMAIL_ADDRESS_ERROR
+from eventyay.person.forms.profile import SpeakerProfileForm, get_email_address_error
 
 
 pytestmark = pytest.mark.django_db
@@ -414,14 +421,21 @@ def test_action_primary_locks_user_before_email_claim_lock(client, mocker):
 def test_orga_speaker_detail_handles_save_time_email_claimed_error(client, event, mocker):
     orga = User.objects.create_user(email='orga@example.com', password='test-password-123!', is_superuser=True)
     speaker = _create_user('speaker@example.com', verified=True)
-    _alice = _create_user('alice@example.com', verified=False)
+    alice = _create_user('alice@example.com', verified=True)
     with scope(event=event, organizer=event.organizer):
         SpeakerProfile.objects.create(user=speaker, event=event, display_name='Speaker')
 
-    mocker.patch(
-        'eventyay.person.forms.profile.is_email_claimed_by_other_user',
-        side_effect=[False, True],
-    )
+    save_time_checks = []
+
+    def claim_email_at_save_time(email):
+        save_time_checks.append(email)
+        EmailAddress.objects.get_or_create(
+            user=alice,
+            email='alice-secondary@example.com',
+            defaults={'verified': True, 'primary': False},
+        )
+
+    mocker.patch('eventyay.person.forms.profile.acquire_email_claim_lock', side_effect=claim_email_at_save_time)
     client.force_login(orga)
     url = reverse(
         'orga:speakers.edit',
@@ -429,24 +443,37 @@ def test_orga_speaker_detail_handles_save_time_email_claimed_error(client, event
     )
     response = client.post(
         url,
-        {'fullname': 'Speaker', 'email': 'alice@example.com'},
+        {
+            'fullname': 'Speaker',
+            'email': 'alice-secondary@example.com',
+            'biography': 'Speaker bio',
+        },
         secure=True,
     )
 
     assert response.status_code == 200
-    assert response.context['form'].errors['email']
+    assert 'email' in response.context['form'].errors, response.context['form'].errors
+    assert str(get_email_address_error()) in [str(err) for err in response.context['form'].errors['email']]
+    assert save_time_checks == ['alice-secondary@example.com']
     speaker.refresh_from_db()
     assert speaker.email == 'speaker@example.com'
 
 
 def test_orga_speaker_create_handles_save_time_email_claimed_error(client, event, mocker):
     orga = User.objects.create_user(email='orga2@example.com', password='test-password-123!', is_superuser=True)
-    _alice = _create_user('alice@example.com', verified=False)
+    alice = _create_user('alice@example.com', verified=True)
 
-    mocker.patch(
-        'eventyay.person.forms.profile.is_email_claimed_by_other_user',
-        side_effect=[False, True],
-    )
+    save_time_checks = []
+
+    def claim_email_at_save_time(email):
+        save_time_checks.append(email)
+        EmailAddress.objects.get_or_create(
+            user=alice,
+            email='alice-secondary@example.com',
+            defaults={'verified': True, 'primary': False},
+        )
+
+    mocker.patch('eventyay.person.forms.profile.acquire_email_claim_lock', side_effect=claim_email_at_save_time)
     client.force_login(orga)
     url = reverse(
         'orga:speakers.create',
@@ -454,10 +481,174 @@ def test_orga_speaker_create_handles_save_time_email_claimed_error(client, event
     )
     response = client.post(
         url,
-        {'speaker-fullname': 'New Speaker', 'speaker-email': 'alice@example.com'},
+        {
+            'fullname': 'New Speaker',
+            'email': 'alice-secondary@example.com',
+            'biography': 'Speaker bio',
+        },
         secure=True,
     )
 
     assert response.status_code == 200
-    assert response.context['form'].errors['email']
-    assert User.objects.filter(email='alice@example.com').count() == 1
+    assert 'email' in response.context['form'].errors, response.context['form'].errors
+    assert str(get_email_address_error()) in [str(err) for err in response.context['form'].errors['email']]
+    assert save_time_checks == ['alice-secondary@example.com']
+    assert not User.objects.filter(email='alice-secondary@example.com').exists()
+
+
+def test_orga_user_settings_rejects_other_accounts_verified_secondary_email(client):
+    alice = _create_user('alice@example.com', verified=True)
+    EmailAddress.objects.create(user=alice, email='alice-secondary@example.com', verified=True, primary=False)
+    orga = _create_user('orga@example.com', verified=True)
+
+    client.force_login(orga)
+    response = client.post(
+        reverse('orga:user.view'),
+        {
+            'form': 'login',
+            'old_password': 'test-password-123!',
+            'email': 'alice-secondary@example.com',
+        },
+        secure=True,
+    )
+
+    assert response.status_code == 200
+    assert response.context['login_form'].errors['email']
+    orga.refresh_from_db()
+    assert orga.email == 'orga@example.com'
+
+
+def test_orga_user_settings_handles_save_time_email_claimed_error(client, mocker):
+    alice = _create_user('alice@example.com', verified=True)
+    orga = _create_user('orga@example.com', verified=True)
+
+    save_time_checks = []
+
+    def claim_email_at_save_time(email):
+        save_time_checks.append(email)
+        EmailAddress.objects.get_or_create(
+            user=alice,
+            email='alice-secondary@example.com',
+            defaults={'verified': True, 'primary': False},
+        )
+
+    mocker.patch('eventyay.person.forms.auth.acquire_email_claim_lock', side_effect=claim_email_at_save_time)
+    client.force_login(orga)
+    response = client.post(
+        reverse('orga:user.view'),
+        {
+            'form': 'login',
+            'old_password': 'test-password-123!',
+            'email': 'alice-secondary@example.com',
+        },
+        secure=True,
+    )
+
+    assert response.status_code == 200
+    assert save_time_checks == ['alice-secondary@example.com']
+    assert str(EMAIL_ADDRESS_ERROR) in [str(err) for err in response.context['login_form'].errors['email']]
+    orga.refresh_from_db()
+    assert orga.email == 'orga@example.com'
+
+
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+@pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row and advisory locks.')
+def test_organizer_approval_and_make_primary_complete_without_deadlock_on_postgresql(mocker):
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
+    alice = _create_user('alice@example.com', verified=True)
+    EmailAddress.objects.create(user=alice, email='alice-secondary@example.com', verified=True, primary=False)
+    reviewer = _create_user('admin@example.com', verified=True)
+    application = OrganizerRequest.objects.create(
+        name='Alice',
+        email='alice-secondary@example.com',
+        organizer_name='Alice Org',
+        slug='alice-org',
+    )
+
+    review_holding_locks = threading.Event()
+    make_primary_entering = threading.Event()
+    events = []
+    events_lock = threading.Lock()
+    orig_acquire_lock = acquire_email_claim_lock
+    orig_action_primary = EmailAddressManagementView._action_primary
+
+    def coordinated_review_lock(email):
+        orig_acquire_lock(email)
+        with events_lock:
+            events.append('review_holding_locks')
+        review_holding_locks.set()
+        assert make_primary_entering.wait(timeout=10)
+        with events_lock:
+            events.append('review_releasing')
+
+    def coordinated_action_primary(self, request, *args, **kwargs):
+        assert review_holding_locks.wait(timeout=10)
+        with events_lock:
+            events.append('make_primary_entering')
+        make_primary_entering.set()
+        result = orig_action_primary(self, request, *args, **kwargs)
+        with events_lock:
+            events.append('make_primary_completed')
+        return result
+
+    def coordinated_make_primary_lock(email):
+        orig_acquire_lock(email)
+        with events_lock:
+            events.append('make_primary_acquired_lock')
+
+    mocker.patch(
+        'eventyay.base.services.organizer_requests.acquire_email_claim_lock',
+        side_effect=coordinated_review_lock,
+    )
+    mocker.patch(
+        'eventyay.eventyay_common.views.account.email.acquire_email_claim_lock',
+        side_effect=coordinated_make_primary_lock,
+    )
+    mocker.patch.object(EmailAddressManagementView, '_action_primary', coordinated_action_primary)
+
+    def run_review():
+        try:
+            return review_request(
+                application.pk,
+                reviewer,
+                approve=True,
+                organizer_name='Alice Org',
+                slug='alice-org',
+            )
+        finally:
+            connections.close_all()
+
+    def run_make_primary():
+        try:
+            other_client = Client()
+            other_client.force_login(alice)
+            return other_client.post(
+                reverse('eventyay_common:account.email'),
+                {'email': 'alice-secondary@example.com', 'action_primary': ''},
+                secure=True,
+            )
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        review_future = executor.submit(run_review)
+        primary_future = executor.submit(run_make_primary)
+        reviewed = review_future.result(timeout=15)
+        response = primary_future.result(timeout=15)
+
+    assert response.status_code == 302
+    assert events == [
+        'review_holding_locks',
+        'make_primary_entering',
+        'review_releasing',
+        'make_primary_acquired_lock',
+        'make_primary_completed',
+    ]
+    alice.refresh_from_db()
+    assert alice.email == 'alice-secondary@example.com'
+    assert EmailAddress.objects.get(user=alice, email='alice-secondary@example.com').primary is True
+    assert EmailAddress.objects.get(user=alice, email='alice@example.com').primary is False
+    assert reviewed.status == OrganizerRequest.Status.APPROVED
+    assert reviewed.user_id == alice.pk
+    assert reviewed.new_account is False
+    assert alice.default_organizer_id == reviewed.organizer_id

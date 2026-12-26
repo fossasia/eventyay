@@ -93,8 +93,19 @@ def review_request(
         raise ValidationError(_('This request has already been reviewed.'))
     if approve:
         validate_request_slug(slug, exclude_request_id=application.pk)
+        owner = find_email_claim_owner(application.email)
+        locked_user_id = None
+        if owner is not None:
+            locked_owner = User.objects.select_for_update().only('pk').filter(pk=owner.pk).first()
+            if locked_owner is not None:
+                locked_user_id = locked_owner.pk
         acquire_email_claim_lock(application.email)
         user = find_email_claim_owner(application.email)
+        if user is not None and user.pk != locked_user_id:
+            # Avoid inverting User -> email_claim lock order if ownership changed concurrently.
+            locked = User.objects.select_for_update(nowait=True).only('pk').filter(pk=user.pk).first()
+            if locked is None:
+                user = None
         if user and (not user.is_active or user.is_spam):
             raise ValidationError(_('This account is inactive or marked as spam and cannot be granted access.'))
         application.new_account = user is None

@@ -849,13 +849,28 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
         user = _find_user_for_speaker(event, normalized_name)
 
     normalized_email = _normalize_email_address(normalized_ref) if normalized_ref else ''
+    if not user and normalized_email:
+        user = find_email_claim_owner(normalized_email)
     normalized_identifier = ''
     if normalized_ref and not normalized_email:
         normalized_identifier = _normalize_speaker_identifier(normalized_ref)
 
     with transaction.atomic():
+        locked_user_id = None
+        if user:
+            locked_user = User.objects.select_for_update().only('pk').filter(pk=user.pk).first()
+            if locked_user is not None:
+                locked_user_id = locked_user.pk
+            else:
+                user = None
         if normalized_email:
             acquire_email_claim_lock(normalized_email)
+        if not user and normalized_email:
+            user = find_email_claim_owner(normalized_email)
+            if user is not None and user.pk != locked_user_id:
+                locked_user = User.objects.select_for_update(nowait=True).only('pk').filter(pk=user.pk).first()
+                if locked_user is None:
+                    user = None
         if user:
             update_fields = []
             if (
@@ -1295,6 +1310,9 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
         if len(profiles) == 1:
             user = profiles[0].user
 
+    if not user and normalized_email:
+        user = find_email_claim_owner(normalized_email)
+
     existing_profile = None
     if user:
         existing_profile = SpeakerProfile.objects.filter(user=user, event=event).first()
@@ -1309,10 +1327,21 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
     finalized = False
     try:
         with transaction.atomic():
+            locked_user_id = None
+            if user:
+                locked_user = User.objects.select_for_update().only('pk').filter(pk=user.pk).first()
+                if locked_user is not None:
+                    locked_user_id = locked_user.pk
+                else:
+                    user = None
             if normalized_email:
                 acquire_email_claim_lock(normalized_email)
             if not user and normalized_email:
                 user = find_email_claim_owner(normalized_email)
+                if user is not None and user.pk != locked_user_id:
+                    locked_user = User.objects.select_for_update(nowait=True).only('pk').filter(pk=user.pk).first()
+                    if locked_user is None:
+                        user = None
             if user:
                 # The imported name belongs to this event. An account only takes its first one.
                 give_account_first_name(user, name)
@@ -1735,6 +1764,23 @@ def _import_submission_row(event, settings, record, acting_user, speaker_cache=N
                     if (normalized := _normalize_email_address(speaker_ref.strip()) if speaker_ref else '')
                 }
             )
+            speaker_user_ids = set()
+            for speaker_ref, speaker_name in speaker_pairs:
+                normalized_ref = speaker_ref.strip()
+                normalized_name = speaker_name.strip()[:USER_FULLNAME_MAX_LENGTH] if speaker_name else ''
+                existing_user = None
+                if normalized_ref:
+                    existing_user = _find_user_for_speaker(event, normalized_ref)
+                if not existing_user and normalized_name:
+                    existing_user = _find_user_for_speaker(event, normalized_name)
+                if not existing_user and normalized_ref:
+                    normalized_email = _normalize_email_address(normalized_ref)
+                    if normalized_email:
+                        existing_user = find_email_claim_owner(normalized_email)
+                if existing_user is not None:
+                    speaker_user_ids.add(existing_user.pk)
+            for user_id in sorted(speaker_user_ids):
+                User.objects.select_for_update().only('pk').filter(pk=user_id).first()
             for speaker_email in speaker_emails:
                 acquire_email_claim_lock(speaker_email)
             for speaker_ref, speaker_name in speaker_pairs:

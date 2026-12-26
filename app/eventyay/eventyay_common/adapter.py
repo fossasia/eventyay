@@ -14,6 +14,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from pydantic import ValidationError
 
 from eventyay.base.auth import SPAM_ACCOUNT_ERROR, get_auth_backends
+from eventyay.base.models import User
 from eventyay.base.services.email_claims import (
     acquire_email_claim_lock,
     is_email_claimed_by_other_user,
@@ -127,6 +128,8 @@ class CustomAccountAdapter(DefaultAccountAdapter):
 
     def confirm_email(self, request: HttpRequest, email_address: EmailAddress) -> bool:
         with transaction.atomic():
+            if email_address.user_id is not None:
+                User.objects.select_for_update().only('pk').filter(pk=email_address.user_id).first()
             acquire_email_claim_lock(email_address.email)
             if email_address.pk is not None:
                 locked = (

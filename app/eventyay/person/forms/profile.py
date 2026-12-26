@@ -512,15 +512,25 @@ class SpeakerProfileForm(
                 self.user = existing_user
                 self._user_was_preexisting = True
             else:
-                self.user = User(
-                    email=email,
-                    locale=self.event.locale,
-                    timezone=self.event.timezone,
-                )
-                if email:
-                    self.user.pw_reset_token = get_random_string(32)
-                    self.user.pw_reset_time = now() + dt.timedelta(days=60)
-                self.user.save()
+                with transaction.atomic():
+                    if email:
+                        acquire_email_claim_lock(email)
+                        existing_user = User.objects.filter(email__iexact=email).first()
+                        if existing_user:
+                            self.user = existing_user
+                            self._user_was_preexisting = True
+                        elif is_email_claimed_by_other_user(email, None):
+                            raise ValidationError(get_email_address_error(), code='email_claimed')
+                    if not self.user:
+                        self.user = User(
+                            email=email,
+                            locale=self.event.locale,
+                            timezone=self.event.timezone,
+                        )
+                        if email:
+                            self.user.pw_reset_token = get_random_string(32)
+                            self.user.pw_reset_time = now() + dt.timedelta(days=60)
+                        self.user.save()
 
         # Organizers may attach an existing account, but only fill in a missing name.
         self.save_account_fields(name_only=self._user_was_preexisting)
@@ -744,6 +754,8 @@ class SpeakerProfileForm(
         if 'email' in self.user_fields and not name_only:
             email = self.cleaned_data.get('email')
             with transaction.atomic():
+                if self.user.pk:
+                    User.objects.select_for_update().only('pk').get(pk=self.user.pk)
                 if email:
                     acquire_email_claim_lock(email)
                     if is_email_claimed_by_other_user(email, self.user.pk):

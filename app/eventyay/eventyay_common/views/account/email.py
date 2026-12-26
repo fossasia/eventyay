@@ -36,6 +36,7 @@ class AccountAddEmailForm(AddEmailForm):
             return super().save(request)
         email = self.cleaned_data['email'].lower()
         with transaction.atomic():
+            User.objects.select_for_update().only('pk').get(pk=self.user.pk)
             acquire_email_claim_lock(email)
             if is_email_claimed_by_other_user(email, self.user.pk):
                 raise get_adapter().validation_error('email_taken')
