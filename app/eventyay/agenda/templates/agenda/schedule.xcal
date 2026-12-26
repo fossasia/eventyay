@@ -5,14 +5,14 @@
     <vcalendar>
         <version>2.0</version>
         <prodid>-//Pentabarf//Schedule//EN</prodid>
-        <x-wr-caldesc>{{ request.event.name|event_localize }}</x-wr-caldesc>
-        <x-wr-calname>{{ request.event.name|event_localize }}</x-wr-calname>
+        <x-wr-caldesc>{{ event.name|event_localize }}</x-wr-caldesc>
+        <x-wr-calname>{{ event.name|event_localize }}</x-wr-calname>
         {% for day in data %}{% for room in day.rooms %}{% for talk in room.talks %}
         <vevent>
             <method>PUBLISH</method>
-            <uid>{{ talk.submission.code }}@{{ request.event.slug }}@{{ domain }}</uid>
+            <uid>{{ talk.submission.code }}@{{ event.slug }}@{{ domain }}</uid>
             <pentabarf:event-id>{{ talk.integer_uuid }}</pentabarf:event-id>
-            <pentabarf:event-slug>{{ request.event.slug }}-{{ talk.submission.code }}</pentabarf:event-slug>
+            <pentabarf:event-slug>{{ event.slug }}-{{ talk.submission.code }}</pentabarf:event-slug>
             <pentabarf:title>{{ talk.submission.title|event_localize }}</pentabarf:title>
             <pentabarf:subtitle></pentabarf:subtitle>
             <pentabarf:language>{{ talk.submission.content_locale }}</pentabarf:language>

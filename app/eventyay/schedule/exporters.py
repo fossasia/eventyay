@@ -219,13 +219,13 @@ class FrabXCalExporter(ScheduleData):
 
     def render(self, **kwargs):
         url = get_base_url(self.event)
-        context = {'data': self.data, 'url': url, 'domain': urlparse(url).netloc}
+        context = {'data': self.data, 'url': url, 'domain': urlparse(url).netloc, 'event': self.event}
         content = get_template('agenda/schedule.xcal').render(context=context)
         if self.favs_retrieve:
             root = ElementTree.fromstring(content)
             for vcalendar in root.findall('vcalendar'):
                 for vevent in vcalendar.findall('vevent'):
-                    event_uid = vevent.find('uid').text.split('@@')[0]
+                    event_uid = vevent.find('uid').text.split('@', 1)[0]
                     if event_uid not in self.talk_ids:
                         vcalendar.remove(vevent)
             filtered_xcal_data = ElementTree.tostring(root, encoding='unicode')

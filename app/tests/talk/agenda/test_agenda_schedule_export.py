@@ -836,3 +836,25 @@ def test_wrong_export(
         follow=True,
     )
     assert response.status_code == 404
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("break_slot")
+def test_xcal_export_uses_event_context(slot):
+    from eventyay.schedule.exporters import FrabXCalExporter
+
+    event = slot.submission.event
+    with scope(event=event):
+        _, _, content = FrabXCalExporter(event, schedule=slot.schedule).render()
+    root = etree.fromstring(str(content).encode())
+    calendar = root.find("vcalendar")
+    assert calendar.findtext("x-wr-calname") == str(event.name)
+    assert calendar.findtext("x-wr-caldesc") == str(event.name)
+    ns = {"pentabarf": "http://pentabarf.org"}
+    assert f"{event.slug}-{slot.submission.code}" in root.xpath(
+        "//pentabarf:event-slug/text()", namespaces=ns
+    )
+    assert any(
+        uid.startswith(f"{slot.submission.code}@{event.slug}@")
+        for uid in root.xpath("//uid/text()")
+    )
