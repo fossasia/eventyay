@@ -1092,6 +1092,12 @@ class OrderModify(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, O
                     else:
                         inv = c
                     self.order.log_action('eventyay.event.order.invoice.reissued', data={'invoice': inv.pk})
+                    if self.request.event.settings.invoice_email_attachment:
+                        self.order.send_mail(
+                            _('Your invoice has been updated'),
+                            _('Please find your updated invoice attached.'),
+                            invoices=[inv],
+                        )
                     messages.success(self.request, _('The invoice has been reissued.'))
 
         transaction.on_commit(
