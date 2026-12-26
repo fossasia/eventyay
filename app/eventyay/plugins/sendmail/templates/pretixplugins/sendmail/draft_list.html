@@ -78,7 +78,7 @@
             <span class="label label-default">{{ mail.email_type_display }}</span>
           </td>
           <td class="list-meta">
-            {% blocktranslate count count=mail.recipients.all|length %}
+            {% blocktranslate count count=mail.recipient_total %}
               {{ count }} recipient
             {% plural %}
               {{ count }} recipients
