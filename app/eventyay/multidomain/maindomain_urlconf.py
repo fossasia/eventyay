@@ -18,6 +18,7 @@ from eventyay.presale.urls import (
 from eventyay.presale.views.startpage import (
     FollowedEventsView,
     PastEventsView,
+    PublicSpeakerView,
     StartPageView,
     UpcomingEventsView,
 )
@@ -39,6 +40,7 @@ presale_patterns_main = [
                 + [
                     path('upcoming/', UpcomingEventsView.as_view(), name='events.upcoming'),
                     path('past/', PastEventsView.as_view(), name='events.past'),
+                    path('_global/speakers/<str:code>/', PublicSpeakerView.as_view(), name='speaker.public'),
                     path('followed-events/', FollowedEventsView.as_view(), name='events.followed'),
                     path('all-events/upcoming/', RedirectView.as_view(url=reverse_lazy('presale:events.upcoming'), permanent=True)),
                     path('all-events/past/', RedirectView.as_view(url=reverse_lazy('presale:events.past'), permanent=True)),

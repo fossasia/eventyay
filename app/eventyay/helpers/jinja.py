@@ -2,6 +2,8 @@ from urllib.parse import urljoin
 
 from django.apps import apps
 from django.conf import settings
+from django.contrib.messages import get_messages
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.html import format_html
 from jinja2 import pass_context
@@ -12,6 +14,12 @@ from eventyay.base.services.turnstile import (
     get_turnstile_settings,
     is_turnstile_enabled_for_action,
 )
+
+
+@pass_context
+def flash_messages(context: Context) -> Markup:
+    messages = get_messages(context['request'])
+    return Markup(render_to_string('common/includes/flash_messages.html', {'messages': messages}))
 
 
 @pass_context
