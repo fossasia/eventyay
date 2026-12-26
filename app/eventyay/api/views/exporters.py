@@ -1,4 +1,5 @@
 from datetime import timedelta
+import secrets
 
 from celery.result import AsyncResult
 from django.conf import settings
@@ -25,6 +26,22 @@ from eventyay.helpers.http import ChunkBasedFileResponse
 
 
 class ExportersMixin:
+    def _get_export_session_key(self):
+        req = self.request
+        if req.user.is_authenticated:
+            principal = f'User-{req.user.pk}'
+        elif req.auth is not None:
+            principal = f'{type(req.auth).__name__}-{req.auth.pk}'
+        else:
+            principal = 'anon'
+        event = getattr(req, 'event', None)
+        if event is not None:
+            scope = f'event-{event.pk}'
+        else:
+            organizer = getattr(req, 'organizer', None)
+            scope = f'organizer-{organizer.pk}' if organizer is not None else 'global'
+        return f'exporters-api-{principal}-{scope}'
+
     def list(self, request, *args, **kwargs):
         res = ExporterSerializer(self.exporters, many=True)
         return Response(
@@ -54,7 +71,13 @@ class ExportersMixin:
         url_path='download/(?P<asyncid>[^/]+)/(?P<cfid>[^/]+)',
     )
     def download(self, *args, **kwargs):
-        cf = get_object_or_404(CachedFile, id=kwargs['cfid'])
+        cf = get_object_or_404(CachedFile, id=kwargs['cfid'], web_download=False)
+        expected_key = self._get_export_session_key()
+        if not cf.session_key or not secrets.compare_digest(cf.session_key, expected_key):
+            return Response(
+                {'status': 'failed', 'message': 'Unknown file ID or export failed'},
+                status=status.HTTP_410_GONE,
+            )
         if cf.file:
             resp = ChunkBasedFileResponse(cf.file.file, content_type=cf.type)
             resp['Content-Disposition'] = 'attachment; filename="{}"'.format(cf.filename)
@@ -87,7 +110,7 @@ class ExportersMixin:
         serializer = JobRunSerializer(exporter=instance, data=self.request.data, **self.get_serializer_kwargs())
         serializer.is_valid(raise_exception=True)
 
-        cf = CachedFile(web_download=False)
+        cf = CachedFile(web_download=False, session_key=self._get_export_session_key())
         cf.date = now()
         cf.expires = now() + timedelta(hours=24)
         cf.save()
