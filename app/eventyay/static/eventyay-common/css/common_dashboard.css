@@ -977,6 +977,37 @@ body:has(.td-dashboard) #page-content {
     overflow-wrap: anywhere;
   }
 
+  /* The Home lifecycle needs readable status text even on touch screens.
+     The Talks timeline keeps its existing compact icon-only mobile layout. */
+  .home-dashboard-workflow .dashboard-timeline {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 16px
+  }
+  .home-dashboard-workflow .timeline-step::after {
+    display: none
+  }
+  .home-dashboard-workflow .timeline-step-label,
+  .home-dashboard-workflow .timeline-step-summary {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center
+  }
+  .home-dashboard-workflow .timeline-step-icon {
+    margin-bottom: 8px
+  }
+  .home-dashboard-header .label {
+    display: inline-block;
+    white-space: normal;
+    line-height: 1.4
+  }
+
 }
 .td-kpi-grid .td-kpi-link {
   font-weight: 700;

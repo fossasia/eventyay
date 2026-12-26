@@ -17,8 +17,8 @@
         {% include "pretixcontrol/event/fragment_subevent_choice_simple.html" %}
       </form>
     {% endif %}
-    <div class="td-dashboard pt-0">
-    <section class="td-section" aria-label="{% trans 'Event information' %}">
+    <div class="td-dashboard pt-0 pb-0">
+    <section class="td-section home-dashboard-header" aria-label="{% trans 'Event information' %}">
       <div class="td-quick-actions">
         <span class="label label-{% if home_dashboard.status_tone == 'green' %}success{% elif home_dashboard.status_tone == 'orange' %}warning{% else %}default{% endif %}">{% trans "Event status" %}: {{ home_dashboard.status }}</span>
         <span class="shopstate"><span class="label label-{% if home_dashboard.shop_tone == 'green' %}success{% elif home_dashboard.shop_tone == 'orange' %}warning{% else %}default{% endif %}">{% trans "Ticket shop" %}: {{ home_dashboard.shop }}</span></span>
@@ -38,7 +38,7 @@
       </div>
     </section>
     </div>
-    <div class="dashboard-timeline-container" aria-labelledby="event-home-workflow">
+    <div class="dashboard-timeline-container home-dashboard-workflow" aria-labelledby="event-home-workflow">
       <h2 class="h4" id="event-home-workflow">{% trans "Event workflow" %}</h2>
       <div class="dashboard-timeline">
         {% for step in home_dashboard.workflow %}
