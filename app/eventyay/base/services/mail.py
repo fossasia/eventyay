@@ -899,7 +899,9 @@ def convert_image_to_cid(image_src: str, cid_id: str, verify_ssl: bool = True) -
         guess_subtype = os.path.splitext(path)[1][1:]
 
         try:
-            response = requests.get(image_src, verify=verify_ssl, timeout=15)
+            from eventyay.helpers.http import safe_outbound_request
+
+            response = safe_outbound_request('GET', image_src, verify=verify_ssl, timeout=15, allow_redirects=True)
         except requests.RequestException:
             log_event('mail', 'connection.get', OUTCOME_FAILURE, error_code='request_error', backend='cid_image')
             return None
