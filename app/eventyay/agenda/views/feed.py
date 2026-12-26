@@ -46,7 +46,7 @@ class ScheduleFeed(Feed):
         return f'Updates to the {sanitize_xml(localize_event_text(obj.name))} schedule.'
 
     def items(self, obj):
-        return obj.schedules.filter(version__isnull=False).order_by('-published')
+        return obj.schedules.filter(version__isnull=False).select_related('event', 'event__organizer').order_by('-published')
 
     def item_title(self, item):
         return (
