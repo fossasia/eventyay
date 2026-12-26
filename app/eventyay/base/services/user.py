@@ -2,8 +2,10 @@ import logging
 import operator
 from collections import namedtuple
 from datetime import timedelta
-from functools import reduce
+from functools import partial, reduce
+from threading import local
 from typing import Any, TypedDict
+from weakref import WeakKeyDictionary
 
 from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
@@ -11,6 +13,7 @@ from channels.exceptions import ChannelFull
 from channels.layers import get_channel_layer
 from django.core.cache import cache
 from django.core.paginator import InvalidPage, Paginator
+from django.db import DatabaseError, InterfaceError, router
 from django.db.models import Case, CharField, Exists, F, Func, OuterRef, Q, TextField, Value, When
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim, Upper
@@ -21,7 +24,7 @@ from django_scopes import scopes_disabled
 from redis.exceptions import RedisError
 
 from eventyay.base.models import AuditLog
-from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
+from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, account_email_lookup, public_profile
 from eventyay.base.models.event import EventView
 from eventyay.base.models.orders import Order, OrderPosition
 from eventyay.base.models.room import AnonymousInvite, RoomView
@@ -144,15 +147,46 @@ def _cache_email_hash_hits(event_id, email):
     )
 
 
-def _cache_account_hash_hits(email, wikimedia_username=''):
-    """Cache platform account fields for all email-hash variants of an address."""
-    payload = {
+class AccountHashPayload(TypedDict):
+    email: str
+    wikimedia_username: str
+
+
+class PendingAccountHashUpdates(local):
+    def __init__(self) -> None:
+        # Weak keys disappear when Django discards callbacks on atomic() rollback.
+        # Manual savepoints can leave a callback queued until the outer transaction
+        # ends, so always re-read affected rows instead of storing their values.
+        self.entries: WeakKeyDictionary[partial, tuple[str, frozenset[str], frozenset[str]]] = WeakKeyDictionary()
+
+    def for_database(self, using: str, wanted: set[str]) -> tuple[set[str], set[str]]:
+        tokens: set[str] = set()
+        emails: set[str] = set()
+        for alias, entry_tokens, entry_emails in self.entries.values():
+            if alias != using:
+                continue
+            matched = wanted & entry_tokens
+            if matched:
+                tokens.update(matched)
+                emails.update(entry_emails)
+        return tokens, emails
+
+
+_pending_account_updates = PendingAccountHashUpdates()
+
+
+def _account_hash_payload(email: str, wikimedia_username: str | None) -> AccountHashPayload:
+    return {
         'email': email,
         'wikimedia_username': (wikimedia_username or '').strip(),
     }
+
+
+def _cache_account_hash_hits(email, wikimedia_username=''):
+    """Cache platform account fields for all email-hash variants of an address."""
     _set_hash_cache_values(
         (_account_hash_cache_key(h) for h in _order_email_hash_keys(email)),
-        payload,
+        _account_hash_payload(email, wikimedia_username),
     )
 
 
@@ -173,12 +207,77 @@ def invalidate_account_hash_cache_for_emails(emails):
 
 
 def refresh_account_hash_cache(email, wikimedia_username=''):
-    """Invalidate then write-through current account fields for an email."""
+    """Overwrite hits and misses directly. On a failed write, evict any stale value."""
     normalized = (email or '').strip()
     if not normalized:
         return
-    invalidate_account_hash_cache_for_emails([normalized])
-    _cache_account_hash_hits(normalized, wikimedia_username)
+    try:
+        _cache_account_hash_hits(normalized, wikimedia_username)
+    except (RedisError, OSError):
+        invalidate_account_hash_cache_for_emails([normalized])
+        raise
+
+
+def refresh_account_hash_cache_for_user(user_id: int, *, using: str, replaced_email: str = '') -> None:
+    """Refresh from the latest rows even if an older on_commit callback runs last."""
+    affected = Q(pk=user_id)
+    if replaced_email:
+        # A delayed invalidation may have removed a newer owner's hit for this address.
+        affected |= Q(email__iexact=replaced_email)
+    # Keep the lock until the cache writes finish so a newer save cannot overtake them.
+    with atomic(using=using):
+        identities = (
+            User.objects.using(using)
+            .select_for_update()
+            .filter(affected, event__isnull=True)
+            .order_by('pk')
+            .values_list('pk', 'email', 'wikimedia_username')
+        )
+        for row_id, email, wikimedia_username in identities:
+            try:
+                refresh_account_hash_cache(email, wikimedia_username)
+            except (RedisError, OSError):
+                logger.exception('Failed to refresh account hash cache for user %s after commit', row_id)
+
+
+def schedule_account_hash_update(user_id: int, *, using: str, old_email: str, new_email: str) -> None:
+    update = partial(update_account_hash_after_commit, user_id, using=using, replaced_email=old_email)
+    tokens = frozenset(_account_email_token_ids(old_email) | _account_email_token_ids(new_email))
+    emails = frozenset(
+        candidate
+        for email in (old_email, new_email)
+        if email
+        for candidate in (email, email.lower())
+    )
+    pending = _pending_account_updates.entries
+    pending[update] = (using, tokens, emails)
+
+    def publish() -> None:
+        try:
+            update()
+        finally:
+            pending.pop(update, None)
+
+    on_commit(publish, using=using)
+
+
+def update_account_hash_after_commit(user_id: int, *, using: str, replaced_email: str) -> None:
+    """Keep a failed cache operation from interrupting other work after the user change committed."""
+    if replaced_email:
+        for attempt in range(2):
+            try:
+                invalidate_account_hash_cache_for_emails([replaced_email])
+                break
+            except (RedisError, OSError):
+                logger.exception(
+                    'Failed to invalidate account hash cache for user %s after commit (attempt %s)',
+                    user_id,
+                    attempt + 1,
+                )
+    try:
+        refresh_account_hash_cache_for_user(user_id, using=using, replaced_email=replaced_email)
+    except (DatabaseError, InterfaceError, RedisError, OSError):
+        logger.exception('Failed to refresh account hash cache for user %s after commit', user_id)
 
 
 def _unresolved_hash_tokens(token_ids, ticket_by_token):
@@ -322,6 +421,32 @@ def resolve_wikimedia_usernames_by_email(emails):
     return result
 
 
+def publish_account_hash_cache_fill(matches: dict[int, set[str]], misses: set[str], *, using: str) -> None:
+    """Only publish tokens that still belong to the accounts found by the unlocked scan."""
+    try:
+        if matches:
+            # A busy account can stay uncached. Never wait for it while holding other rows.
+            with atomic(using=using), scopes_disabled():
+                accounts = (
+                    User.objects.using(using)
+                    .select_for_update(skip_locked=True)
+                    .filter(pk__in=matches, event__isnull=True)
+                    .order_by('pk')
+                    .values_list('pk', 'email', 'wikimedia_username')
+                )
+                hits = {}
+                for pk, stored_email, wiki in accounts:
+                    email = (stored_email or '').strip()
+                    for token in matches[pk].intersection(_order_email_hash_keys(email)):
+                        hits[_account_hash_cache_key(token)] = _account_hash_payload(email, wiki)
+                if hits:
+                    cache.set_many(hits, _EMAIL_HASH_CACHE_TTL)
+        # A concurrent account creation or refresh takes precedence over a miss.
+        _add_hash_cache_misses(_account_hash_cache_key(h) for h in misses)
+    except (DatabaseError, InterfaceError, RedisError, OSError):
+        logger.exception('Failed to cache account lookup results after commit')
+
+
 def resolve_account_fields_by_token_ids(token_ids):
     """Map video JWT uid (email hash) to account email and Wikimedia username.
 
@@ -333,49 +458,58 @@ def resolve_account_fields_by_token_ids(token_ids):
     if not hash_tokens:
         return {}
     wanted = {t.upper() for t in hash_tokens}
+    using = router.db_for_write(User)
     result = {}
-    uncached = set()
+    pending_tokens, pending_emails = _pending_account_updates.for_database(using, wanted)
+    cold = set()
+    # Ignore stale hits and misses for pending tokens, but still fill truly absent keys.
     for h in wanted:
         val = cache.get(_account_hash_cache_key(h))
         if val is None:
-            uncached.add(h)
-        elif val and val != _EMAIL_HASH_CACHE_MISS:
+            cold.add(h)
+        elif h not in pending_tokens and val and val != _EMAIL_HASH_CACHE_MISS:
             result[h] = val
 
-    if uncached:
-        with scopes_disabled():
-            for row in (
-                User.objects.filter(event__isnull=True)
-                .exclude(email__isnull=True)
-                .exclude(email__exact="")
-                .values("email", "wikimedia_username")
-                .iterator(chunk_size=2000)
-            ):
-                email = (row.get("email") or "").strip()
-                if not email:
-                    continue
-                email_hashes = _order_email_hash_keys(email)
-                matched_hashes = [
-                    h for h in email_hashes if h in uncached and h not in result
-                ]
+    if pending_tokens or cold:
+        matches: dict[int, set[str]] = {}
+
+        def resolve_rows(rows, targets: set[str]) -> None:
+            for pk, stored_email, wiki in rows:
+                email = stored_email.strip()
+                matched_hashes = targets.intersection(_order_email_hash_keys(email))
                 if not matched_hashes:
                     continue
-                payload = {
-                    "email": email,
-                    "wikimedia_username": (
-                        row.get("wikimedia_username") or ""
-                    ).strip(),
-                }
+                payload = _account_hash_payload(email, wiki)
                 for h in matched_hashes:
                     result[h] = payload
-                _cache_account_hash_hits(email, payload["wikimedia_username"])
-                uncached.difference_update(email_hashes)
-                if not uncached:
+                cold_matches = matched_hashes & cold
+                if cold_matches:
+                    matches.setdefault(pk, set()).update(cold_matches)
+                targets.difference_update(matched_hashes)
+                if not targets:
                     break
-        # Use add() so a concurrent account create/write-through wins over this miss.
-        _add_hash_cache_misses(
-            _account_hash_cache_key(h) for h in uncached
-        )
+
+        with scopes_disabled():
+            accounts = (
+                User.objects.using(using)
+                .filter(event__isnull=True, email__isnull=False)
+                .exclude(email__exact='')
+                .values_list('pk', 'email', 'wikimedia_username')
+            )
+            unrelated_cold = cold - pending_tokens
+            if pending_tokens:
+                # A different account may already have reclaimed the old address.
+                pending_rows = accounts.alias(normalized_email=account_email_lookup()).filter(
+                    normalized_email__in=[
+                        account_email_lookup(Value(email)) for email in pending_emails
+                    ]
+                )
+                resolve_rows(pending_rows, pending_tokens)
+            if unrelated_cold:
+                resolve_rows(accounts.iterator(chunk_size=2000), unrelated_cold)
+        if cold:
+            misses = cold.difference(result)
+            on_commit(partial(publish_account_hash_cache_fill, matches, misses, using=using), using=using)
 
     return {
         token: result[token.upper()]

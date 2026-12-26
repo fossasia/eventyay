@@ -1,13 +1,18 @@
 from django import forms
 from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.utils.translation import gettext_lazy as _
 
+from eventyay.base.models import User
 from eventyay.common.forms.fields import NewPasswordConfirmationField, NewPasswordField
 from eventyay.common.text.phrases import phrases
-from eventyay.base.models import User
-
-EMAIL_ADDRESS_ERROR = _('Please choose a different email address.')
+from eventyay.eventyay_common.services.email import (
+    EMAIL_UNAVAILABLE,
+    is_email_claimed_elsewhere,
+    is_email_conflict_error,
+    lock_email,
+)
 
 
 class LoginInfoForm(forms.ModelForm):
@@ -25,10 +30,14 @@ class LoginInfoForm(forms.ModelForm):
             raise forms.ValidationError(self.error_messages['pw_current_wrong'], code='pw_current_wrong')
         return old_pw
 
-    def clean_email(self):
-        email = self.cleaned_data.get('email')
-        if User.objects.exclude(pk=self.user.pk).filter(email__iexact=email):
-            raise ValidationError(EMAIL_ADDRESS_ERROR)
+    @property
+    def email_changed(self) -> bool:
+        return (self.cleaned_data['email'] or '').lower() != (self.initial['email'] or '').lower()
+
+    def clean_email(self) -> str | None:
+        email = self.cleaned_data['email']
+        if email and self.email_changed and is_email_claimed_elsewhere(email, self.user.pk):
+            raise ValidationError(EMAIL_UNAVAILABLE, code='email_taken')
         return email
 
     def clean(self):
@@ -43,11 +52,29 @@ class LoginInfoForm(forms.ModelForm):
         kwargs['instance'] = user
         super().__init__(*args, **kwargs)
 
-    def save(self):
-        super().save()
-        password = self.cleaned_data.get('password')
-        if password:
-            self.user.change_password(password)
+    def save(self) -> bool:
+        email = self.cleaned_data['email']
+        try:
+            with transaction.atomic():
+                if self.email_changed and email:
+                    lock_email(email)
+                # A password-only save must not restore an address changed by another request.
+                self.user.refresh_from_db(from_queryset=User.objects.select_for_update())
+                if self.email_changed:
+                    if email and is_email_claimed_elsewhere(email, self.user.pk):
+                        self.add_error('email', ValidationError(EMAIL_UNAVAILABLE, code='email_taken'))
+                        return False
+                    self.user.email = email
+                    self.user.save(update_fields=['email'])
+                if password := self.cleaned_data.get('password'):
+                    self.user.change_password(password)
+                return True
+        except IntegrityError as exc:
+            if not is_email_conflict_error(exc):
+                raise
+            self.user.refresh_from_db()
+            self.add_error('email', ValidationError(EMAIL_UNAVAILABLE, code='email_taken'))
+            return False
 
     class Meta:
         model = User

@@ -3,12 +3,17 @@ from __future__ import annotations
 from functools import cached_property
 
 from allauth.account import app_settings as allauth_settings
+from allauth.account.internal.flows.email_verification_by_code import (
+    EMAIL_VERIFICATION_CODE_SESSION_KEY,
+)
 from allauth.account.stages import EmailVerificationStage, LoginStageController
 from allauth.account.views import ConfirmEmailView as _ConfirmEmailView
+from allauth.account.views import LogoutView as _LogoutView
 from allauth.account.views import SignupView as _SignupView
 from django import forms
 from django.conf import settings
 from django.contrib import messages
+from django.http import HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.html import conditional_escape, format_html
@@ -28,6 +33,8 @@ from eventyay.base.services.turnstile import (
     verify_turnstile_token,
 )
 from eventyay.common.consts import KEY_SIGNUP_KEEP_LOGGED_IN, KEY_SOCIAL_KEEP_LOGGED_IN
+from eventyay.eventyay_common.forms.email import AccountSignupForm
+from eventyay.eventyay_common.services.email import EMAIL_UNAVAILABLE, is_email_claimed_elsewhere
 from eventyay.eventyay_common.views.auth import process_login, set_cookie_after_logged_in
 from eventyay.helpers.http import get_client_ip
 
@@ -109,9 +116,9 @@ class ConfirmEmailView(_ConfirmEmailView):
 
         # Build message components separately for better translation
         if context.get('confirmation'):
-            confirmation = context['confirmation']
-            email = confirmation.email_address.email
-            user_display = confirmation.email_address.user.get_full_name() or confirmation.email_address.user.email
+            address = context['confirmation'].email_address
+            email = address.email
+            user_display = address.user.get_full_name() or address.user.email
 
             # Store components separately for the template
             context['confirmation_email'] = email
@@ -121,9 +128,13 @@ class ConfirmEmailView(_ConfirmEmailView):
                 _('Please confirm that %(email)s is an email address for user %(user)s.')
                 % {'email': email_link, 'user': conditional_escape(user_display)}
             )
-            context['already_confirmed_message'] = _(
-                'Unable to confirm %(email)s because it is already confirmed by a different account.'
-            ) % {'email': email}
+            if context['can_confirm'] and is_email_claimed_elsewhere(email, address.user_id):
+                context['can_confirm'] = False
+                context['already_confirmed_message'] = EMAIL_UNAVAILABLE
+            else:
+                context['already_confirmed_message'] = _(
+                    'Unable to confirm %(email)s because it is already confirmed by a different account.'
+                ) % {'email': email}
 
         email_url = reverse('eventyay_common:account.email')
         context['email_url'] = email_url
@@ -144,6 +155,7 @@ class ConfirmEmailView(_ConfirmEmailView):
 class SignupView(_SignupView):
     # Explicitly use the Jinja template override located in jinja-templates/account/
     template_name = 'account/signup.jinja'
+    form_class = AccountSignupForm
 
     @cached_property
     def confirmation_pages(self) -> tuple[Page, ...]:
@@ -199,3 +211,12 @@ class SignupView(_SignupView):
         # instead of posting "keep_logged_in" directly.
         ctx['show_keep_logged_in'] = settings.EVENTYAY_LONG_SESSIONS
         return ctx
+
+
+class LogoutView(_LogoutView):
+    """Clear pending verification and signup preferences on logout."""
+
+    def post(self, *args, **kwargs) -> HttpResponse:
+        self.request.session.pop(EMAIL_VERIFICATION_CODE_SESSION_KEY, None)
+        self.request.session.pop(KEY_SIGNUP_KEEP_LOGGED_IN, None)
+        return super().post(*args, **kwargs)

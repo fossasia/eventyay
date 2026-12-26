@@ -11,6 +11,7 @@ from django.db import models, transaction
 
 from eventyay.core.utils.redis import aredis, sredis
 
+
 SETIFHIGHER = """local c = tonumber(redis.call('get', KEYS[1]));
 if c then
     if tonumber(ARGV[1]) > c then
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 class VersionedModel(models.Model):
     version = models.PositiveIntegerField(default=1)
+    robust_cache_version_sync = False
 
     class Meta:
         abstract = True
@@ -53,7 +55,11 @@ class VersionedModel(models.Model):
                     update_fields.append("version")
         self.version += 1
         r = super().save(*args, **kwargs)
-        transaction.on_commit(self._set_cache_version_sync)
+        transaction.on_commit(
+            self._set_cache_version_sync,
+            using=self._state.db,
+            robust=self.robust_cache_version_sync,
+        )
         return r
 
     def delete(self, *args, **kwargs):

@@ -53,8 +53,7 @@ class UserSettings(TemplateView):
         )
 
     def post(self, request, *args, **kwargs):
-        if self.login_form.is_bound and self.login_form.is_valid():
-            self.login_form.save()
+        if self.login_form.is_bound and self.login_form.is_valid() and self.login_form.save():
             messages.success(request, phrases.base.saved)
             request.user.log_action('eventyay.user.password.update')
         elif self.profile_form.is_bound and self.profile_form.is_valid():

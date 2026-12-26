@@ -365,7 +365,8 @@ def test_refresh_account_hash_cache_write_through_replaces_miss():
 
 @pytest.mark.django_db
 @override_settings(CACHES=_LOCMEM_CACHE)
-def test_platform_user_save_invalidates_account_hash_cache(user):
+def test_platform_user_save_invalidates_account_hash_cache(user, mocker, django_capture_on_commit_callbacks):
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
     email = (user.email or '').strip()
     assert email
     assert user.event_id is None
@@ -374,12 +375,15 @@ def test_platform_user_save_invalidates_account_hash_cache(user):
     cache.set(key, _EMAIL_HASH_CACHE_MISS, 60)
 
     user.wikimedia_username = 'NewWiki'
-    user.save(update_fields=['wikimedia_username'])
+    with django_capture_on_commit_callbacks(execute=True):
+        user.save(update_fields=['wikimedia_username'])
+        assert cache.get(key) == _EMAIL_HASH_CACHE_MISS
     assert cache.get(key) == {
         'email': email,
         'wikimedia_username': 'NewWiki',
     }
 
-    user.save(update_fields=['last_login'])
+    with django_capture_on_commit_callbacks(execute=True):
+        user.save(update_fields=['last_login'])
     # Unrelated field updates must not drop the refreshed cache.
     assert cache.get(key)['wikimedia_username'] == 'NewWiki'

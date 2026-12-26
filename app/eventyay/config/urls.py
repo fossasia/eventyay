@@ -20,7 +20,7 @@ from eventyay.base.views import cachedfiles, csp, health, js_catalog, js_helpers
 from eventyay.control.views import pages
 from eventyay.eventyay_common.views import auth, organizer_request
 from eventyay.eventyay_common.views.account.email import EmailAddressManagementView
-from eventyay.eventyay_common.views.custom import ConfirmEmailView, SignupView
+from eventyay.eventyay_common.views.custom import ConfirmEmailView, LogoutView, SignupView
 from eventyay.presale.views.organizer import OrganizerIndex
 
 
@@ -125,6 +125,9 @@ base_patterns = [
     # Override django-allauth's signup view at the same URL and name so all
     # account_signup references in the app route to our customized Jinja view.
     path('accounts/signup/', SignupView.as_view(), name='account_signup'),
+    # Override django-allauth's logout view so cancelling an email code flow
+    # clears its pending session state.
+    path('accounts/logout/', LogoutView.as_view(), name='account_logout'),
     path('accounts/email/', EmailAddressManagementView.as_view(), name='account_email'),
     path('accounts/', include('allauth.urls')),
     path('login/', auth.login, name='auth.login'),

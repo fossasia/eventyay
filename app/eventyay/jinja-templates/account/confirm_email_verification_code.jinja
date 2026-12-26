@@ -1,0 +1,62 @@
+{% extends 'account/base.jinja' %}
+
+{% block head_title %}
+  {{ _('Email Verification') }}
+{% endblock head_title %}
+
+{% block extra_head %}
+  <script type='module' src="{{ static_url('common/js/dismissAlert.js') }}"></script>
+{% endblock extra_head %}
+
+{% block content %}
+  <main class='email-confirm-container'>
+    <h1>{{ _('Enter Email Verification Code') }}</h1>
+
+    {{ flash_messages() }}
+
+    <p>{{ _('Enter the code sent to %(email)s.', email=email) }}</p>
+
+    <form method='post' action="{{ url_for('account_email_verification_sent') }}">
+      <input type='hidden' name='csrfmiddlewaretoken' value='{{ csrf_token }}'>
+      {{ redirect_field }}
+      {{ verify_form.non_field_errors() }}
+
+      <div class='form-group'>
+        {{ verify_form.code.label_tag() }}
+        {{ verify_form.code }}
+        {% if verify_form.code.errors %}
+          <div class='field-error' role='alert'>{{ verify_form.code.errors }}</div>
+        {% endif %}
+      </div>
+
+      <div class='btn-group'>
+        <button type='submit' class='btn btn-primary'>
+          {{ _('Confirm') }}
+        </button>
+
+        {% if can_resend %}
+          <button type='submit' name='action' value='resend' formnovalidate class='btn btn-default'>
+            {{ _('Request new code') }}
+          </button>
+        {% endif %}
+
+        {% if cancel_url %}
+          <a href='{{ cancel_url }}' class='btn btn-grey'>
+            {{ _('Cancel') }}
+          </a>
+        {% else %}
+          <button type='submit' form='logout-from-stage' class='btn btn-grey'>
+            {{ _('Cancel') }}
+          </button>
+        {% endif %}
+      </div>
+    </form>
+
+    {% if not cancel_url %}
+      <form id='logout-from-stage' method='post' action="{{ url_for('account_logout') }}" hidden>
+        <input type='hidden' name='csrfmiddlewaretoken' value='{{ csrf_token }}'>
+        <input type='hidden' name='next' value="{{ url_for('auth.login') }}">
+      </form>
+    {% endif %}
+  </main>
+{% endblock content %}
