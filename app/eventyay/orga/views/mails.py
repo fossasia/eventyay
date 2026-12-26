@@ -1,5 +1,5 @@
 import json
-import uuid
+import logging
 
 import nh3
 from django.contrib import messages
@@ -11,6 +11,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.template.loader import render_to_string
 from django.utils.functional import cached_property
 from django.utils.html import escape
+from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext_lazy, npgettext_lazy
 from django.views.generic import FormView, ListView, TemplateView, View
@@ -18,13 +19,17 @@ from django_context_decorator import context
 
 from eventyay.base.entitlements import check_entitlement, record_usage
 from eventyay.base.models import Organizer, User
+from eventyay.base.models.draft_reminder import get_reserved_draft_reminder_count
 from eventyay.base.models.mail import MailTemplate, MailTemplateRoles, QueuedMail, get_prefixed_subject
 from eventyay.base.models.submission import load_speaker_event_names
 from eventyay.base.signals import entitlement_usage_recorded
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.language import language
 from eventyay.common.mail import TolerantDict, mail_send_task
-from eventyay.common.tasks import send_scheduled_queuedmail
+from eventyay.common.tasks import (
+    send_draft_reminder_batch,
+    send_scheduled_queuedmail,
+)
 from eventyay.common.text.phrases import phrases
 from eventyay.common.views.generic import CreateOrUpdateView, OrgaCRUDView
 from eventyay.common.views.mixins import (
@@ -53,6 +58,9 @@ from eventyay.orga.speaker_names import (
     filter_with_event_speaker_name,
     prime_event_speaker_names,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 def get_send_mail_exceptions(request):
@@ -336,11 +344,12 @@ class DraftToOutbox(PermissionRequired, ActionConfirmMixin, TemplateView):
         """Move the draft and record usage under the shared organizer allowance lock."""
         Organizer.objects.select_for_update().get(pk=request.event.organizer_id)
         mail = self.object
+        reserved_count = get_reserved_draft_reminder_count(self.request.event.organizer_id)
         decision = check_entitlement(
             self.request.event.organizer,
             'email.bulk.monthly',
             event=self.request.event,
-            quantity=1,
+            quantity=1 + reserved_count,
         )
         if not decision.allowed:
             error_msg = decision.message or _(
@@ -791,11 +800,12 @@ class ComposeMailBaseView(EventPermissionRequired, FormView):
             if not is_draft:
                 Organizer.objects.select_for_update().get(pk=self.request.event.organizer_id)
                 recipients_count = len(form.get_recipients())
+                reserved_count = get_reserved_draft_reminder_count(self.request.event.organizer_id)
                 decision = check_entitlement(
                     self.request.event.organizer,
                     'email.bulk.monthly',
                     event=self.request.event,
-                    quantity=recipients_count
+                    quantity=recipients_count + reserved_count,
                 )
                 if not decision.allowed:
                     error_msg = decision.message or _(
@@ -970,61 +980,54 @@ class ComposeDraftReminders(EventPermissionRequired, FormView):
         return self.request.event.orga_urls.base
 
     def form_valid(self, form):
-        """Reserve allowance before sending, then release any unsent reminders."""
+        """Verify allowance (including unresolved batches) before dispatching a durable batch."""
         event = self.request.event
         recipients = form.get_recipients()
         recipients_count = len(recipients)
-        source_id = uuid.uuid4().hex
+        if not recipients_count:
+            messages.info(self.request, _('No draft submissions found.'))
+            return redirect(self.get_success_url())
+
         with transaction.atomic():
             Organizer.objects.select_for_update().get(pk=event.organizer_id)
-            if recipients_count:
-                decision = check_entitlement(
-                    event.organizer,
-                    'email.bulk.monthly',
-                    event=event,
-                    quantity=recipients_count,
+            reserved_count = get_reserved_draft_reminder_count(event.organizer_id)
+            decision = check_entitlement(
+                event.organizer,
+                'email.bulk.monthly',
+                event=event,
+                quantity=recipients_count + reserved_count,
+            )
+            if not decision.allowed:
+                error_msg = decision.message or _(
+                    'You have reached the limit for sending bulk emails on your plan.'
                 )
-                if not decision.allowed:
-                    error_msg = decision.message or _(
-                        'You have reached the limit for sending bulk emails on your plan.'
-                    )
-                    form.add_error(None, error_msg)
-                    return self.form_invalid(form)
+                form.add_error(None, error_msg)
+                return self.form_invalid(form)
 
-                # Commit the reservation before dispatch: a usage failure must not send mail.
-                record_usage(
-                    event.organizer,
-                    'email.bulk.monthly',
-                    quantity=recipients_count,
-                    unit='emails',
-                    source_type='bulk_email',
-                    source_id=source_id,
-                    idempotency_key=f'bulk_mail_draft_reminders_{source_id}',
-                    event=event,
-                )
+            batch = form.save(recipients=recipients, created_by=self.request.user)
 
         try:
-            result = form.save(recipients=recipients)
-        finally:
-            unsent_count = recipients_count - form.sent_count
-            if unsent_count:
-                with transaction.atomic():
-                    Organizer.objects.select_for_update().get(pk=event.organizer_id)
-                    record_usage(
-                        event.organizer,
-                        'email.bulk.monthly',
-                        quantity=-unsent_count,
-                        unit='emails',
-                        source_type='bulk_email',
-                        source_id=source_id,
-                        idempotency_key=f'bulk_mail_draft_reminders_{source_id}_release',
-                        event=event,
-                    )
+            send_draft_reminder_batch.apply_async(args=[batch.pk])
+        except Exception as exc:
+            # Broker publication outcome is ambiguous (the broker may have accepted the message
+            # and a worker may already be processing it). Preserve the batch and its recipients
+            # intact so periodic recovery can resume or reconcile without overwriting live
+            # progress, losing usage accounting, or prompting duplicate resends.
+            logger.exception('Uncertain broker publish outcome for draft reminder batch %s: %s', batch.pk, exc)
+            messages.warning(
+                self.request,
+                _(
+                    'Reminder batch was saved, but queue confirmation failed. '
+                    'Delivery will be reconciled automatically; please do not resend to avoid duplicates.'
+                ),
+            )
+            return redirect(self.get_success_url())
+
         messages.success(
             self.request,
-            _('{count} emails have been sent.').format(count=result),
+            _('{count} reminder emails have been queued for sending.').format(count=recipients_count),
         )
-        return super().form_valid(form)
+        return redirect(self.get_success_url())
 
 
 class MailTemplateView(OrgaCRUDView):
