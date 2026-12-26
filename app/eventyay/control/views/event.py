@@ -109,6 +109,7 @@ from eventyay.control.forms.event import (
     can_change_run_keep_trash,
 )
 from eventyay.control.permissions import EventPermissionRequiredMixin
+from eventyay.control.views.reordering import formset_order_snapshot, tax_lines, validate_formset_order
 from eventyay.control.views.user import RecentAuthenticationRequiredMixin
 from eventyay.helpers.database import rolledback_transaction
 from eventyay.multidomain.urlreverse import get_event_domain
@@ -1081,7 +1082,7 @@ class TicketSettingsPreview(EventPermissionRequiredMixin, View):
                 return provider
 
     def get(self, request, *args, **kwargs):
-        if not self.output:
+        if not self.output or not self.output.preview_allowed:
             messages.error(request, _('You requested an invalid ticket output type.'))
             return redirect(self.get_error_url())
 
@@ -1119,8 +1120,6 @@ class TicketSettings(EventSettingsViewMixin, EventPermissionRequiredMixin, FormV
         responses = register_ticket_outputs.send(self.request.event)
         for receiver, response in responses:
             provider = response(self.request.event)
-            if provider.identifier == 'badge':
-                continue
             if provider.is_enabled:
                 context['any_enabled'] = True
                 break
@@ -1198,8 +1197,6 @@ class TicketSettings(EventSettingsViewMixin, EventPermissionRequiredMixin, FormV
         responses = register_ticket_outputs.send(self.request.event)
         for receiver, response in responses:
             provider = response(self.request.event)
-            if provider.identifier == 'badge':
-                continue
             provider.form = ProviderForm(
                 obj=self.request.event,
                 settingspref=f'ticketoutput_{provider.identifier}_',
@@ -1786,10 +1783,14 @@ class TaxUpdate(EventSettingsViewMixin, EventPermissionRequiredMixin, UpdateView
         except TaxRule.DoesNotExist:
             raise Http404(_('The requested tax rule does not exist.'))
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        self.object = self.get_object(self.get_queryset())
+        with scope(event=request.event):
+            self.object = get_object_or_404(request.event.tax_rules.select_for_update(), pk=kwargs['rule'])
         form = self.get_form()
-        if form.is_valid() and self.formset.is_valid():
+        if form.is_valid() and self.formset.is_valid() and validate_formset_order(
+            request, form, self.formset, tax_lines(self.object.custom_rules)
+        ):
             return self.form_valid(form)
         else:
             return self.form_invalid(form)
@@ -1804,6 +1805,11 @@ class TaxUpdate(EventSettingsViewMixin, EventPermissionRequiredMixin, UpdateView
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        lines = tax_lines(self.object.custom_rules)
+        self.formset.reorder_version = formset_order_snapshot(self.request, self.formset, lines)
+        if not self.formset.is_bound:
+            for form, key in zip(self.formset, lines, strict=True):
+                form.reorder_id = key
         ctx['formset'] = self.formset
         return ctx
 

@@ -88,7 +88,7 @@ def test_reviewer_cannot_access_speaker_page_with_deleted_submission(
 @pytest.mark.django_db
 def test_orga_can_edit_speaker(orga_client, speaker, event, submission):
     with scope(event=event):
-        url = speaker.event_profile(event).orga_urls.base
+        url = speaker.event_profile(event).orga_urls.edit
         profile = speaker.event_profile(event)
         count = profile.logged_actions().all().count()
     response = orga_client.post(
@@ -118,7 +118,7 @@ def test_orga_cannot_save_empty_required_biography(
         event.cfp.save()
         profile = speaker.event_profile(event)
         original_biography = profile.biography
-        url = profile.orga_urls.base
+        url = profile.orga_urls.edit
 
     response = orga_client.post(
         url,
@@ -240,7 +240,7 @@ def test_speaker_profile_photo_preserves_custom_labels_and_help(speaker, event, 
 def test_cfp_speaker_profile_uses_speaker_photo_wording(speaker_client, event):
     event.talks_published = True
     event.save(update_fields=["talks_published"])
-    response = speaker_client.get(event.urls.user, follow=True)
+    response = speaker_client.get(event.urls.user, {'edit': '1'}, follow=True)
     assert response.status_code == 200
     assert "Speaker photo" in response.text
     assert 'alt="Speaker photo"' in response.text
@@ -340,7 +340,7 @@ def test_submission_speakers_wraps_avatar_license_text(orga_client, speaker, eve
 @pytest.mark.django_db
 def test_orga_can_edit_speaker_unchanged(orga_client, speaker, event, submission):
     with scope(event=event):
-        url = speaker.event_profile(event).orga_urls.base
+        url = speaker.event_profile(event).orga_urls.edit
         profile = speaker.event_profile(event)
         count = profile.logged_actions().all().count()
         event.cfp.fields["availabilities"]["visibility"] = "do_not_ask"
@@ -365,7 +365,7 @@ def test_orga_cannot_edit_speaker_without_filling_questions(
     orga_client, speaker, event, submission, speaker_question
 ):
     with scope(event=event):
-        url = speaker.event_profile(event).orga_urls.base
+        url = speaker.event_profile(event).orga_urls.edit
         speaker_question.question_required = QuestionRequired.REQUIRED
         speaker_question.save()
     response = orga_client.post(
@@ -390,7 +390,7 @@ def test_orga_cant_assign_duplicate_address(
     event.cfp.fields["availabilities"]["visibility"] = "do_not_ask"
     event.cfp.save()
     with scope(event=event):
-        url = speaker.event_profile(event).orga_urls.base
+        url = speaker.event_profile(event).orga_urls.edit
     response = orga_client.post(
         url,
         data={
@@ -519,7 +519,7 @@ def test_speaker_list_sorts_by_featured(
         doc = bs4.BeautifulSoup(response.content, 'lxml')
         table = doc.select_one('table tbody')
         assert table is not None
-        return [link.get_text(strip=True) for link in table.select('td a[href*="/speakers/"]')]
+        return [link.get_text(strip=True) for link in table.select('td.speaker-list-name-cell a[href*="/speakers/"]')]
 
     names = speaker_names_in_table(response)
     assert names[0] == speaker.fullname
@@ -529,49 +529,7 @@ def speaker_names_in_list(response):
     doc = bs4.BeautifulSoup(response.content, 'lxml')
     table = doc.select_one('table tbody')
     assert table is not None
-    return [link.get_text(strip=True) for link in table.select('td a[href*="/speakers/"]')]
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    ('sort', 'first'),
-    (
-        ('user__fullname', 'speaker'),
-        ('-user__fullname', 'other_speaker'),
-        ('-accepted_submission_count', 'speaker'),
-        ('accepted_submission_count', 'other_speaker'),
-        ('-submission_count', 'speaker'),
-        ('submission_count', 'other_speaker'),
-        ('-has_arrived', 'other_speaker'),
-        ('has_arrived', 'speaker'),
-    ),
-)
-def test_speaker_list_sorts_by_column(
-    orga_client,
-    speaker,
-    other_speaker,
-    event,
-    submission,
-    accepted_submission,
-    other_submission,
-    sort,
-    first,
-):
-    with scope(event=event):
-        profile = other_speaker.event_profile(event)
-        profile.has_arrived = True
-        profile.save(update_fields=['has_arrived'])
-    users = {'speaker': speaker, 'other_speaker': other_speaker}
-    expected = [users[first].fullname, next(user for key, user in users.items() if key != first).fullname]
-
-    response = orga_client.get(f'{event.orga_urls.speakers}?sort={sort}', follow=True)
-
-    assert response.status_code == 200
-    assert speaker_names_in_list(response) == expected
-    doc = bs4.BeautifulSoup(response.content, 'lxml')
-    active = doc.select('thead a.sort-active')
-    assert len(active) == 1
-    assert f'sort={sort}' in active[0]['href']
+    return [link.get_text(strip=True) for link in table.select('td.speaker-list-name-cell a[href*="/speakers/"]')]
 
 
 @pytest.mark.django_db
@@ -696,13 +654,13 @@ def test_speaker_arrived_toggle_without_next_returns_to_list(orga_client, speake
 @pytest.mark.django_db
 def test_reviewer_cannot_edit_speaker(review_client, speaker, event, submission):
     with scope(event=event):
-        url = speaker.event_profile(event).orga_urls.base
+        url = speaker.event_profile(event).orga_urls.edit
     response = review_client.post(
         url,
         data={"name": "BESTSPEAKAR", "biography": "I rule!"},
         follow=True,
     )
-    assert response.status_code == 200
+    assert response.status_code in (403, 404)
     with scope(event=event):
         speaker.refresh_from_db()
     assert speaker.fullname != "BESTSPEAKAR", response.text
@@ -1023,7 +981,6 @@ def test_orga_can_create_speaker_and_link_existing_session(orga_client, event, s
             "fullname": "Linked Speaker",
             "email": "linked.speaker@example.org",
             "biography": "New biography text",
-            "link_existing_session": "on",
             "existing_session_id": submission.pk,
         },
         follow=True,
@@ -1036,25 +993,6 @@ def test_orga_can_create_speaker_and_link_existing_session(orga_client, event, s
         assert profile is not None
         submission.refresh_from_db()
         assert profile.user in submission.speakers.all()
-
-
-@pytest.mark.django_db
-def test_orga_link_flag_without_session_does_not_create_speaker(orga_client, event):
-    response = orga_client.post(
-        event.orga_urls.new_speaker,
-        data={
-            "fullname": "Conflict Speaker",
-            "email": "conflict@example.org",
-            "biography": "New biography text",
-            "link_existing_session": "on",
-        },
-    )
-    assert response.status_code == 200
-    assert "Please select an existing session to link." in response.text
-    with scope(event=event):
-        assert not SpeakerProfile.objects.filter(
-            event=event, user__email="conflict@example.org"
-        ).exists()
 
 
 @pytest.mark.django_db

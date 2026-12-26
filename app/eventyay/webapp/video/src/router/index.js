@@ -181,17 +181,6 @@ const routes = [
 				props: true
 			},
 			{
-				path: 'event/announcements',
-				name: 'admin:announcements',
-				component: () => import('views/admin/announcements'),
-				children: [{
-					path: ':announcementId',
-					name: 'admin:announcements:item',
-					component: () => import('views/admin/announcements/item'),
-					props: true
-				}]
-			},
-			{
 				path: 'event/interpretation',
 				name: 'admin:interpretation',
 				component: () => import('views/admin/interpretation')
@@ -255,10 +244,6 @@ export function checkRoutePermission(to) {
 		announcements: false
 	}, store.state.world?.live_features || window.eventyay?.liveFeatures || {})
 
-	if (name.startsWith('admin:announcements')) {
-		if (!liveFeatures.announcements) return false
-		return isAdmin || hasPerm('world:announce')
-	}
 	if (name.startsWith('admin:kiosks') || name === 'standalone:kiosk') {
 		if (!liveFeatures.kiosks) return false
 		return name === 'standalone:kiosk' || isAdmin || hasPerm('world:kiosks.manage')
@@ -284,18 +269,21 @@ export function checkRoutePermission(to) {
 		const isOrganizer = Boolean(window.eventyay?.isOrganizerArea && window.eventyay?.hasOrganiserPermissions)
 		return isOrganizer || isAdmin || hasPerm('world:update')
 	}
+	if (name === 'admin:logs') {
+		return hasPerm('world:update')
+	}
 	if (isAdmin) return true
 	if (name === 'admin:config') {
 		return hasPerm('world:update') || hasPerm('world:rooms.create.stage') || hasPerm('world:rooms.create.bbb')
-	}
-	if (name === 'admin:logs') {
-		return hasPerm('world:update')
 	}
 	if (name === 'admin:reports') {
 		return hasPerm('world:graphs')
 	}
 	if (name.startsWith('admin:users') || name === 'admin:user') {
 		return hasPerm('world:users.list')
+	}
+	if (name === 'admin:rooms:item' || name === 'admin:rooms:new') {
+		return isAdmin || hasPerm('room:update')
 	}
 	if (name.startsWith('admin:rooms') || name === 'room:manage') {
 		return hasPerm('room:update') || hasPerm('world:rooms.create.stage') || hasPerm('world:rooms.create.bbb') || hasPerm('world:rooms.create.jitsi')

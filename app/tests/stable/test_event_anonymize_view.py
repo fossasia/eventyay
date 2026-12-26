@@ -589,7 +589,7 @@ def test_queued_and_active_runs_survive_past_five_minute_marker_window(
     monkeypatch.setattr(event_anonymization, 'ANONYMIZATION_RUN_HEARTBEAT_INTERVAL', 0.01)
     set_spy.reset_mock()
 
-    def slow_records(event):
+    def slow_records(event, groups):
         time.sleep(0.05)
         return {}
 

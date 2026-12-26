@@ -1,6 +1,6 @@
 <template lang="pug">
-teleport(to="#room-manage-player", :disabled="!embedInStage")
-	.c-media-source(:class="{'in-background': background, 'in-room-manager': inRoomManager, 'is-embedded': embedInStage}")
+teleport(:to="stageTeleportTarget || '#room-manage-player'", :disabled="!embedInStage", defer)
+	.c-media-source(ref="mediaRoot", :class="{'in-background': background, 'in-room-manager': inRoomManager, 'is-embedded': embedInStage}")
 		transition(name="background-room")
 			router-link.background-room(v-if="background && !isVideoCall && !call", :to="backgroundRoomLink")
 				.description
@@ -14,9 +14,8 @@ teleport(to="#room-manage-player", :disabled="!embedInStage")
 		VideoCallFrame(v-else-if="call", ref="channelCallFrame", :call="call", :background="background", :size="background ? 'tiny' : 'normal'", :key="`call-${call.id}-${playerEpoch}`", @close="$emit('close')", @leave="$emit('leave', null)")
 		.iframe-consent-gate(v-if="consentBlockedUrl && !background")
 			iframe-blocker(:src="consentBlockedUrl", allow="camera *; autoplay *; microphone *; fullscreen *; display-capture *", allowfullscreen, @consent-given="onConsentGiven")
-		.iframe-error(v-if="!shouldUseLivestream && !iframeEl && !consentBlockedUrl && (scheduleAwaitingStream || iframeError || iframeOffline)", :class="{background: background, 'size-tiny': background}")
-			bunt-progress-circular(v-if="scheduleAwaitingStream", size="large")
-			.offline-card(v-else-if="iframeOffline")
+		.iframe-error(v-if="!shouldUseLivestream && !iframeEl && !consentBlockedUrl && (iframeError || iframeOffline)", :class="{background: background, 'size-tiny': background}")
+			.offline-card(v-if="iframeOffline")
 				.mdi.mdi-video-off-outline
 				.offline-title {{ $t('Stream offline') }}
 				.offline-subtitle {{ $t('The livestream is currently not broadcasting.') }}
@@ -48,7 +47,7 @@ import {logOperational} from 'lib/operationalLog';
 import { normalizeYoutubeVideoId } from 'lib/validators';
 import { isDomainBlocked, getUrlDomain } from 'lib/iframeConsent';
 import IframeBlocker from 'components/IframeBlocker';
-import { WhepClient } from 'lib/webrtc/whep';
+import { InterpretationAudio } from 'lib/webrtc/interpretation-audio';
 import {
 	getStagePlaybackMode,
 	PLAYBACK_MODE_SCHEDULE_DRIVEN,
@@ -129,7 +128,12 @@ let iframeInitInProgress = false;
 // WHEP audio client
 const whepAudioEl = ref(null);
 const translationIframeEl = ref(null);
-let whepClient = null;
+let interpretationAudio = null;
+let interpretationRoomId = null;
+// Whether the original was muted before interpretation muted it; null while interpretation leaves it alone.
+let originalWasMuted = null;
+// The mute state the YouTube player last reported.
+let youtubeReportedMuted = null;
 
 // Template refs
 const livestream = ref(null);
@@ -213,6 +217,8 @@ const isVideoCall = computed(() => {
 			'call.janus',
 			'call.jitsi',
 			'call.bigbluebutton',
+			'call.zoom',
+			'call.loungemesh',
 		].includes(module.value?.type)
 	);
 });
@@ -279,12 +285,37 @@ const iframeOffline = computed(() => {
 
 const inRoomManager = computed(() => route.name === 'room:manage');
 const embedInStage = ref(false);
+const mediaRoot = ref(null);
+const stageTeleportTarget = ref(null);
 
 function stageHostElement() {
 	return document.getElementById('room-manage-player');
 }
 
 let stageSizeObserver = null;
+let stageHostObserver = null;
+
+function stopWatchingStageHost() {
+	stageHostObserver?.disconnect();
+	stageHostObserver = null;
+}
+
+function watchForStageHost(path) {
+	stopWatchingStageHost();
+	if (typeof MutationObserver === 'undefined') return;
+	stageHostObserver = new MutationObserver(() => {
+		if (props.background || route.name !== 'room:manage') {
+			stopWatchingStageHost();
+			return;
+		}
+		// A newer call already replaced this observer. Do not disconnect that one.
+		if (route.fullPath !== path) return;
+		if (!stageHostElement()) return;
+		stopWatchingStageHost();
+		syncStageEmbed();
+	});
+	stageHostObserver.observe(document.body, { childList: true, subtree: true });
+}
 
 function placeStageIframe() {
 	const iframe = iframeEl.value;
@@ -330,18 +361,34 @@ function placeStageIframe() {
 
 async function syncStageEmbed() {
 	const path = route.fullPath;
-	embedInStage.value = false;
-	placeStageIframe();
-	await nextTick();
-	await nextTick();
-	if (route.fullPath !== path || props.background || route.name !== 'room:manage') return;
-	let host = stageHostElement();
-	if (!host) {
-		await new Promise((resolve) => requestAnimationFrame(resolve));
-		host = stageHostElement();
+	const wantsStage = route.name === 'room:manage' && !props.background;
+	if (!wantsStage) {
+		embedInStage.value = false;
+		stageTeleportTarget.value = null;
+		stopWatchingStageHost();
+		placeStageIframe();
+		return;
 	}
-	if (route.fullPath !== path || props.background || route.name !== 'room:manage') return;
-	embedInStage.value = Boolean(host && host.isConnected);
+	const host = stageHostElement();
+	if (!host) {
+		embedInStage.value = false;
+		stageTeleportTarget.value = null;
+		placeStageIframe();
+		watchForStageHost(path);
+		return;
+	}
+	stopWatchingStageHost();
+	const root = mediaRoot.value;
+	if (stageTeleportTarget.value !== host || (root && !host.contains(root))) {
+		stageTeleportTarget.value = null;
+		embedInStage.value = false;
+		await nextTick();
+		if (route.fullPath !== path || props.background || route.name !== 'room:manage') return;
+		stageTeleportTarget.value = stageHostElement();
+	}
+	embedInStage.value = Boolean(stageTeleportTarget.value);
+	await nextTick();
+	if (route.fullPath !== path) return;
 	placeStageIframe();
 }
 
@@ -470,45 +517,18 @@ async function applyInterpretation(interpConfig) {
 		activeTranslationVideoId.value = null;
 		destroyIframe();
 		await initializeIframe(false);
+		if (updateToken !== interpretationUpdateToken) return;
 	}
 
 	if (audioSource) {
-		let isWhep = false;
-		try {
-			new URL(audioSource);
-			if (!normalizeYoutubeVideoId(audioSource)) {
-				isWhep = true;
-			}
-		} catch (e) {
-			isWhep = false;
-		}
-
-
-		if (isWhep) {
+		if (isWhepSource(audioSource)) {
 			languageIframeUrl.value = null;
-			const client = new WhepClient(audioSource, whepAudioEl.value);
-			whepClient = client;
-			try {
-				await client.connect();
-				applyInterpretationVolume(interpretationVolume.value);
-				if (updateToken !== interpretationUpdateToken) {
-					client.disconnect();
-					if (whepClient === client) whepClient = null;
-				} else if (!mainPlayerPaused.value) {
-					// Autoplay often fails for async srcObject assignments. Force play.
-					resumeTranslationAudio();
-				}
-			} catch (err) {
-				console.error('Failed to connect to WHEP interpretation source', err);
-				client.disconnect();
-				if (whepClient === client) whepClient = null;
-			}
+			playWhepInterpretation(audioSource);
 		} else {
 			// Create hidden interpretation audio iframe for YouTube audio translation
 			languageIframeUrl.value = getLanguageIframeUrl(audioSource);
+			takeOriginalSound();
 		}
-
-		muteMainPlayer();
 
 		if (mainPlayerPaused.value) {
 			setTimeout(() => {
@@ -520,14 +540,81 @@ async function applyInterpretation(interpConfig) {
 		languageIframeUrl.value = null;
 		setTimeout(() => {
 			if (updateToken !== interpretationUpdateToken) return;
-			const streamType = isScheduleDrivenStage.value ? props.room?.currentStream?.stream_type : null;
-			const isYouTube = streamType === STREAM_TYPE_YOUTUBE || module.value?.type === 'livestream.youtube';
-			const isVimeo = streamType === STREAM_TYPE_VIMEO || module.value?.type === 'livestream.vimeo';
-			if (isYouTube && getYoutubeConfig().startMuted) return;
-			if (isVimeo && getVimeoConfig().startMuted) return;
-			unmuteMainPlayer();
+			restoreOriginalSound();
 		}, 100);
 	}
+}
+
+// The original sound plays until the interpreter is heard, and again whenever the interpreter goes off air.
+function playWhepInterpretation(url) {
+	disconnectWhepTranslation();
+	const roomId = interpretationRoomId = props.room.id;
+	interpretationAudio = new InterpretationAudio(url, whepAudioEl.value, {
+		onWaiting: () => {
+			store.commit('setInterpretationWaiting', { roomId, waiting: true });
+			restoreOriginalSound();
+		},
+		onPlaying: () => {
+			store.commit('setInterpretationWaiting', { roomId, waiting: false });
+			takeOriginalSound();
+			applyInterpretationVolume(interpretationVolume.value);
+			if (mainPlayerPaused.value) {
+				pauseTranslationAudio();
+			} else {
+				// Autoplay often fails for async srcObject assignments. Force play.
+				resumeTranslationAudio();
+			}
+		},
+	});
+	// The stream can start playing before the interpreter is heard.
+	applyInterpretationVolume(interpretationVolume.value);
+	interpretationAudio.start();
+}
+
+function isWhepSource(source) {
+	try {
+		new URL(source);
+	} catch {
+		return false;
+	}
+	return !normalizeYoutubeVideoId(source);
+}
+
+// A YouTube audio interpretation replaces the original at once, a WHEP interpreter only while heard.
+function interpretationMutesOriginal() {
+	if (!hasAudioOnlyInterpretation()) return false;
+	return !isWhepSource(activeInterpretation.value.url) || Boolean(interpretationAudio?.isPlaying);
+}
+
+function takeOriginalSound() {
+	if (originalWasMuted === null) originalWasMuted = isOriginalMuted();
+	muteMainPlayer();
+}
+
+// Give the original back as the attendee left it.
+function restoreOriginalSound() {
+	if (originalWasMuted === null) return;
+	const wasMuted = originalWasMuted;
+	originalWasMuted = null;
+	if (wasMuted) return;
+	youtubeReportedMuted = false;
+	unmuteMainPlayer();
+}
+
+function isOriginalMuted() {
+	if (!iframeEl.value) {
+		const videoEl = livestream.value?.$refs?.video || livestream.value?.$el?.querySelector?.('video');
+		return Boolean(videoEl?.muted);
+	}
+	const streamType = isScheduleDrivenStage.value ? props.room?.currentStream?.stream_type : null;
+	if (streamType === STREAM_TYPE_YOUTUBE || module.value?.type === 'livestream.youtube') {
+		return youtubeReportedMuted ?? Boolean(getYoutubeConfig().startMuted);
+	}
+	if (streamType === STREAM_TYPE_VIMEO || module.value?.type === 'livestream.vimeo') {
+		// The Vimeo player does not report its mute state here, so assume the start setting.
+		return Boolean(getVimeoConfig().startMuted);
+	}
+	return false;
 }
 
 onMounted(async () => {
@@ -542,12 +629,11 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
 	isUnmounted.value = true;
+	stopWatchingStageHost();
 	stageSizeObserver?.disconnect();
 	stageSizeObserver = null;
 	window.removeEventListener('message', onWindowMessage);
-	if (whepClient) {
-		disconnectWhepTranslation();
-	}
+	disconnectWhepTranslation();
 	iframeEl.value?.remove();
 	if (api.socketState !== 'open') return;
 	// TODO move to store?
@@ -745,9 +831,10 @@ function getYoutubeEmbedUrl(videoIdOrUrl, options = {}) {
 }
 
 function disconnectWhepTranslation() {
-	if (!whepClient) return;
-	whepClient.disconnect();
-	whepClient = null;
+	if (!interpretationAudio) return;
+	interpretationAudio.stop();
+	interpretationAudio = null;
+	store.commit('setInterpretationWaiting', { roomId: interpretationRoomId, waiting: false });
 }
 
 function unmuteYouTubePlayer() {
@@ -909,6 +996,10 @@ function onWindowMessage(event) {
 		return;
 	}
 
+	if (data.event === 'infoDelivery' && typeof data.info?.muted === 'boolean' && originalWasMuted === null) {
+		youtubeReportedMuted = data.info.muted;
+	}
+
 	let playerState = null;
 	if (data.event === 'onStateChange' && typeof data.info === 'number') {
 		playerState = data.info;
@@ -999,8 +1090,10 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 					break;
 				}
 				const config = getVimeoConfig();
+				const isMutedForInterpretation = interpretationMutesOriginal();
+				originalWasMuted = isMutedForInterpretation ? Boolean(mute || config.startMuted) : null;
 				const shouldStartMuted = Boolean(
-					mute || config.startMuted || hasAudioOnlyInterpretation()
+					mute || config.startMuted || isMutedForInterpretation
 				);
 				const shouldAutoplay = config.autoStart !== false;
 				iframeUrl = getVimeoEmbedUrl(vimeoUrl, {
@@ -1043,8 +1136,11 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 					break;
 				}
 				const config = getYoutubeConfig();
+				const isMutedForInterpretation = interpretationMutesOriginal();
+				originalWasMuted = isMutedForInterpretation ? Boolean(mute || config.startMuted) : null;
+				youtubeReportedMuted = null;
 				const shouldStartMuted = Boolean(
-					mute || config.startMuted || hasAudioOnlyInterpretation()
+					mute || config.startMuted || isMutedForInterpretation
 				);
 				const shouldAutoplay = Boolean(config.autoStart !== false && !config.hideControls);
 				iframeUrl = getYoutubeEmbedUrl(ytid, {
@@ -1117,7 +1213,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 			iframe.onload = () => {
 				placeStageIframe();
 				subscribeToYouTubePlayerEvents();
-				if (getYoutubeConfig().startMuted || mute || hasAudioOnlyInterpretation()) {
+				if (getYoutubeConfig().startMuted || mute || originalWasMuted !== null) {
 					muteYouTubePlayer();
 				}
 			};
@@ -1227,15 +1323,10 @@ defineExpose({ isPlaying });
 	width: 0
 	height: 0
 	&.is-embedded
-		position: absolute
-		top: 0
-		right: 0
-		bottom: 0
-		left: 0
-		width: auto
-		height: auto
 		z-index: 2
 		pointer-events: none
+		.c-livestream:not(.size-tiny),
+		.c-video-call-frame,
 		.vimeo-chromeless-play-control,
 		.iframe-error,
 		.iframe-consent-gate,
@@ -1351,11 +1442,19 @@ defineExpose({ isPlaying });
 		z-index: 200
 		overflow: hidden
 		background-color: #ffffff
-.c-media-source.is-embedded .c-livestream:not(.size-tiny):not(.background),
-.c-media-source.is-embedded .c-video-call-frame:not(.size-tiny):not(.background),
-.c-media-source.is-embedded .iframe-error:not(.size-tiny):not(.background),
-.c-media-source.is-embedded .iframe-consent-gate:not(.size-tiny):not(.background),
-.c-media-source.is-embedded .player-load-error:not(.size-tiny):not(.background)
+#room-manage-player > .c-media-source.is-embedded
+	position: absolute
+	top: 0
+	right: 0
+	bottom: 0
+	left: 0
+	width: auto
+	height: auto
+#room-manage-player > .c-media-source.is-embedded .c-livestream:not(.size-tiny):not(.background),
+#room-manage-player > .c-media-source.is-embedded .c-video-call-frame:not(.size-tiny):not(.background),
+#room-manage-player > .c-media-source.is-embedded .iframe-error:not(.size-tiny):not(.background),
+#room-manage-player > .c-media-source.is-embedded .iframe-consent-gate:not(.size-tiny):not(.background),
+#room-manage-player > .c-media-source.is-embedded .player-load-error:not(.size-tiny):not(.background)
 	position: absolute
 	top: 0
 	right: 0

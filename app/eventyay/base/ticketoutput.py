@@ -32,6 +32,14 @@ class BaseTicketOutput:
         """
         return self.settings.get('_enabled', as_type=bool)
 
+    def is_available_for_order(self, order: Order) -> bool:
+        """Return whether this output can be generated for the given order."""
+        return self.is_enabled
+
+    def is_available_for_position(self, position: OrderPosition) -> bool:
+        """Return whether this output can be generated for the given position."""
+        return self.is_enabled
+
     @property
     def multi_download_enabled(self) -> bool:
         """

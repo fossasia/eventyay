@@ -79,6 +79,7 @@ from eventyay.common.text.phrases import phrases
 from eventyay.control.forms import (
     ExtFileField,
     MultipleLanguagesWidget,
+    ReorderableFormSetMixin,
     SlugWidget,
     SplitDateTimeField,
     SplitDateTimePickerWidget,
@@ -1648,6 +1649,7 @@ class TaxRuleLineForm(I18nForm):
             ('no', _('No VAT')),
             ('block', _('Sale not allowed')),
         ],
+        initial='vat',
     )
     rate = forms.DecimalField(
         label=_('Deviating tax rate'),
@@ -1670,7 +1672,13 @@ class I18nBaseFormSet(I18nFormSetMixin, forms.BaseFormSet):
         super().__init__(*args, **kwargs)
 
 
-TaxRuleLineFormSet = formset_factory(TaxRuleLineForm, formset=I18nBaseFormSet, can_order=True, can_delete=True, extra=0)
+class ReorderableI18nFormSet(ReorderableFormSetMixin, I18nBaseFormSet):
+    pass
+
+
+TaxRuleLineFormSet = formset_factory(
+    TaxRuleLineForm, formset=ReorderableI18nFormSet, can_order=True, can_delete=True, extra=0
+)
 
 
 class TaxRuleForm(I18nModelForm):
@@ -2189,6 +2197,7 @@ class AnonymizationExportForm(forms.Form):
         choices=(
             ('contacts', _('Order and attendee contact details')),
             ('billing', _('Billing addresses')),
+            ('answers', _('Answers to questions and uploaded files')),
             ('invoice_pdfs', _('Invoice PDFs')),
             ('invoice_spreadsheet', _('Invoice spreadsheet')),
             ('waiting_list', _('Waiting list')),

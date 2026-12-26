@@ -11,7 +11,9 @@ from django.views.generic import FormView, View
 
 from eventyay.base.models import SubmissionStates
 from eventyay.common.views.mixins import EventPermissionRequired
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.orga.forms.submission import SubmissionStateChangeForm
+from eventyay.orga.speaker_names import prime_event_speaker_names
 from eventyay.orga.submission_bulk import (
     ACTION_CHANGE,
     ACTION_DELETE,
@@ -147,7 +149,7 @@ class SubmissionBulkStart(SubmissionBulkPermission, View):
             target = request.POST.get('target') or ''
             if action != ACTION_CHANGE or target not in BULK_STATUS_STATES:
                 messages.error(request, _('Choose a status, then try again.'))
-                return redirect(submissions_list_url(request.event, request.GET.urlencode()))
+                return redirect_to_local_url(submissions_list_url(request.event, request.GET.urlencode()))
 
         if request.POST.get('select_all') == '1':
             codes = tuple(resolve_filtered_codes(request))
@@ -155,7 +157,7 @@ class SubmissionBulkStart(SubmissionBulkPermission, View):
             codes = tuple(resolve_posted_codes(request, clean_codes(request.POST.getlist('codes'))))
         if not codes:
             messages.warning(request, _('Select at least one session.'))
-            return redirect(submissions_list_url(request.event, request.GET.urlencode()))
+            return redirect_to_local_url(submissions_list_url(request.event, request.GET.urlencode()))
 
         store_snapshot(
             request,
@@ -197,6 +199,10 @@ class SubmissionBulkConfirm(SubmissionBulkPermission, FormView):
         context = super().get_context_data(**kwargs)
         delete = self.snapshot.action == ACTION_DELETE
         count = len(self.rows)
+        prime_event_speaker_names(
+            self.request,
+            [speaker.pk for row in self.rows for speaker in row.submission.speakers.all()],
+        )
         context.update(
             {
                 'rows': self.rows,

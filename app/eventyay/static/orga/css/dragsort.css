@@ -15,7 +15,7 @@ tr[dragsort-id] {
     background-color: var(--color-grey-lighter);
   }
 }
-.dragging .dragsort-button {
+.dragging .dragsort-button:not(.dragsort-handle) {
   transform: translate(-9999px);
 }
 .dragsort-button:not(:disabled) {
@@ -43,4 +43,9 @@ thead.drag-indicator.insert-after {
 }
 .dragging {
   cursor: grabbing !important;
+}
+
+.question-option-row > .dragsort-handle {
+  flex: none;
+  margin: 0.4rem 0.25rem 0 0;
 }
