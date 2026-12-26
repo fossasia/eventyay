@@ -543,6 +543,10 @@ class Login2FAView(TemplateView):
                     break
         else:
             valid = match_token(self.user, token)
+            if valid:
+                self.user.send_security_notice(
+                    [_('An emergency recovery code was used to log in to your account.')]
+                )
 
         if valid:
             auth_login(request, self.user, backend='django.contrib.auth.backends.ModelBackend')
