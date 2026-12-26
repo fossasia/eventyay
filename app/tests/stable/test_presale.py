@@ -1,19 +1,19 @@
-"""
-Tests for public presale/event pages (agenda, schedule, speakers).
-These pages should be accessible without authentication.
-"""
+"""Routing, locale selection and visibility on public event pages."""
 
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import pytest
 from django.test import override_settings
 from django_scopes import scope
 
-from eventyay.base.models import Event
+from eventyay.base.models import Event, OrganizerFollower
 from eventyay.presale.context import contextprocessor
 
 
-@pytest.mark.django_db
+pytestmark = pytest.mark.django_db
+
+
 @override_settings(
     CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'presale-social-image'}}
 )
@@ -41,106 +41,51 @@ def test_presale_social_image_skips_thumbnail_lookup_until_invalidated(rf, event
         assert get_thumbnail.call_count == 2
 
 
-@pytest.mark.django_db
-class TestPresalePages:
-    """Test public event pages accessible via presale URLs."""
-
-    def test_index_page_loads(self, client):
-        """Test that the main index page loads."""
-        response = client.get('/')
-        # Should either show landing or redirect
-        assert response.status_code in [200, 301, 302]
-
-    def test_locale_set_endpoint(self, client):
-        """Test locale setting endpoint exists."""
-        response = client.get('/locale/set?locale=en&next=/')
-        # Should redirect after setting locale
-        assert response.status_code in [302, 200]
-
-    def test_upcoming_events_page_loads(self, client):
-        """Test that the upcoming events page loads at the new URL."""
-        response = client.get('/upcoming/')
-        assert response.status_code == 200
-
-    def test_upcoming_events_old_url_redirects(self, client):
-        """Test that old /all-events/upcoming/ redirects to /upcoming/."""
-        response = client.get('/all-events/upcoming/')
-        assert response.status_code == 301
-        assert response['Location'] == '/upcoming/'
-
-    def test_past_events_page_loads(self, client):
-        """Test that the past events page loads at the new URL."""
-        response = client.get('/past/')
-        assert response.status_code == 200
-
-    def test_past_events_old_url_redirects(self, client):
-        """Test that old /all-events/past/ redirects to /past/."""
-        response = client.get('/all-events/past/')
-        assert response.status_code == 301
-        assert response['Location'] == '/past/'
-
-    def test_followed_events_page_redirects_unauthenticated(self, client):
-        """Test that followed events page redirects anonymous users to login."""
-        response = client.get('/followed-events/')
-        assert response.status_code == 302
-
-    def test_followed_events_page_loads_authenticated(self, client, user):
-        """Test that followed events page loads for authenticated users."""
-        client.force_login(user)
-        response = client.get('/followed-events/')
-        assert response.status_code == 200
+@pytest.mark.parametrize(('target', 'destination'), [('/past/', '/past/'), ('https://example.org/', '/')])
+def test_locale_change_only_redirects_locally(authenticated_client, user, settings, target, destination):
+    response = authenticated_client.get('/locale/set', {'locale': 'de', 'next': target})
+    assert response.status_code == 302
+    assert response.url == destination
+    assert response.cookies[settings.LANGUAGE_COOKIE_NAME].value == 'de'
+    user.refresh_from_db()
+    assert user.locale == 'de'
 
 
-@pytest.mark.django_db
-class TestEventPages:
-    """Test event-specific public pages."""
-
-    def test_event_landing_page(self, client, organizer, event):
-        """Test that event landing page loads for valid event."""
-        url = f'/{organizer.slug}/{event.slug}/'
-        response = client.get(url)
-        # Should return 200 for a valid public event or redirect
-        assert response.status_code in [200, 301, 302]
-
-    def test_invalid_organizer_slug(self, client, event):
-        """Test that an invalid organizer slug returns 404."""
-        url = f'/nonexistent-organizer/{event.slug}/'
-        response = client.get(url)
-        assert response.status_code == 404
-
-    def test_invalid_event_slug(self, client, organizer):
-        """Test that an invalid event slug returns 404."""
-        url = f'/{organizer.slug}/nonexistent-event/'
-        response = client.get(url)
-        assert response.status_code == 404
-
-    def test_invalid_organizer_and_event_slug(self, client):
-        """Test that both invalid organizer and event slugs return 404."""
-        url = '/nonexistent-organizer/nonexistent-event/'
-        response = client.get(url)
-        assert response.status_code == 404
-
-    def test_robots_txt(self, client):
-        """Test that robots.txt is accessible."""
-        response = client.get('/robots.txt')
-        assert response.status_code == 200
-        assert 'text/plain' in response['Content-Type']
+@pytest.mark.parametrize('destination', ['/', '/upcoming/', '/past/'])
+def test_legacy_event_list_redirects_to_public_page(client, destination):
+    response = client.get(f'/all-events{destination}', follow=True)
+    assert response.redirect_chain == [(destination, 301)]
+    assert response.status_code == 200
 
 
-@pytest.mark.django_db
-class TestAgendaPages:
-    """Test agenda/schedule pages."""
+def test_followed_events_requires_login(client):
+    response = client.get('/followed-events/')
+    assert response.status_code == 302
+    assert urlsplit(response.url).path.startswith('/login')
 
-    def test_schedule_view_exists(self, client, organizer, event):
-        """Test schedule page URL pattern."""
-        url = f'/agenda/{organizer.slug}/{event.slug}/schedule/'
-        response = client.get(url)
-        # May 404 if schedule not configured, but shouldn't 500
-        assert response.status_code in [200, 404]
 
-    def test_speaker_list_exists(self, client, organizer, event):
-        """Test speaker list page URL pattern."""
-        url = f'/agenda/{organizer.slug}/{event.slug}/speaker/'
-        response = client.get(url)
-        # May 404 if speakers not configured, but shouldn't 500
-        assert response.status_code in [200, 404]
+def test_followed_events_only_lists_public_events_from_followed_organizers(authenticated_client, user, event):
+    url = '/followed-events/'
+    assert authenticated_client.get(url).context['organizer_groups'] == []
+    OrganizerFollower.objects.create(user=user, organizer=event.organizer)
+    response = authenticated_client.get(url)
+    assert response.status_code == 200
+    assert response.context['organizer_groups'] == [{'organizer': event.organizer, 'events': [event]}]
+
+    with scope(event=event):
+        event.testmode = True
+        event.save(update_fields=['testmode'])
+    assert authenticated_client.get(url).context['organizer_groups'] == []
+
+
+@pytest.mark.parametrize('path', ['/unknown/{event}/', '/{organizer}/unknown/', '/unknown/unknown/'])
+def test_unknown_organizer_or_event_is_not_public(client, event, path):
+    response = client.get(path.format(organizer=event.organizer.slug, event=event.slug))
+    assert response.status_code == 404
+
+
+def test_robots_excludes_order_and_checkout_pages(client):
+    response = client.get('/robots.txt')
+    assert response.status_code == 200
+    assert 'text/plain' in response['Content-Type']
+    assert {'Disallow: */order/*', 'Disallow: */checkout/*'} <= set(response.content.decode().splitlines())
