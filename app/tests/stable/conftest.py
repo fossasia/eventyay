@@ -6,6 +6,7 @@ import pytest
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import make_password
 from django.dispatch import Signal
 from django.utils import timezone
 
@@ -20,23 +21,33 @@ def allow_all_entitlements(monkeypatch):
     monkeypatch.setattr(entitlements, 'entitlement_check', Signal())
 
 
+@pytest.fixture(scope='session')
+def user_password_hash() -> str:
+    return make_password('testpass123')
+
+
 @pytest.fixture
-def user(db):
+def user(db, user_password_hash: str):
     """Create a regular test user."""
-    return User.objects.create_user(
+    return User.objects.create(
         email='testuser@example.com',
-        password='testpass123',
+        password=user_password_hash,
         fullname='Test User',
         locale='en',
     )
 
 
+@pytest.fixture(scope='session')
+def staff_user_password_hash() -> str:
+    return make_password('staffpass123')
+
+
 @pytest.fixture
-def staff_user(db):
+def staff_user(db, staff_user_password_hash: str):
     """Create a staff user with elevated permissions."""
-    return User.objects.create_user(
+    return User.objects.create(
         email='staff@example.com',
-        password='staffpass123',
+        password=staff_user_password_hash,
         fullname='Staff User',
         locale='en',
         is_staff=True,
