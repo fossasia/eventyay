@@ -52,7 +52,7 @@ from eventyay.base.meetup import (
     is_meetup_event,
     provision_meetup_event,
 )
-from eventyay.base.models import Event, EventAnonymizationRun, EventMetaValue, GlobalPluginConfig, Organizer, Quota
+from eventyay.base.models import Event, EventAnonymizationRun, GlobalPluginConfig, Organizer, Quota
 from eventyay.base.models.submission import Submission, SpeakerRole
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.services.announcement import send_to_event_after_commit
@@ -191,12 +191,6 @@ class EventList(PaginationMixin, ListView):
             'organizer',
             '_settings_objects',
             'organizer___settings_objects',
-            'organizer__meta_properties',
-            Prefetch(
-                'meta_values',
-                EventMetaValue.objects.select_related('property'),
-                to_attr='meta_values_cached',
-            ),
         )
 
         query_set = query_set.annotate(

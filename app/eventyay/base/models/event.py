@@ -3489,8 +3489,9 @@ class Event(
         placeholder = dt.datetime(1970, 1, 2, tzinfo=dt.UTC)
         phases.sort(key=lambda x: (x.start or placeholder, x.end or placeholder))
         for i, phase in enumerate(phases):
-            phase.position = i
-            phase.save(update_fields=['position'])
+            if phase.position != i:
+                phase.position = i
+                phase.save(update_fields=['position'])
 
     def update_review_phase(self):
         """This method activates the next review phase if the current one is

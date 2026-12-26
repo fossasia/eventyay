@@ -1,11 +1,9 @@
-import re
 import time
 
 import pytest
 from bs4 import BeautifulSoup
 from django.contrib.postgres.operations import AddConstraintNotValid, ValidateConstraint
-from django.contrib.staticfiles import finders
-from django.db import connection, IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
 from django.urls import reverse
@@ -334,12 +332,8 @@ def test_geo_zoom_constraint_migration_uses_not_valid_and_separate_validation():
     assert ('base', '0115_user_public_speaker_page') in migration.dependencies
     assert len(migration.operations) == 3
 
-    add_ops = [
-        (idx, op) for idx, op in enumerate(migration.operations) if isinstance(op, AddConstraintNotValid)
-    ]
-    validate_ops = [
-        (idx, op) for idx, op in enumerate(migration.operations) if isinstance(op, ValidateConstraint)
-    ]
+    add_ops = [(idx, op) for idx, op in enumerate(migration.operations) if isinstance(op, AddConstraintNotValid)]
+    validate_ops = [(idx, op) for idx, op in enumerate(migration.operations) if isinstance(op, ValidateConstraint)]
     assert len(add_ops) == 1
     assert len(validate_ops) == 1
 
