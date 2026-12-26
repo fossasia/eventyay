@@ -179,7 +179,7 @@ def test_schedule_export_roundtrip_keeps_quoted_abstract_columns(event, speaker)
         assert form.is_valid(), form.errors
         response = form.export_data()
 
-    rows = parse_rows(response.content.decode('utf-8'))
+    rows = parse_rows(response.content.decode('utf-8-sig'))
     assert len(rows) == 1
     exported = rows[0]
     assert exported['Abstract'] == DEEPAK_ABSTRACT
