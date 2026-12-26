@@ -1,4 +1,6 @@
-document.querySelectorAll('.teamshifts-lead-options[data-role-name]').forEach(function (optionsDiv) {
+function initTeamshiftsRoleToggles(root) {
+  const scope = root || document;
+  scope.querySelectorAll('.teamshifts-lead-options[data-role-name]').forEach(function (optionsDiv) {
   var roleName = optionsDiv.dataset.roleName;
   var form = optionsDiv.closest('form') || optionsDiv.closest('fieldset');
   if (!form || !roleName) {
@@ -29,7 +31,7 @@ document.querySelectorAll('.teamshifts-lead-options[data-role-name]').forEach(fu
 });
 
 // Toggle roles selector visibility based on "All roles" vs "Selected roles only"
-document.querySelectorAll('.teamshifts-roles-selector[data-radio-name]').forEach(function (selector) {
+  scope.querySelectorAll('.teamshifts-roles-selector[data-radio-name]').forEach(function (selector) {
   var radioName = selector.dataset.radioName;
   var container = selector.closest('.teamshifts-lead-options') || selector.closest('fieldset');
   if (!container || !radioName) {
@@ -49,3 +51,7 @@ document.querySelectorAll('.teamshifts-roles-selector[data-radio-name]').forEach
 
   toggle();
 });
+}
+
+window.initTeamshiftsRoleToggles = initTeamshiftsRoleToggles;
+initTeamshiftsRoleToggles(document);
