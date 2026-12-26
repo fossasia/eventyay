@@ -123,7 +123,7 @@ class ProfileForm(forms.ModelForm):
 
     class Meta:
         model = User
-        fields = ("email", "password")
+        fields = ("email",)
 
 
 class EventForm(forms.ModelForm):
