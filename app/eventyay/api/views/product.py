@@ -1,5 +1,5 @@
 import django_filters
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils.functional import cached_property
 from django_filters.rest_framework import DjangoFilterBackend, FilterSet
@@ -393,7 +393,10 @@ class QuestionViewSet(ConditionalListView, viewsets.ModelViewSet):
     write_permission = 'can_change_items'
 
     def get_queryset(self):
-        return self.request.event.questions.prefetch_related('options').all()
+        queryset = self.request.event.questions.prefetch_related('options')
+        if self.action == 'list':
+            queryset = queryset.prefetch_related(Prefetch('products', queryset=Product.objects.only('pk')))
+        return queryset
 
     def perform_create(self, serializer):
         serializer.save(event=self.request.event)
