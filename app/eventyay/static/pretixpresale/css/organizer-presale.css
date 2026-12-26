@@ -13,7 +13,7 @@ body.organizer-presale-page .presale-sticky-tabs-inner {
 
 body.organizer-presale-page .presale-tabs-scroll {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   flex: 1 1 auto;
   min-width: 0;
   gap: 0.25rem;
@@ -22,7 +22,7 @@ body.organizer-presale-page .presale-tabs-scroll {
 body.organizer-presale-page .presale-sticky-tabs a.header-tab {
   font-size: 1rem;
   font-weight: 500;
-  padding: 8px 10px 4px;
+  padding: 10px 12px;
   white-space: nowrap;
   color: var(--color-header-navigation);
   text-decoration: none;
@@ -87,11 +87,16 @@ body.organizer-presale-page h2.content-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 1.25rem 1.5rem;
   margin: 0 0 1.5rem;
   padding-bottom: 1.25rem;
   border-bottom: 1px solid var(--color-grey-light);
+}
+
+.organizer-list-header > h2.content-header {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .organizer-toggle-past-inline {
@@ -104,14 +109,19 @@ body.organizer-presale-page h2.content-header {
   align-items: center;
   justify-content: flex-end;
   gap: 0.625rem 0.875rem;
+  flex: 0 0 auto;
+  margin-left: auto;
 }
 
 .organizer-export-dropdown {
   position: relative;
 }
 
-.organizer-export-dropdown > summary {
+details.organizer-export-dropdown > summary {
   list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 .organizer-export-dropdown > summary::-webkit-details-marker {
@@ -171,6 +181,40 @@ body.organizer-presale-page #main-card .event-list > .row.hidden-xs {
 body.organizer-presale-page #main-card .event-list .row strong {
   font-size: 18px;
   font-weight: 600;
+}
+
+.organizer-event-list-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.organizer-event-list-logo {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.organizer-event-list-logo img {
+  max-width: 40px;
+  max-height: 40px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.organizer-event-list-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-decoration: none;
+  color: inherit;
+}
+
+.organizer-event-list-date {
+  font-size: 16px;
 }
 
 body.organizer-presale-page #main-card .event-list .row em {
@@ -410,6 +454,10 @@ body.organizer-presale-page #main-card .week-calendar a.event.over {
     gap: 0.75rem;
   }
 
+  .organizer-event-toolbar {
+    flex-basis: 100%;
+  }
+
   .organizer-toggle-past-inline {
     display: inline-block;
     margin: -10px 0;
@@ -419,8 +467,13 @@ body.organizer-presale-page #main-card .week-calendar a.event.over {
     line-height: 24px;
   }
 
-  .organizer-event-toolbar {
-    justify-content: flex-start;
+  details.organizer-export-dropdown > summary {
+    padding-left: 0;
+    padding-right: 0;
+    border: 0;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 24px;
   }
 
   body.organizer-presale-page #main-card .week-calendar {
