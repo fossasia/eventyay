@@ -52,7 +52,7 @@ class ReviewScoreSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
 class ReviewerSerializer(PretalxSerializer):
     class Meta:
         model = User
-        fields = ("code", "fullname", "email")
+        fields = ("code", "fullname")
 
 
 @register_serializer(versions=CURRENT_VERSIONS)
