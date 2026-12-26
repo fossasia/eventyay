@@ -51,10 +51,7 @@ td > .form-group > .checkbox {
   }
 
   .reorder-placeholder {
-    outline: 2px dashed $brand-primary;
-    outline-offset: -2px;
-    background: lighten($brand-primary, 43%);
-    opacity: .55;
+    background: #fafafa;
   }
 
   &[aria-busy] .dragsort-handle {
