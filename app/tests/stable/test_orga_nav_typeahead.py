@@ -699,3 +699,203 @@ def test_nav_typeahead_staff_query_count_constant_across_event_count(client, sta
     assert resp_large.status_code == 200
 
     assert len(large_ctx) == len(small_ctx)
+
+
+@pytest.mark.django_db
+def test_nav_typeahead_non_staff_query_count_constant_across_event_count(authenticated_client, user, organizer, event):
+    """Non-staff query count must stay constant as permitted event count grows."""
+    User = get_user_model()
+    assert not user.has_active_staff_session(authenticated_client.session.session_key)
+
+    with scope(event=event):
+        stype = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        allowed_track = Track.objects.create(event=event, name='NonStaff Allowed Track')
+        speaker = User.objects.create_user(
+            email='nonstaff-qcount-speaker@example.com',
+            password='pw',
+            fullname='NonStaffQCountSpeaker',
+        )
+        SpeakerProfile.objects.create(event=event, user=speaker)
+        sub = Submission.objects.create(
+            event=event,
+            submission_type=stype,
+            title='NonStaffQCountTalk',
+            track=allowed_track,
+        )
+        sub.speakers.add(speaker)
+
+    team = Team.objects.create(
+        organizer=organizer,
+        name='NonStaff QueryCount Team',
+        all_events=True,
+        can_change_submissions=True,
+    )
+    team.members.add(user)
+
+    url = reverse('orga:nav.typeahead')
+
+    with CaptureQueriesContext(connection) as small_ctx:
+        resp_small = authenticated_client.get(url, {'query': 'NonStaffQCount'})
+    assert resp_small.status_code == 200
+    small_results = resp_small.json()['results']
+    assert any('NonStaffQCountTalk' in r['name'] for r in small_results if r['type'] == 'submission')
+    assert any('NonStaffQCountSpeaker' in r['name'] for r in small_results if r['type'] == 'speaker')
+
+    for idx in range(10):
+        Event.objects.create(
+            organizer=organizer,
+            name=f'NonStaff Filler Event {idx}',
+            slug=f'nonstaff-filler-event-{idx}',
+            date_from=event.date_from,
+            date_to=event.date_to,
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email=f'nonstaff-filler-{idx}@example.com',
+        )
+
+    with CaptureQueriesContext(connection) as large_ctx:
+        resp_large = authenticated_client.get(url, {'query': 'NonStaffQCount'})
+    assert resp_large.status_code == 200
+    large_results = resp_large.json()['results']
+    assert any('NonStaffQCountTalk' in r['name'] for r in large_results if r['type'] == 'submission')
+    assert any('NonStaffQCountSpeaker' in r['name'] for r in large_results if r['type'] == 'speaker')
+
+    assert len(large_ctx) == len(small_ctx)
+
+
+@pytest.mark.django_db
+def test_nav_typeahead_non_staff_scoping_tracks_and_anonymity_matrix(authenticated_client, user, organizer, event):
+    """Verify batched non-staff queries preserve event scoping, track limits, and speaker anonymity."""
+    User = get_user_model()
+    other_organizer = Organizer.objects.create(name='Unpermitted Org', slug='unpermitted-org')
+
+    def make_event(org, slug, name):
+        return Event.objects.create(
+            organizer=org,
+            name=name,
+            slug=slug,
+            date_from=event.date_from,
+            date_to=event.date_to,
+            currency='USD',
+            locale='en',
+            is_public=True,
+            live=True,
+            email=f'{slug}@example.com',
+        )
+
+    event_other_no_tracks = make_event(organizer, 'ns-other-no-tracks', 'NS Other No Tracks')
+    event_hidden_speakers = make_event(organizer, 'ns-hidden-speakers', 'NS Hidden Speakers')
+    event_unpermitted = make_event(other_organizer, 'ns-unpermitted', 'NS Unpermitted Event')
+
+    # Event with allowed track, restricted track, and untracked submission.
+    with scope(event=event):
+        stype = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        allowed_track = Track.objects.create(event=event, name='Allowed')
+        restricted_track = Track.objects.create(event=event, name='Restricted')
+
+        spk_allowed = User.objects.create_user(
+            email='ns-spk-allowed@example.com', password='pw', fullname='NSMatrix Allowed Speaker'
+        )
+        spk_restricted = User.objects.create_user(
+            email='ns-spk-restricted@example.com', password='pw', fullname='NSMatrix Restricted Speaker'
+        )
+        spk_untracked = User.objects.create_user(
+            email='ns-spk-untracked@example.com', password='pw', fullname='NSMatrix Untracked Speaker'
+        )
+        SpeakerProfile.objects.create(event=event, user=spk_allowed)
+        SpeakerProfile.objects.create(event=event, user=spk_restricted)
+        SpeakerProfile.objects.create(event=event, user=spk_untracked)
+
+        sub_allowed = Submission.objects.create(
+            event=event, submission_type=stype, title='NSMatrix Allowed Talk', track=allowed_track
+        )
+        sub_allowed.speakers.add(spk_allowed)
+        sub_restricted = Submission.objects.create(
+            event=event, submission_type=stype, title='NSMatrix Restricted Talk', track=restricted_track
+        )
+        sub_restricted.speakers.add(spk_restricted)
+        sub_untracked = Submission.objects.create(
+            event=event, submission_type=stype, title='NSMatrix Untracked Talk', track=None
+        )
+        sub_untracked.speakers.add(spk_untracked)
+
+    # Team limited to allowed_track on `event` (also applies to event_other_no_tracks via all_events=True,
+    # where limit_tracks is non-empty and matches no tracks in that event).
+    track_limited_team = Team.objects.create(
+        organizer=organizer,
+        name='NS Track Limited Team',
+        all_events=True,
+        can_change_submissions=True,
+    )
+    track_limited_team.members.add(user)
+    with scope(event=event):
+        track_limited_team.limit_tracks.add(allowed_track)
+
+    # Second event with no matching tracks for track_limited_team.
+    with scope(event=event_other_no_tracks):
+        stype_other = SubmissionType.objects.create(event=event_other_no_tracks, name='Talk', default_duration=30)
+        spk_other = User.objects.create_user(
+            email='ns-spk-other@example.com', password='pw', fullname='NSMatrix OtherEvent Speaker'
+        )
+        SpeakerProfile.objects.create(event=event_other_no_tracks, user=spk_other)
+        sub_other = Submission.objects.create(
+            event=event_other_no_tracks, submission_type=stype_other, title='NSMatrix OtherEvent Talk'
+        )
+        sub_other.speakers.add(spk_other)
+
+    # Third event where the user's ONLY applicable team enforces speaker anonymity.
+    hidden_org = Organizer.objects.create(name='Hidden Speaker Org', slug='hidden-speaker-org')
+    event_hidden_speakers.organizer = hidden_org
+    event_hidden_speakers.save(update_fields=['organizer'])
+    with scope(event=event_hidden_speakers):
+        stype_hidden = SubmissionType.objects.create(event=event_hidden_speakers, name='Talk', default_duration=30)
+        spk_hidden = User.objects.create_user(
+            email='ns-spk-hidden@example.com', password='pw', fullname='NSMatrix Hidden Speaker'
+        )
+        SpeakerProfile.objects.create(event=event_hidden_speakers, user=spk_hidden)
+        sub_hidden = Submission.objects.create(
+            event=event_hidden_speakers, submission_type=stype_hidden, title='NSMatrix Hidden Talk'
+        )
+        sub_hidden.speakers.add(spk_hidden)
+    hidden_team = Team.objects.create(
+        organizer=hidden_org,
+        name='NS Hidden Team',
+        all_events=True,
+        can_change_submissions=True,
+        force_hide_speaker_names=True,
+    )
+    hidden_team.members.add(user)
+
+    # Fourth event under an organizer where the user has NO team access.
+    with scope(event=event_unpermitted):
+        stype_unperm = SubmissionType.objects.create(event=event_unpermitted, name='Talk', default_duration=30)
+        spk_unperm = User.objects.create_user(
+            email='ns-spk-unperm@example.com', password='pw', fullname='NSMatrix Unpermitted Speaker'
+        )
+        SpeakerProfile.objects.create(event=event_unpermitted, user=spk_unperm)
+        sub_unperm = Submission.objects.create(
+            event=event_unpermitted, submission_type=stype_unperm, title='NSMatrix Unpermitted Talk'
+        )
+        sub_unperm.speakers.add(spk_unperm)
+
+    response = authenticated_client.get(reverse('orga:nav.typeahead'), {'query': 'NSMatrix'})
+    assert response.status_code == 200
+    results = response.json()['results']
+    submission_names = [r['name'] for r in results if r['type'] == 'submission']
+    speaker_names = [r['name'] for r in results if r['type'] == 'speaker']
+
+    assert any('NSMatrix Allowed Talk' in name for name in submission_names)
+    assert any('NSMatrix Hidden Talk' in name for name in submission_names)
+    assert not any('NSMatrix Restricted Talk' in name for name in submission_names)
+    assert not any('NSMatrix Untracked Talk' in name for name in submission_names)
+    assert not any('NSMatrix OtherEvent Talk' in name for name in submission_names)
+    assert not any('NSMatrix Unpermitted Talk' in name for name in submission_names)
+
+    assert any('NSMatrix Allowed Speaker' in name for name in speaker_names)
+    assert not any('NSMatrix Restricted Speaker' in name for name in speaker_names)
+    assert not any('NSMatrix Untracked Speaker' in name for name in speaker_names)
+    assert not any('NSMatrix OtherEvent Speaker' in name for name in speaker_names)
+    assert not any('NSMatrix Hidden Speaker' in name for name in speaker_names)
+    assert not any('NSMatrix Unpermitted Speaker' in name for name in speaker_names)

@@ -9,8 +9,6 @@ from django.utils.translation import ngettext_lazy as _n
 from django_scopes import scopes_disabled
 
 from eventyay.base.models import Organizer, SpeakerProfile, Submission, Team, User
-from eventyay.talk_rules.orga import enforces_hide_speaker_names
-from eventyay.talk_rules.submission import speaker_profiles_for_user, submissions_for_user
 
 
 def serialize_user(user):
@@ -18,7 +16,7 @@ def serialize_user(user):
     return {
         'type': 'user',
         'name': str(user),
-        'url': base_path + '/orga/me',
+        'url': f'{base_path}/orga/me',
     }
 
 
@@ -121,26 +119,26 @@ def nav_typeahead(request):
             | Q(user__email__iexact=query)
             | Q(user__code__istartswith=query)
         )
+        applicable_teams = Team.objects.filter(
+            Q(all_events=True) | Q(all_events=False, limit_events=OuterRef('pk')),
+            Q(is_reviewer=True) | Q(can_change_submissions=True),
+            organizer=OuterRef('organizer'),
+            members=request.user,
+        )
+        visible_speaker_event_ids = (
+            full_events.annotate(
+                has_talk_team=Exists(applicable_teams),
+                has_non_hiding_team=Exists(applicable_teams.filter(force_hide_speaker_names=False)),
+            )
+            .filter(Q(has_talk_team=False) | Q(has_non_hiding_team=True))
+            .values('pk')
+        )
         if request.user.has_active_staff_session(request.session.session_key):
             qs_submissions = Submission.objects.filter(
                 submission_search_q,
                 event__in=full_events,
             ).order_by()
 
-            applicable_teams = Team.objects.filter(
-                Q(all_events=True) | Q(all_events=False, limit_events=OuterRef('pk')),
-                Q(is_reviewer=True) | Q(can_change_submissions=True),
-                organizer=OuterRef('organizer'),
-                members=request.user,
-            )
-            visible_speaker_event_ids = (
-                full_events.annotate(
-                    has_talk_team=Exists(applicable_teams),
-                    has_non_hiding_team=Exists(applicable_teams.filter(force_hide_speaker_names=False)),
-                )
-                .filter(Q(has_talk_team=False) | Q(has_non_hiding_team=True))
-                .values('pk')
-            )
             qs_speakers = (
                 SpeakerProfile.objects.filter(
                     speaker_search_q,
@@ -158,18 +156,45 @@ def nav_typeahead(request):
                 .order_by()
             )
         else:
-            for event in full_events:
-                event_submissions = submissions_for_user(event, request.user)
-                qs_submissions = qs_submissions | event_submissions.filter(submission_search_q).order_by()
-                if not enforces_hide_speaker_names(request.user, event):
-                    qs_speakers = (
-                        qs_speakers
-                        | speaker_profiles_for_user(event, request.user, submissions=event_submissions)
-                        .filter(speaker_search_q)
-                        .order_by()
+            submission_base_qs = Submission.objects.filter(event__in=full_events)
+            if not getattr(request.user, 'admin_mode_active', False):
+                # Batch talk-team and track-limit checks via correlated Exists so non-staff
+                # searches stay constant-query regardless of how many events the user can access.
+                submission_teams = Team.objects.filter(
+                    Q(all_events=True) | Q(all_events=False, limit_events=OuterRef('event_id')),
+                    Q(is_reviewer=True) | Q(can_change_submissions=True),
+                    organizer_id=OuterRef('event__organizer_id'),
+                    members=request.user,
+                )
+                submission_base_qs = submission_base_qs.annotate(
+                    has_talk_team=Exists(submission_teams),
+                    has_unlimited_team=Exists(submission_teams.filter(limit_tracks__isnull=True)),
+                    has_allowed_track=Exists(
+                        submission_teams.filter(
+                            limit_tracks=OuterRef('track_id'),
+                            limit_tracks__event_id=OuterRef('event_id'),
+                        )
+                    ),
+                ).filter(Q(has_talk_team=False) | Q(has_unlimited_team=True) | Q(has_allowed_track=True))
+
+            qs_submissions = submission_base_qs.filter(submission_search_q).order_by()
+            qs_speakers = (
+                SpeakerProfile.objects.filter(
+                    speaker_search_q,
+                    event_id__in=visible_speaker_event_ids,
+                )
+                .annotate(
+                    # Filter out profiles without a submission visible to this user.
+                    has_submission=Exists(
+                        submission_base_qs.filter(
+                            event_id=OuterRef('event_id'),
+                            speakers=OuterRef('user_id'),
+                        )
                     )
-            qs_submissions = qs_submissions.distinct().order_by()
-            qs_speakers = qs_speakers.distinct().order_by()
+                )
+                .filter(has_submission=True)
+                .order_by()
+            )
 
     qs_users = User.objects.none()
     if query and request.user.is_administrator:
@@ -190,9 +215,19 @@ def nav_typeahead(request):
             serialize_event(e)
             for e in qs_events.select_related('organizer')[offset : offset + (pagesize if query else 5)]
         ]
-        + [serialize_submission(e) for e in qs_submissions[offset : offset + (pagesize if query else 5)]]
+        + [
+            serialize_submission(e)
+            for e in qs_submissions.select_related('event', 'event__organizer')[
+                offset : offset + (pagesize if query else 5)
+            ]
+        ]
         + [serialize_admin_user(e) for e in qs_users[offset : offset + (pagesize if query else 5)]]
-        + [serialize_speaker(e) for e in qs_speakers[offset : offset + (pagesize if query else 5)]]
+        + [
+            serialize_speaker(e)
+            for e in qs_speakers.select_related('event', 'event__organizer', 'user')[
+                offset : offset + (pagesize if query else 5)
+            ]
+        ]
     )
 
     if show_user and organizer:
