@@ -56,6 +56,15 @@ def test_celery_task_routes_target_declared_queues():
     for task_pattern, route in settings.CELERY_TASK_ROUTES.items():
         assert route['queue'] in declared_queues, f'Route {task_pattern!r} targets undeclared queue {route["queue"]!r}'
 
+    for task_name in (
+        'eventyay.base.services.event_anonymization.anonymize_event',
+        'eventyay.base.services.anonymization_export.export_anonymization_data',
+    ):
+        routed = app.amqp.router.route({}, task_name)
+        queue = routed['queue']
+        queue_name = queue.name if hasattr(queue, 'name') else queue
+        assert queue_name == 'longrunning', f'Expected {task_name!r} to resolve to "longrunning", got {queue_name!r}'
+
 
 def test_compose_workers_cover_all_declared_queues():
     declared_queues = {q.name for q in settings.CELERY_TASK_QUEUES}
