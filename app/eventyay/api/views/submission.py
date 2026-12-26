@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 
 import jwt
 from django.db import IntegrityError
+from django.db.models import Prefetch
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
@@ -13,7 +14,7 @@ from django.utils.functional import cached_property
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 from django_filters import rest_framework as filters
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_flex_fields import FIELDS_PARAM, OMIT_PARAM, WILDCARD_VALUES, split_levels
 from rest_framework import serializers, status, viewsets
@@ -52,6 +53,7 @@ from eventyay.api.serializers.submission import (
 from eventyay.api.versions import LEGACY
 from eventyay.base.i18n import language
 from eventyay.base.models.auth import User
+from eventyay.base.models.review import Review
 from eventyay.base.models.submission import (
     Submission,
     SubmissionFavouriteDeprecated,
@@ -343,6 +345,19 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             return SubmissionOrgaSerializer
         return SubmissionSerializer
 
+    def list_fields(self) -> set[str]:
+        # Match flex-fields' repeated and bracketed parameters as well as comma-separated lists.
+        def values(name: str) -> list[str]:
+            params = self.request.query_params
+            items = params.getlist(name) or params.getlist(f'{name}[]')
+            return items[0].split(',') if len(items) == 1 else items
+
+        fields, _ = split_levels(values(FIELDS_PARAM))
+        omitted, nested_omits = split_levels(values(OMIT_PARAM))
+        if not fields or set(fields).intersection(WILDCARD_VALUES or ()):
+            fields = self.get_unversioned_serializer_class().Meta.fields
+        return set(fields) - (set(omitted) - nested_omits.keys())
+
     @cached_property
     def is_orga(self):
         if not self.event:
@@ -385,22 +400,6 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             get_request_team(self.request),
         )
 
-    def get_list_prefetches(self) -> list[str]:
-        # flex-fields' is_included() misses repeated parameters and treats omit=tags.color as omit=tags.
-        def field_levels(name: str):
-            params = self.request.query_params
-            values = params.getlist(name) or params.getlist(f'{name}[]')
-            return split_levels(values[0].split(',') if len(values) == 1 else values)
-
-        fields, _ = field_levels(FIELDS_PARAM)
-        omit, nested_omit = field_levels(OMIT_PARAM)
-        include_all = not fields or any(wildcard in fields for wildcard in WILDCARD_VALUES or ())
-        return [
-            name
-            for name in ('tags', 'resources')
-            if (include_all or name in fields) and (name not in omit or name in nested_omit)
-        ]
-
     def get_queryset(self):
         if self.api_version == LEGACY:  # pragma: no cover
             return self.get_legacy_queryset()
@@ -408,8 +407,19 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             # This is just during api doc creation
             return self.queryset
         queryset = self._visible_submissions().order_by('code')
+        if self.action == 'list':
+            fields = self.list_fields()
+            queryset = queryset.prefetch_related(*(name for name in ('tags', 'resources') if name in fields))
+            if self.is_orga and fields.intersection({'reviews', 'median_score', 'mean_score'}):
+                with scope(event=self.event):
+                    queryset = queryset.prefetch_related(
+                        Prefetch('reviews', queryset=Review.objects.only('submission_id', 'score'))
+                    )
+            if self.is_orga and 'assigned_reviewers' in fields:
+                queryset = queryset.prefetch_related(Prefetch('assigned_reviewers', queryset=User.objects.only('code')))
         expanded_fields = list(
             self.check_expanded_fields(
+                'speakers',
                 'speakers.user',
                 'answers.question',
                 'answers.question.tracks',
@@ -418,11 +428,14 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
                 'answers',
             )
         )
-        if self.action == 'list':
-            queryset = queryset.prefetch_related(*self.get_list_prefetches())
-        else:
+        if self.action != 'list':
             expanded_fields.extend(self.check_expanded_fields('resources'))
-        return prefetch_submission_relations(queryset, self.event, expanded_fields)
+        return prefetch_submission_relations(
+            queryset,
+            self.event,
+            expanded_fields,
+            speaker_codes_only=self.action == 'list' and 'speakers' not in expanded_fields,
+        )
 
     def perform_destroy(self, request, *args, **kwargs):
         self.get_object().remove(force=True, person=self.request.user)
