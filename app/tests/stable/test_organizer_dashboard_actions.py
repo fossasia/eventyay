@@ -10,12 +10,15 @@ from django.urls import reverse
 from django.utils import timezone
 from django_scopes import scope, scopes_disabled
 
+from eventyay.api.serializers.schedule import TalkSlotSerializer
 from eventyay.base.models import (
     Event,
     Order,
     ReviewPhase,
+    Room,
     Submission,
     SubmissionStates,
+    TalkSlot,
     Team,
     Track,
     User,
@@ -57,6 +60,7 @@ def _cards_by_title(html: str) -> dict[str, dict]:
         cards[article.select_one('.od-action-title').get_text(strip=True)] = {
             'count': int(article.select_one('.od-action-count').get_text(strip=True)),
             'cta_url': btn_el['href'] if btn_el else '',
+            'empty_footer': article.select_one('.od-action-hint[aria-hidden=true]') is not None,
             'events': [
                 {
                     'name': li.select_one('.od-action-event-link').get_text(strip=True),
@@ -133,6 +137,7 @@ def test_multiple_events_show_per_event_counts_and_disappear_on_resolution(
     approval_card = _dashboard_cards(organizer_client, organizer)['Orders need approval']
     assert approval_card['count'] == 3
     assert approval_card['cta_url'] == ''
+    assert approval_card['empty_footer']  # Multi-event cards have no misleading aggregate CTA.
     assert [(item['name'], item['meta']) for item in approval_card['events']] == [
         ('WikiConference', '2 pending orders'),
         ('Wikimania 2027', '1 pending order'),
@@ -177,6 +182,12 @@ def test_review_card_destinations_match_counts_for_split_manager_and_reviewer_tr
             submit('Managed Track A Proposal', track_a)
             submit('Assigned Track B Proposal', track_b).assigned_reviewers.add(user)
             submit('Unassigned Track B Proposal', track_b)
+            accepted_a = submit('Accepted Track A Proposal', track_a)
+            accepted_a.state = SubmissionStates.ACCEPTED
+            accepted_a.save(update_fields=['state'])
+            accepted_b = submit('Accepted Track B Proposal', track_b)
+            accepted_b.state = SubmissionStates.ACCEPTED
+            accepted_b.save(update_fields=['state'])
 
         manager_team = Team.objects.create(
             organizer=organizer, name='Track A Managers', all_events=False, can_change_submissions=True
@@ -190,6 +201,17 @@ def test_review_card_destinations_match_counts_for_split_manager_and_reviewer_tr
             team.members.add(user)
 
     client.force_login(user)
+
+    confirmation = _dashboard_cards(client, organizer)['Sessions requiring confirmation']
+    assert confirmation['cta_url'] == f'{event.orga_urls.submissions}?state=accepted&manager_scope=1'
+    response = client.get(confirmation['cta_url'])
+    assert response.status_code == 200
+    assert {submission.pk for submission in response.context['submissions']} == {accepted_a.pk}
+    assert confirmation['count'] == len(response.context['submissions']) == 1
+    assert BeautifulSoup(response.content, 'html.parser').select_one('input[name=manager_scope][value="1"]')
+    ordinary = client.get(f'{event.orga_urls.submissions}?state=accepted')
+    assert ordinary.status_code == 200
+    assert {submission.pk for submission in ordinary.context['submissions']} == {accepted_a.pk, accepted_b.pk}
 
     def card_and_listing():
         card = _dashboard_cards(client, organizer)['Proposals requiring review']
@@ -221,3 +243,40 @@ def test_review_card_destinations_match_counts_for_split_manager_and_reviewer_tr
     assert card['cta_url'] == f'{event.orga_urls.submissions}?state=submitted&unreviewed=1'
     assert card['count'] == len(listed) == 1
     assert listed == {'Managed Track A Proposal'}
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
+def test_unscheduled_card_disappears_after_placing_hidden_copied_wip_slot(
+    organizer_client, organizer, event, team, user
+):
+    with scope(event=event):
+        event.build_initial_data()
+        team.can_change_submissions = True
+        team.save()
+        submission = Submission.objects.create(
+            event=event,
+            title='Unplaced confirmed session',
+            state=SubmissionStates.CONFIRMED,
+            submission_type=event.cfp.default_type,
+            content_locale='en',
+        )
+        submission.update_talk_slots()
+        assert event.wip_schedule.talks.filter(submission=submission, start__isnull=True).count() == 1
+        event.release_schedule('v1', user=user, notify_speakers=False)
+        copied = TalkSlot.objects.get(schedule=event.wip_schedule, submission=submission)
+        assert copied.is_visible is False
+        room = Room.objects.create(event=event, name='Main Hall')
+
+    card = _dashboard_cards(organizer_client, organizer)['Unscheduled sessions']
+    assert card['count'] == 1
+    assert card['cta_url'] == str(event.orga_urls.schedule)
+
+    with scope(event=event):
+        # Use the same serializer as the schedule editor to place the copied slot.
+        placed = TalkSlotSerializer().update(copied, {'room': room, 'start': event.date_from})
+        assert placed.is_visible is False
+        assert placed.start == event.date_from
+        assert placed.room_id == room.pk
+
+    assert 'Unscheduled sessions' not in _dashboard_cards(organizer_client, organizer)

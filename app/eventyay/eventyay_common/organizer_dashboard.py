@@ -569,19 +569,18 @@ def build_event_action_cards(
                         wip_schedule_ids_by_event.setdefault(eid, sched_id)
 
                     wip_schedule_ids = list(wip_schedule_ids_by_event.values())
-                    has_visible_slot = TalkSlot.objects.filter(
+                    wip_slots = TalkSlot.objects.filter(
                         schedule_id__in=wip_schedule_ids,
                         schedule__event_id=OuterRef('event_id'),
-                        is_visible=True,
                         submission_id=OuterRef('pk'),
                     )
-                    has_unplaced_slot = has_visible_slot.filter(
+                    has_unplaced_slot = wip_slots.filter(
                         Q(start__isnull=True) | Q(room__isnull=True)
                     )
                     for row in (
                         Submission.objects.filter(state=SubmissionStates.CONFIRMED)
                         .filter(sched_q)
-                        .filter(Exists(has_unplaced_slot) | ~Exists(has_visible_slot))
+                        .filter(Exists(has_unplaced_slot) | ~Exists(wip_slots))
                         .values('event_id')
                         .annotate(total=Count('pk'))
                     ):
@@ -715,7 +714,7 @@ def build_event_action_cards(
             tone='danger',
             counts_by_event=unconfirmed_counts,
             events_by_id=events_by_id,
-            url_builder=lambda e: f'{e.orga_urls.submissions}?state=accepted',
+            url_builder=lambda e: f'{e.orga_urls.submissions}?state=accepted&manager_scope=1',
             item_label_builder=lambda c: ngettext(
                 '%(count)d unconfirmed', '%(count)d unconfirmed', c
             )

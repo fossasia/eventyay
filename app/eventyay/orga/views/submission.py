@@ -1235,14 +1235,14 @@ class BaseSubmissionList(Sortable, ReviewerSubmissionFilter, PaginationMixin, Li
         # If somebody has *only* reviewer permissions for this event, they can only
         # see the proposals they can review.
         qs = super().get_queryset(for_review=for_review, include_deleted=True).order_by('-id')
+        unreviewed = self.request.GET.get('unreviewed') == '1'
+        if unreviewed or self.request.GET.get('manager_scope') == '1':
+            qs = apply_track_limit(qs, self.request.event, self.request.user, managers_only=True)
+        if unreviewed:
+            qs = qs.filter(reviews__isnull=True)
         if not self.filter_form.is_valid():
             return qs.exclude(state=SubmissionStates.DELETED)
-        qs = self.filter_form.filter_queryset(qs)
-        if self.request.GET.get('unreviewed') == '1':
-            qs = apply_track_limit(
-                qs.filter(reviews__isnull=True), self.request.event, self.request.user, managers_only=True
-            )
-        return qs
+        return self.filter_form.filter_queryset(qs)
 
     def get_queryset(self):
         return self.sort_queryset(self._get_base_queryset()).distinct()
