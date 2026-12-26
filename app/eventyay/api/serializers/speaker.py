@@ -63,7 +63,7 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             is_public_view and not self.event.cfp.public_avatar
         )
         if avatar_hidden:
-            self.fields.pop('avatar_url')
+            self.fields.pop('avatar_url', None)
         if is_public_view and not self.event.cfp.public_biography:
             self.fields.pop('biography', None)
         if not self.event.cfp.request_job_title or (
