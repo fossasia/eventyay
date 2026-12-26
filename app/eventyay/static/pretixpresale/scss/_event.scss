@@ -291,7 +291,8 @@
     font-weight: normal;
     color: $text-muted;
     color: var(--color-text-muted, #{$text-muted});
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .variation-sales-date--active {
@@ -369,8 +370,13 @@
     }
 
     .product-row.variation-compact .price .variation-price-inline {
-        flex-wrap: wrap;
+        flex-direction: column;
+        align-items: flex-end;
         white-space: normal;
+    }
+
+    .product-row.variation-compact .price del {
+        margin-right: 0;
     }
 }
 

@@ -19,7 +19,12 @@ from eventyay.base.models import (
     ProductCategory,
     ProductVariation,
     Quota,
+    SeatCategoryMapping,
+    SeatingPlan,
+    SubEvent,
+    SubEventProductVariation,
     TaxRule,
+    Voucher,
 )
 from eventyay.base.services.cart import CartError, CartManager
 from eventyay.base.services.quotas import QuotaAvailability
@@ -948,3 +953,427 @@ def test_variation_sales_date_localization_and_year():
         assert format_variation_sales_date(dt_next_year_midnight, tz, until=True, include_year=True) == '13. Februar 2027'
     with translation.override('es'):
         assert format_variation_sales_date(dt, tz) == '13 de febrero, 18:00'
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('max_usages', [1, 3])
+def test_voucher_page_variant_display_matches_ticket_page(
+    client, event, variation_cart_setup, max_usages
+):
+    """Voucher redemption renders active, upcoming, and ended variants identically to the main ticket page."""
+    with scope(organizer=event.organizer, event=event):
+        event.settings.set('timezone', 'Europe/Berlin')
+        tz = ZoneInfo('Europe/Berlin')
+        past_until = (now().astimezone(tz) - timedelta(days=5)).replace(
+            hour=23, minute=59, second=0, microsecond=0
+        )
+        regular_until = (now().astimezone(tz) + timedelta(days=40)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        late_from = regular_until
+
+        shirt = variation_cart_setup.shirt
+        shirt.name = 'Conference ticket'
+        shirt.save(update_fields=['name'])
+
+        ended_var = ProductVariation.objects.create(
+            product=shirt,
+            value='Early Bird',
+            default_price=Decimal('80.00'),
+            position=0,
+            available_until=past_until,
+        )
+        regular_var = variation_cart_setup.shirt_red
+        regular_var.value = 'Regular'
+        regular_var.default_price = Decimal('100.00')
+        regular_var.position = 1
+        regular_var.available_from = now() - timedelta(days=1)
+        regular_var.available_until = regular_until
+        regular_var.description = 'Active regular ticket details'
+        regular_var.save()
+
+        late_var = variation_cart_setup.shirt_blue
+        late_var.value = 'Late'
+        late_var.default_price = Decimal('150.00')
+        late_var.position = 2
+        late_var.available_from = late_from
+        late_var.available_until = None
+        late_var.description = 'Upcoming late ticket details'
+        late_var.save()
+
+        quota = Quota.objects.create(event=event, name='Conference', size=20)
+        quota.products.add(shirt)
+        quota.variations.add(ended_var, regular_var, late_var)
+
+        voucher = Voucher.objects.create(
+            event=event,
+            code=f'CONF2PCT{max_usages}',
+            product=shirt,
+            price_mode='percent',
+            value=Decimal('2.00'),
+            max_usages=max_usages,
+        )
+
+    main_resp = client.get(f'/{event.organizer.slug}/{event.slug}/', secure=True)
+    assert main_resp.status_code == 200
+    main_soup = BeautifulSoup(main_resp.content, 'html.parser')
+
+    voucher_resp = client.get(
+        f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher.code}',
+        secure=True,
+    )
+    assert voucher_resp.status_code == 200
+    soup = BeautifulSoup(voucher_resp.content, 'html.parser')
+
+    wrapper = soup.select_one(f'#item-{shirt.pk}')
+    assert wrapper is not None
+    assert wrapper.name == 'div'
+    assert 'item-with-variations--permanent' in wrapper.get('class', [])
+    assert wrapper.select_one('.variation-toggle') is None
+    assert wrapper.select_one('.headline > .price') is None
+
+    assert _compact_row_by_name(soup, 'Early Bird') is None
+
+    main_regular = _compact_row_by_name(main_soup, 'Regular')
+    main_late = _compact_row_by_name(main_soup, 'Late')
+    regular_row = _compact_row_by_name(soup, 'Regular')
+    late_row = _compact_row_by_name(soup, 'Late')
+    assert regular_row is not None
+    assert late_row is not None
+
+    assert _row_sales_label(regular_row) == _row_sales_label(main_regular)
+    assert _row_sales_label(regular_row).startswith('On sale until ')
+    assert regular_row.select_one('.variation-sales-date--active') is not None
+    assert 'variation-active' in regular_row.get('class', [])
+    assert 'Active regular ticket details' in regular_row.get_text()
+    assert regular_row.select_one('.price del') is not None
+    assert '100.00' in regular_row.select_one('.price del').get_text()
+    assert regular_row.select_one('.price ins') is not None
+    assert '98.00' in regular_row.select_one('.price ins').get_text()
+    assert regular_row.select_one('.price small') is not None
+
+    assert _row_sales_label(late_row) == _row_sales_label(main_late)
+    assert _row_sales_label(late_row).startswith('From ')
+    assert 'variation-upcoming' in late_row.get('class', [])
+    assert 'Upcoming late ticket details' not in late_row.get_text()
+    assert late_row.select_one('.price del') is None
+    assert late_row.select_one('.price ins') is None
+    assert '147.00' in late_row.select_one('.price').get_text()
+    assert late_row.select_one('.price small') is None
+    assert late_row.select('input') == []
+
+    # Check the sale period while both the voucher and the shared quota are still available.
+    bad_resp = client.post(
+        f'/{event.organizer.slug}/{event.slug}/cart/add',
+        {
+            '_voucher_code': voucher.code,
+            f'variation_{shirt.pk}_{late_var.pk}': '1',
+        },
+        follow=True,
+        secure=True,
+    )
+    assert bad_resp.status_code == 200
+    cart_id = client.session[f'current_cart_event_{event.pk}']
+    with scope(organizer=event.organizer, event=event):
+        assert not CartPosition.objects.filter(
+            cart_id=cart_id, event=event, variation_id=late_var.pk
+        ).exists()
+
+    if max_usages == 1:
+        radio = regular_row.select_one('input[type="radio"][name="_voucher_product"]')
+        assert radio is not None
+        assert radio.get('value') == f'variation_{shirt.pk}_{regular_var.pk}'
+        assert radio.has_attr('checked')
+        post_data = {
+            '_voucher_code': voucher.code,
+            '_voucher_product': radio['value'],
+        }
+    else:
+        qty = regular_row.select_one(f'input[type="number"][name="variation_{shirt.pk}_{regular_var.pk}"]')
+        assert qty is not None
+        assert qty.get('value') == '1'
+        assert int(qty.get('max')) > 0
+        post_data = {
+            '_voucher_code': voucher.code,
+            f'variation_{shirt.pk}_{regular_var.pk}': '2',
+        }
+
+    add_resp = client.post(
+        f'/{event.organizer.slug}/{event.slug}/cart/add',
+        post_data,
+        follow=True,
+        secure=True,
+    )
+    assert add_resp.status_code == 200
+    with scope(organizer=event.organizer, event=event):
+        positions = list(CartPosition.objects.filter(cart_id=cart_id, event=event))
+        expected_count = 1 if max_usages == 1 else 2
+        assert len(positions) == expected_count
+        assert all(p.variation_id == regular_var.pk for p in positions)
+        assert all(p.voucher_id == voucher.pk for p in positions)
+        assert all(p.price == Decimal('98.00') for p in positions)
+
+
+@pytest.mark.django_db
+def test_voucher_page_no_sale_dates_single_variant_and_quota_bypass(
+    client, event, variation_cart_setup
+):
+    """Variants without dates keep today's display; single-variant and quota-bypass vouchers respect sale state."""
+    with scope(organizer=event.organizer, event=event):
+        shirt = variation_cart_setup.shirt
+        red = variation_cart_setup.shirt_red
+        blue = variation_cart_setup.shirt_blue
+        voucher_all = Voucher.objects.create(
+            event=event,
+            code='NODATES10',
+            product=shirt,
+            price_mode='percent',
+            value=Decimal('10.00'),
+        )
+
+    resp = client.get(
+        f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher_all.code}',
+        secure=True,
+    )
+    assert resp.status_code == 200
+    soup = BeautifulSoup(resp.content, 'html.parser')
+    red_row = _compact_row_by_name(soup, 'Red')
+    blue_row = _compact_row_by_name(soup, 'Blue')
+    assert red_row is not None and blue_row is not None
+    assert _row_sales_label(red_row) == ''
+    assert _row_sales_label(blue_row) == ''
+    assert '14.00' in red_row.select_one('.price del').get_text()
+    assert '12.60' in red_row.select_one('.price ins').get_text()
+    assert red_row.select_one('input[type="radio"][name="_voucher_product"]') is not None
+    assert not red_row.select_one('input[type="radio"]').has_attr('checked')
+
+    # Single-variant voucher limited to Red hides Blue and pre-checks Red
+    with scope(organizer=event.organizer, event=event):
+        voucher_one = Voucher.objects.create(
+            event=event,
+            code='ONLYRED',
+            product=shirt,
+            variation=red,
+            price_mode='percent',
+            value=Decimal('10.00'),
+        )
+    resp_one = client.get(
+        f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher_one.code}',
+        secure=True,
+    )
+    assert resp_one.status_code == 200
+    soup_one = BeautifulSoup(resp_one.content, 'html.parser')
+    assert _compact_row_by_name(soup_one, 'Red') is not None
+    assert _compact_row_by_name(soup_one, 'Blue') is None
+    assert soup_one.select_one('input[type="radio"][name="_voucher_product"]').has_attr('checked')
+
+    # Quota-bypass voucher still keeps upcoming variant unbuyable while allowing sold-out active variant
+    with scope(organizer=event.organizer, event=event):
+        for quota in Quota.objects.filter(event=event, variations=red):
+            quota.size = 0
+            quota.save(update_fields=['size'])
+        blue.available_from = now() + timedelta(days=5)
+        blue.save(update_fields=['available_from'])
+        voucher_bypass = Voucher.objects.create(
+            event=event,
+            code='BYPASSQ',
+            product=shirt,
+            price_mode='percent',
+            value=Decimal('10.00'),
+            allow_ignore_quota=True,
+        )
+    resp_bypass = client.get(
+        f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher_bypass.code}',
+        secure=True,
+    )
+    assert resp_bypass.status_code == 200
+    soup_bypass = BeautifulSoup(resp_bypass.content, 'html.parser')
+    bypass_red = _compact_row_by_name(soup_bypass, 'Red')
+    bypass_blue = _compact_row_by_name(soup_bypass, 'Blue')
+    assert bypass_red is not None and bypass_red.select_one('input[type="radio"]') is not None
+    assert bypass_blue is not None and bypass_blue.select('input') == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(('capacity', 'status'), [(0, 'SOLD OUT'), (1, 'Reserved')])
+def test_voucher_page_omits_waiting_list(client, event, variation_cart_setup, capacity, status):
+    """Joining the waiting list would lose the original voucher's discount."""
+    with scope(organizer=event.organizer, event=event):
+        event.settings.waiting_list_enabled = True
+        quota = event.quotas.get(name='All')
+        quota.products.update(require_voucher=True, allow_waitinglist=True)
+        quota.size = capacity
+        quota.save(update_fields=['size'])
+        if capacity:
+            CartPosition.objects.create(
+                event=event,
+                product=variation_cart_setup.ticket,
+                price=variation_cart_setup.ticket.default_price,
+                cart_id='other-cart',
+                expires=now() + timedelta(minutes=10),
+            )
+        voucher = Voucher.objects.create(event=event, quota=quota, price_mode='percent', value=Decimal('2.00'))
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher.code}', secure=True)
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert status in soup.select_one('.availability-box:not(.availability-box--compact)').get_text()
+    assert status in soup.select_one('.availability-box--compact').get_text()
+    assert soup.select_one('a[href*="/waitinglist"]') is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('use_quota', [False, True])
+def test_voucher_preselects_only_eligible_variant(client, event, variation_cart_setup, use_quota):
+    with scope(organizer=event.organizer, event=event):
+        shirt = variation_cart_setup.shirt
+        red = variation_cart_setup.shirt_red
+        if use_quota:
+            # A quota takes precedence over any leftover variation limits, just as in the cart.
+            quota = Quota.objects.create(event=event, name='Red only', size=5)
+            quota.products.add(shirt)
+            quota.variations.add(red)
+            voucher = Voucher.objects.create(event=event, quota=quota)
+            vip = ProductVariation.objects.create(product=variation_cart_setup.ticket, value='VIP')
+            voucher.limit_variations.add(vip)
+        else:
+            voucher = Voucher.objects.create(event=event)
+            voucher.limit_products.add(shirt)
+            voucher.limit_variations.add(red)
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher.code}', secure=True)
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert _compact_row_by_name(soup, 'Blue') is None
+    red_row = _compact_row_by_name(soup, 'Red')
+    assert red_row is not None
+    assert red_row.select_one('input[type="radio"][checked]') is not None
+
+
+@pytest.mark.django_db
+def test_voucher_quota_excludes_only_active_variant(client, event, variation_cart_setup):
+    with scope(organizer=event.organizer, event=event):
+        blue = variation_cart_setup.shirt_blue
+        blue.available_from = now() + timedelta(days=5)
+        blue.save(update_fields=['available_from'])
+        quota = Quota.objects.create(event=event, name='Blue only', size=5)
+        quota.products.add(variation_cart_setup.shirt)
+        quota.variations.add(blue)
+        voucher = Voucher.objects.create(event=event, code='BLUEONLY', quota=quota)
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher.code}', secure=True)
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert _compact_row_by_name(soup, 'Red') is None
+    assert _compact_row_by_name(soup, 'Blue') is not None
+    assert soup.select_one('#btn-add-to-cart') is None
+
+
+@pytest.mark.django_db
+def test_voucher_page_multidate_subevent_allfree_and_seating(client, event, variation_cart_setup):
+    """Multi-date subevent pricing, allfree CTA calculation, and seat selection work on voucher redemption."""
+    with scope(organizer=event.organizer, event=event):
+        event.has_subevents = True
+        event.save(update_fields=['has_subevents'])
+        subevent = SubEvent.objects.create(
+            event=event,
+            name='Day 1',
+            date_from=now() + timedelta(days=10),
+            active=True,
+        )
+        shirt = variation_cart_setup.shirt
+        red = variation_cart_setup.shirt_red
+        blue = variation_cart_setup.shirt_blue
+        red.available_until = now() + timedelta(days=5)
+        red.save(update_fields=['available_until'])
+        blue.available_from = now() + timedelta(days=6)
+        blue.save(update_fields=['available_from'])
+
+        se_quota = Quota.objects.create(event=event, subevent=subevent, name='Day 1 Quota', size=10)
+        se_quota.products.add(shirt)
+        se_quota.variations.add(red, blue)
+        SubEventProductVariation.objects.create(subevent=subevent, variation=red, price=Decimal('50.00'))
+        SubEventProductVariation.objects.create(subevent=subevent, variation=blue, price=Decimal('80.00'))
+
+        voucher = Voucher.objects.create(
+            event=event,
+            code='SUB100FREE',
+            product=shirt,
+            subevent=subevent,
+            price_mode='percent',
+            value=Decimal('100.00'),
+        )
+
+    resp = client.get(
+        f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher.code}&subevent={subevent.pk}',
+        secure=True,
+    )
+    assert resp.status_code == 200
+    soup = BeautifulSoup(resp.content, 'html.parser')
+    red_row = _compact_row_by_name(soup, 'Red')
+    blue_row = _compact_row_by_name(soup, 'Blue')
+    assert red_row is not None and blue_row is not None
+    assert _row_sales_label(red_row).startswith('On sale until ')
+    assert '50.00' in red_row.select_one('.price del').get_text()
+    assert 'FREE' in red_row.select_one('.price ins').get_text()
+    assert _row_sales_label(blue_row).startswith('From ')
+    assert blue_row.select_one('.price del') is None
+    assert 'FREE' in blue_row.select_one('.price').get_text()
+    assert blue_row.select('input') == []
+    assert resp.context['allfree'] is True
+
+    # Voucher limited to upcoming paid variant: allfree is False and submit button is hidden
+    with scope(organizer=event.organizer, event=event):
+        voucher_upcoming = Voucher.objects.create(
+            event=event,
+            code='UPCOMINGONLY',
+            product=shirt,
+            variation=blue,
+            subevent=subevent,
+            price_mode='percent',
+            value=Decimal('10.00'),
+        )
+    resp_upcoming = client.get(
+        f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher_upcoming.code}&subevent={subevent.pk}',
+        secure=True,
+    )
+    assert resp_upcoming.status_code == 200
+    soup_upcoming = BeautifulSoup(resp_upcoming.content, 'html.parser')
+    assert resp_upcoming.context['allfree'] is False
+    assert soup_upcoming.select_one('#btn-add-to-cart') is None
+
+    # Seating plan voucher keeps has-seating and #btn-add-to-cart even when non-seated products list is empty
+    with scope(organizer=event.organizer, event=event):
+        plan = SeatingPlan.objects.create(
+            organizer=event.organizer,
+            name='Main Hall',
+            layout='{"name": "Main Hall", "categories": [{"name": "Stalls"}], "zones": []}',
+        )
+        subevent.seating_plan = plan
+        subevent.save(update_fields=['seating_plan'])
+        event.settings.set('seating_choice', True)
+        seated_ticket = Product.objects.create(
+            event=event, name='Seated Pass', default_price=Decimal('40.00'), active=True
+        )
+        seated_quota = Quota.objects.create(event=event, subevent=subevent, name='Seated', size=10)
+        seated_quota.products.add(seated_ticket)
+        SeatCategoryMapping.objects.create(
+            event=event, subevent=subevent, layout_category='Stalls', product=seated_ticket
+        )
+        voucher_seat = Voucher.objects.create(
+            event=event,
+            code='SEATVOUCHER',
+            product=seated_ticket,
+            subevent=subevent,
+            price_mode='percent',
+            value=Decimal('10.00'),
+        )
+    resp_seat = client.get(
+        f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher_seat.code}&subevent={subevent.pk}',
+        secure=True,
+    )
+    assert resp_seat.status_code == 200
+    soup_seat = BeautifulSoup(resp_seat.content, 'html.parser')
+    assert resp_seat.context['seating_available'] is True
+    assert soup_seat.select_one('form.has-seating') is not None
+    assert soup_seat.select_one('#btn-add-to-cart') is not None
