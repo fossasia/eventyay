@@ -17,7 +17,7 @@ LOGGER = logging.getLogger(__name__)
 @app.task(name='pretalx.agenda.export_schedule_html')
 def export_schedule_html(*, event_id: int, make_zip=True):
     with scopes_disabled():
-        event = Event.objects.prefetch_related('submissions').filter(pk=event_id).first()
+        event = Event.objects.filter(pk=event_id).first()
     if not event:
         LOGGER.error('Could not find Event ID %s for export.', event_id)
         return
