@@ -16,8 +16,8 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.template.loader import render_to_string
-from django.test import RequestFactory
-from django.utils import timezone
+from django.test import RequestFactory, override_settings
+from django.utils import timezone, translation
 from django_scopes import scope, scopes_disabled
 from kombu.exceptions import OperationalError
 from PIL import Image
@@ -112,7 +112,9 @@ def released_schedule(event, speaker):
             'room': room,
         }
         TalkSlot.objects.update_or_create(submission=submission, schedule=event.wip_schedule, defaults=slot)
-        event.release_schedule('v1')
+        # This English-only fixture can skip warming schedule caches for other locales.
+        with override_settings(LANGUAGES=[('en', 'English')]), translation.override('en'):
+            event.release_schedule('v1')
         TalkSlot.objects.update_or_create(submission=submission, schedule=event.current_schedule, defaults=slot)
         return event.current_schedule
 
