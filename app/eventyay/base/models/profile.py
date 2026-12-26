@@ -3,11 +3,13 @@ import re
 from functools import partial
 from pathlib import Path
 
+from django.core.exceptions import SuspiciousFileOperation, ValidationError
 from django.core.files import File
 from django.db import DatabaseError, models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.utils.functional import cached_property
+from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope, scopes_disabled
 
@@ -17,6 +19,7 @@ from eventyay.common.social_links import SOCIAL_LINK_CHOICES, get_social_link_sp
 from eventyay.common.text.path import path_with_hash
 from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import EventUrls
+from eventyay.person.photos import prepare_speaker_photo
 from eventyay.talk_rules.agenda import can_view_schedule, is_speaker_viewable
 from eventyay.talk_rules.orga import (
     can_view_speaker_names,
@@ -139,6 +142,7 @@ class SpeakerProfile(PretalxModel):
         toggle_arrived = '{self.event.orga_urls.speakers}{self.user.code}/toggle-arrived'
         toggle_featured = '{self.event.orga_urls.speakers}{self.user.code}/toggle-featured'
         voucher_cancel = '{base}voucher/cancel'
+        remove_details = '{base}remove-details'
 
     def save(self, *args, **kwargs):
         copy_photo = self._state.adding and self.user_id and not self.removed_at
@@ -155,6 +159,81 @@ class SpeakerProfile(PretalxModel):
                     self.copy_photo_from_user(source_name, source_field_name)
 
                 transaction.on_commit(copy_initial_photo, robust=True)
+
+    def remove_event_details(self, *, actor) -> bool:
+        """Clear this event's profiles; leave the account and session links intact."""
+        from eventyay.base.models import Answer, Availability, TalkQuestionTarget, User
+
+        with transaction.atomic(), scope(event=self.event):
+            if self.user_id is not None:
+                User.objects.select_for_update().filter(pk=self.user_id).first()
+            profiles = list(
+                SpeakerProfile.objects.select_for_update()
+                .filter(event=self.event, user_id=self.user_id)
+                .order_by('pk')
+            )
+            if self.user_id is None or not any(profile.removed_at is None for profile in profiles):
+                return False
+
+            removed_at = now()
+            for profile in profiles:
+                _delete_files_after_commit(getattr(profile, name) for name in SPEAKER_PHOTO_FIELDS)
+                fields = (
+                    'display_name', 'biography', 'job_title', 'organization',
+                    'photo_source', 'photo_license', *SPEAKER_PHOTO_FIELDS,
+                )
+                for name in fields:
+                    setattr(profile, name, None)
+                profile.is_featured = False
+                profile.removed_at = profile.removed_at or removed_at
+                profile.social_links.all().delete()
+                profile.save(update_fields=[*fields, 'is_featured', 'removed_at'])
+
+            Availability.objects.filter(event=self.event, person__in=profiles).delete()
+            answers = Answer.objects.filter(
+                question__event=self.event, question__target=TalkQuestionTarget.SPEAKER, person_id=self.user_id,
+            )
+            _delete_files_after_commit(answer.answer_file for answer in answers.only('answer_file'))
+            answers.delete()
+            profiles[-1].log_action('.remove_details', person=actor, orga=True)
+        return True
+
+    def delete_event_profile(self, *, actor) -> bool:
+        """Delete this speaker's event profile when they have no sessions at this event."""
+        from eventyay.base.models import Answer, Submission, TalkQuestionTarget, User
+
+        if self.user_id is None:
+            return False
+        with transaction.atomic(), scope(event=self.event):
+            # Lock User before SpeakerProfile (same order as Submission.add_speaker)
+            # so concurrent speaker additions cannot link a session without a profile.
+            User.objects.select_for_update().filter(pk=self.user_id).first()
+            profiles = list(
+                SpeakerProfile.objects.select_for_update()
+                .filter(event=self.event, user_id=self.user_id)
+                .order_by('pk')
+            )
+            if not profiles or Submission.all_objects.filter(event=self.event, speakers=self.user_id).exists():
+                return False
+
+            answers = Answer.objects.filter(
+                question__event=self.event,
+                question__target=TalkQuestionTarget.SPEAKER,
+                person_id=self.user_id,
+            )
+            _delete_files_after_commit(answer.answer_file for answer in answers.only('answer_file'))
+            answers.delete()
+
+            speaker_name = profiles[-1].get_display_name()
+            for profile in profiles:
+                profile.delete()
+            self.event.log_action(
+                'eventyay.speaker.delete',
+                data={'name': speaker_name, 'user_id': self.user_id},
+                person=actor,
+                orga=True,
+            )
+        return True
 
     def default_photo_source(self) -> tuple[str | None, str | None]:
         """Return ``(field_name, stored_name)`` for the user's default speaker photo."""
@@ -192,16 +271,25 @@ class SpeakerProfile(PretalxModel):
                 self.photo_license = user.avatar_license
 
     def copy_photo_from_user(self, source_name, source_field_name='avatar'):
-        """Give this profile its own copy of the account photo file ``source_name``.
+        """Give this profile a processed copy of the account photo file ``source_name``.
 
-        Does nothing when the profile already has a photo or was removed.
+        Does nothing when the profile already has a photo or was removed. Account
+        photos that do not meet the speaker photo rules are skipped.
         """
         if self.removed_at or getattr(self, '_skip_photo_copy', False) or self.photo or not source_name:
             return
         source_field = User._meta.get_field(source_field_name)
         source = source_field.attr_class(self.user, source_field, source_name)
-        if not copy_image_file(source, self.photo):
+        try:
+            with source.storage.open(source.name, 'rb') as handle:
+                photo = prepare_speaker_photo(handle)
+        except ValidationError:
+            logger.info('Not copying account photo %s: it does not meet the speaker photo rules', source.name)
             return
+        except (OSError, SuspiciousFileOperation):
+            logger.warning('Could not copy speaker photo %s: file is missing', source.name)
+            return
+        self.photo.save(photo.name, photo, save=False)
         try:
             with scope(event=self.event):
                 updated = SpeakerProfile.objects.filter(pk=self.pk, removed_at__isnull=True).filter(
@@ -217,18 +305,18 @@ class SpeakerProfile(PretalxModel):
             self.photo.storage.delete(self.photo.name)
             self.photo = None
 
-    def queue_photo_processing(self):
-        """Compress a newly saved photo, then build its thumbnails, once this commits.
+    def queue_photo_processing(self, *, processed: bool = False):
+        """Build thumbnails after commit. Account copies still need the compression pass."""
+        # Celery task module imports this model.
+        from eventyay.person.tasks import ensure_speaker_photo_thumbnails, process_speaker_photo
 
-        One task does both steps in order. Thumbnails are written only to the
-        thumbnail fields, so the task never undoes a later edit of this profile.
-        """
-        # Celery task module; imported here because it imports this module.
-        from eventyay.person.tasks import process_speaker_photo
-
-        event_id, profile_id = self.event_id, self.pk
-        # The row is already saved, so a broker outage is logged and does not fail the request.
-        transaction.on_commit(lambda: process_speaker_photo.apply_async(args=[event_id, profile_id]), robust=True)
+        if processed:
+            task = ensure_speaker_photo_thumbnails
+            args = [self.event_id, [self.pk]]
+        else:
+            task = process_speaker_photo
+            args = [self.event_id, self.pk]
+        transaction.on_commit(lambda: task.apply_async(args=args), robust=True)
 
     def _delete_files(self):
         # Photo files are removed by delete_speaker_photo_files after the
@@ -300,9 +388,9 @@ class SpeakerProfile(PretalxModel):
 
     @property
     def public_name(self):
-        """The event name, or the account name, or None when neither is set."""
+        """The public event name, with a placeholder for removed speakers."""
         if self.removed_at:
-            return None
+            return str(REMOVED_SPEAKER_NAME)
         if self.display_name:
             return self.display_name
         if self.user_id and self.user.fullname:
@@ -541,7 +629,10 @@ def delete_speaker_photo_files(sender, instance, **kwargs):
     ``copy_image_file`` through ``Storage.save``, which never reuses an
     existing name, so no other row points at these files.
     """
-    files = [getattr(instance, name) for name in SPEAKER_PHOTO_FIELDS]
+    _delete_files_after_commit(getattr(instance, name) for name in SPEAKER_PHOTO_FIELDS)
+
+
+def _delete_files_after_commit(files):
     names = [(f.storage, f.name) for f in files if f and f.name]
     if not names:
         return
@@ -551,6 +642,6 @@ def delete_speaker_photo_files(sender, instance, **kwargs):
             try:
                 storage.delete(name)
             except OSError:
-                logger.warning('Could not delete speaker photo %s', name)
+                logger.warning('Could not delete speaker file %s', name)
 
     transaction.on_commit(_delete, robust=True)

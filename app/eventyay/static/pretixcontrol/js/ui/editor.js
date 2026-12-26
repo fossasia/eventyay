@@ -175,6 +175,217 @@ var editor = {
         return value === true || value === 'true' || value === 1 || value === '1';
     },
 
+    _parse_flow_bool: function (value, defaultValue) {
+        if (value === undefined || value === null || value === '') {
+            return !!defaultValue;
+        }
+        return value === true || value === 'true' || value === 1 || value === '1';
+    },
+
+    _new_flow_group_id: function () {
+        if (window.crypto && typeof crypto.randomUUID === 'function') {
+            return crypto.randomUUID();
+        }
+        return 'flow-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+    },
+
+    _FLOW_DIRECTIONS: ['down', 'up', 'left', 'right'],
+
+    _normalize_flow_direction: function (value, fallback) {
+        if (editor._FLOW_DIRECTIONS.indexOf(value) !== -1) {
+            return value;
+        }
+        return fallback !== undefined ? fallback : 'down';
+    },
+
+    _flow_group_members: function (groupIds, fallbackObjs) {
+        var members = (fallbackObjs || []).slice();
+        if (!groupIds || !groupIds.length || !editor.fabric) {
+            return members;
+        }
+        editor.fabric.getObjects().forEach(function (o) {
+            if (o.flow_group && groupIds.indexOf(o.flow_group) !== -1 && members.indexOf(o) === -1) {
+                members.push(o);
+            }
+        });
+        return members;
+    },
+
+    _flow_dump_fields: function (o) {
+        if (!o.flow_group) {
+            return {};
+        }
+        return {
+            flow_group: o.flow_group,
+            flow_lock: !!o.flow_lock,
+            flow_direction: editor._normalize_flow_direction(o.flow_direction, 'down'),
+            flow_adopt_slot_style: editor._parse_flow_bool(o.flow_adopt_slot_style, true)
+        };
+    },
+
+    _apply_flow_from_data: function (o, d) {
+        o.flow_group = d.flow_group || '';
+        o.flow_lock = editor._parse_flow_bool(d.flow_lock, false);
+        o.flow_direction = o.flow_group ? editor._normalize_flow_direction(d.flow_direction, 'down') : '';
+        o.flow_adopt_slot_style = editor._parse_flow_bool(d.flow_adopt_slot_style, !!o.flow_group);
+    },
+
+    _get_flow_targets: function () {
+        var objs = editor._get_active_objects();
+        if (objs.length) {
+            return objs;
+        }
+        var o = editor._get_toolbox_target_object(true);
+        if (!o || editor._is_active_selection(o)) {
+            return [];
+        }
+        return [o];
+    },
+
+    _active_flow_direction_value: function () {
+        var container = document.getElementById('toolbox-flow-direction');
+        if (!container) {
+            return 'down';
+        }
+        var activeBtn = container.querySelector('button.active[data-flow-direction]');
+        return editor._normalize_flow_direction(activeBtn ? activeBtn.getAttribute('data-flow-direction') : 'down', 'down');
+    },
+
+    _join_flow_group: function () {
+        var objs = editor._get_active_objects();
+        if (objs.length < 2) {
+            return;
+        }
+        var existing = [];
+        objs.forEach(function (o) {
+            if (o.flow_group && existing.indexOf(o.flow_group) === -1) {
+                existing.push(o.flow_group);
+            }
+        });
+        var gid = existing.length ? existing[0] : editor._new_flow_group_id();
+        var members = editor._flow_group_members(existing, objs);
+        var direction = editor._active_flow_direction_value();
+        var adoptEl = document.getElementById('toolbox-flow-adopt');
+        var adopt = adoptEl ? !!adoptEl.checked : true;
+        members.forEach(function (o) {
+            o.flow_group = gid;
+            o.flow_direction = direction;
+            o.flow_adopt_slot_style = adopt;
+            o.flow_lock = !!o.flow_lock;
+            if (o.type === 'textarea' || o.type === 'text') {
+                o.autofit_width = true;
+                editor._apply_autofit_fontsize(o);
+            }
+        });
+        editor.dirty = true;
+        editor._create_savepoint();
+        editor._update_toolbox();
+        editor.fabric.renderAll();
+    },
+
+    _leave_flow_group: function () {
+        var objs = editor._get_flow_targets();
+        if (!objs.length) {
+            return;
+        }
+        objs.forEach(function (o) {
+            o.flow_group = '';
+            o.flow_lock = false;
+            o.flow_direction = '';
+            o.flow_adopt_slot_style = false;
+        });
+        editor.dirty = true;
+        editor._create_savepoint();
+        editor._update_toolbox();
+        editor.fabric.renderAll();
+    },
+
+    _update_flow_toolbox: function (objs) {
+        var previous = editor._toolbox_update_in_progress;
+        editor._toolbox_update_in_progress = true;
+        objs = objs || editor._get_flow_targets();
+        var inFlow = objs.some(function (o) { return !!o.flow_group; });
+        var allFlow = objs.length > 0 && objs.every(function (o) { return !!o.flow_group; });
+        var toolboxEl = document.getElementById('toolbox');
+        if (toolboxEl) {
+            toolboxEl.setAttribute('data-in-flow', inFlow ? '1' : '0');
+        }
+        var joinBtn = document.getElementById('toolbox-flow-join');
+        if (joinBtn) {
+            joinBtn.style.display = (objs.length > 1 && !allFlow) ? '' : 'none';
+        }
+        var leaveBtn = document.getElementById('toolbox-flow-leave');
+        if (leaveBtn) {
+            leaveBtn.style.display = inFlow ? '' : 'none';
+        }
+        var lockEl = document.getElementById('toolbox-flow-lock');
+        var lockRow = lockEl ? lockEl.closest('.flow-lock-row') : null;
+        if (lockRow) {
+            lockRow.style.display = inFlow ? '' : 'none';
+        }
+        if (objs.length) {
+            var direction = editor._normalize_flow_direction(objs[0].flow_direction, 'down');
+            var dirContainer = document.getElementById('toolbox-flow-direction');
+            if (dirContainer) {
+                dirContainer.querySelectorAll('button[data-flow-direction]').forEach(function (btn) {
+                    var isActive = btn.getAttribute('data-flow-direction') === direction;
+                    btn.classList.toggle('active', isActive);
+                    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+                });
+            }
+            var adopt = objs.every(function (o) {
+                return !o.flow_group || editor._parse_flow_bool(o.flow_adopt_slot_style, true);
+            });
+            var adoptEl = document.getElementById('toolbox-flow-adopt');
+            if (adoptEl) {
+                adoptEl.checked = adopt;
+            }
+            if (lockEl) {
+                lockEl.checked = objs.every(function (o) { return !!o.flow_lock; });
+            }
+        }
+        editor._toolbox_update_in_progress = previous;
+    },
+
+    _apply_flow_toolbox_to_objects: function (changeKind) {
+        if (editor._toolbox_update_in_progress) {
+            return;
+        }
+        var objs = editor._get_flow_targets().filter(function (o) { return !!o.flow_group; });
+        if (!objs.length) {
+            return;
+        }
+        if (changeKind === 'lock') {
+            var lockEl = document.getElementById('toolbox-flow-lock');
+            var lock = lockEl ? !!lockEl.checked : false;
+            objs.forEach(function (o) {
+                o.flow_lock = lock;
+            });
+        } else {
+            var groupIds = [];
+            objs.forEach(function (o) {
+                if (o.flow_group && groupIds.indexOf(o.flow_group) === -1) {
+                    groupIds.push(o.flow_group);
+                }
+            });
+            var groupMembers = editor._flow_group_members(groupIds, objs);
+            if (changeKind === 'direction') {
+                var direction = editor._active_flow_direction_value();
+                groupMembers.forEach(function (o) {
+                    o.flow_direction = direction;
+                });
+            } else if (changeKind === 'adopt') {
+                var adoptEl = document.getElementById('toolbox-flow-adopt');
+                var adopt = adoptEl ? !!adoptEl.checked : true;
+                groupMembers.forEach(function (o) {
+                    o.flow_adopt_slot_style = adopt;
+                });
+            }
+        }
+        editor.dirty = true;
+        editor._create_savepoint();
+    },
+
     _compute_autofit_pt: function (o, maxPt, widthMm) {
         if (!o.autofit_width) {
             return maxPt;
@@ -568,7 +779,7 @@ var editor = {
                 if (o.downward) {
                     bottom = editor.pdf_viewport.height - top;
                 }
-                d.push({
+                d.push(Object.assign({
                     type: "textarea",
                     locale: $("#pdf-info-locale").val(),
                     left: editor._px2mm(left).toFixed(2),
@@ -580,6 +791,7 @@ var editor = {
                     bold: o.fontWeight === 'bold',
                     italic: o.fontStyle === 'italic',
                     width: editor._px2mm(o.width).toFixed(2),
+                    height: editor._px2mm(o.height).toFixed(2),
                     downward: o.downward || false,
                     autofit_width: editor._parse_autofit_width(o.autofit_width),
                     content: o.content,
@@ -588,9 +800,9 @@ var editor = {
                     rotation: o.angle,
                     align: o.textAlign,
                     pinned: !!o.pinned,
-                });
+                }, editor._flow_dump_fields(o)));
             } else  if (o.type === "imagearea") {
-                d.push({
+                d.push(Object.assign({
                     type: "imagearea",
                     left: editor._px2mm(left).toFixed(2),
                     bottom: editor._px2mm(editor.pdf_viewport.height - o.height * o.scaleY - top).toFixed(2),
@@ -598,25 +810,25 @@ var editor = {
                     width: editor._px2mm(o.width * o.scaleX).toFixed(2),
                     content: o.content,
                     pinned: !!o.pinned,
-                });
+                }, editor._flow_dump_fields(o)));
             } else  if (o.type === "barcodearea") {
-                d.push({
+                d.push(Object.assign({
                     type: "barcodearea",
                     left: editor._px2mm(left).toFixed(2),
                     bottom: editor._px2mm(editor.pdf_viewport.height - o.height * o.scaleY - top).toFixed(2),
                     size: editor._px2mm(o.height * o.scaleY).toFixed(2),
                     content: o.content,
                     pinned: !!o.pinned,
-                });
+                }, editor._flow_dump_fields(o)));
             } else  if (o.type === "poweredby") {
-                d.push({
+                d.push(Object.assign({
                     type: "poweredby",
                     left: editor._px2mm(left).toFixed(2),
                     bottom: editor._px2mm(editor.pdf_viewport.height - o.height * o.scaleY - top).toFixed(2),
                     size: editor._px2mm(o.height * o.scaleY).toFixed(2),
                     content: o.content,
                     pinned: !!o.pinned,
-                });
+                }, editor._flow_dump_fields(o)));
             }
         }
         return d;
@@ -683,6 +895,7 @@ var editor = {
         }
         o.set('left', editor._mm2px(d.left));
         o.set('top', new_top);
+        editor._apply_flow_from_data(o, d);
         if (d.pinned) {
             editor._set_object_pinned(o, true);
         }
@@ -993,6 +1206,7 @@ var editor = {
         var o = editor._get_toolbox_target_object(true);
         if (!o) {
             $("#toolbox-autofit-width").prop('checked', false);
+            editor._update_flow_toolbox([]);
             editor._update_pin_button_state([]);
             return;
         }
@@ -1010,7 +1224,6 @@ var editor = {
             var groupBottom = editor.pdf_viewport.height - bound.height - bound.top;
             setVal("#toolbox-position-x", editor._px2mm(bound.left).toFixed(2));
             setVal("#toolbox-position-y", editor._px2mm(groupBottom).toFixed(2));
-
             var selected = editor._get_active_objects();
             var allText = selected.length > 1 && selected.every(function (item) {
                 return item.type === "textarea" || item.type === "text";
@@ -1093,6 +1306,7 @@ var editor = {
                 });
             }
 
+            editor._update_flow_toolbox(selected);
             editor._update_pin_button_state(selected);
             editor._toolbox_update_in_progress = false;
             return;
@@ -1148,6 +1362,7 @@ var editor = {
                 }
             }
         }
+        editor._update_flow_toolbox([o]);
         editor._update_pin_button_state([o]);
         editor._toolbox_update_in_progress = false;
     },
@@ -1426,6 +1641,7 @@ var editor = {
         } else {
             $("#toolbox-disabled-placeholder-warning").hide();
         }
+        editor._update_flow_toolbox(selected);
         editor._update_toolbox_values();
     },
 
@@ -1619,8 +1835,16 @@ var editor = {
         }
         editor._history_modification_in_progress = true;
         var objs = [];
-        for (var i in editor.clipboard) {
-            objs.push(editor._add_from_data(Object.assign({}, editor.clipboard[i], {pinned: false})));
+        var pastedGroups = {};
+        for (var i = 0; i < editor.clipboard.length; i++) {
+            var item = Object.assign({}, editor.clipboard[i], {pinned: false});
+            if (typeof item.flow_group === 'string' && item.flow_group) {
+                if (!Object.prototype.hasOwnProperty.call(pastedGroups, item.flow_group)) {
+                    pastedGroups[item.flow_group] = editor._new_flow_group_id();
+                }
+                item.flow_group = pastedGroups[item.flow_group];
+            }
+            objs.push(editor._add_from_data(item));
         }
         editor._set_selection(objs);
         editor._history_modification_in_progress = false;
@@ -2088,6 +2312,41 @@ var editor = {
         $("#toolbox-object-align").on('click', 'button[data-align]', function () {
             editor._align_selection($(this).attr('data-align'));
         });
+        var flowJoinBtn = document.getElementById('toolbox-flow-join');
+        if (flowJoinBtn) {
+            flowJoinBtn.addEventListener('click', editor._join_flow_group);
+        }
+        var flowLeaveBtn = document.getElementById('toolbox-flow-leave');
+        if (flowLeaveBtn) {
+            flowLeaveBtn.addEventListener('click', editor._leave_flow_group);
+        }
+        var flowDirContainer = document.getElementById('toolbox-flow-direction');
+        if (flowDirContainer) {
+            flowDirContainer.addEventListener('click', function (e) {
+                var btn = e.target.closest('button[data-flow-direction]');
+                if (!btn) {
+                    return;
+                }
+                flowDirContainer.querySelectorAll('button[data-flow-direction]').forEach(function (b) {
+                    var isActive = b === btn;
+                    b.classList.toggle('active', isActive);
+                    b.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+                });
+                editor._apply_flow_toolbox_to_objects('direction');
+            });
+        }
+        var flowAdoptEl = document.getElementById('toolbox-flow-adopt');
+        if (flowAdoptEl) {
+            flowAdoptEl.addEventListener('change', function () {
+                editor._apply_flow_toolbox_to_objects('adopt');
+            });
+        }
+        var flowLockEl = document.getElementById('toolbox-flow-lock');
+        if (flowLockEl) {
+            flowLockEl.addEventListener('change', function () {
+                editor._apply_flow_toolbox_to_objects('lock');
+            });
+        }
         $("#toolbox-autofit-width").bind('change', editor._update_values_from_toolbox);
         $("#toolbox input[type=number], #toolbox textarea:not(#toolbox-content-other), #toolbox input[type=text], #toolbox input[type=radio], #toolbox-autofit-width").bind('change', editor._create_savepoint);
         $("#toolbox label.btn").bind('click change', editor._update_values_from_toolbox);
