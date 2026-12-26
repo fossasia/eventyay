@@ -135,7 +135,7 @@ def other_track(tracks):
 
 def speaker_url(speaker, event):
     with scope(event=event):
-        return speaker.event_profile(event).orga_urls.base
+        return speaker.event_profile(event).orga_urls.edit
 
 
 def put_speaker_in_track(event, speaker, session, track):

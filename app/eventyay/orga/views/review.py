@@ -35,6 +35,7 @@ from eventyay.orga.forms.review import (
     TagsForm,
 )
 from eventyay.orga.forms.submission import SubmissionStateChangeForm
+from eventyay.orga.speaker_names import prime_event_speaker_names
 from eventyay.orga.utils.speakers import (
     get_submission_answers,
     get_submission_speakers,
@@ -130,6 +131,9 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
             submission.score_category_ids = global_category_ids | category_ids_by_track[submission.track_id]
             submission.can_update_score = submission.reviewer_has_access and can_be_reviewed(user, submission)
             reviews = [review for review in submission.reviews.all() if review.user_id == user.pk]
+            submission.shows_review_tick = bool(reviews) or any(
+                speaker.pk == user.pk for speaker in submission.speakers.all()
+            )
             if self.can_see_all_reviews:
                 submission.current_score = (
                     submission.median_score if aggregate_method == 'median' else submission.mean_score
@@ -192,14 +196,22 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
 
         return self.sort_queryset(submissions)
 
+    @context
+    def current_sort(self) -> str:
+        sort_key = self.request.GET.get('sort') or ''
+        allowed = {'count', '-count'}
+        if self.can_see_all_reviews:
+            allowed.update({'score', '-score'})
+        return sort_key if sort_key in allowed else ''
+
     def sort_queryset(self, qs):
         order_prevalence = {
             'default': ('is_assigned', 'state', 'current_score', 'code'),
             'score': ('current_score', 'state', 'code'),
             'my_score': ('user_score', 'current_score', 'state', 'code'),
-            'count': ('review_nonnull_count', 'code'),
+            'count': ('review_nonnull_count', 'shows_review_tick', 'code'),
         }
-        ordering = self.request.GET.get('sort', 'default')
+        ordering = self.request.GET.get('sort') or 'default'
         reverse = True
         if ordering.startswith('-'):
             reverse = False
@@ -371,10 +383,17 @@ class BulkReview(EventPermissionRequired, TemplateView):
     @context
     @cached_property
     def filter_form(self):
+        search_fields = {'code__icontains', 'title__icontains'}
+        # Admin mode shows speaker names in the template. Use that same bypass here.
+        if is_admin_mode_active(self.request) or self.request.user.has_perm(
+            'base.reviewer_list_speakerprofile', self.request.event
+        ):
+            search_fields.add('speakers__fullname__icontains')
         return SubmissionFilterForm(
             data=self.request.GET,
             event=self.request.event,
             prefix='filter',
+            search_fields=search_fields,
         )
 
     @context
@@ -399,6 +418,10 @@ class BulkReview(EventPermissionRequired, TemplateView):
         # Do NOT use len() here! It yields a different result.
         result['missing_reviews'] = missing_reviews.count()
         result['next_submission'] = missing_reviews[0] if missing_reviews else None
+        prime_event_speaker_names(
+            self.request,
+            [speaker.pk for submission in self.submissions for speaker in submission.speakers.all()],
+        )
         return result
 
     @context
@@ -610,6 +633,10 @@ class ReviewSubmission(ReviewViewMixin, PermissionRequired, CreateOrUpdateView):
 
     def get_context_data(self, **kwargs):
         result = super().get_context_data(**kwargs)
+        prime_event_speaker_names(
+            self.request,
+            self.submission.reviews(manager='all_objects').values_list('user_id', flat=True),
+        )
         result['done'] = self.request.user.reviews.filter(submission__event=self.request.event).count()
         result['total_reviews'] = get_missing_reviews(self.request.event, self.request.user).count() + result['done']
         if result['total_reviews']:

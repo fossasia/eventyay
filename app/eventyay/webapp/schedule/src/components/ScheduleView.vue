@@ -1,5 +1,6 @@
 <template lang="pug">
-.c-schedule-view(ref="scheduleRoot")
+.c-schedule-view(ref="scheduleRoot", :class="{ 'is-fullscreen': isFullscreen, 'is-printing-fullscreen': isPrintingFullscreen }")
+	.print-event-title(v-if="resolvedEventName") {{ resolvedEventName }}
 	template(v-if="scheduleReady")
 		schedule-toolbar(
 			:version="resolvedMeta.version || ''",
@@ -43,7 +44,9 @@
 			@resetFilters="resetAllFilters",
 			@saveTimezone="saveTimezone",
 			@toggleSessionsMode="sessionsMode = !sessionsMode",
-			@setTimeDensityMinutes="setTimeDensityMinutes($event)")
+			@setTimeDensityMinutes="setTimeDensityMinutes($event)",
+			@fullscreen-change="isFullscreen = $event",
+			@print-fullscreen-change="isPrintingFullscreen = $event")
 		.schedule-content(ref="scrollParent")
 			grid-schedule-wrapper(v-if="showGrid && !sessionsMode",
 				ref="scheduleDisplay",
@@ -119,6 +122,10 @@ export default {
 	},
 	props: {
 		schedule: Object,
+		eventName: {
+			type: String,
+			default: ''
+		},
 		sessions: Array,
 		rooms: Array,
 		days: Array,
@@ -162,6 +169,8 @@ export default {
 			currentTimezone: initialTz,
 			userTimezone: userTz,
 			sessionsMode: this.linearOnly,
+			isFullscreen: false,
+			isPrintingFullscreen: false,
 			searchQuery: '',
 			recordingFilter: 'all',
 			timeDensityMinutes: (() => {
@@ -227,6 +236,16 @@ export default {
 		},
 		isScheduleLoaded() {
 			return !!(this.scheduleLoaded || this.scheduleData?.scheduleLoaded)
+		},
+		resolvedEventName() {
+			if (this.eventName) return this.eventName
+			const worldTitle = this.$store?.state?.world?.title
+			if (worldTitle) return worldTitle
+			if (this.resolvedSchedule?.title) return getLocalizedString(this.resolvedSchedule.title)
+			if (typeof document !== 'undefined' && document.title) {
+				return document.title
+			}
+			return ''
 		},
 		t() {
 			const m = this.translationMessages || {}
@@ -751,10 +770,12 @@ export default {
 	min-height: 0
 	min-width: 0
 	font-size: 14px
-	color: rgb(13, 15, 16)
-	--pretalx-clr-text: rgb(13, 15, 16)
+	color: var(--color-text, inherit)
+	--pretalx-clr-text: var(--color-text, rgb(13, 15, 16))
 	overflow: hidden
-	&:fullscreen
+	&:fullscreen,
+	&.is-fullscreen,
+	&.is-printing-fullscreen
 		background: #fff
 		padding: 0 8px
 		@media (max-width: 768px)
@@ -762,6 +783,12 @@ export default {
 		.c-schedule-toolbar
 			border-bottom: 1px solid $clr-dividers-light
 			box-shadow: 0 1px 3px rgba(0,0,0,0.08)
+	&.is-fullscreen
+		position: fixed
+		inset: 0
+		width: 100vw
+		height: 100vh
+		z-index: 20000
 	.schedule-content
 		flex: 1
 		min-height: 0
@@ -785,4 +812,5 @@ export default {
 		font-size: 16px
 		color: $clr-secondary-text-light
 
+@import '../styles/schedulePrint.styl'
 </style>

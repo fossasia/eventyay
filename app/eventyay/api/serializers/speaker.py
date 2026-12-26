@@ -1,11 +1,16 @@
 from pathlib import Path
 
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext_lazy as _
+from django.db import transaction
+from django_scopes import scope
 from drf_spectacular.utils import extend_schema_field
 from rest_flex_fields.serializers import FlexFieldsSerializerMixin
 from rest_framework import exceptions
 from rest_framework.serializers import (
     CharField,
     EmailField,
+    JSONField,
     SerializerMethodField,
     URLField,
 )
@@ -20,9 +25,9 @@ from eventyay.api.versions import CURRENT_VERSIONS, register_serializer
 from eventyay.base.models.auth import User
 from eventyay.base.models.profile import SpeakerProfile, give_account_first_name
 from eventyay.base.models.question import TalkQuestionTarget
-from eventyay.common.image import ALLOWED_IMAGE_EXTENSIONS, validate_image
 from eventyay.common.social_links import serialize_social_link
 from eventyay.common.text.rich_text import is_empty_rich_text
+from eventyay.person.photos import PHOTO_HELP, prepare_speaker_photo
 from eventyay.talk_rules.orga import is_reviewer_only_for_event
 from eventyay.talk_rules.submission import get_request_team
 
@@ -54,7 +59,10 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
         request = self.context.get('request')
         is_public_view = bool(request and not request.user.has_perm('base.orga_list_speakerprofile', self.event))
 
-        if not self.event.cfp.request_avatar or (is_public_view and not self.event.cfp.public_avatar):
+        avatar_hidden = not self.event.cfp.request_avatar or (
+            is_public_view and not self.event.cfp.public_avatar
+        )
+        if avatar_hidden:
             self.fields.pop('avatar_url')
         if is_public_view and not self.event.cfp.public_biography:
             self.fields.pop('biography', None)
@@ -66,9 +74,17 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             is_public_view and not self.event.cfp.is_field_public('organization')
         ):
             self.fields.pop('organization', None)
-        if is_public_view and not self.event.cfp.is_field_public('avatar_source'):
+        if (
+            avatar_hidden
+            or not self.event.cfp.request_avatar_source
+            or (is_public_view and not self.event.cfp.is_field_public('avatar_source'))
+        ):
             self.fields.pop('avatar_source', None)
-        if is_public_view and not self.event.cfp.is_field_public('avatar_license'):
+        if (
+            avatar_hidden
+            or not self.event.cfp.request_avatar_license
+            or (is_public_view and not self.event.cfp.is_field_public('avatar_license'))
+        ):
             self.fields.pop('avatar_license', None)
         if not self.event.cfp.request_social_links or (
             is_public_view and not self.event.cfp.is_field_public('social_links')
@@ -252,6 +268,8 @@ class SpeakerOrgaSerializer(AvailabilitiesMixin, SpeakerSerializer):
                 if not getattr(self.event.cfp, f'request_{field}'):
                     self.fields.pop(field, None)
                 elif getattr(self.event.cfp, f'require_{field}'):
+                    if field == 'avatar' and isinstance(self.instance, SpeakerProfile) and self.instance.has_photo:
+                        continue
                     self.fields[field].required = True
 
     class Meta(SpeakerSerializer.Meta):
@@ -272,45 +290,59 @@ class SpeakerOrgaSerializer(AvailabilitiesMixin, SpeakerSerializer):
 
 @register_serializer(versions=CURRENT_VERSIONS)
 class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
-    avatar = UploadedFileField(required=False, source='photo')
+    avatar = UploadedFileField(required=False, source='photo', help_text=PHOTO_HELP)
+    avatar_crop = JSONField(
+        required=False,
+        write_only=True,
+        help_text=_('Square crop with x, y, width and height in oriented image pixels. Defaults to a centered square.'),
+    )
 
-    def validate_avatar(self, avatar):
-        if not avatar:
-            return avatar
-        extension = Path(avatar.name).suffix.lower()
-        if extension not in ALLOWED_IMAGE_EXTENSIONS:
-            allowed_formats = ', '.join(sorted(ALLOWED_IMAGE_EXTENSIONS))
-            raise exceptions.ValidationError(
-                f"The file type '{extension}' is not supported. Please upload one of: {allowed_formats}."
-            )
-        validate_image(avatar)
-        return avatar
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        crop = attrs.pop('avatar_crop', None)
+        if 'photo' in attrs:
+            try:
+                attrs['photo'] = prepare_speaker_photo(attrs['photo'], crop)
+            except ValidationError as exc:
+                raise exceptions.ValidationError({'avatar': exc.messages}) from exc
+        elif crop is not None:
+            raise exceptions.ValidationError({'avatar_crop': _('Please upload a photo with your crop selection.')})
+        return attrs
 
     def update(self, instance, validated_data):
         # The photo belongs to this event's profile; the account photo is left alone.
         avatar = validated_data.pop('photo', None)
         user_fields = validated_data.pop('user', None) or {}
         availabilities_data = validated_data.pop('availabilities', None)
-        # Save only the submitted columns, so a photo the background task
-        # replaced meanwhile is not written back from this loaded copy.
-        for key, value in validated_data.items():
-            setattr(instance, key, value)
-        if validated_data:
-            instance.save(update_fields=list(validated_data))
-        if availabilities_data is not None:
-            self._handle_availabilities(instance, availabilities_data, field='person')
-        for key, value in user_fields.items():
-            setattr(instance.user, key, value)
-            instance.user.save(update_fields=[key])
-        # An account without a name takes its first one from the event, as in the profile form.
-        give_account_first_name(instance.user, instance.display_name)
-        if avatar:
-            # Replaced files are deleted by FileCleanupMixin once this commits.
-            instance.photo_thumbnail = None
-            instance.photo_thumbnail_tiny = None
-            instance.photo.save(Path(avatar.name).name, avatar, save=False)
-            instance.save(update_fields=['photo', 'photo_thumbnail', 'photo_thumbnail_tiny'])
-            instance.queue_photo_processing()
+        with transaction.atomic(), scope(event=instance.event):
+            # Lock User before SpeakerProfile (same order as delete_event_profile and add_speaker).
+            User.objects.select_for_update().filter(pk=instance.user_id).first()
+            try:
+                locked = SpeakerProfile.objects.select_for_update().get(pk=instance.pk)
+            except SpeakerProfile.DoesNotExist as exc:
+                raise exceptions.NotFound('This speaker profile no longer exists.') from exc
+            if locked.removed_at:
+                raise exceptions.PermissionDenied('This speaker profile has been removed for this event.')
+            # Save only the submitted columns, so a photo the background task
+            # replaced meanwhile is not written back from this loaded copy.
+            for key, value in validated_data.items():
+                setattr(instance, key, value)
+            if validated_data:
+                instance.save(update_fields=list(validated_data))
+            if availabilities_data is not None:
+                self._handle_availabilities(instance, availabilities_data, field='person')
+            for key, value in user_fields.items():
+                setattr(instance.user, key, value)
+                instance.user.save(update_fields=[key])
+            # An account without a name takes its first one from the event, as in the profile form.
+            give_account_first_name(instance.user, instance.display_name)
+            if avatar:
+                # Replaced files are deleted by FileCleanupMixin once this commits.
+                instance.photo_thumbnail = None
+                instance.photo_thumbnail_tiny = None
+                instance.photo.save(Path(avatar.name).name, avatar, save=False)
+                instance.save(update_fields=['photo', 'photo_thumbnail', 'photo_thumbnail_tiny'])
+                instance.queue_photo_processing(processed=True)
         return instance
 
     def validate_email(self, value):
@@ -322,4 +354,4 @@ class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
         return value
 
     class Meta(SpeakerOrgaSerializer.Meta):
-        fields = SpeakerOrgaSerializer.Meta.fields + ('avatar',)
+        fields = SpeakerOrgaSerializer.Meta.fields + ('avatar', 'avatar_crop')

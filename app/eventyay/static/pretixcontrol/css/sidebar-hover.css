@@ -1,25 +1,83 @@
-@keyframes sidebar-hold-width {
-  from,
-  to {
-    min-width: 250px;
-  }
-}
-
-/* Base styles and :focus-within */
+/* Motion follows the Video organiser sidebar (OrganiserSidebar.vue).
+   sb-admin-2.js adds body.sidebar-motion after it applies the stored
+   sidebar state, so loading a page does not animate the sidebar. */
 @media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
-  body.sidebar-minimized .sidebar {
+  body.sidebar-motion .sidebar {
     transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-    overflow-x: hidden;
   }
-  body.sidebar-minimized .sidebar:focus-within .sidebar-nav {
-    animation: sidebar-hold-width 0.2s;
+  body.sidebar-motion #page-wrapper {
+    transition: margin 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
 }
 
+/* Closing hides the drawer only after it has slid out; opening shows it
+   at once. Hidden links stay out of the tab order while it is closed. */
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  body.sidebar-motion .sidebar {
+    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.2s;
+  }
+  body.sidebar-motion:not(.sidebar-minimized) .sidebar {
+    transition-delay: 0s;
+  }
+}
+
+/* On phones, draw the closed drawer like the open one, so it slides out
+   whole instead of first shrinking to the desktop icon rail. */
+@media (max-width: 767px) {
+  body.sidebar-minimized .sidebar {
+    width: 250px;
+    visibility: hidden;
+  }
+  body.sidebar-minimized .sidebar .nav > li > a .sidebar-text {
+    display: inline-block;
+  }
+  body.sidebar-minimized .sidebar .nav > li > a.arrow {
+    display: block;
+  }
+  body.sidebar-minimized .sidebar .sidebar-nav .nav-second-level.in {
+    display: block;
+  }
+  body.sidebar-minimized .sidebar .context-selector .dropdown-toggle .context-indicator {
+    display: flex;
+    flex-direction: column;
+    flex-grow: 1;
+    overflow: hidden;
+    margin-left: 2px;
+  }
+}
+
+/* Keep labels on one line while the rail width changes. */
+.sidebar .nav a {
+  white-space: nowrap;
+}
+
+/* Top entry: keep the event icon at its size and clip the name while
+   the rail width changes, like the Video sidebar context entry. */
+.sidebar .context-selector .dropdown-toggle {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.sidebar .context-selector .dropdown-toggle > .fa-stack {
+  flex-shrink: 0;
+}
+
+.sidebar .context-selector .context-indicator {
+  min-width: 0;
+}
+
+/* Base styles and :focus-within. The peek opens over the page, raised
+   and with a shadow. */
 body.sidebar-minimized .sidebar:focus-within {
   width: 250px;
   overflow-y: auto;
   overflow-x: hidden;
+  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
+  z-index: 1020;
+}
+
+html.rtl body.sidebar-minimized .sidebar:focus-within {
+  box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
 }
 
 body.sidebar-minimized .sidebar:focus-within .nav > li > a .sidebar-text {
@@ -81,16 +139,16 @@ body.sidebar-minimized .sidebar:focus-within .context-selector .context-indicato
 
 /* :hover styles gated behind @media (hover: hover) */
 @media (hover: hover) {
-  @media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
-    body.sidebar-minimized .sidebar:hover .sidebar-nav {
-      animation: sidebar-hold-width 0.2s;
-    }
-  }
-
   body.sidebar-minimized .sidebar:hover {
     width: 250px;
     overflow-y: auto;
     overflow-x: hidden;
+    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
+    z-index: 1020;
+  }
+
+  html.rtl body.sidebar-minimized .sidebar:hover {
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
   }
 
   body.sidebar-minimized .sidebar:hover .nav > li > a .sidebar-text {

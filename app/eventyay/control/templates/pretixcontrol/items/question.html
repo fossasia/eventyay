@@ -79,9 +79,13 @@
                     {% for stat in stats %}
                         <tr>
                             <td>
-                                <a href="{% url "control:event.orders" event=request.event.slug organizer=request.event.organizer.slug %}?status={{ request.GET.status|default:"np" }}&product={{ request.GET.product }}&question={{ question.pk }}&answer={{ stat.alink|default:stat.answer|urlencode }}">
+                                {% if stat.other_answer %}
                                     {{ stat.answer }}
-                                </a>
+                                {% else %}
+                                    <a href="{% url 'control:event.orders' event=request.event.slug organizer=request.event.organizer.slug %}?status={{ request.GET.status|default:'np' }}&product={{ request.GET.product }}&question={{ question.pk }}&answer={{ stat.alink|default:stat.answer|urlencode }}">
+                                        {{ stat.answer }}
+                                    </a>
+                                {% endif %}
                             </td>
                             <td class="text-right">{{ stat.count }}</td>
                             <td class="text-right">{{ stat.percentage|floatformat:1 }} %</td>

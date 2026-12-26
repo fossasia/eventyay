@@ -1,6 +1,7 @@
 import logging
 from collections import OrderedDict, defaultdict
 from datetime import date, datetime, time, timedelta
+from itertools import chain
 from zoneinfo import ZoneInfo
 
 import dateutil.parser
@@ -30,7 +31,7 @@ UTC = datetime.timezone.utc
 from reportlab.lib.units import mm
 from reportlab.platypus import Flowable, Paragraph, Spacer, Table, TableStyle
 
-from eventyay.base.exporter import BaseExporter, ListExporter
+from eventyay.base.exporter import BaseExporter, ListExporter, sanitize_other_export_value
 from eventyay.base.exporters.date import build_date_filter, parse_date_input
 from eventyay.base.models import (
     Checkin,
@@ -737,17 +738,12 @@ class CSVCheckinList(CheckInListMixin, ListExporter):
                 row.append('')
         
         acache = {}
+        answers = op.answers.all()
         if op.addon_to:
-            for a in op.addon_to.answers.all():
-                if a.question.type in Question.UNLOCALIZED_TYPES:
-                    acache[a.question_id] = a.answer
-                else:
-                    acache[a.question_id] = str(a)
-        for a in op.answers.all():
-            if a.question.type in Question.UNLOCALIZED_TYPES:
-                acache[a.question_id] = a.answer
-            else:
-                acache[a.question_id] = str(a)
+            answers = chain(op.addon_to.answers.all(), answers)
+        for a in answers:
+            value = a.answer if a.question.type in Question.UNLOCALIZED_TYPES else str(a)
+            acache[a.question_id] = sanitize_other_export_value(value) if a.other_answer else value
         for q in questions:
             row.append(acache.get(q.pk, ''))
 

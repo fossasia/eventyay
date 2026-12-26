@@ -1,3 +1,5 @@
+import io
+import json
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -6,19 +8,30 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage, default_storage
+from django.core.serializers.json import DjangoJSONEncoder
 from django.test import Client
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
+from PIL import Image
 
-from eventyay.base.anonymizer import OrderContactAnonymizer, PaymentInfoAnonymizer, restore_rows
+from eventyay.base.anonymizer import (
+    ANONYMIZATION_VERSION,
+    OrderContactAnonymizer,
+    PaymentInfoAnonymizer,
+    restore_rows,
+)
 from eventyay.base.models import (
     CartPosition,
     EventAnonymizationRun,
     EventAnonymizationSnapshotPart,
     EventDataRetention,
+    Invoice,
     Order,
+    OrderPosition,
     Product,
+    Question,
+    QuestionAnswer,
     Quota,
     SpeakerProfile,
     User,
@@ -26,12 +39,15 @@ from eventyay.base.models import (
 )
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.models.orders import CachedCombinedTicket
+from eventyay.base.services.anonymization_files import flush_deletions
+from eventyay.base.services.anonymization_remediation import reapply_ticketing_anonymization
 from eventyay.base.services.anonymization_trash import (
     EVENT_PART,
     part_path,
     purge_expired_snapshots,
     read_part,
     trash_storage,
+    write_encrypted,
 )
 from eventyay.base.services.event_anonymization import (
     anonymize_event,
@@ -483,7 +499,6 @@ def test_scheduled_trash_respects_platform_settings_and_restore_disables_retenti
 
 
 def test_failed_invoice_pdf_regeneration_keeps_existing_file(ended_event, mocker):
-    from eventyay.base.models import Invoice
     from eventyay.base.services.invoices import invoice_pdf_task
 
     with scope(event=ended_event, organizer=ended_event.organizer):
@@ -552,7 +567,9 @@ def test_restore_accepts_event_copy_made_before_speaker_profile_group(ended_even
 
 def make_video_speaker(event, django_capture_on_commit_callbacks):
     user = User.objects.create(event=event, token_id='speaker', fullname='Video Speaker')
-    user.avatar.save('video.png', ContentFile(b'account photo'))
+    photo = io.BytesIO()
+    Image.new('RGB', (600, 600), color='red').save(photo, format='PNG')
+    user.avatar.save('video.png', ContentFile(photo.getvalue()))
     with django_capture_on_commit_callbacks(execute=True):
         profile = SpeakerProfile.objects.create(user=user, event=event, photo_source='Me', photo_license='CC0')
     profile.refresh_from_db()
@@ -594,3 +611,330 @@ def test_speaker_photo_is_cleared_and_its_file_removed_once_unrestorable(
         assert default_storage.exists(photo_name) == (outcome == 'restored')
         assert (profile.photo.name == photo_name) == (outcome == 'restored')
         assert (profile.photo_license == 'CC0') == (outcome == 'restored')
+
+
+# Answers, files and remediation of data anonymized by an older version (issue #8513)
+
+
+def make_attendee(event, order):
+    product = Product.objects.create(event=event, name='Ticket', default_price=23)
+    position = OrderPosition.objects.create(
+        order=order,
+        product=product,
+        price=23,
+        attendee_name_parts={'_legacy': 'Jane Doe'},
+        job_title='Head of Things',
+        positionid=1,
+    )
+    text = QuestionAnswer.objects.create(
+        orderposition=position,
+        question=Question.objects.create(event=event, question='Needs', type=Question.TYPE_TEXT),
+        answer='Jane Doe is vegan',
+    )
+    upload = QuestionAnswer.objects.create(
+        orderposition=position,
+        question=Question.objects.create(event=event, question='CV', type=Question.TYPE_FILE),
+        answer='',
+    )
+    upload.file.save('cv.pdf', ContentFile(b'%PDF Jane Doe CV'), save=False)
+    QuestionAnswer.objects.filter(pk=upload.pk).update(file=upload.file.name, answer=f'file://{upload.file.name}')
+    upload.refresh_from_db()
+    return position, text, upload
+
+
+def test_answers_and_uploaded_files_are_restored_from_the_encrypted_copy(
+    ended_event, settings, tmp_path, django_capture_on_commit_callbacks
+):
+    settings.MEDIA_ROOT = str(tmp_path / 'media')
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        run = make_run(event)
+        order = make_order(event)
+        position, text, upload = make_attendee(event, order)
+        invoice = Invoice.objects.create(
+            organizer=event.organizer, event=event, order=order, invoice_no='0001', introductory_text='Hello Jane'
+        )
+        stored_name = upload.file.name
+
+        with django_capture_on_commit_callbacks(execute=True):
+            run_anonymization(event)
+        run.refresh_from_db()
+        for record in (position, text, upload):
+            record.refresh_from_db()
+        assert position.job_title is None and text.answer == '█' and upload.answer == '█' and not upload.file
+        invoice.refresh_from_db()
+        assert not invoice.introductory_text
+        assert not default_storage.exists(stored_name)
+        # Only the encrypted copy should remain.
+        files = list(Path(trash_storage().path(run.snapshot_path)).iterdir())
+        assert not any(b'Jane Doe' in path.read_bytes() for path in files)
+
+        admin = User.objects.create_user('admin@example.org', is_staff=True)
+        with django_capture_on_commit_callbacks(execute=True):
+            restore_snapshot(event, run.pk, admin)
+        for record in (order, position, text, upload):
+            record.refresh_from_db()
+        assert not order.is_anonymized and order.anonymization_version == 0
+        assert position.job_title == 'Head of Things' and text.answer == 'Jane Doe is vegan'
+        invoice.refresh_from_db()
+        assert invoice.introductory_text == 'Hello Jane'
+        assert upload.file.name != stored_name
+        assert upload.answer == f'file://{upload.file.name}'
+        assert upload.file and upload.file.read() == b'%PDF Jane Doe CV'
+
+
+def make_old_version_copy(run, order, position, text):
+    """Make the state an older version left behind: the new groups missing from the copy, the data in place."""
+    data = read_part(run, order.pk)
+    del data['question_answers']
+    del data['attendees']['positions_extra']
+    del data['order_logs']['log_users']
+    payload = {'version': 1, 'run': run.pk, 'event': run.event_id, 'order': order.pk, 'data': data}
+    write_encrypted(run, part_path(run, order.pk), json.dumps(payload, cls=DjangoJSONEncoder).encode())
+    for name in trash_storage().listdir(run.snapshot_path)[1]:
+        if name.startswith(f'{order.pk}-'):
+            trash_storage().delete(f'{run.snapshot_path}/{name}')
+    Order.objects.filter(pk=order.pk).update(anonymization_version=0)
+    type(position).all.filter(pk=position.pk).update(job_title='Head of Things')
+    QuestionAnswer.objects.filter(pk=text.pk).update(answer='Jane Doe is vegan')
+
+
+def test_remediation_adds_new_data_to_the_old_copy_without_replacing_it(
+    ended_event, settings, tmp_path, django_capture_on_commit_callbacks
+):
+    settings.MEDIA_ROOT = str(tmp_path / 'media')
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        buyer = User.objects.create_user('buyer-account@example.org', fullname='Buyer Account')
+        run = make_run(event)
+        order = make_order(event)
+        position, text, upload = make_attendee(event, order)
+        order.log_action('eventyay.event.order.comment', user=buyer, data={'new_comment': 'Hi'})
+        QuestionAnswer.objects.filter(pk=upload.pk).update(file=None, answer='')
+
+        with django_capture_on_commit_callbacks(execute=True):
+            run_anonymization(event)
+        run.refresh_from_db()
+        log = order.all_logentries().get(action_type='eventyay.event.order.comment')
+        make_old_version_copy(run, order, position, text)
+        type(log).all.filter(pk=log.pk).update(user=buyer)
+        run.records_version = 0
+        run.save(update_fields=['records_version'])
+        original_email = read_part(run, order.pk)['order_contact']['order'][str(order.pk)]['email']
+
+        dry = reapply_ticketing_anonymization(event, dry_run=True)
+        assert (dry.orders, dry.order_codes, dry.event_records) == (1, [order.code], True)
+        text.refresh_from_db()
+        assert text.answer == 'Jane Doe is vegan'
+
+        result = reapply_ticketing_anonymization(event)
+        assert (result.orders, result.event_records) == (1, True)
+        for record in (order, position, text, run, log):
+            record.refresh_from_db()
+        assert order.anonymization_version == ANONYMIZATION_VERSION == run.records_version
+        assert position.job_title is None and text.answer == '█' and log.user is None
+        copy = read_part(run, order.pk)
+        # The original order contact stays; the newly removed data is added.
+        assert copy['order_contact']['order'][str(order.pk)]['email'] == original_email == 'buyer@example.org'
+        assert copy['question_answers']['answers'][str(text.pk)]['answer'] == 'Jane Doe is vegan'
+        assert order.all_logentries().filter(action_type='eventyay.event.order.anonymization.reapplied').count() == 1
+
+        again = reapply_ticketing_anonymization(event)
+        assert (again.orders, again.event_records) == (0, False)
+
+        admin = User.objects.create_user('admin@example.org', is_staff=True)
+        with django_capture_on_commit_callbacks(execute=True):
+            restore_snapshot(event, run.pk, admin)
+        for record in (order, position, text, log):
+            record.refresh_from_db()
+        assert order.email == 'buyer@example.org' and position.job_title == 'Head of Things'
+        assert text.answer == 'Jane Doe is vegan' and log.user == buyer
+
+
+def test_remediation_of_an_order_anonymized_on_its_own(ended_event, mailoutbox):
+    from eventyay.base.services.anonymize import anonymize_order
+
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        order = make_order(event)
+        position, text, _upload = make_attendee(event, order)
+        anonymize_order(order)
+        Order.objects.filter(pk=order.pk).update(anonymization_version=0)
+        type(position).all.filter(pk=position.pk).update(job_title='Head of Things')
+        type(text).objects.filter(pk=text.pk).update(answer='Jane Doe is vegan')
+        mailoutbox.clear()
+
+        result = reapply_ticketing_anonymization(event)
+        assert result.orders == 1 and not result.event_records
+        for record in (order, position, text):
+            record.refresh_from_db()
+        assert order.anonymization_version == ANONYMIZATION_VERSION
+        assert position.job_title is None and text.answer == '█'
+        assert not mailoutbox
+        assert reapply_ticketing_anonymization(event).orders == 0
+
+
+def test_remediation_command_reports_and_applies(ended_event, capsys):
+    from django.core.management import call_command
+
+    from eventyay.base.services.anonymize import anonymize_order
+
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        order = make_order(event)
+        anonymize_order(order)
+        Order.objects.filter(pk=order.pk).update(anonymization_version=0)
+
+    call_command('reapply_ticketing_anonymization', organizer=event.organizer.slug, event=event.slug, dry_run=True)
+    assert order.code in capsys.readouterr().out
+    order.refresh_from_db()
+    assert order.anonymization_version == 0
+    call_command('reapply_ticketing_anonymization', organizer=event.organizer.slug)
+    order.refresh_from_db()
+    assert order.anonymization_version > 0
+
+
+def test_failed_run_resumes_over_an_outdated_order_with_a_part(ended_event, settings, tmp_path, monkeypatch):
+    settings.MEDIA_ROOT = str(tmp_path / 'media')
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        run = make_run(event)
+        order = make_order(event)
+        position, text, upload = make_attendee(event, order)
+        run_anonymization(event)
+        run.refresh_from_db()
+        make_old_version_copy(run, order, position, text)
+        # A run fails before it writes the event part, which completes it.
+        EventAnonymizationSnapshotPart.objects.filter(run=run, order_id=EVENT_PART).delete()
+        trash_storage().delete(part_path(run, EVENT_PART))
+        EventAnonymizationRun.objects.filter(pk=run.pk).update(
+            status=EventAnonymizationRun.Status.FAILED, finished=None
+        )
+
+        run_anonymization(event)
+        for record in (order, text, run):
+            record.refresh_from_db()
+        assert run.status == EventAnonymizationRun.Status.COMPLETED
+        assert order.anonymization_version == ANONYMIZATION_VERSION and text.answer == '█'
+        assert read_part(run, order.pk)['question_answers']['answers'][str(text.pk)]['answer'] == 'Jane Doe is vegan'
+
+
+def test_kiosk_accounts_keep_their_tokens_and_platform_profiles_stay(ended_event):
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        make_run(event)
+        kiosk = User.objects.create(event=event, token_id='kiosk', type=User.UserType.KIOSK, fullname='Kiosk 1')
+        platform = User.objects.create_user('speaker@example.org', fullname='Platform Speaker')
+        platform_profile = SpeakerProfile.objects.create(user=platform, event=event)
+        run_anonymization(event)
+        kiosk.refresh_from_db()
+        platform.refresh_from_db()
+        platform_profile.refresh_from_db()
+        assert kiosk.token_id == 'kiosk' and kiosk.fullname == 'Kiosk 1'
+        assert platform.email == 'speaker@example.org' and platform.fullname == 'Platform Speaker'
+
+
+def test_expired_cart_answers_and_form_data_are_removed(ended_event, settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path / 'media')
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        run = make_run(event)
+        product = Product.objects.create(event=event, name='Ticket', default_price=23)
+        cart = CartPosition.objects.create(
+            event=event,
+            product=product,
+            price=23,
+            expires=event.date_to,
+            meta_info=json.dumps({'question_form_data': {'badge_field_overrides': {'name': 'Jane'}}}),
+        )
+        answer = QuestionAnswer.objects.create(
+            cartposition=cart,
+            question=Question.objects.create(event=event, question='Needs', type=Question.TYPE_TEXT),
+            answer='Jane Doe is vegan',
+        )
+        upload = QuestionAnswer.objects.create(
+            cartposition=cart,
+            question=Question.objects.create(event=event, question='CV', type=Question.TYPE_FILE),
+            answer='',
+        )
+        upload.file.save('cv.pdf', ContentFile(b'Jane Doe'), save=False)
+        name = upload.file.name
+        QuestionAnswer.objects.filter(pk=upload.pk).update(file=name, answer=f'file://{name}')
+        run_anonymization(event)
+        upload.refresh_from_db()
+        assert not upload.file and upload.answer == '█'
+        assert not default_storage.exists(name)
+        answer.refresh_from_db()
+        cart.refresh_from_db()
+        run.refresh_from_db()
+        assert answer.answer == '█'
+        assert 'Jane' not in (cart.meta_info or '')
+        assert read_part(run, EVENT_PART)['cart_answers'][str(answer.pk)]['answer'] == 'Jane Doe is vegan'
+
+
+@pytest.mark.parametrize('offline', [True, False])
+def test_restore_failure_removes_new_uploads(
+    ended_event, settings, tmp_path, django_capture_on_commit_callbacks, offline, mocker
+):
+    settings.MEDIA_ROOT = str(tmp_path / 'media')
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        run = make_run(event)
+        order = make_order(event)
+        make_attendee(event, order)
+        with django_capture_on_commit_callbacks(execute=True):
+            run_anonymization(event)
+        run.refresh_from_db()
+        trash_storage().delete(part_path(run, EVENT_PART))
+        admin = User.objects.create_user('admin@example.org', is_staff=True)
+        before = {path for path in tmp_path.rglob('*') if path.is_file()}
+        if offline:
+            delete = mocker.patch.object(default_storage, 'delete', side_effect=OSError('offline'))
+        with pytest.raises(ValidationError):
+            restore_snapshot(event, run.pk, admin)
+        if offline:
+            mocker.stop(delete)
+            assert {path for path in tmp_path.rglob('*') if path.is_file()} > before
+            flush_deletions(event.pk)
+        assert {path for path in tmp_path.rglob('*') if path.is_file()} == before
+        order.refresh_from_db()
+        assert order.is_anonymized
+
+
+def test_missing_upload_aborts_encrypted_anonymization(ended_event, settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path / 'media')
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        make_run(event)
+        order = make_order(event)
+        _, _, upload = make_attendee(event, order)
+        upload.file.storage.delete(upload.file.name)
+        with pytest.raises(FileNotFoundError):
+            run_anonymization(event)
+        order.refresh_from_db()
+        assert not order.is_anonymized
+
+
+def test_remediation_skips_cart_outside_original_snapshot(ended_event):
+    event = ended_event
+    with scope(event=event, organizer=event.organizer):
+        run = make_run(event)
+        product = Product.objects.create(event=event, name='Ticket', default_price=23)
+        meta = json.dumps({'question_form_data': {'badge_field_overrides': {'name': 'Jane'}}})
+        cart = CartPosition.objects.create(
+            event=event, product=product, price=23, expires=now() + timedelta(hours=1), meta_info=meta
+        )
+        answer = QuestionAnswer.objects.create(
+            cartposition=cart, question=Question.objects.create(event=event, question='Name'), answer='Jane'
+        )
+        run_anonymization(event)
+        run.refresh_from_db()
+        assert str(cart.pk) not in read_part(run, EVENT_PART)['carts']
+        cart.expires = run.finished
+        cart.save(update_fields=['expires'])
+        run.records_version = 0
+        run.save(update_fields=['records_version'])
+        assert reapply_ticketing_anonymization(event).event_records
+        cart.refresh_from_db()
+        answer.refresh_from_db()
+        assert cart.meta_info == meta and answer.answer == 'Jane'

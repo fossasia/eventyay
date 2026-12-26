@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 
 import jwt
 from django.db import IntegrityError
+from django.db.models import Prefetch
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
@@ -13,8 +14,9 @@ from django.utils.functional import cached_property
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 from django_filters import rest_framework as filters
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
+from rest_flex_fields import FIELDS_PARAM, OMIT_PARAM, WILDCARD_VALUES, split_levels
 from rest_framework import serializers, status, viewsets
 from rest_framework.authentication import SessionAuthentication, get_authorization_header
 from rest_framework.decorators import (
@@ -51,6 +53,7 @@ from eventyay.api.serializers.submission import (
 from eventyay.api.versions import LEGACY
 from eventyay.base.i18n import language
 from eventyay.base.models.auth import User
+from eventyay.base.models.review import Review
 from eventyay.base.models.submission import (
     Submission,
     SubmissionFavouriteDeprecated,
@@ -342,6 +345,19 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             return SubmissionOrgaSerializer
         return SubmissionSerializer
 
+    def organizer_list_fields(self) -> set[str]:
+        # Match flex-fields' repeated and bracketed parameters as well as comma-separated lists.
+        def values(name: str) -> list[str]:
+            params = self.request.query_params
+            items = params.getlist(name) or params.getlist(f'{name}[]')
+            return items[0].split(',') if len(items) == 1 else items
+
+        fields, _ = split_levels(values(FIELDS_PARAM))
+        omitted, nested_omits = split_levels(values(OMIT_PARAM))
+        if not fields or set(fields).intersection(WILDCARD_VALUES or ()):
+            fields = SubmissionOrgaSerializer.Meta.fields
+        return set(fields) - (set(omitted) - nested_omits.keys())
+
     @cached_property
     def is_orga(self):
         if not self.event:
@@ -391,8 +407,18 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             # This is just during api doc creation
             return self.queryset
         queryset = self._visible_submissions().order_by('code')
+        if self.action == 'list' and self.is_orga:
+            fields = self.organizer_list_fields()
+            if fields.intersection({'reviews', 'median_score', 'mean_score'}):
+                with scope(event=self.event):
+                    queryset = queryset.prefetch_related(
+                        Prefetch('reviews', queryset=Review.objects.only('submission_id', 'score'))
+                    )
+            if 'assigned_reviewers' in fields:
+                queryset = queryset.prefetch_related(Prefetch('assigned_reviewers', queryset=User.objects.only('code')))
         expanded_fields = list(
             self.check_expanded_fields(
+                'speakers',
                 'speakers.user',
                 'answers.question',
                 'answers.question.tracks',
@@ -402,65 +428,50 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
                 'resources',
             )
         )
-        return prefetch_submission_relations(queryset, self.event, expanded_fields)
+        return prefetch_submission_relations(
+            queryset,
+            self.event,
+            expanded_fields,
+            speaker_codes_only=self.action == 'list' and 'speakers' not in expanded_fields,
+        )
 
     def perform_destroy(self, request, *args, **kwargs):
         self.get_object().remove(force=True, person=self.request.user)
 
-    @action(detail=True, methods=['POST'])
-    def accept(self, request, **kwargs):
+    def update_submission_status(self, request, transition: str) -> Response:
         submission = self.get_object()
         try:
-            submission.accept(person=request.user, orga=True)
+            getattr(submission, transition)(person=request.user, orga=True)
             return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        except SubmissionError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            # Preserve the status actions' JSON response for unexpected failures.
+            logger.exception('Submission status update failed for transition %s', transition)
+            return Response(
+                {'detail': 'Could not update submission status.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @action(detail=True, methods=['POST'])
+    def accept(self, request, **kwargs):
+        return self.update_submission_status(request, 'accept')
 
     @action(detail=True, methods=['POST'])
     def reject(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.reject(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'reject')
 
     @action(detail=True, methods=['POST'])
     def confirm(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.confirm(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'confirm')
 
     @action(detail=True, methods=['POST'])
     def cancel(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.cancel(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'cancel')
 
     @action(detail=True, methods=['POST'], url_path='make-submitted')
     def make_submitted(self, request, **kwargs):
-        submission = self.get_object()
-        try:
-            submission.make_submitted(person=request.user, orga=True)
-            return Response(SubmissionOrgaSerializer(submission).data)
-        except SubmissionError as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return self.update_submission_status(request, 'make_submitted')
 
     @action(detail=True, methods=['POST'], url_path='add-speaker')
     def add_speaker(self, request, **kwargs):
@@ -655,10 +666,10 @@ class SubmissionFavouriteDeprecatedView(View):
         except Http404:
             # As user not have any favourite talk yet
             return JsonResponse([], safe=False)
-        except Exception as e:
-            logger.error('unexpected error happened: %s', e)
+        except Exception:
+            logger.exception('Could not retrieve favourite submissions')
             return JsonResponse(
-                {'error': str(e)},
+                {'error': 'Favourite submissions are temporarily unavailable.'},
                 safe=False,
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
@@ -699,13 +710,13 @@ class SubmissionFavouriteDeprecatedView(View):
         except Http404:
             logger.info("User not login yet, so can't add favourite talks.")
             return JsonResponse('user_not_logged_in', safe=False, status=status.HTTP_400_BAD_REQUEST)
-        except IntegrityError as e:
-            logger.error('Integrity error: %s', e)
-            return JsonResponse({'error': str(e)}, safe=False, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            logger.error('Unexpected error: %s', e)
+        except IntegrityError:
+            logger.exception('Could not save favourite submissions')
+            return JsonResponse({'error': 'Could not save favourite submissions.'}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.exception('Could not save favourite submissions')
             return JsonResponse(
-                {'error': str(e)},
+                {'error': 'Favourite submissions are temporarily unavailable.'},
                 safe=False,
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )

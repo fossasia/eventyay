@@ -30,7 +30,7 @@ from django.core.validators import (
     RegexValidator,
 )
 from django.db import models, transaction
-from django.db.models import Exists, OuterRef, Prefetch, Q, Subquery, Value
+from django.db.models import Exists, OuterRef, Prefetch, ProtectedError, Q, Subquery, Value
 from django.template.defaultfilters import date as _date
 from django.urls import reverse
 from django.utils.crypto import get_random_string
@@ -57,7 +57,7 @@ from eventyay.common.language import LANGUAGE_NAMES
 from eventyay.common.text.path import path_with_hash, resolve_media_path as _resolve_media_path
 from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import EventUrls, is_http_url
-from eventyay.consts import TIMEZONE_CHOICES
+from eventyay.consts import GEO_ZOOM_MAX, GEO_ZOOM_MIN, TIMEZONE_CHOICES
 from eventyay.core.permissions import (
     MAX_PERMISSIONS_IF_SILENCED,
     ORGANIZER_ROLES,
@@ -629,6 +629,16 @@ class Event(
             MaxValueValidator(180),
         ],
     )
+    geo_zoom = models.PositiveSmallIntegerField(
+        verbose_name=_('Map zoom level'),
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(GEO_ZOOM_MIN),
+            MaxValueValidator(GEO_ZOOM_MAX),
+        ],
+        help_text=_('Initial zoom level of the map shown on the public event page.'),
+    )
     plugins = models.TextField(
         null=False,
         blank=True,
@@ -892,6 +902,12 @@ class Event(
         verbose_name_plural = _('Events')
         ordering = ('date_from', 'name')
         unique_together = (('organizer', 'slug'),)
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(geo_zoom__isnull=True) | models.Q(geo_zoom__lte=GEO_ZOOM_MAX),
+                name='event_geo_zoom_lte_max',
+            ),
+        ]
 
         # Note: The views which use these permissions need to revisit the permission names.
         # The permission names change when we move the code to a different app.
@@ -1223,6 +1239,7 @@ class Event(
             self.location = other.location
             self.geo_lat = other.geo_lat
             self.geo_lon = other.geo_lon
+            self.geo_zoom = other.geo_zoom
             self.currency = other.currency
 
             with scope(event=other):
@@ -2740,8 +2757,21 @@ class Event(
             if issue:
                 raise ValidationError(issue)
 
+    @classmethod
+    def awaiting_file_deletion(cls):
+        return cls.objects.filter(
+            Q(anonymizationfiledeletion__isnull=False)
+            | (
+                Q(ticketing_anonymization_run__isnull=False)
+                & ~Q(ticketing_anonymization_run__pending_file_deletions=[])
+            )
+        )
+
+    def has_pending_file_deletions(self):
+        return Event.awaiting_file_deletion().filter(pk=self.pk).exists()
+
     def allow_delete(self):
-        return not self.orders.exists() and not self.invoices.exists()
+        return not self.orders.exists() and not self.invoices.exists() and not self.has_pending_file_deletions()
 
     @scopes_disabled()
     def delete_sub_objects(self):
@@ -2758,13 +2788,17 @@ class Event(
         from eventyay.base.models.submission import Submission
         from eventyay.base.models.systemlog import SystemLog
 
+        if self.has_pending_file_deletions():
+            raise ProtectedError(_('Retry pending file deletions before deleting this event.'), [self])
+
         self.cartposition_set.filter(addon_to__isnull=False).delete()
         self.cartposition_set.all().delete()
         self.queued_mails.all().delete()
 
         answers = Answer.objects.filter(question__event=self)
         for answer in answers.only('pk', 'answer_file').iterator():
-            answer._delete_files()
+            if answer.answer_file:
+                transaction.on_commit(answer._delete_files, robust=True)
         answers.delete()
         AnswerOption.objects.filter(question__event=self).delete()
 
@@ -2773,14 +2807,17 @@ class Event(
 
         resources = Resource.objects.filter(submission__event=self)
         for resource in resources.only('pk', 'resource').iterator():
-            resource._delete_files()
+            if resource.resource:
+                transaction.on_commit(resource._delete_files, robust=True)
         resources.delete()
 
         for domain in self.domains.all().iterator():
             domain.delete()
 
         for stored_file in StoredFile.objects.filter(event=self).iterator():
-            stored_file.full_delete()
+            if stored_file.file:
+                transaction.on_commit(lambda file=stored_file.file: file.delete(save=False), robust=True)
+            stored_file.delete()
 
         self.bbbserver_set.update(event_exclusive=None)
         self.janusserver_set.update(event_exclusive=None)
@@ -3452,8 +3489,9 @@ class Event(
         placeholder = dt.datetime(1970, 1, 2, tzinfo=dt.UTC)
         phases.sort(key=lambda x: (x.start or placeholder, x.end or placeholder))
         for i, phase in enumerate(phases):
-            phase.position = i
-            phase.save(update_fields=['position'])
+            if phase.position != i:
+                phase.position = i
+                phase.save(update_fields=['position'])
 
     def update_review_phase(self):
         """This method activates the next review phase if the current one is
@@ -4114,6 +4152,13 @@ class EventView(models.Model):
         indexes = [models.Index(fields=['start'])]
 
 
+class AnonymizationFileDeletion(models.Model):
+    event = models.ForeignKey(Event, on_delete=models.PROTECT)
+    path = models.CharField(max_length=255)
+
+    objects = ScopedManager(event='event')
+
+
 class EventAnonymizationRun(models.Model):
     class Trigger(models.TextChoices):
         MANUAL = 'manual', _('Manual')
@@ -4136,6 +4181,8 @@ class EventAnonymizationRun(models.Model):
     snapshot_expires = models.DateTimeField(null=True, db_index=True)
     restored_at = models.DateTimeField(null=True)
     pending_file_deletions = models.JSONField(default=list)
+    # The anonymization logic version applied to the event-level records of a completed run.
+    records_version = models.PositiveSmallIntegerField(default=0)
     started = models.DateTimeField(auto_now_add=True)
     finished = models.DateTimeField(null=True)
     error = models.TextField(blank=True)
