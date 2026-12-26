@@ -1269,6 +1269,7 @@ class Event(
         category_map = {}
         product_meta_properties_map = {}
         product_map = {}
+        quota_map = {}
         variation_map = {}
         question_map = {}
         checkin_list_map = {}
@@ -1363,6 +1364,7 @@ class Event(
                         q.event = self
                         q.closed = False
                         q.save()
+                        quota_map[oldid] = q
                         q.log_action('eventyay.object.cloned')
                         for i in products:
                             if i.pk in product_map:
@@ -1695,6 +1697,7 @@ class Event(
             product_map=product_map,
             variation_map=variation_map,
             question_map=question_map,
+            quota_map=quota_map,
             checkin_list_map=checkin_list_map,
             clone_options=clone_options,
         )
