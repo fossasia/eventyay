@@ -98,7 +98,7 @@ const initNavOverflow = () => {
       left = 8;
     }
 
-    let top = triggerRect.bottom + 4;
+    let top = triggerRect.bottom + 1;
     const maxHeight = Math.min(window.innerHeight * 0.7, 420);
     if (top + Math.min(panel.scrollHeight, maxHeight) > window.innerHeight - 8) {
       const above = triggerRect.top - 4 - Math.min(panel.scrollHeight, maxHeight);
