@@ -4,9 +4,15 @@
   {{ _('Verify Your Email Address') }}
 {% endblock head_title %}
 
+{% block extra_head %}
+  <script type='module' src="{{ static_url('common/js/dismissAlert.js') }}"></script>
+{% endblock extra_head %}
+
 {% block content %}
   <div class='email-confirm-success-container'>
     <h1>{{ _('Verify Your Email Address') }}</h1>
+
+    {{ flash_messages() }}
 
     <p>
       {{ _('We have sent an email to you for verification. Follow the link provided to finalize the signup process. If you do not see the verification email in your main inbox, check your spam folder. Please contact us if you do not receive the verification email within a few minutes.') }}

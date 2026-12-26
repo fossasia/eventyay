@@ -1,9 +1,9 @@
 import json
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
-from zoneinfo import ZoneInfo
+from django.conf import settings
 from django.db.models import Exists, OuterRef, Q
 from django.template.loader import get_template
 from django.utils.encoding import force_str
@@ -12,6 +12,7 @@ from django.utils.translation import gettext as _
 from eventyay import __version__
 from eventyay.base.models import Event, EventMetaValue, SubEvent, SubEventMetaValue
 from eventyay.multidomain.urlreverse import build_absolute_uri, eventreverse
+from eventyay.presale.ical import event_zoneinfo
 
 
 def get_organizer_export_events(request):
@@ -55,7 +56,7 @@ def get_organizer_export_events(request):
 
 def _event_entry(ev):
     event = ev if isinstance(ev, Event) else ev.event
-    tz = ZoneInfo(event.settings.timezone)
+    tz = event_zoneinfo(event)
     start = ev.date_from.astimezone(tz)
     end = ev.date_to.astimezone(tz) if event.settings.show_date_to and ev.date_to else start + timedelta(hours=1)
     start_utc = ev.date_from.astimezone(UTC)
@@ -250,6 +251,29 @@ def render_organizer_export(organizer, events, export_name, base_url):
     return None
 
 
+def attr_filter_session_key(request):
+    event_pk = request.event.pk if hasattr(request, 'event') else ''
+    return f'filter_qs_by_attr_{request.organizer.pk}_{event_pk}'
+
+
+def request_attr_filters(request, *, use_session=True, persist=True):
+    attrs = {
+        key[5:-1]: value
+        for key, value in request.GET.items()
+        if key.startswith('attr[') and key.endswith(']')
+    }
+    if not use_session or not getattr(request, 'organizer', None):
+        return attrs
+
+    skey = attr_filter_session_key(request)
+    if request.GET.get('attr_persist'):
+        if persist and hasattr(request, 'session'):
+            request.session[skey] = attrs
+    elif hasattr(request, 'session') and skey in request.session:
+        attrs = request.session[skey]
+    return attrs
+
+
 def filter_qs_by_attr(qs, request, use_session=True):
     """
     We'll allow to filter the event list using attributes defined in the event meta data
@@ -258,17 +282,7 @@ def filter_qs_by_attr(qs, request, use_session=True):
     if not getattr(request, 'organizer', None):
         return qs
 
-    attrs = {}
-    for i, item in enumerate(request.GET.items()):
-        k, v = item
-        if k.startswith('attr[') and k.endswith(']'):
-            attrs[k[5:-1]] = v
-
-    skey = f"filter_qs_by_attr_{request.organizer.pk}_{request.event.pk if hasattr(request, 'event') else ''}"
-    if use_session and request.GET.get('attr_persist'):
-        request.session[skey] = attrs
-    elif use_session and skey in request.session:
-        attrs = request.session[skey]
+    attrs = request_attr_filters(request, use_session=use_session, persist=True)
 
     props = {p.name: p for p in request.organizer.meta_properties.filter(name__in=attrs.keys())}
 
@@ -312,29 +326,34 @@ def filter_qs_by_attr(qs, request, use_session=True):
     return qs
 
 
+def organizer_calendar_feed_query(request, *, use_session=True):
+    """Locale plus metadata filters. Year, month, style, and paging stay off the feed."""
+    attrs = request_attr_filters(request, use_session=use_session, persist=False)
+    params = [(f'attr[{name}]', value) for name, value in attrs.items()]
+    requested = request.GET.get('locale')
+    if requested in dict(settings.LANGUAGES):
+        locale = requested
+    else:
+        locale = request.LANGUAGE_CODE
+    params.append(('locale', locale))
+    return urlencode(params)
+
+
 def build_organizer_calendar_exporters(request):
     """Export links for organizer list/week/month views (aligned with agenda schedule)."""
     organizer = request.organizer
     query_string = request.GET.urlencode()
     query_suffix = f'?{query_string}' if query_string else ''
+    feed_suffix = f'?{organizer_calendar_feed_query(request)}'
 
-    locale_params = request.GET.copy()
-    locale_params['locale'] = request.LANGUAGE_CODE
-    locale_params.pop('page', None)
     ical_path = eventreverse(organizer, 'presale:organizer.ical')
-    if locale_params:
-        ical_path = f'{ical_path}?{locale_params.urlencode()}'
+    ical_path = f'{ical_path}{feed_suffix}'
 
     def export_url(name):
         return (
             eventreverse(organizer, 'presale:organizer.events.export', kwargs={'name': name})
             + query_suffix
         )
-
-    webcal_params = request.GET.copy()
-    webcal_params['locale'] = request.LANGUAGE_CODE
-    webcal_params.pop('page', None)
-    webcal_suffix = f'?{webcal_params.urlencode()}' if webcal_params else ''
 
     return [
         {
@@ -345,7 +364,7 @@ def build_organizer_calendar_exporters(request):
                 'presale:organizer.export',
                 kwargs={'export_target': 'google-calendar'},
             )
-            + query_suffix,
+            + feed_suffix,
         },
         {
             'icon': 'fa-calendar-plus-o',
@@ -355,7 +374,7 @@ def build_organizer_calendar_exporters(request):
                 'presale:organizer.export',
                 kwargs={'export_target': 'webcal'},
             )
-            + webcal_suffix,
+            + feed_suffix,
         },
         {
             'icon': 'fa-calendar',

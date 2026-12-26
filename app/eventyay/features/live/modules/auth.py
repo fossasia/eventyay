@@ -22,7 +22,6 @@ from eventyay.base.models.auth import ShortToken
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.core.permissions import Permission
 from eventyay.base.services.announcement import get_announcements
-from eventyay.features.live.modules.announcement import is_announcements_enabled
 from eventyay.base.services.chat import ChatService
 from eventyay.base.services.connections import (
     get_user_connection_count,
@@ -39,6 +38,7 @@ from eventyay.base.services.user import (
     get_public_users,
     get_user_by_id,
     list_users,
+    list_users_table,
     login,
     publish_video_visibility,
     set_user_banned,
@@ -192,6 +192,12 @@ local channels_to_drop = redis.call("LRANGE", KEYS[1], 0, num_to_drop - 1)
 redis.call("LTRIM", KEYS[1], num_to_drop, -1)
 return channels_to_drop
 """
+
+
+def announcements_enabled(event_config):
+    # login() already resolved the event setting in its sync context, so no extra DB read here.
+    live_features = (event_config or {}).get("world", {}).get("live_features", {})
+    return bool(live_features.get("announcements"))
 
 
 class AuthModule(BaseModule):
@@ -350,7 +356,7 @@ class AuthModule(BaseModule):
                         await get_announcements(
                             event=self.consumer.event.id, moderator=False
                         )
-                        if is_announcements_enabled(self.consumer.event)
+                        if announcements_enabled(login_result.event_config)
                         else []
                     ),
                 },
@@ -704,6 +710,28 @@ class AuthModule(BaseModule):
                     user=self.consumer.user,
                 ),
             )
+        await self.consumer.send_success(result)
+
+    @command("list.table")
+    @require_event_permission(Permission.EVENT_USERS_LIST)
+    async def user_table(self, body):
+        body = body if isinstance(body, dict) else {}
+        result = await list_users_table(
+            self.consumer.event.id,
+            page=body.get("page", 1),
+            page_size=body.get("page_size"),
+            search=str(body.get("search") or "").strip(),
+            order_by=body.get("order_by"),
+            order=body.get("order", "desc"),
+            trait_badges_map=self._event_config().get("trait_badges_map"),
+            include_banned=await self.consumer.event.has_permission_async(
+                user=self.consumer.user,
+                permission=Permission.EVENT_USERS_MANAGE,
+            ),
+            include_private=await self.consumer.event.has_organizer_role_async(
+                user=self.consumer.user,
+            ),
+        )
         await self.consumer.send_success(result)
 
     @command("delete")

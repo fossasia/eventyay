@@ -1,3 +1,5 @@
+const trackLimitCleanups = new WeakMap();
+
 function trackBoxes(group) {
     return Array.from(group.querySelectorAll('input[type="checkbox"]'));
 }
@@ -221,7 +223,21 @@ function initTrackLimits(container) {
         });
     }
 
-    window.addEventListener('pageshow', refresh);
+    function onPageShow() {
+        if (!container.isConnected) {
+            cleanup();
+            return;
+        }
+        refresh();
+    }
+
+    function cleanup() {
+        window.removeEventListener('pageshow', onPageShow);
+        trackLimitCleanups.delete(container);
+    }
+
+    trackLimitCleanups.set(container, cleanup);
+    window.addEventListener('pageshow', onPageShow);
 
     refresh();
 }
@@ -230,10 +246,19 @@ function initAllTrackLimits(root = document) {
     root.querySelectorAll('.team-track-limits').forEach(initTrackLimits);
 }
 
+function cleanupTrackLimits(root = document) {
+    root.querySelectorAll('.team-track-limits').forEach(function (container) {
+        const cleanup = trackLimitCleanups.get(container);
+        if (cleanup) {
+            cleanup();
+        }
+    });
+}
+
 initAllTrackLimits();
 
 document.addEventListener('DOMContentLoaded', function () {
     initAllTrackLimits();
 });
 
-export { initAllTrackLimits };
+export { cleanupTrackLimits, initAllTrackLimits };
