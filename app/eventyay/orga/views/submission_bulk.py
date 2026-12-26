@@ -11,6 +11,7 @@ from django.views.generic import FormView, View
 
 from eventyay.base.models import SubmissionStates
 from eventyay.common.views.mixins import EventPermissionRequired
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.orga.forms.submission import SubmissionStateChangeForm
 from eventyay.orga.speaker_names import prime_event_speaker_names
 from eventyay.orga.submission_bulk import (
@@ -148,7 +149,7 @@ class SubmissionBulkStart(SubmissionBulkPermission, View):
             target = request.POST.get('target') or ''
             if action != ACTION_CHANGE or target not in BULK_STATUS_STATES:
                 messages.error(request, _('Choose a status, then try again.'))
-                return redirect(submissions_list_url(request.event, request.GET.urlencode()))
+                return redirect_to_local_url(submissions_list_url(request.event, request.GET.urlencode()))
 
         if request.POST.get('select_all') == '1':
             codes = tuple(resolve_filtered_codes(request))
@@ -156,7 +157,7 @@ class SubmissionBulkStart(SubmissionBulkPermission, View):
             codes = tuple(resolve_posted_codes(request, clean_codes(request.POST.getlist('codes'))))
         if not codes:
             messages.warning(request, _('Select at least one session.'))
-            return redirect(submissions_list_url(request.event, request.GET.urlencode()))
+            return redirect_to_local_url(submissions_list_url(request.event, request.GET.urlencode()))
 
         store_snapshot(
             request,
