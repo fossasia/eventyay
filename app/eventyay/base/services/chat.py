@@ -186,7 +186,7 @@ class ChatService:
             return set()
 
         if include_all_permitted:
-            permitted_users = User.objects.filter(id__in=uids)
+            permitted_users = User.objects.filter(id__in=uids, event=self.event)
             result = {
                 str(u.id)
                 for u in permitted_users
