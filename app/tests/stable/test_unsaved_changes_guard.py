@@ -12,7 +12,6 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
-
 from eventyay.base.models import Order, Team, User
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.services.organizer_creation import create_core_team
@@ -307,6 +306,21 @@ const autofillEmail = new FakeEl('input', {
 autofillEmail.form = autofillForm;
 autofillForm.appendChild(autofillEmail);
 
+const ordersBulkForm = new FakeEl('form', {
+    method: 'post',
+    id: 'orders-bulk-form',
+    class: 'advanced-filter-post-form',
+    'data-unsaved-ignore': '',
+});
+const orderRowCheckbox = new FakeEl('input', {
+    type: 'checkbox',
+    name: 'order',
+    class: 'batch-select-checkbox',
+    value: 'ORD1',
+});
+orderRowCheckbox.form = ordersBulkForm;
+ordersBulkForm.appendChild(orderRowCheckbox);
+
 const widgetForm = new FakeEl('form', { method: 'post', id: 'widget-form' });
 const widgetSelect = new FakeEl('select', {
     name: 'role',
@@ -319,7 +333,7 @@ widgetSelect.value = 'viewer';
 widgetSelect.form = widgetForm;
 widgetForm.appendChild(widgetSelect);
 
-const allForms = [confirmForm, downloadForm, teamForm, bulkForm, autofillForm, widgetForm];
+const allForms = [confirmForm, downloadForm, teamForm, bulkForm, autofillForm, widgetForm, ordersBulkForm];
 const modalCalls = [];
 let nextModalResult = true;
 let downloadIframeEl = null;
@@ -364,6 +378,7 @@ downloadIframeEl = null;
 
 globalThis.document = {
     readyState: 'complete',
+    documentElement: { dataset: {} },
     body: {
         appendChild(child) {
             downloadIframeEl = child;
@@ -377,6 +392,7 @@ globalThis.document = {
     location: pageLocation,
     addEventListener(t, fn) { (docListeners[t] = docListeners[t] || []).push(fn); },
     removeEventListener() {},
+    dispatchEvent(evt) { (docListeners[evt.type] || []).forEach((fn) => fn(evt)); return true; },
     querySelectorAll(sel) { return sel === 'form' ? allForms : []; },
     querySelector() { return null; },
     getElementById(id) { return id === 'async-download-iframe' ? downloadIframeEl : null; },
@@ -620,6 +636,31 @@ const navLink = new FakeEl('a', { href: 'http://testserver/control/event/org/evt
 const cleanClick = dispatch('click', { button: 0, target: navLink });
 assert.equal(cleanClick.defaultPrevented, false);
 assert.equal(modalCalls.length, 0);
+
+// 1b. Selecting a row in the Orders bulk-action form does not warn on navigation,
+//     whereas a genuine edit on a non-bulk form still prompts.
+const orderLink = new FakeEl('a', { href: 'http://testserver/control/event/org/evt/orders/ORD1/' });
+dispatch('pointerdown', { target: orderRowCheckbox });
+orderRowCheckbox.checked = true;
+dispatch('change', { target: orderRowCheckbox, isTrusted: true });
+assert.equal(mod.isDirty(ordersBulkForm), false, 'Orders bulk row selection must not mark form dirty');
+const orderLinkClick = dispatch('click', { button: 0, target: orderLink });
+assert.equal(orderLinkClick.defaultPrevented, false, 'navigating after Orders row selection does not prompt');
+assert.equal(modalCalls.length, 0);
+
+dispatch('focusin', { target: teamNameInput });
+teamNameInput.value = 'Operators Edited';
+dispatch('input', { target: teamNameInput, isTrusted: true });
+assert.equal(mod.isDirty(teamForm), true, 'genuine edit on non-bulk form marks dirty');
+nextModalResult = false;
+const dirtyOrderClick = dispatch('click', { button: 0, target: orderLink });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(dirtyOrderClick.defaultPrevented, true, 'genuine edit on non-bulk form prompts on navigation');
+assert.equal(modalCalls.length, 1);
+modalCalls.length = 0;
+teamNameInput.value = 'Operators';
+dispatch('input', { target: teamNameInput, isTrusted: true });
+assert.equal(mod.isDirty(teamForm), false);
 
 // 2. Anonymize confirmation checked + Download selected data via asynctask.js:
 //    uses hidden download iframe without direct navigation or prompt, keeps confirmForm dirty,
@@ -1532,6 +1573,7 @@ def test_orders_filter_workflow_has_no_leave_site_warning(client, owner, organiz
     assert resp.status_code == 200
     html = resp.content.decode()
     assert 'filter-form' in html
+    assert 'class="advanced-filter-post-form" data-unsaved-ignore' in html
     assert 'jquery.are-you-sure.js' not in html
 
 
@@ -1757,7 +1799,13 @@ const listenersFor = () => ({
     textContent: '',
     className: '',
 });
-const dialogEl = { open: false, showModal() { this.open = true; }, close() { this.open = false; }, addEventListener() {}, removeEventListener() {} };
+const dialogEl = {
+    open: false,
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    addEventListener() {},
+    removeEventListener() {},
+};
 const titleEl = { textContent: '' };
 const messageEl = { textContent: '' };
 const confirmBtn = listenersFor();

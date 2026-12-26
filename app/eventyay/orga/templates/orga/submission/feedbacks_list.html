@@ -29,7 +29,7 @@
         </div>
     </div>
 
-    <form method="post" class="feedback-bulk-form" action="{% url 'orga:submissions.feedback.bulk' organizer=request.event.organizer.slug event=request.event.slug %}?next={{ request.get_full_path|urlencode }}">
+    <form method="post" class="feedback-bulk-form" action="{% url 'orga:submissions.feedback.bulk' organizer=request.event.organizer.slug event=request.event.slug %}?next={{ request.get_full_path|urlencode }}" data-unsaved-ignore>
         {% csrf_token %}
         {% if current_tab == 'pending' %}
             <div class="mb-3 batch-select-actions-feedback batch-select-actions-disabled"

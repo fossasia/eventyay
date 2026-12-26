@@ -126,7 +126,7 @@
                                 {% trans "Export attendees" %}</a>
                         {% endif %}
                     </p>
-                    <form action="{% url "control:event.vouchers.bulkaction"  organizer=request.event.organizer.slug event=request.event.slug %}" method="post">
+                    <form action="{% url "control:event.vouchers.bulkaction"  organizer=request.event.organizer.slug event=request.event.slug %}" method="post" data-unsaved-ignore>
                         {% csrf_token %}
                         <div class="table-responsive">
                             <table class="table table-hover table-flip tickets-table vouchers-table{% if request.event.has_subevents %} vouchers-table-subevents{% endif %}">
