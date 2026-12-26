@@ -40,7 +40,9 @@
         </div>
     {% endif %}
 
-    {% include "common/includes/search_form.html" %}
+    <div class="speaker-list-filters">
+        {% include "common/includes/search_form.html" %}
+    </div>
 
     {% if filter_form.is_valid and filter_form.cleaned_data.question %}
         <p class="text-muted ml-2">
@@ -88,7 +90,7 @@
     <span id="speaker-order-tooltip" class="speaker-order-tooltip" role="tooltip" hidden>
         {% translate 'Speakers can be arranged in a custom order to determine their display order in the Featured Speakers section. This custom order is displayed by default. To reorder only featured speakers, use the Featured filter above.' %}
     </span>
-    <div class="table-responsive-md talk-list-table-scroll">
+    <div class="table-responsive-sm talk-list-table-scroll">
         <table class="table table-sm table-flip table-sticky speaker-list-table{% if speaker_vouchers_enabled and can_update_speaker %} speaker-list-table--selectable{% endif %}">
             <thead>
                 <tr class="speaker-list-header-row">
@@ -110,33 +112,33 @@
                             {% include 'orga/speaker/includes/order_info_tooltip.html' %}
                         {% endif %}
                         <span>{% translate "Name" %}</span>
-                        {% sort_links 'speaker_name' _('name') 'text' %}
+                        <span class="speaker-header-controls">{% sort_links 'speaker_name' _('name') 'text' %}</span>
                     </th>
-                    <th class="numeric">
-                        {% translate "Accepted Proposals" %}
-                        {% sort_links 'accepted_submission_count' _('accepted proposals') 'number' %}
+                    <th class="numeric speaker-list-count-col">
+                        {% translate "Accepted Proposals" %}&nbsp;<span class="speaker-header-controls">{% sort_links 'accepted_submission_count' _('accepted proposals') 'number' %}</span>
                     </th>
-                    <th class="numeric">
-                        {% translate "Proposals" %}
-                        {% sort_links 'submission_count' _('proposals') 'number' %}
+                    <th class="numeric speaker-list-count-col">
+                        {% translate "Proposals" %}&nbsp;<span class="speaker-header-controls">{% sort_links 'submission_count' _('proposals') 'number' %}</span>
                     </th>
-                    <th class="text-center">
+                    <th class="text-center speaker-list-featured-col">
                         {% translate "Featured" %}
                         {% if can_update_speaker %}
-                            <i class="fa fa-question-circle" data-toggle="tooltip" title="{% translate 'Show this speaker in the list of featured speakers.' %}"></i>
-                            {% sort_links 'is_featured' _('featured') 'boolean' up_label=_('Sort non-featured speakers first') down_label=_('Sort featured speakers first') %}
+                            <span class="speaker-header-controls">
+                                <i class="fa fa-question-circle" data-toggle="tooltip" title="{% translate 'Show this speaker in the list of featured speakers.' %}"></i>
+                                {% sort_links 'is_featured' _('featured') 'boolean' up_label=_('Sort non-featured speakers first') down_label=_('Sort featured speakers first') %}
+                            </span>
                         {% endif %}
                     </th>
-                    <th>{% translate "Sessions" %}</th>
+                    <th class="speaker-sessions-cell">{% translate "Sessions" %}</th>
                     {% if speaker_vouchers_enabled %}
-                        <th>
+                        <th class="speaker-voucher-cell">
                             {% translate "Voucher" %}
-                            {% sort_links 'voucher_sort' _('voucher status') 'boolean' up_key='-voucher_sort' down_key='voucher_sort' up_label=_('Sort by voucher status (reverse)') down_label=_('Sort by voucher status') %}
+                            <span class="speaker-header-controls">{% sort_links 'voucher_sort' _('voucher status') 'boolean' up_key='-voucher_sort' down_key='voucher_sort' up_label=_('Sort by voucher status (reverse)') down_label=_('Sort by voucher status') %}</span>
                         </th>
                     {% endif %}
-                    <th class="text-right">
+                    <th class="text-right speaker-actions-cell">
                         {% translate "Arrival" %}
-                        {% sort_links 'has_arrived' _('arrival') 'boolean' up_label=_('Sort not arrived speakers first') down_label=_('Sort arrived speakers first') %}
+                        <span class="speaker-header-controls">{% sort_links 'has_arrived' _('arrival') 'boolean' up_label=_('Sort not arrived speakers first') down_label=_('Sort arrived speakers first') %}</span>
                     </th>
                 </tr>
             </thead>

@@ -67,6 +67,7 @@ from eventyay.common.views.mixins import (
     Sortable,
 )
 from eventyay.consts import SizeKey
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.mail.context import get_mail_context
 from eventyay.orga.forms.importers import SpeakerImportProcessForm, csv_sample_values
 from eventyay.orga.forms.speaker import SpeakerVoucherSettingsForm
@@ -1090,7 +1091,7 @@ class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
         action = request.POST.get('action')
         if action not in ('delete_profile', 'remove_details'):
             messages.error(request, _('Please choose a valid confirmation action.'))
-            return redirect(request.get_full_path())
+            return redirect_to_local_url(request.get_full_path())
 
         submitted_profile_id = request.POST.get('profile_id')
         speaker_user = self.profile.user
@@ -1114,7 +1115,7 @@ class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
                     request,
                     _('This speaker profile changed before confirmation. Please review the current details below.'),
                 )
-                return redirect(request.get_full_path())
+                return redirect_to_local_url(request.get_full_path())
 
             locked_submission_ids = list(
                 Submission.all_objects.select_for_update()
@@ -1161,7 +1162,7 @@ class SpeakerRemoveDetails(SpeakerViewMixin, DetailView):
                         'Review the options below.'
                     ),
                 )
-            return redirect(request.get_full_path())
+            return redirect_to_local_url(request.get_full_path())
 
         if mutated:
             messages.success(request, _('The speaker details were removed for this event.'))
