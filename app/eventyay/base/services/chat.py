@@ -210,7 +210,7 @@ class ChatService:
             return False
 
     @database_sync_to_async
-    def add_channel_user(self, channel_id, user, volatile):
+    def add_channel_user(self, channel_id, user, volatile, forced=False):
         # Currently, users are undeletable, so this should be a pretty impossible code path. Anyway, if it happens,
         # there is probably no harm in ignoring it.
         with suppress(User.DoesNotExist):
@@ -218,11 +218,16 @@ class ChatService:
                 m, created = Membership.objects.get_or_create(
                     channel_id=channel_id,
                     user=user,
-                    defaults={"volatile": volatile},
+                    defaults={"volatile": volatile, "joined_by_force": forced},
                 )
                 if not created and m.volatile and not volatile:
                     m.volatile = False
-                    m.save(update_fields=["volatile"])
+                    m.joined_by_force = forced
+                    m.save(update_fields=["volatile", "joined_by_force"])
+                elif not created and not volatile and not forced and m.joined_by_force is not False:
+                    # An explicit persistent join supersedes an automatic or unknown join.
+                    m.joined_by_force = False
+                    m.save(update_fields=["joined_by_force"])
                 return created
 
     @database_sync_to_async
@@ -581,7 +586,7 @@ class ChatService:
             ):
                 continue
 
-            joined = await self.add_channel_user(channel.id, user, volatile=False)
+            joined = await self.add_channel_user(channel.id, user, volatile=False, forced=True)
             if joined:
                 event = await self.create_event(
                     channel=channel,

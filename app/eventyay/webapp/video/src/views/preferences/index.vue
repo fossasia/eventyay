@@ -13,7 +13,7 @@
 				h2 {{ $t('Interface Language') }}
 				bunt-select#select-interface-language(name="interface-language", v-model="interfaceLanguage", :options="languages", option-value="code", option-label="nativeLabel", :placeholder="$t('Select Language')")
 			h2 {{ $t('Profile Visibility') }}
-			p {{ $t('Making your profile public allows other attendees to find you in the networking chat list and see you in room viewer lists. Private profiles are completely hidden.') }}
+			p {{ $t('Making your profile public allows other attendees to find you in the networking chat list and see you in room viewer lists. Private profiles are only shown to people who already share a chat with you.') }}
 			bunt-switch#switch-show-publicly(
 				name="showPublicly",
 				:label="showPublicly ? $t('Public – visible to other attendees') : $t('Private – hidden from attendee lists')",

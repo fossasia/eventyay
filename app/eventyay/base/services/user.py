@@ -17,11 +17,12 @@ from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim, Uppe
 from django.db.models.lookups import Exact
 from django.db.transaction import atomic, on_commit
 from django.utils.timezone import now
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from redis.exceptions import RedisError
 
 from eventyay.base.models import AuditLog
 from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
+from eventyay.base.models.chat import ChatEvent, Membership
 from eventyay.base.models.event import EventView
 from eventyay.base.models.orders import Order, OrderPosition
 from eventyay.base.models.room import AnonymousInvite, RoomView
@@ -1859,6 +1860,55 @@ def unblock_user(event, blocking_user: User, blocked_user_id) -> bool:
     return True
 
 
+def _chat_contacts_q(user):
+    """Match people visible in chats the requester can still read."""
+    event = user.event
+    with scope(event=event):
+        readable_room_ids = []
+        legacy_member_room_ids = []
+        for room in event.rooms.filter(deleted=False, channel__isnull=False):
+            native = next((m for m in (room.module_config or []) if m["type"] == "chat.native"), None)
+            if native is None or not event.has_permission(user=user, permission=Permission.ROOM_CHAT_READ, room=room):
+                continue
+            readable_room_ids.append(room.pk)
+            # Historical memberships lack forced-join provenance. Only use them where
+            # the room's membership events are actually visible in chat history.
+            if not room.force_join and not native.get("config", {}).get("volatile", False):
+                legacy_member_room_ids.append(room.pk)
+
+        direct_enabled = (event.config or {}).get("live_features", {}).get("direct_messaging", False)
+        eligible_channels = Q(channel__room__in=readable_room_ids)
+        sender_channels = Q(channel__room__in=readable_room_ids)
+        if direct_enabled:
+            eligible_channels |= Q(channel__room__isnull=True)
+        joined_channel_ids = Membership.objects.filter(
+            eligible_channels,
+            channel__event=event,
+            user=user,
+            hidden=False,
+        ).values("channel_id")
+        if direct_enabled:
+            sender_channels |= Q(channel__room__isnull=True, channel_id__in=joined_channel_ids)
+
+        # Member-based discovery needs a shared membership, and room members
+        # must not have been added automatically. DM members are unaffected.
+        member_ids = Membership.objects.filter(channel_id__in=joined_channel_ids, volatile=False).filter(
+            Q(channel__room__isnull=True)
+            | Q(joined_by_force=False)
+            | Q(joined_by_force__isnull=True, channel__room__in=legacy_member_room_ids)
+        ).values("user_id")
+        # Room-chat history can be read without joining it. Only real original,
+        # non-deleted messages reveal their authors, not edits or member events.
+        sender_ids = ChatEvent.objects.filter(
+            sender_channels,
+            channel__event=event,
+            event_type="channel.message",
+            replaces__isnull=True,
+            sender__isnull=False,
+        ).exclude(content__type="deleted").values("sender_id")
+    return (Q(id__in=member_ids) | Q(id__in=sender_ids)) & ~Q(id=user.id)
+
+
 def admin_user_search_q(search_term):
     """Admin-only user search; the queryset must be annotated with ``id_text``."""
     return (
@@ -1882,6 +1932,7 @@ def list_users(
     include_banned=True,
     include_admin_info=False,
     include_private=False,
+    requesting_user=None,
 ) -> object:
     qs = (
         User.objects.filter(
@@ -1893,7 +1944,10 @@ def list_users(
         .exclude(profile__display_name__exact="")
     )
     if not include_private:
-        qs = qs.filter(show_publicly=True)
+        visible = Q(show_publicly=True)
+        if requesting_user:
+            visible |= _chat_contacts_q(requesting_user)
+        qs = qs.filter(visible)
     if not include_banned:
         qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
     if badge:
