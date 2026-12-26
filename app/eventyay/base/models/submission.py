@@ -526,9 +526,38 @@ class Submission(GenerateCode, PretalxModel):
 
     update_duration.alters_data = True
 
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        instance.loaded_invitation_token = instance.__dict__.get('invitation_token')
+        return instance
+
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        if fields is None or 'invitation_token' in fields:
+            self.loaded_invitation_token = self.__dict__.get('invitation_token')
+
     def save(self, *args, **kwargs):
         is_creating = not self.pk
+        token = self.__dict__.get('invitation_token')
+        if (
+            not self._state.adding
+            and kwargs.get('update_fields') is None
+            and token is not None
+            and token == getattr(self, 'loaded_invitation_token', None)
+        ):
+            # remove_speaker() replaces the invite link with a direct update.
+            # Don't let a copy loaded before that write the old link back.
+            deferred = self.get_deferred_fields()
+            kwargs['update_fields'] = [
+                field.name
+                for field in self._meta.concrete_fields
+                if not field.primary_key and field.name != 'invitation_token' and field.attname not in deferred
+            ]
         super().save(*args, **kwargs)
+        written = kwargs.get('update_fields')
+        if written is None or 'invitation_token' in written:
+            self.loaded_invitation_token = self.__dict__.get('invitation_token')
         if is_creating and not self.state == SubmissionStates.DRAFT:
             submission_state_change.send_robust(
                 self.event,
@@ -788,7 +817,10 @@ class Submission(GenerateCode, PretalxModel):
 
         if self.pending_state == self.state:
             self.pending_state = None
-            self.save()
+            # Only write the field that changed: callers may hold a copy loaded
+            # before a speaker was removed, and a full save would bring back the
+            # invite link that the removal replaced.
+            self.save(update_fields=['pending_state', 'updated'])
             return
 
         getattr(self, SubmissionStates.method_names[self.pending_state])(force=force, person=person, from_pending=True)
@@ -1280,24 +1312,25 @@ class Submission(GenerateCode, PretalxModel):
         return speaker, invitation
 
     def remove_speaker(self, speaker, orga=True, user=None):
-        if self.speakers.filter(code=speaker.code).exists():
-            from .mail import QueuedMail
+        from .mail import QueuedMail
 
-            self.speakers.remove(speaker)
-            invitations = self.speaker_invitations.filter(
-                Q(user=speaker) | Q(email__iexact=speaker.email)
-            )
-            QueuedMail.objects.filter(
-                pk__in=invitations.values('mail'), sent__isnull=True
-            ).delete()
+        with scope(event=self.event), transaction.atomic():
+            # Lock the proposal row so removal and token rotation cannot
+            # interleave with someone accepting an invitation (the accept view
+            # takes the same lock) or with a second removal.
+            locked = type(self).all_objects.select_for_update().get(pk=self.pk)
+            if not locked.speakers.filter(code=speaker.code).exists():
+                return
+            locked.speakers.remove(speaker)
+            invitations = locked.speaker_invitations.filter(Q(user=speaker) | Q(email__iexact=speaker.email))
+            QueuedMail.objects.filter(pk__in=invitations.values('mail'), sent__isnull=True).delete()
             invitations.delete()
-            from eventyay.agenda.views.utils import (
-                clear_featured_speakers_without_active_submissions,
-                clear_schedule_caches,
-            )
-
-            clear_featured_speakers_without_active_submissions(self.event, [speaker])
-            clear_schedule_caches(self.event, speaker=speaker)
+            # The invite link is shared by everyone on the proposal, so the
+            # removed speaker may still have it. Replace it; people with a
+            # pending invitation can still accept with the old one.
+            self.invitation_token = generate_invite_code()
+            type(self).all_objects.filter(pk=self.pk).update(invitation_token=self.invitation_token)
+            self.loaded_invitation_token = self.invitation_token
             self.log_action(
                 'eventyay.submission.speakers.remove',
                 person=user or speaker,
@@ -1308,6 +1341,14 @@ class Submission(GenerateCode, PretalxModel):
                     'name': speaker.fullname,
                 },
             )
+
+        from eventyay.agenda.views.utils import (
+            clear_featured_speakers_without_active_submissions,
+            clear_schedule_caches,
+        )
+
+        clear_featured_speakers_without_active_submissions(self.event, [speaker])
+        clear_schedule_caches(self.event, speaker=speaker)
 
     def send_invite(self, to, _from=None):
         """Invites one speaker by email and sends the invitation right away.
