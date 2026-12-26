@@ -37,6 +37,7 @@ from eventyay.presale.ical import get_ical
 from eventyay.presale.organizer_exports import (
     filter_qs_by_attr,
     get_organizer_export_events,
+    organizer_calendar_feed_query,
     render_organizer_export,
 )
 from eventyay.presale.views import OrganizerViewMixin
@@ -749,8 +750,7 @@ class WeekCalendarView(OrganizerViewMixin, EventListMixin, TemplateView):
 
 def _organizer_ical_url(request):
     ical_path = eventreverse(request.organizer, 'presale:organizer.ical')
-    if request.GET:
-        ical_path = f'{ical_path}?{request.GET.urlencode()}'
+    ical_path = f'{ical_path}?{organizer_calendar_feed_query(request, use_session=False)}'
     return request.build_absolute_uri(ical_path)
 
 
@@ -758,8 +758,10 @@ class OrganizerCalendarExportRedirectView(OrganizerViewMixin, View):
     def get(self, request, export_target, *args, **kwargs):
         ics_url = _organizer_ical_url(request)
         if export_target == 'google-calendar':
+            parsed = urlparse(ics_url)
+            google_cid = urlunparse(('http',) + parsed[1:]) if parsed.scheme == 'https' else ics_url
             return HttpResponseRedirect(
-                f'https://calendar.google.com/calendar/r?{urlencode({"cid": ics_url})}'
+                f'https://calendar.google.com/calendar/r?{urlencode({"cid": google_cid})}'
             )
         if export_target == 'webcal':
             parsed = urlparse(ics_url)
