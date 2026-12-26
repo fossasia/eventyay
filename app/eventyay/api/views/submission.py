@@ -418,6 +418,7 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
                 queryset = queryset.prefetch_related(Prefetch('assigned_reviewers', queryset=User.objects.only('code')))
         expanded_fields = list(
             self.check_expanded_fields(
+                'speakers',
                 'speakers.user',
                 'answers.question',
                 'answers.question.tracks',
@@ -427,7 +428,12 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
                 'resources',
             )
         )
-        return prefetch_submission_relations(queryset, self.event, expanded_fields)
+        return prefetch_submission_relations(
+            queryset,
+            self.event,
+            expanded_fields,
+            speaker_codes_only=self.action == 'list' and 'speakers' not in expanded_fields,
+        )
 
     def perform_destroy(self, request, *args, **kwargs):
         self.get_object().remove(force=True, person=self.request.user)
