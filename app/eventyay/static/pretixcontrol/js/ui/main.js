@@ -807,7 +807,12 @@ var form_handlers = function (el) {
     });
 
     el.find(".simple-subevent-choice").change(function () {
-        $(this).closest("form").submit();
+        var form = $(this).closest("form").get(0);
+        if (form && typeof form.requestSubmit === "function") {
+            form.requestSubmit();
+        } else if (form) {
+            form.submit();
+        }
     });
 
     el.find("input[name=basics-slug]").bind("keyup keydown change", function () {
@@ -1406,26 +1411,6 @@ $(function () {
 });
 
 $(function () {
-    var $forms = $('form[method=post]').filter(function () {
-       return $(this).find("button:not([type=button]), input[type=submit]").length > 0;
-    });
-    $forms.areYouSure({'message': gettext('You have unsaved changes!')});
-
-    // Date pickers, dropdowns, and section toggles still adjust fields after
-    // the first snapshot. Take that settled state as the baseline unless the
-    // organizer has already edited the form.
-    var userEdited = false;
-    $forms.on('input.unsavedBaseline change.unsavedBaseline', function (event) {
-        if (event.originalEvent && event.originalEvent.isTrusted) {
-            userEdited = true;
-        }
-    });
-    window.setTimeout(function () {
-        if (!userEdited) {
-            $forms.trigger('reinitialize.areYouSure');
-        }
-    }, 0);
-
     // Move preview modal to body to avoid z-index and nesting issues
     if ($("#preview-modal").length) {
         $("#preview-modal").appendTo("body");

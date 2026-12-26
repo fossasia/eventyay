@@ -749,46 +749,6 @@ const initSelect = (element) => {
     }
 }
 
-const originalData = {}
-
-const handleUnload = (e) => {
-    const form = e.target.form
-    if (isDirty(form)) {
-        e.preventDefault()
-    }
-}
-
-const isDirty = (form) => {
-    if (!!!form) return false
-    if (Object.keys(originalData[form.id]).length === 0) return false
-    const currentData = {}
-    new FormData(form).forEach((value, key) => (currentData[key] = value))
-    /* We have to compare all the current form's fields individually, because
-     * there may be multiple forms with no/the same ID on the page. */
-    for (const key in currentData) {
-        if (JSON.stringify(currentData[key]) !== JSON.stringify(originalData[form.id][key])) {
-            return true
-        }
-    }
-    return false
-}
-
-
-// Make sure the main form doesn't have unsaved changes before leaving
-const initFormChanges = (form) => {
-    // Populate original data after a short delay to make sure the form is fully loaded
-    // and that any script interactions have run
-    setTimeout(() => {
-        originalData[form.id] = {}
-        new FormData(form).forEach((value, key) => (originalData[form.id][key] = value))
-    }, 1000)
-
-    form.addEventListener("submit", () => {
-        window.removeEventListener("beforeunload", handleUnload)
-    })
-    window.addEventListener("beforeunload", handleUnload)
-}
-
 const initFormButton = (form) => {
     form.querySelectorAll("button[type=submit]").forEach(submitButton => {
         if (submitButton.hasAttribute('data-no-loading') || submitButton.id === 'button-sudo' || submitButton.id === 'button-shop') return;
@@ -857,10 +817,7 @@ const initTextarea = (element, other, limit) => {
         element.addEventListener("keydown", (ev) => {
             if (ev.key === "Enter" && ev.ctrlKey) {
                 ev.preventDefault()
-                // We need to remove the "are you sure" dialog that will show now otherwise
-                window.removeEventListener("beforeunload", handleUnload)
-                element.form.removeEventListener("submit", handleUnload)
-                element.form.submit()
+                typeof element.form.requestSubmit === "function" ? element.form.requestSubmit() : element.form.submit()
             }
         })
     } else {
@@ -950,7 +907,6 @@ onReady(() => {
     document
         .querySelectorAll("form[method=post]")
         .forEach((form) => {
-            initFormChanges(form)
             initFormButton(form)
         })
     document.querySelectorAll("form textarea").forEach(element => initTextarea(element))

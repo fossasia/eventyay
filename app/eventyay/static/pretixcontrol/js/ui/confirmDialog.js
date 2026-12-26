@@ -89,9 +89,16 @@ document.addEventListener('submit', function (event) {
     if (!form || !form.matches || !form.matches('form[data-confirm]')) {
         return;
     }
+    if (event.defaultPrevented) {
+        return;
+    }
 
     if (form.dataset.confirmBypass === '1') {
-        form.dataset.confirmBypass = '';
+        // Leave the bypass in place until the current submit finishes so the
+        // unsaved-changes guard can complete a coordinated resubmit.
+        setTimeout(function () {
+            form.dataset.confirmBypass = '';
+        }, 0);
         return;
     }
 

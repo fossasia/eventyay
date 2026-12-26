@@ -51,7 +51,7 @@
                     {% trans "Create many new dates" context "subevent" %}</a>
             </p>
         {% endif %}
-        <form action="{% url "control:event.subevents.bulkaction"  organizer=request.event.organizer.slug event=request.event.slug %}" method="post">
+        <form action="{% url "control:event.subevents.bulkaction"  organizer=request.event.organizer.slug event=request.event.slug %}" method="post" data-unsaved-ignore>
             {% csrf_token %}
             <div class="hidden">
                 {{ filter_form.as_p }}

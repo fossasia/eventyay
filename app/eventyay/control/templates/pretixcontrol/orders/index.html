@@ -138,7 +138,7 @@
                 </a>
             </p>
         {% endif %}
-        <form action="{% url 'control:event.orders.bulk_action' event=request.event.slug organizer=request.event.organizer.slug %}" method="post" class="advanced-filter-post-form">
+        <form action="{% url 'control:event.orders.bulk_action' event=request.event.slug organizer=request.event.organizer.slug %}" method="post" class="advanced-filter-post-form" data-unsaved-ignore>
             {% csrf_token %}
             <input type="hidden" name="next" value="{{ request.get_full_path }}">
             <div data-ajax-results-region class="advanced-filter-post-form">

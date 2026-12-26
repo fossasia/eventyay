@@ -13,6 +13,43 @@ let checkUrl = null
 let pollTimeout = null
 let isLong = false
 let isSubmitting = false
+let activeForm = null
+let activeFormSnapshot = null
+
+const snapshotForm = (form) => window.eventyayUnsavedChanges?.snapshot?.(form) || null
+
+const markSubmittedFormClean = (form, submittedSnapshot) => {
+    if (!form) {
+        return
+    }
+    if (submittedSnapshot && window.eventyayUnsavedChanges?.resetBaseline) {
+        window.eventyayUnsavedChanges.resetBaseline(form, submittedSnapshot)
+        return
+    }
+    window.eventyayUnsavedChanges?.markClean?.(form)
+}
+
+const redirectWithUnsavedGuard = (url, submittedForm) => {
+    const api = window.eventyayUnsavedChanges
+    if (api && typeof api.redirectIfAllowed === 'function') {
+        api.redirectIfAllowed(url, submittedForm)
+        return
+    }
+    if (
+        api &&
+        typeof api.hasOtherDirty === 'function' &&
+        typeof api.confirmLeave === 'function' &&
+        api.hasOtherDirty(submittedForm)
+    ) {
+        api.confirmLeave().then((leave) => {
+            if (leave) {
+                location.href = url
+            }
+        })
+        return
+    }
+    location.href = url
+}
 
 const modal = () => {
     let el = document.getElementById('import-loadingmodal')
@@ -126,9 +163,16 @@ const poll = () => {
                 sessionStorage.removeItem('eventyay_async_task_import')
 
                 setTimeout(() => {
+                    const submittedForm = activeForm
+                    const submittedSnapshot = activeFormSnapshot
+                    if (submittedForm && (data.success || typeof data.success === 'undefined')) {
+                        markSubmittedFormClean(submittedForm, submittedSnapshot)
+                    }
+                    activeForm = null
+                    activeFormSnapshot = null
                     hide()
                     if (data.redirect) {
-                        location.href = data.redirect
+                        redirectWithUnsavedGuard(data.redirect, data.success === false ? null : submittedForm)
                     }
                 }, 2000)
                 return
@@ -153,6 +197,8 @@ const poll = () => {
 const submit = (form) => {
     if (isSubmitting) return
     isSubmitting = true
+    activeForm = form
+    activeFormSnapshot = snapshotForm(form)
 
     const headline = form.dataset.importTaskHeadline || gettext('We are processing your request …')
     isLong = form.hasAttribute('data-import-task-long')
@@ -180,6 +226,8 @@ const submit = (form) => {
                     document.documentElement.replaceWith(newDoc.documentElement)
                 }
                 hide()
+                activeForm = null
+                activeFormSnapshot = null
                 return null
             }
             if (!r.ok) {
@@ -190,8 +238,15 @@ const submit = (form) => {
         .then(data => {
             if (!data) return
             if (data.redirect) {
+                const submittedForm = activeForm
+                const submittedSnapshot = activeFormSnapshot
+                if (submittedForm && (data.success || typeof data.success === 'undefined')) {
+                    markSubmittedFormClean(submittedForm, submittedSnapshot)
+                }
+                activeForm = null
+                activeFormSnapshot = null
                 hide()
-                location.href = data.redirect
+                redirectWithUnsavedGuard(data.redirect, data.success === false ? null : submittedForm)
                 return
             }
             if (!data.check_url) {
@@ -215,6 +270,8 @@ const submit = (form) => {
             pollTimeout = setTimeout(poll, 100)
         })
         .catch(() => {
+            activeForm = null
+            activeFormSnapshot = null
             hide()
             alert(gettext('An error occurred. Please try again.'))
         })

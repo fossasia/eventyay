@@ -7,6 +7,36 @@ var async_task_is_download = false;
 var async_task_is_print = false;
 var async_task_is_long = false;
 var async_task_restored = false;
+var async_task_form = null;
+var async_task_snapshot = null;
+
+function _snapshot_async_form(form) {
+    "use strict";
+    if (!form) {
+        return null;
+    }
+    if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.snapshot === "function") {
+        return window.eventyayUnsavedChanges.snapshot(form);
+    }
+    return null;
+}
+
+function _mark_async_form_clean(form, submittedSnapshot) {
+    "use strict";
+    if (!form) {
+        return;
+    }
+    if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.resetBaseline === "function" && submittedSnapshot) {
+        window.eventyayUnsavedChanges.resetBaseline(form, submittedSnapshot);
+        return;
+    }
+    if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.markClean === "function") {
+        window.eventyayUnsavedChanges.markClean(form);
+    } else {
+        window.__eventyayUnsavedChangesQueue = window.__eventyayUnsavedChangesQueue || [];
+        window.__eventyayUnsavedChangesQueue.push({ type: "markClean", target: form });
+    }
+}
 
 function _restore_async_old_url_once() {
     "use strict";
@@ -28,6 +58,74 @@ function _restore_async_old_url_once() {
     }
 }
 
+function _redirect_with_unsaved_guard(url, submittedForm) {
+    "use strict";
+    var api = window.eventyayUnsavedChanges;
+    if (api && typeof api.redirectIfAllowed === "function") {
+        api.redirectIfAllowed(url, submittedForm);
+        return;
+    }
+    if (
+        api &&
+        typeof api.hasOtherDirty === "function" &&
+        typeof api.confirmLeave === "function" &&
+        api.hasOtherDirty(submittedForm)
+    ) {
+        api.confirmLeave().then(function (leave) {
+            if (leave) {
+                location.href = url;
+            }
+        });
+        return;
+    }
+    location.href = url;
+}
+
+function _download_needs_guard(submittedForm) {
+    "use strict";
+    var api = window.eventyayUnsavedChanges;
+    if (!api) {
+        return false;
+    }
+    if (submittedForm && typeof api.isDirty === "function" && api.isDirty(submittedForm)) {
+        return true;
+    }
+    return typeof api.hasOtherDirty === "function" && api.hasOtherDirty(submittedForm);
+}
+
+function _start_async_download(url, submittedForm) {
+    "use strict";
+    if (!_download_needs_guard(submittedForm)) {
+        location.href = url;
+        return;
+    }
+    // Trigger attachment downloads via a hidden iframe when another form has unsaved edits
+    // so downloads keep working without navigating away or triggering a leave confirmation.
+    var iframe = document.getElementById("async-download-iframe");
+    if (!iframe) {
+        iframe = document.createElement("iframe");
+        iframe.id = "async-download-iframe";
+        iframe.style.visibility = "hidden";
+        iframe.style.position = "absolute";
+        iframe.style.width = "1px";
+        iframe.style.height = "1px";
+        iframe.style.left = "-9999px";
+        document.body.appendChild(iframe);
+    }
+    iframe.onload = function () {
+        try {
+            var doc = iframe.contentDocument;
+            var contentType = doc && doc.contentType ? String(doc.contentType).toLowerCase() : "";
+            if (doc && (!contentType || contentType.indexOf("html") !== -1) && doc.body && doc.body.childNodes.length > 0) {
+                _redirect_with_unsaved_guard(url, submittedForm);
+            }
+        } catch (e) {
+            _redirect_with_unsaved_guard(url, submittedForm);
+        }
+    };
+    iframe.src = url;
+}
+
 function async_task_check() {
     "use strict";
     $.ajax(
@@ -47,6 +145,13 @@ function async_task_check_callback(data, jqXHR, status) {
     if (data.ready && data.redirect) {
         waitingDialog.hide();
         ajaxErrDialog.hide();
+        var submittedForm = async_task_form;
+        var submittedSnapshot = async_task_snapshot;
+        if (data.success !== false) {
+            _mark_async_form_clean(submittedForm, submittedSnapshot);
+        }
+        async_task_form = null;
+        async_task_snapshot = null;
         if (async_task_is_download && data.success) {
             _restore_async_old_url_once();
         }
@@ -67,7 +172,11 @@ function async_task_check_callback(data, jqXHR, status) {
             $iframe.attr("src", data.redirect);
             return;
         }
-        location.href = data.redirect;
+        if (async_task_is_download && data.success) {
+            _start_async_download(data.redirect, submittedForm);
+        } else {
+            _redirect_with_unsaved_guard(data.redirect, data.success === false ? null : submittedForm);
+        }
         return;
     } else if (typeof data.percentage === "number") {
         $("#loadingmodal .progress").show();
@@ -102,6 +211,8 @@ function async_task_check_error(jqXHR, textStatus, errorThrown) {
     var c = respdom.filter('.container');
     if (respdom.filter('form') && (respdom.filter('.has-error') || respdom.filter('.alert-danger'))) {
         // This is a failed form validation, let's just use it
+        async_task_form = null;
+        async_task_snapshot = null;
         $("body").data('ajaxing', false);
         waitingDialog.hide();
         $("body").html(jqXHR.responseText.substring(
@@ -112,12 +223,16 @@ function async_task_check_error(jqXHR, textStatus, errorThrown) {
         setup_collapsible_details($("body"));
     } else if (c.length > 0) {
         // This is some kind of 500/404/403 page, show it in an overlay
+        async_task_form = null;
+        async_task_snapshot = null;
         $("body").data('ajaxing', false);
         waitingDialog.hide();
         _restore_async_old_url_once();
         ajaxErrDialog.show(c.first().html());
     } else {
         if (jqXHR.status >= 400 && jqXHR.status < 500) {
+            async_task_form = null;
+            async_task_snapshot = null;
             $("body").data('ajaxing', false);
             waitingDialog.hide();
             alert(gettext('An error of type {code} occurred.').replace(/\{code\}/, jqXHR.status));
@@ -136,6 +251,13 @@ function async_task_callback(data, jqXHR, status) {
     ajaxErrDialog.hide();
     if (data.redirect) {
         waitingDialog.hide();
+        var submittedForm = async_task_form || this;
+        var submittedSnapshot = async_task_snapshot;
+        if (data.success !== false) {
+            _mark_async_form_clean(submittedForm, submittedSnapshot);
+        }
+        async_task_form = null;
+        async_task_snapshot = null;
         if (async_task_is_download && data.success) {
             _restore_async_old_url_once();
         }
@@ -161,7 +283,11 @@ function async_task_callback(data, jqXHR, status) {
             $iframe.attr("src", data.redirect);
             return;
         }
-        location.href = data.redirect;
+        if (async_task_is_download && data.success) {
+            _start_async_download(data.redirect, submittedForm);
+        } else {
+            _redirect_with_unsaved_guard(data.redirect, data.success === false ? null : submittedForm);
+        }
         return;
     }
     async_task_id = data.async_id;
@@ -194,6 +320,8 @@ function async_task_callback(data, jqXHR, status) {
 
 function async_task_error(jqXHR, textStatus, errorThrown) {
     "use strict";
+    async_task_form = null;
+    async_task_snapshot = null;
     $("body").data('ajaxing', false);
     if (textStatus === "timeout") {
         alert(gettext("The request took too long. Please try again."));
@@ -242,11 +370,12 @@ $(function () {
     $("body").on('submit', 'form[data-asynctask]', function (e) {
         e.preventDefault();
         var $form = $(this);
-        $form.removeClass("dirty");  // Avoid problems with are-you-sure.js
         if ($("body").data('ajaxing')) {
             return;
         }
         async_task_id = null;
+        async_task_form = this;
+        async_task_snapshot = _snapshot_async_form(this);
         async_task_is_download = $form.is("[data-asynctask-download]");
         async_task_is_print = $form.is("[data-asynctask-print]");
         async_task_is_long = $form.is("[data-asynctask-long]");
