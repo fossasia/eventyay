@@ -645,6 +645,17 @@ export default {
 				align-items: stretch
 				width: 100%
 				min-width: 0
+				transition: background-color 0.15s ease
+
+				&:hover,
+				&:has(> .nav-link-inner.active),
+				&:has(> .nav-link-inner:focus-visible),
+				&:has(> .arrow-btn:focus-visible)
+					background-color: var(--color-grey-pale, #eeeeee)
+
+					.nav-link-inner,
+					.arrow-btn
+						color: var(--color-primary-text-dark, #145a8c)
 
 				.nav-link-inner
 					flex: 1 1 0
@@ -653,9 +664,14 @@ export default {
 					border: none
 					border-radius: 0
 
-					&.nav-link-parent:not(.active)
+					&,
+					&:hover,
+					&:focus-visible,
+					&.active,
+					&.router-link-exact-active
 						background-color: transparent
-						color: var(--color-primary, #2185d0)
+
+					&.nav-link-parent:not(.active)
 						font-weight: normal
 
 				.arrow-btn
@@ -675,6 +691,7 @@ export default {
 					margin: 0
 					outline: none
 					flex-shrink: 0
+					transition: color 0.15s ease
 
 					i, .fa
 						font-size: 14px
@@ -686,12 +703,10 @@ export default {
 						transform: rotate(0)
 
 					&:hover
-						background-color: var(--color-grey-pale, #eeeeee)
 						color: var(--color-primary-text-dark, #145a8c)
 
 					&:focus-visible
 						color: var(--color-primary-text-dark, #145a8c)
-						background-color: var(--color-grey-pale, #eeeeee)
 						outline: 2px solid var(--color-primary-text-dark, #145a8c)
 						outline-offset: -2px
 
