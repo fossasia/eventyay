@@ -180,14 +180,30 @@ class TaxRule(LoggedModel):
         pass
 
     def allow_delete(self):
+        from django.apps import apps
+        from django.core.exceptions import FieldDoesNotExist
+
         from eventyay.base.models.orders import OrderFee, OrderPosition
 
-        return (
+        if not (
             not OrderFee.objects.filter(tax_rule=self, order__event=self.event).exists()
             and not OrderPosition.all.filter(tax_rule=self, order__event=self.event).exists()
             and not self.event.products.filter(tax_rule=self).exists()
             and self.event.settings.tax_rate_default != self
-        )
+        ):
+            return False
+
+        # Exhibition products can reference tax rules through a restricted foreign key.
+        # The plugin is optional, and older versions do not have the tax_rule field.
+        try:
+            exhibition_product = apps.get_model('exhibition', 'ExhibitionProduct')
+        except LookupError:
+            return True
+        try:
+            exhibition_product._meta.get_field('tax_rule')
+        except FieldDoesNotExist:
+            return True
+        return not exhibition_product.objects.filter(tax_rule=self).exists()
 
     @classmethod
     def zero(cls):

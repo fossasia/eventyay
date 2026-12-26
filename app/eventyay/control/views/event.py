@@ -19,7 +19,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files import File
 from django.db import transaction
-from django.db.models import ProtectedError, Q
+from django.db.models import ProtectedError, Q, RestrictedError
 from django.forms import inlineformset_factory
 from django.http import (
     Http404,
@@ -1859,9 +1859,15 @@ class TaxDelete(EventSettingsViewMixin, EventPermissionRequiredMixin, DeleteView
         self.object = self.get_object()
         success_url = self.get_success_url()
         if self.object.allow_delete():
-            self.object.log_action(action='eventyay.event.taxrule.deleted', user=self.request.user)
-            self.object.delete()
-            messages.success(self.request, _('The selected tax rule has been deleted.'))
+            try:
+                # Use a savepoint so a restricted relation does not break the surrounding transaction.
+                with transaction.atomic():
+                    self.object.log_action(action='eventyay.event.taxrule.deleted', user=self.request.user)
+                    self.object.delete()
+            except (ProtectedError, RestrictedError):
+                messages.error(self.request, _('The selected tax rule can not be deleted.'))
+            else:
+                messages.success(self.request, _('The selected tax rule has been deleted.'))
         else:
             messages.error(self.request, _('The selected tax rule can not be deleted.'))
         return redirect(success_url)
