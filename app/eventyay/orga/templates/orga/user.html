@@ -13,7 +13,7 @@
     {% compress js %}
         <script defer src="{% static 'vendored/zxcvbn.js' %}"></script>
         <script defer src="{% static 'common/js/password_strength.js' %}"></script>
-        <script defer src="{% static "common/js/copy.js" %}"></script>
+        <script type="module" src="{% static "common/js/copy.js" %}"></script>
         <script defer src="{% static "common/js/user_token.js" %}"></script>
     {% endcompress %}
 {% endblock %}
