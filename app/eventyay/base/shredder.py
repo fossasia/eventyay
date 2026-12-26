@@ -213,7 +213,9 @@ class EmailAddressShredder(BaseDataShredder):
                 o.meta_info = json.dumps(d)
             o.save(update_fields=['meta_info', 'email'])
 
-        for le in self.event.logentry_set.filter(action_type__contains='order.email'):
+        for le in self.event.logentry_set.filter(
+            Q(action_type__contains='order.email') | Q(action_type__contains='order.position.email')
+        ):
             shred_log_fields(le, banlist=['recipient', 'message', 'subject'])
 
         for le in self.event.logentry_set.filter(action_type='eventyay.event.order.contact.changed'):
