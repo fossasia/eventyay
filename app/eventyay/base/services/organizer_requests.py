@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
@@ -12,7 +12,7 @@ from django.utils.translation import gettext as _
 
 from eventyay.base.forms.organizer_request import validate_request_slug
 from eventyay.base.models import Organizer, OrganizerRequest, User
-from eventyay.base.services.email_claims import acquire_email_claim_lock, find_email_claim_owner
+from eventyay.base.services.email_claims import acquire_email_claim_lock, find_email_claim_owner, lock_user_nowait
 from eventyay.base.services.mail import SendMailException, mail
 from eventyay.base.services.organizer_creation import create_core_team
 
@@ -103,7 +103,13 @@ def review_request(
         user = find_email_claim_owner(application.email)
         if user is not None and user.pk != locked_user_id:
             # Avoid inverting User -> email_claim lock order if ownership changed concurrently.
-            locked = User.objects.select_for_update(nowait=True).only('pk').filter(pk=user.pk).first()
+            try:
+                locked = lock_user_nowait(user.pk)
+            except OperationalError as exc:
+                raise ValidationError(
+                    _('The account for this email address is currently being updated. Please try again.'),
+                    code='user_locked',
+                ) from exc
             if locked is None:
                 user = None
         if user and (not user.is_active or user.is_spam):

@@ -50,6 +50,7 @@ from eventyay.base.services.email_claims import (
     acquire_email_claim_lock,
     find_email_claim_owner,
     is_email_claimed_by_other_user,
+    lock_user_nowait,
 )
 from eventyay.base.services.orderimport import parse_csv
 from eventyay.base.services.tasks import ProfiledEventTask
@@ -868,7 +869,12 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
         if not user and normalized_email:
             user = find_email_claim_owner(normalized_email)
             if user is not None and user.pk != locked_user_id:
-                locked_user = User.objects.select_for_update(nowait=True).only('pk').filter(pk=user.pk).first()
+                try:
+                    locked_user = lock_user_nowait(user.pk)
+                except OperationalError as exc:
+                    raise ImportExecutionError(
+                        _('The account for this email address is currently being updated. Please try again.')
+                    ) from exc
                 if locked_user is None:
                     user = None
         if user:
@@ -1339,7 +1345,12 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
             if not user and normalized_email:
                 user = find_email_claim_owner(normalized_email)
                 if user is not None and user.pk != locked_user_id:
-                    locked_user = User.objects.select_for_update(nowait=True).only('pk').filter(pk=user.pk).first()
+                    try:
+                        locked_user = lock_user_nowait(user.pk)
+                    except OperationalError as exc:
+                        raise ImportExecutionError(
+                            _('The account for this email address is currently being updated. Please try again.')
+                        ) from exc
                     if locked_user is None:
                         user = None
             if user:

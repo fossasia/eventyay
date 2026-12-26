@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 
 from allauth.account.models import EmailAddress
-from django.db import IntegrityError, connection
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Q
 
 from eventyay.base.models import User
@@ -28,6 +28,12 @@ def acquire_email_claim_lock(email: str | None) -> None:
     lock_key = int.from_bytes(digest, 'big', signed=True)
     with connection.cursor() as cursor:
         cursor.execute('SELECT pg_advisory_xact_lock(%s)', [lock_key])
+
+
+def lock_user_nowait(user_id: int) -> User | None:
+    """Acquire a non-blocking row lock for ``user_id`` inside a savepoint."""
+    with transaction.atomic():
+        return User.objects.select_for_update(nowait=True).only('pk').filter(pk=user_id).first()
 
 
 def find_email_claim_owner(email: str | None) -> User | None:

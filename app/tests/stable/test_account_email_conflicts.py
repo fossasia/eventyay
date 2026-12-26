@@ -6,17 +6,24 @@ from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from django.apps import apps
 from django.contrib import messages
 from django.core import mail
+from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, connection, connections, transaction
 from django.test import Client
 from django.urls import reverse
 from django_scopes import scope
 
-from eventyay.base.models import OrganizerRequest, SpeakerProfile, SubmissionType, User
+from eventyay.base.models import CachedFile, OrganizerRequest, SpeakerProfile, SubmissionType, User
 from eventyay.base.services.email_claims import acquire_email_claim_lock
 from eventyay.base.services.organizer_requests import review_request
-from eventyay.base.services.talkimport import _import_submission_row, _upsert_session_speaker
+from eventyay.base.services.talkimport import (
+    _import_submission_row,
+    _upsert_session_speaker,
+    import_speakers,
+    import_submissions,
+)
 from eventyay.eventyay_common.views.account.email import EmailAddressManagementView
-from eventyay.person.forms.auth import EMAIL_ADDRESS_ERROR
+from eventyay.person.forms.auth import EMAIL_ADDRESS_ERROR, LoginInfoForm
 from eventyay.person.forms.profile import SpeakerProfileForm, get_email_address_error
 
 
@@ -618,10 +625,11 @@ def test_organizer_approval_and_make_primary_complete_without_deadlock_on_postgr
         finally:
             connections.close_all()
 
+    other_client = Client()
+    other_client.force_login(alice)
+
     def run_make_primary():
         try:
-            other_client = Client()
-            other_client.force_login(alice)
             return other_client.post(
                 reverse('eventyay_common:account.email'),
                 {'email': 'alice-secondary@example.com', 'action_primary': ''},
@@ -652,3 +660,206 @@ def test_organizer_approval_and_make_primary_complete_without_deadlock_on_postgr
     assert reviewed.user_id == alice.pk
     assert reviewed.new_account is False
     assert alice.default_organizer_id == reviewed.organizer_id
+
+
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+@pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row locks.')
+def test_review_request_handles_nowait_lock_contention_without_creating_duplicate_user(mocker):
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
+    alice = _create_user('alice@example.com', verified=True)
+    reviewer = _create_user('admin@example.com', verified=True)
+    application = OrganizerRequest.objects.create(
+        name='Alice',
+        email='alice@example.com',
+        organizer_name='Alice Org',
+        slug='alice-org-locked',
+    )
+
+    mocker.patch(
+        'eventyay.base.services.organizer_requests.find_email_claim_owner',
+        side_effect=[None, alice],
+    )
+
+    row_locked = threading.Event()
+    release_lock = threading.Event()
+
+    def hold_alice_row_lock():
+        try:
+            with transaction.atomic():
+                User.objects.select_for_update().only('pk').get(pk=alice.pk)
+                row_locked.set()
+                assert release_lock.wait(timeout=10)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        lock_future = executor.submit(hold_alice_row_lock)
+        assert row_locked.wait(timeout=10)
+        try:
+            with pytest.raises(ValidationError) as exc_info:
+                review_request(
+                    application.pk,
+                    reviewer,
+                    approve=True,
+                    organizer_name='Alice Org',
+                    slug='alice-org-locked',
+                )
+        finally:
+            release_lock.set()
+        lock_future.result(timeout=10)
+
+    assert exc_info.value.code == 'user_locked'
+    application.refresh_from_db()
+    assert application.status == OrganizerRequest.Status.PENDING
+    assert User.objects.filter(email='alice@example.com').count() == 1
+
+
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+@pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row locks.')
+def test_talkimport_speaker_handlers_return_controlled_error_on_nowait_lock_contention(event, mocker):
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
+    alice = _create_user('alice@example.com', verified=True)
+    EmailAddress.objects.create(user=alice, email='alice-secondary@example.com', verified=True, primary=False)
+    importer = _create_user('importer@example.com', verified=True)
+    mocker.patch(
+        'eventyay.base.services.talkimport.find_email_claim_owner',
+        side_effect=[None, alice, None, None, alice],
+    )
+
+    speaker_cf = CachedFile.objects.create(
+        filename='speakers.csv',
+        type='text/csv',
+        file=SimpleUploadedFile(
+            'speakers.csv',
+            b'email,name,biography\nalice-secondary@example.com,Alice,Speaker bio\n',
+            content_type='text/csv',
+        ),
+    )
+    with scope(event=event, organizer=event.organizer):
+        SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+    session_cf = CachedFile.objects.create(
+        filename='sessions.csv',
+        type='text/csv',
+        file=SimpleUploadedFile(
+            'sessions.csv',
+            b'title,linked_speakers,speakers\nLocked Session,alice-secondary@example.com,Alice\n',
+            content_type='text/csv',
+        ),
+    )
+
+    row_locked = threading.Event()
+    release_lock = threading.Event()
+
+    def hold_alice_row_lock():
+        try:
+            with transaction.atomic():
+                User.objects.select_for_update().only('pk').get(pk=alice.pk)
+                row_locked.set()
+                assert release_lock.wait(timeout=10)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        lock_future = executor.submit(hold_alice_row_lock)
+        assert row_locked.wait(timeout=10)
+        try:
+            speaker_result = import_speakers.apply(
+                args=(
+                    event.pk,
+                    str(speaker_cf.id),
+                    {'email': 'csv:email', 'full_name': 'csv:name', 'biography': 'csv:biography'},
+                    'en',
+                    importer.pk,
+                )
+            ).get()
+            session_result = import_submissions.apply(
+                args=(
+                    event.pk,
+                    str(session_cf.id),
+                    {'title': 'csv:title', 'linked_speakers': 'csv:linked_speakers', 'speakers': 'csv:speakers'},
+                    'en',
+                    importer.pk,
+                )
+            ).get()
+        finally:
+            release_lock.set()
+        lock_future.result(timeout=10)
+
+    assert speaker_result['created'] == 0
+    assert speaker_result['updated'] == 0
+    assert speaker_result['skipped'] == 1
+    assert len(speaker_result['errors']) == 1
+    assert 'currently being updated' in speaker_result['errors'][0]
+
+    assert session_result['created'] == 0
+    assert session_result['updated'] == 0
+    assert session_result['skipped'] == 1
+    assert len(session_result['errors']) == 1
+    assert 'currently being updated' in session_result['errors'][0]
+
+
+def test_login_info_form_save_reloads_locked_user_and_preserves_concurrent_changes():
+    user = _create_user('orga@example.com', verified=True)
+    user.fullname = 'Initial Name'
+    user.locale = 'en'
+    user.save(update_fields=['fullname', 'locale'])
+
+    stale_user = User.objects.get(pk=user.pk)
+    form = LoginInfoForm(
+        user=stale_user,
+        data={
+            'old_password': 'test-password-123!',
+            'email': 'orga-updated@example.com',
+            'password': 'new-password-456!',
+            'password_repeat': 'new-password-456!',
+        },
+    )
+    assert form.is_valid(), form.errors
+
+    User.objects.filter(pk=user.pk).update(fullname='Concurrent Name', locale='de')
+    form.save()
+
+    user.refresh_from_db()
+    assert user.email == 'orga-updated@example.com'
+    assert user.check_password('new-password-456!')
+    assert user.fullname == 'Concurrent Name'
+    assert user.locale == 'de'
+
+
+def test_login_info_form_password_only_save_preserves_concurrent_primary_email():
+    user = _create_user('orga@example.com', verified=True)
+    user.fullname = 'Initial Name'
+    user.save(update_fields=['fullname'])
+
+    stale_user = User.objects.get(pk=user.pk)
+    form = LoginInfoForm(
+        user=stale_user,
+        data={
+            'old_password': 'test-password-123!',
+            'email': 'orga@example.com',
+            'password': 'new-password-456!',
+            'password_repeat': 'new-password-456!',
+        },
+    )
+    assert form.is_valid(), form.errors
+
+    User.objects.filter(pk=user.pk).update(email='orga-primary@example.com', fullname='Concurrent Name')
+    form.save()
+
+    user.refresh_from_db()
+    assert user.email == 'orga-primary@example.com'
+    assert user.fullname == 'Concurrent Name'
+    assert user.check_password('new-password-456!')
+
+
+def test_user_change_password_does_not_overwrite_unrelated_concurrent_fields():
+    user = _create_user('orga@example.com', verified=True)
+    stale_user = User.objects.get(pk=user.pk)
+
+    User.objects.filter(pk=user.pk).update(email='orga-concurrent@example.com', fullname='Concurrent Name')
+    stale_user.change_password('new-password-789!')
+
+    user.refresh_from_db()
+    assert user.email == 'orga-concurrent@example.com'
+    assert user.fullname == 'Concurrent Name'
+    assert user.check_password('new-password-789!')

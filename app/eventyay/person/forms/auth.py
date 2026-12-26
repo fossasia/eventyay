@@ -48,16 +48,20 @@ class LoginInfoForm(forms.ModelForm):
 
     def save(self):
         email = self.cleaned_data.get('email')
+        email_changed = 'email' in self.changed_data
+        password = self.cleaned_data.get('password')
         with transaction.atomic():
-            User.objects.select_for_update().only('pk').get(pk=self.user.pk)
-            if email:
-                acquire_email_claim_lock(email)
-                if is_email_claimed_by_other_user(email, self.user.pk):
-                    raise ValidationError(EMAIL_ADDRESS_ERROR, code='email_claimed')
-            super().save()
-            password = self.cleaned_data.get('password')
+            self.user.refresh_from_db(from_queryset=User.objects.select_for_update())
+            if email_changed:
+                if email:
+                    acquire_email_claim_lock(email)
+                    if is_email_claimed_by_other_user(email, self.user.pk):
+                        raise ValidationError(EMAIL_ADDRESS_ERROR, code='email_claimed')
+                self.user.email = email
+                self.user.save(update_fields=['email'])
             if password:
                 self.user.change_password(password)
+        return self.user
 
     class Meta:
         model = User
