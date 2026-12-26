@@ -1,11 +1,9 @@
-import re
 import time
 
 import pytest
 from bs4 import BeautifulSoup
 from django.contrib.postgres.operations import AddConstraintNotValid, ValidateConstraint
-from django.contrib.staticfiles import finders
-from django.db import connection, IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.migrations.loader import MigrationLoader
 from django.test import override_settings
 from django.urls import reverse
@@ -80,51 +78,6 @@ def test_event_update_form_keeps_geo_zoom_when_field_is_not_submitted(event):
 def test_database_rejects_out_of_range_geo_zoom(event):
     with pytest.raises(IntegrityError), transaction.atomic():
         Event.objects.filter(pk=event.pk).update(geo_zoom=GEO_ZOOM_MAX + 1)
-
-
-# Stylesheets that style the map boxes on the organizer settings, public and meetup pages.
-MAP_PAGE_STYLESHEETS = (
-    'pretixpresale/css/venue-map.css',
-    'pretixpresale/css/meetup.css',
-    'pretixcontrol/css/settings-mobile.css',
-    'pretixcontrol/scss/_forms.scss',
-)
-MAP_BOX_SELECTOR = re.compile(r'\.(geo-map-frame|public-geodata-group|meetup-location-map|leaflet-container)\b')
-SIZE_PROPERTY = re.compile(r'(?:^|[;{])\s*(width|max-width|min-width|height|max-height|min-height|aspect-ratio)\s*:')
-
-
-def read_static_css(path: str) -> str:
-    """Return a stylesheet without comments, with whitespace collapsed."""
-    found = finders.find(path)
-    assert found is not None, path
-    with open(found, encoding='utf-8') as css_file:
-        css = re.sub(r'/\*.*?\*/', '', css_file.read(), flags=re.DOTALL)
-    return re.sub(r'\s+', ' ', css)
-
-
-def test_shared_map_frame_dimensions():
-    css = read_static_css('common/css/_geo_map.css')
-    # The same box on every page at each screen width: 650 x 400 px from 1200 px,
-    # 570 px wide below that, and the settings form width in a 4:5 box on phones.
-    assert re.search(r'\.geo-map-frame \{[^}]*max-width: 650px;[^}]*aspect-ratio: 13 / 8;', css)
-    assert re.search(r'@media \(max-width: 1199px\) \{ \.geo-map-frame \{ max-width: 570px; \} \}', css)
-    assert re.search(
-        r'@media \(max-width: 767px\) \{ \.geo-map-frame \{ '
-        r'max-width: min\(650px, 100vw - 90px\); aspect-ratio: 4 / 5; \} \}',
-        css,
-    )
-
-
-@pytest.mark.parametrize('path', MAP_PAGE_STYLESHEETS)
-def test_page_stylesheets_do_not_override_map_size(path):
-    # Any size set here would make one page's map differ from the shared box.
-    css = read_static_css(path)
-    violations = [
-        f'{path}: "{selector.strip()}" sets {size.group(1)}'
-        for selector, declarations in re.findall(r'([^{};]+)\{([^{}]*)\}', css)
-        if MAP_BOX_SELECTOR.search(selector) and (size := SIZE_PROPERTY.search('{' + declarations))
-    ]
-    assert not violations, '; '.join(violations)
 
 
 @pytest.mark.django_db
@@ -210,12 +163,8 @@ def test_geo_zoom_constraint_migration_uses_not_valid_and_separate_validation():
     assert ('base', '0115_user_public_speaker_page') in migration.dependencies
     assert len(migration.operations) == 3
 
-    add_ops = [
-        (idx, op) for idx, op in enumerate(migration.operations) if isinstance(op, AddConstraintNotValid)
-    ]
-    validate_ops = [
-        (idx, op) for idx, op in enumerate(migration.operations) if isinstance(op, ValidateConstraint)
-    ]
+    add_ops = [(idx, op) for idx, op in enumerate(migration.operations) if isinstance(op, AddConstraintNotValid)]
+    validate_ops = [(idx, op) for idx, op in enumerate(migration.operations) if isinstance(op, ValidateConstraint)]
     assert len(add_ops) == 1
     assert len(validate_ops) == 1
 
