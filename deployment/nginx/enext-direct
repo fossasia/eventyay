@@ -131,6 +131,8 @@ server {
 		alias <PATH_TO>/data/data/media/;
 		access_log off;
 		expires 30d;
+		add_header X-Content-Type-Options "nosniff" always;
+		add_header Content-Security-Policy "default-src 'none'; sandbox" always;
 	}
         listen 80 backlog=4096;
 }
