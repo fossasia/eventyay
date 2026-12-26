@@ -5,11 +5,11 @@ from datetime import timedelta
 import pytest
 from django.core.exceptions import ValidationError
 from django.test import AsyncClient
-from django.urls import URLPattern, URLResolver, get_resolver, resolve
+from django.urls import URLPattern, URLResolver, get_resolver, resolve, reverse
 from django.utils.timezone import now
 from django_scopes import scope
 
-from eventyay.base.forms.organizer_request import validate_request_slug
+from eventyay.base.forms.organizer_request import OrganizerRequestForm, validate_request_slug
 from eventyay.base.models import Organizer
 from eventyay.base.models.room import AnonymousInvite
 from eventyay.base.validators import EventSlugBanlistValidator, OrganizerSlugBanlistValidator
@@ -60,6 +60,26 @@ def test_event_short_forms_exclude_organizer_paths():
 def test_reserved_short_forms_cannot_be_requested(slug):
     with pytest.raises(ValidationError):
         validate_request_slug(slug)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('slug', ['common', 'page'])
+def test_reserved_short_forms_rejected_by_request_form_and_slug_endpoint(client, slug):
+    data = {
+        'name': 'Jane Example',
+        'email': 'jane@example.com',
+        'affiliation': 'Example community',
+        'events': 'A local meetup',
+        'organizer_name': 'Example',
+        'slug': slug,
+    }
+    form = OrganizerRequestForm(data=data)
+    assert not form.is_valid()
+    assert 'slug' in form.errors
+
+    response = client.get(reverse('organizer_request.slug'), {'slug': slug})
+    assert response.status_code == 200
+    assert response.json()['available'] is False
 
 
 @pytest.mark.parametrize('slug', ['Common', 'WP-Admin', 'PhpMyAdmin'])
