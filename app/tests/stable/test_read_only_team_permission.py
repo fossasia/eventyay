@@ -195,9 +195,12 @@ def test_read_only_token_reads_ticket_types(read_only_client, event):
         'checkinlists/',
         'revokedsecrets/',
         'cartpositions/',
+        'mail-templates/',
+        'access-codes/',
+        'speaker-information/',
     ],
 )
-def test_read_only_token_has_no_private_ticket_data(read_only_client, event, path):
+def test_read_only_token_has_no_private_event_data(read_only_client, event, path):
     response = read_only_client.get(event_url(event, path))
     assert response.status_code == 403
 
@@ -277,12 +280,6 @@ def test_read_only_token_cannot_change_program(read_only_client, event, program)
     assert public.title == 'Public session'
     assert str(program['track'].name) == 'Main'
     assert str(room.name) == 'Room A'
-
-
-@pytest.mark.parametrize('path', ['mail-templates/', 'access-codes/', 'speaker-information/'])
-def test_read_only_token_has_no_private_talk_data(read_only_client, event, path):
-    response = read_only_client.get(event_url(event, path))
-    assert response.status_code == 403
 
 
 @override_settings(SITE_URL='http://testserver')
@@ -427,11 +424,14 @@ def test_reviewer_state_changes_follow_review_phase(client, event, reviewers, pr
 
 
 @override_settings(SITE_URL='http://testserver')
-@pytest.mark.parametrize(('tag_phase', 'can_create', 'can_change'), [
-    ('none', False, False),
-    ('use_tags', False, True),
-    ('create_tags', True, False),
-])
+@pytest.mark.parametrize(
+    ('tag_phase', 'can_create', 'can_change'),
+    [
+        ('none', False, False),
+        ('use_tags', False, True),
+        ('create_tags', True, False),
+    ],
+)
 def test_reviewer_tag_changes_follow_review_phase(
     client, event, reviewers, review_phase, tag_phase, can_create, can_change
 ):

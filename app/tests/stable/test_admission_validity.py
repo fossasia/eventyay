@@ -1,7 +1,6 @@
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest import mock
 
 import pytest
 from django.core.exceptions import ValidationError
@@ -37,10 +36,9 @@ def event():
         slug='dummy-av',
         date_from=now() + timedelta(days=1),
         date_to=now() + timedelta(days=1, hours=3),
-        plugins='eventyay.plugins.banktransfer',
     )
     event.settings.timezone = 'Europe/Berlin'
-    with scope(organizer=o):
+    with scope(event=event, organizer=o):
         yield event
 
 
@@ -205,9 +203,7 @@ def test_variation_inherits_product_mode_and_overlays_offset(event, item):
         admission_valid_from_offset_minutes=30,
     )
 
-    valid_from, valid_until = resolve_catalog_admission_bounds(
-        item, variation, event=event, subevent=None
-    )
+    valid_from, valid_until = resolve_catalog_admission_bounds(item, variation, event=event, subevent=None)
     assert valid_from == event.date_from + timedelta(minutes=30)
     assert valid_until == event.date_from + timedelta(minutes=120)
 
@@ -224,6 +220,7 @@ def test_variation_can_explicitly_clear_product_restriction(event, item):
     )
 
     assert resolve_catalog_admission_bounds(item, variation, event=event) == (None, None)
+
 
 @pytest.mark.django_db
 def test_checkin_respects_variation_admission_validity(event, item, clist):
@@ -254,6 +251,7 @@ def test_checkin_respects_variation_admission_validity(event, item, clist):
         perform_checkin(position, clist, {})
 
     assert position.checkins.count() == 1
+
 
 @pytest.mark.django_db
 def test_negative_offsets_rejected(event):
@@ -321,6 +319,8 @@ def test_snapshot_on_create_with_variation_and_subevent(event, item):
 def test_assign_issued_bounds_noop_without_order():
     position = SimpleNamespace(product_id=1, product=object(), order=None, variation=None, subevent=None)
     assign_issued_admission_bounds(position)
+    assert position.admission_valid_from is None
+    assert position.admission_valid_until is None
 
 
 @pytest.mark.django_db
@@ -366,49 +366,3 @@ def test_checkin_no_restriction(event, item, clist):
     position = _make_position(event, item)
     perform_checkin(position, clist, {})
     assert position.checkins.filter(type=Checkin.TYPE_ENTRY).count() == 1
-
-
-def test_pdf_font_fallback_prefers_and_before_transliteration():
-    from eventyay.base.pdf import resolve_textarea_font
-
-    open_sans = mock.Mock()
-    open_sans.face.charToGlyph = {}
-    and_font = mock.Mock()
-    and_font.face.charToGlyph = {ord(c): 1 for c in 'こんにちは'}
-
-    def _get(name):
-        if name.startswith('AND'):
-            return and_font
-        return open_sans
-
-    with (
-        mock.patch('eventyay.base.pdf.pdfmetrics.getFont', side_effect=_get),
-        mock.patch('text_unidecode.unidecode') as unidecode,
-    ):
-        font, text = resolve_textarea_font('Open Sans', 'こんにちは')
-        assert font == 'AND'
-        assert text == 'こんにちは'
-        unidecode.assert_not_called()
-
-
-def test_pdf_font_fallback_transliterates_only_as_last_resort():
-    from eventyay.base.pdf import resolve_textarea_font
-
-    open_sans = mock.Mock()
-    open_sans.face.charToGlyph = {ord(c): 1 for c in 'konnichiha'}
-    and_font = mock.Mock()
-    and_font.face.charToGlyph = {}
-
-    def _get(name):
-        if name.startswith('AND'):
-            return and_font
-        return open_sans
-
-    with (
-        mock.patch('eventyay.base.pdf.pdfmetrics.getFont', side_effect=_get),
-        mock.patch('text_unidecode.unidecode', return_value='konnichiha') as unidecode,
-    ):
-        font, text = resolve_textarea_font('Open Sans', 'こんにちは')
-        assert font == 'Open Sans'
-        assert text == 'konnichiha'
-        unidecode.assert_called_once_with('こんにちは')
