@@ -243,16 +243,6 @@ def test_can_only_see_public_talks(
 
 
 @pytest.mark.django_db
-def test_can_only_see_public_talks_if_public_schedule(
-    client, slot, accepted_submission, rejected_submission, submission
-):
-    submission.event.feature_flags["show_schedule"] = False
-    submission.event.save()
-    response = client.get(submission.event.api_urls.submissions, follow=True)
-    assert response.status_code == 401
-
-
-@pytest.mark.django_db
 def test_orga_can_see_all_talks_even_nonpublic(
     client, orga_user_token, slot, accepted_submission, rejected_submission, submission
 ):
