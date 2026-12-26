@@ -8,6 +8,7 @@ from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Event
+from eventyay.base.services.announcement import MANAGE_ANNOUNCEMENTS_PERMISSIONS, is_announcements_enabled
 from eventyay.control.navigation import global_nav_label_key, merge_in
 from eventyay.control.signals import nav_event_common, nav_global, nav_organizer
 
@@ -173,6 +174,10 @@ def get_meetup_event_navigation(request: HttpRequest, event: Event) -> List[Menu
     if api_item:
         nav.append(api_item)
 
+    announcements_item = announcements_nav_item(request, event, url)
+    if announcements_item:
+        nav.append(announcements_item)
+
     if has_orders_perm:
         nav.append(
             {
@@ -254,6 +259,25 @@ def get_meetup_event_navigation(request: HttpRequest, event: Event) -> List[Menu
         )
 
     return nav
+
+
+def announcements_nav_item(request: HttpRequest, event: Event, url) -> MenuItem | None:
+    if not is_announcements_enabled(event) or not request.user.has_event_permission(
+        event.organizer, event, MANAGE_ANNOUNCEMENTS_PERMISSIONS, request=request
+    ):
+        return None
+    return {
+        'label': _('Announcements'),
+        'url': reverse(
+            'eventyay_common:event.announcements',
+            kwargs={
+                'event': event.slug,
+                'organizer': event.organizer.slug,
+            },
+        ),
+        'active': (url.url_name or '').startswith('event.announcements'),
+        'icon': 'bullhorn',
+    }
 
 
 def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
@@ -353,6 +377,10 @@ def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
                 'icon': 'tachometer',
             }
         )
+
+    announcements_item = announcements_nav_item(request, event, url)
+    if announcements_item:
+        nav.append(announcements_item)
 
     plugin_responses = nav_event_common.send(event, request=request)
     plugin_nav_items = []

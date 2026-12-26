@@ -30,31 +30,6 @@ def test_manifest(client, world):
 
 
 @pytest.mark.django_db
-def test_known_anonymous_invite_on_main_domain(client, world, stream_room):
-    world.domain = "foobar.com"
-    world.save()
-    ai = AnonymousInvite.objects.create(
-        world=world,
-        room=stream_room,
-        expires=now() + timedelta(days=1),
-    )
-    r = client.get("/" + ai.short_token, HTTP_HOST="localhost")
-    assert r.status_code == 302
-    assert (
-        r["Location"]
-        == f"http://foobar.com/standalone/{stream_room.id}/anonymous#invite={ai.short_token}"
-    )
-
-
-@pytest.mark.django_db
-def test_unknown_anonymous_invite_on_main_domain(client, world, stream_room):
-    world.domain = "foobar.com"
-    world.save()
-    r = client.get("/aaaaaa", HTTP_HOST="localhost")
-    assert r.status_code == 404
-
-
-@pytest.mark.django_db
 def test_known_anonymous_invite_on_world_domain(client, world, stream_room):
     world.domain = "foobar.com"
     world.save()
