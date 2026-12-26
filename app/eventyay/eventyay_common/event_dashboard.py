@@ -455,7 +455,7 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
                 [
                     metric(_('Attendees ordered'), tickets['ordered'], 'users', orders_url),
                     metric(_('Attendees paid'), tickets['paid'], 'check-circle', order_overview_url, 'green'),
-                    metric(_('Revenue'), currency(tickets['revenue'], event), 'money', order_overview_url, 'green'),
+                    metric(_('Revenue'), currency(tickets['revenue'], event), 'money', order_overview_url, 'purple'),
                 ]
             )
             analytics.update(
@@ -607,7 +607,7 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
                             talks['speakers'],
                             'users',
                             event.orga_urls.speakers + '?readiness=confirmed',
-                            'green',
+                            'blue',
                         )
                     )
                 talk_metrics = [
@@ -626,6 +626,7 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
                             _('Follow up with accepted speakers.'),
                             'calendar',
                             event.orga_urls.submissions + '?state=accepted',
+                            'danger',
                         )
                     )
                 if can_edit_schedule and talks['unscheduled']:
@@ -646,6 +647,7 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
                             _('Review speaker details.'),
                             'user',
                             event.orga_urls.speakers,
+                            'caution',
                         )
                     )
             cards.append(

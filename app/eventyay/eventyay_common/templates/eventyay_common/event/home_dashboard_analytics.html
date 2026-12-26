@@ -18,10 +18,10 @@
     <div class="td-analytics-bottom-row home-analytics-grid">
       {% if home_dashboard.orders_url %}
         {% trans "Orders over time" as chart_title %}
-        {% include 'eventyay_common/event/home_dashboard_trend.html' with chart=home_dashboard.analytics.orders_trend title=chart_title detail_url=home_dashboard.orders_url %}
+        {% include 'eventyay_common/event/home_dashboard_trend.html' with chart=home_dashboard.analytics.orders_trend title=chart_title detail_url=home_dashboard.orders_url chart_theme="blue" %}
         {% trans "Paid order value over time" as chart_title %}
-        {% include 'eventyay_common/event/home_dashboard_trend.html' with chart=home_dashboard.analytics.revenue_trend title=chart_title detail_url=home_dashboard.orders_url %}
-        <article class="td-analytics-card">
+        {% include 'eventyay_common/event/home_dashboard_trend.html' with chart=home_dashboard.analytics.revenue_trend title=chart_title detail_url=home_dashboard.orders_url chart_theme="green" %}
+        <article class="td-analytics-card home-analytics-purple">
           <div class="td-analytics-card-header"><h3 class="td-analytics-card-title">{% trans "Ticket and product mix" %}</h3></div>
           <div class="td-analytics-table-wrap">
             {% if home_dashboard.analytics.product_mix %}
@@ -45,7 +45,7 @@
         </article>
       {% endif %}
       {% if home_dashboard.talk_analytics_url and home_dashboard.analytics.distribution_total != None %}
-        <article class="td-analytics-card">
+        <article class="td-analytics-card home-analytics-orange">
           <div class="td-analytics-card-header"><h3 class="td-analytics-card-title">{% trans "Session proposal status" %}</h3></div>
           <div class="td-analytics-table-wrap">
             {% if home_dashboard.analytics.distribution %}

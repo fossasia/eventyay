@@ -310,6 +310,13 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
     team.can_change_submissions = True
     team.save(update_fields=['can_change_submissions'])
     event.settings.set('create_for', 'all')
+    with scope(event=event):
+        Submission.objects.create(
+            event=event,
+            submission_type=event.submission_types.first(),
+            title='Awaiting speaker confirmation',
+            state=SubmissionStates.ACCEPTED,
+        )
     home_response = organizer_client.get(home_url(event))
     talks_response = organizer_client.get(
         reverse('orga:event.dashboard', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
@@ -323,11 +330,15 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
     assert not talks_soup.select_one('.home-event-dashboard')
 
     stylesheet = Path(__file__).resolve().parents[2] / 'eventyay/static/eventyay-common/css/common_dashboard.css'
-    for name, timeline in [('home', home_timeline), ('talks', talks_timeline)]:
+    for name, timeline, soup in [('home', home_timeline, home_soup), ('talks', talks_timeline, talks_soup)]:
         wrapper = 'home-event-dashboard' if name == 'home' else 'modern-dashboard'
+        cards = ''.join(
+            str(soup.select_one(selector) or '')
+            for selector in ('.home-action-grid, .td-action-grid', '.td-kpi-grid', '.home-component-grid')
+        )
         (tmp_path / f'{name}.html').write_text(
             f'<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="{stylesheet.as_uri()}">'
-            f'<div class="{wrapper}">{timeline}</div>',
+            f'<div class="{wrapper}">{timeline}<div class="td-dashboard">{cards}</div></div>',
             encoding='utf-8',
         )
     harness = tmp_path / 'index.html'
@@ -352,7 +363,21 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
             const talksLabels = [...talks.querySelectorAll('.timeline-step-label')];
             const talksCompact = talksStyle.display === 'flex' && talksLabels.length > 0 &&
                 talksLabels.every(label => talks.defaultView.getComputedStyle(label).position === 'absolute');
-            document.body.textContent = readable && homeStyle.display === 'grid' &&
+            const homeDanger = home.querySelector('.td-action-danger');
+            const talksDanger = talks.querySelector('.td-action-danger');
+            const homeColor = home.defaultView.getComputedStyle;
+            const talksColor = talks.defaultView.getComputedStyle;
+            const purple = home.querySelector('.td-kpi-grid .td-kpi-purple');
+            const ticket = home.querySelector('.home-module-ticket');
+            const talk = home.querySelector('.home-module-comments');
+            const severityMatches = homeDanger && talksDanger &&
+                homeColor(homeDanger).borderTopColor === talksColor(talksDanger).borderTopColor &&
+                homeColor(homeDanger.querySelector('.td-action-btn')).backgroundColor ===
+                    talksColor(talksDanger.querySelector('.td-action-btn')).backgroundColor;
+            const paletteVisible = purple && ticket && talk &&
+                [purple, ticket, talk].every(card => homeColor(card).backgroundImage !== 'none') &&
+                homeColor(ticket).borderTopColor !== homeColor(talk).borderTopColor;
+            document.body.textContent = readable && severityMatches && paletteVisible && homeStyle.display === 'grid' &&
                 homeStyle.gridTemplateColumns.split(' ').length === 3 && talksCompact
                 ? 'Home mobile readable, Talks compact' : 'Responsive workflow failure';
         });

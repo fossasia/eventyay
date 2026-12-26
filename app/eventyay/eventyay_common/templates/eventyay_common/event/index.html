@@ -117,7 +117,7 @@
       </div>
       <div class="td-analytics-bottom-row home-component-grid">
         {% for card in home_dashboard.primary_components %}
-          <article class="td-kpi-card td-kpi-{{ card.tone }}">
+          <article class="td-kpi-card td-kpi-{{ card.tone }} home-module-{{ card.icon }}">
             <div class="td-kpi-top">
               <span class="td-kpi-icon"><i class="fa fa-{{ card.icon }}" aria-hidden="true"></i></span>
               <span class="td-kpi-label">{{ card.label }}</span>
@@ -143,7 +143,7 @@
       {% if home_dashboard.utility_components %}
         <div class="home-component-tools">
           {% for card in home_dashboard.utility_components %}
-            <article class="td-kpi-card td-kpi-{{ card.tone }}">
+            <article class="td-kpi-card td-kpi-{{ card.tone }} home-module-{{ card.icon }}">
               <span class="td-kpi-icon"><i class="fa fa-{{ card.icon }}" aria-hidden="true"></i></span>
               <div class="home-tool-info">
                 <div class="td-kpi-label">{{ card.label }}</div>

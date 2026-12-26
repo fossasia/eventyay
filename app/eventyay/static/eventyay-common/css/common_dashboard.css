@@ -3976,28 +3976,30 @@ body:has(.home-event-dashboard) #page-content {
   gap: 6px;
 }
 .home-event-dashboard .td-section-title .fa {
-  width: 22px;
-  height: 22px;
-  font-size: 12px;
-  background: transparent;
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
+  background: var(--td-blue-soft);
 }
 .home-event-dashboard .home-action-grid {
   grid-template-columns: repeat(auto-fit,minmax(min(100%, 220px),1fr));
 }
+/* Retain the shared Talks severity palette while keeping the Home cards compact. */
 .home-event-dashboard .td-action-card {
-  gap: 5px;
-  border: 1px solid var(--td-border);
-  box-shadow: none;
-  background: var(--td-blue-soft);
+  gap: 6px;
+  box-shadow: var(--td-shadow);
 }
 .home-event-dashboard .td-action-card.td-action-danger {
-  background: var(--td-red-soft);
+  background: linear-gradient(135deg,var(--td-red-soft) 55%,#fff 100%);
 }
 .home-event-dashboard .td-action-card.td-action-warning {
-  background: var(--td-orange-soft);
+  background: linear-gradient(135deg,var(--td-orange-soft) 55%,#fff 100%);
 }
 .home-event-dashboard .td-action-card.td-action-caution {
-  background: var(--td-yellow-soft);
+  background: linear-gradient(135deg,var(--td-yellow-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-action-card.td-action-info {
+  background: linear-gradient(135deg,var(--td-blue-soft) 55%,#fff 100%);
 }
 .home-event-dashboard .td-action-header,
 .home-event-dashboard .td-kpi-top {
@@ -4021,19 +4023,30 @@ body:has(.home-event-dashboard) #page-content {
   overflow: visible;
   margin: 0;
 }
+/* Use the actual filled severity buttons from Talks, without its taller cards. */
 .home-event-dashboard .td-action-card .td-action-btn {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: #175e99;
+  padding: 4px 9px;
   font-size: 12px;
-  text-decoration: underline;
 }
 .home-event-dashboard .td-kpi-card {
-  background: #fff;
-  border: 1px solid var(--td-border);
   gap: 6px;
-  box-shadow: none;
+  box-shadow: var(--td-shadow);
+}
+.home-event-dashboard .td-kpi-grid .td-kpi-card.td-kpi-blue {
+  background: linear-gradient(135deg,var(--td-blue-soft) 55%,#fff 100%);
+  border-color: var(--td-blue);
+}
+.home-event-dashboard .td-kpi-grid .td-kpi-card.td-kpi-green {
+  background: linear-gradient(135deg,var(--td-green-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-kpi-grid .td-kpi-card.td-kpi-purple {
+  background: linear-gradient(135deg,var(--td-purple-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-kpi-grid .td-kpi-card.td-kpi-orange {
+  background: linear-gradient(135deg,var(--td-orange-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-kpi-grid .td-kpi-card.td-kpi-red {
+  background: linear-gradient(135deg,var(--td-red-soft) 55%,#fff 100%);
 }
 .home-event-dashboard .td-kpi-value {
   color: var(--td-text);
@@ -4047,8 +4060,57 @@ body:has(.home-event-dashboard) #page-content {
 .home-event-dashboard .home-component-grid {
   grid-template-columns: repeat(6,minmax(0,1fr));
 }
+/* A module identity color is separate from the current operational status.
+   Disabled/needs-attention text and dots still use the real tone data. */
+.home-event-dashboard .home-component-grid .td-kpi-card,
+.home-event-dashboard .home-component-tools .td-kpi-card {
+  --home-module-accent: var(--td-blue);
+  --home-module-soft: var(--td-blue-soft);
+  --home-module-ink: #175e99;
+  background: linear-gradient(140deg,var(--home-module-soft) 0%,#fff 90%);
+  border-color: color-mix(in srgb,var(--home-module-accent) 65%,var(--td-border));
+}
 .home-event-dashboard .home-component-grid .td-kpi-card {
   min-height: 135px;
+  border-top: 3px solid var(--home-module-accent);
+}
+.home-event-dashboard .home-component-grid .home-module-comments,
+.home-event-dashboard .home-component-tools .home-module-id-card-o {
+  --home-module-accent: var(--td-purple);
+  --home-module-soft: var(--td-purple-soft);
+  --home-module-ink: #5b21b6;
+}
+.home-event-dashboard .home-component-grid .home-module-video-camera {
+  --home-module-accent: var(--td-yellow);
+  --home-module-soft: var(--td-yellow-soft);
+  --home-module-ink: #854d0e;
+}
+.home-event-dashboard .home-component-grid .home-module-building-o {
+  --home-module-accent: #0891b2;
+  --home-module-soft: #ecfeff;
+  --home-module-ink: #155e75;
+}
+.home-event-dashboard .home-component-grid .home-module-share-alt {
+  --home-module-accent: var(--td-orange);
+  --home-module-soft: var(--td-orange-soft);
+  --home-module-ink: #a44400;
+}
+.home-event-dashboard .home-component-grid .home-module-users,
+.home-event-dashboard .home-component-tools .home-module-check-square-o {
+  --home-module-accent: var(--td-green);
+  --home-module-soft: var(--td-green-soft);
+  --home-module-ink: #126d36;
+}
+.home-event-dashboard .home-component-grid .td-kpi-icon,
+.home-event-dashboard .home-component-tools .td-kpi-icon {
+  color: var(--home-module-ink);
+  background: var(--home-module-soft);
+  width: 28px;
+  height: 28px;
+}
+.home-event-dashboard .home-component-grid .td-kpi-label,
+.home-event-dashboard .home-component-tools .td-kpi-label {
+  color: var(--home-module-ink);
 }
 .home-event-dashboard .td-status-card-value {
   font-size: 12px;
@@ -4065,9 +4127,11 @@ body:has(.home-event-dashboard) #page-content {
 }
 .home-event-dashboard .home-component-grid .td-kpi-link {
   font-size: 11px;
-  border: 1px solid var(--td-border);
+  border: 1px solid color-mix(in srgb,var(--home-module-accent) 60%,var(--td-border));
   border-radius: 3px;
   text-align: center;
+  color: var(--home-module-ink);
+  background: color-mix(in srgb,var(--home-module-soft) 55%,#fff);
   padding: 5px 3px;
 }
 .home-event-dashboard .td-stats-table th,
@@ -4083,9 +4147,9 @@ body:has(.home-event-dashboard) #page-content {
   grid-template-columns: repeat(2,minmax(0,1fr));
 }
 .home-event-dashboard .td-split-layout > .td-section {
-  border: 1px solid var(--td-border);
+  border: 1px solid var(--td-blue-mid);
   border-radius: var(--td-radius);
-  background: #fff;
+  background: linear-gradient(140deg,var(--td-blue-soft),#fff 70%);
   padding: 12px;
 }
 .home-event-dashboard .home-organizer {
@@ -4120,7 +4184,30 @@ body:has(.home-event-dashboard) #page-content {
   grid-template-columns: repeat(4,minmax(0,1fr));
 }
 .home-event-dashboard .td-analytics-card {
-  box-shadow: none;
+  --home-analytics-accent: var(--td-blue);
+  --home-analytics-soft: var(--td-blue-soft);
+  border-color: color-mix(in srgb,var(--home-analytics-accent) 45%,var(--td-border));
+  box-shadow: var(--td-shadow);
+}
+.home-event-dashboard .home-analytics-green {
+  --home-analytics-accent: var(--td-green);
+  --home-analytics-soft: var(--td-green-soft);
+}
+.home-event-dashboard .home-analytics-purple {
+  --home-analytics-accent: var(--td-purple);
+  --home-analytics-soft: var(--td-purple-soft);
+}
+.home-event-dashboard .home-analytics-orange {
+  --home-analytics-accent: var(--td-orange);
+  --home-analytics-soft: var(--td-orange-soft);
+}
+.home-event-dashboard .td-analytics-card .home-chart-line {
+  color: var(--home-analytics-accent);
+}
+.home-event-dashboard .td-analytics-card .td-analytics-card-header {
+  background: var(--home-analytics-soft);
+  border-top: 2px solid var(--home-analytics-accent);
+  border-radius: var(--td-radius) var(--td-radius) 0 0;
 }
 .home-event-dashboard .td-analytics-card-header {
   padding: 8px 10px;
@@ -4296,4 +4383,21 @@ body:has(.home-event-dashboard) #page-content {
   .home-event-dashboard .home-component-tools {
     grid-template-columns: 1fr;
   }
+}
+
+.home-event-dashboard .td-split-layout > .td-section[aria-labelledby="home-teams"] {
+  background: linear-gradient(140deg,var(--td-purple-soft),#fff 70%);
+  border-color: color-mix(in srgb,var(--td-purple) 35%,var(--td-border));
+}
+.home-event-dashboard .td-split-layout > .td-section[aria-labelledby="home-teams"] .td-section-title .fa {
+  color: var(--td-purple);
+  background: var(--td-purple-soft);
+}
+.home-event-dashboard .home-component-tools .td-kpi-link {
+  color: var(--home-module-ink);
+  font-weight: 600;
+}
+.home-event-dashboard .td-activity-table thead th {
+  background: var(--td-blue-soft);
+  color: #175e99;
 }
