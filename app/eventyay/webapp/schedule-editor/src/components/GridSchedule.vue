@@ -10,7 +10,7 @@
 		.room(:style="cornerRoomStyle")
 		.room(v-for="room of visibleRooms", :key="room.id", :style="roomHeaderStyles.get(String(room.id))")
 			span.room-name(:title="getLocalizedString(room.name)") {{ getLocalizedString(room.name) }}
-			button.hide-room.no-print(type="button", v-if="visibleRooms.length > 1", @click.stop="hiddenRooms = rooms.filter(r => hiddenRooms.includes(r) || r === room)", :aria-label="$t('Hide room')", :title="$t('Hide room')")
+			button.hide-room.no-print(type="button", v-if="visibleRooms.length > 1", @click.stop="hiddenRooms = rooms.filter(r => hiddenRooms.includes(r) || r === room)", :aria-label="$t('Hide room {{room}}', { room: getLocalizedString(room.name) })", :title="$t('Hide room {{room}}', { room: getLocalizedString(room.name) })")
 				i.fa.fa-eye-slash(aria-hidden="true")
 		.placing-preview-slot(v-show="draggedSession && hoverSlice", :style="previewStyle")
 			session.placing-preview(
