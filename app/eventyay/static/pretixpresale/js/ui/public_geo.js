@@ -6,6 +6,9 @@ const DEFAULT_ZOOM = 15;
 const MIN_ZOOM = 0;
 const MAX_ZOOM = 18;
 const NULL_ISLAND_EPSILON = 1e-6;
+// Leaflet's default popup autopan padding, and the space kept between the popup and the card.
+const DEFAULT_PAN_PADDING = 5;
+const CARD_GAP = 8;
 
 const maps = [];
 
@@ -41,6 +44,71 @@ function isValidCoordinatePair(lat, lon) {
   return true;
 }
 
+function buildPopup({ address, viewUrl, viewLabel }) {
+  if (!address && !viewUrl) return null;
+
+  const content = document.createElement("div");
+  content.className = "venue-map-popup";
+  if (address) {
+    const text = document.createElement("p");
+    text.className = "venue-map-popup-address";
+    text.textContent = address;
+    content.appendChild(text);
+  }
+  if (viewUrl && viewLabel) {
+    const link = document.createElement("a");
+    link.href = viewUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = viewLabel;
+    content.appendChild(link);
+  }
+  return content;
+}
+
+// Fade the floating address card while the visitor presses, drags or zooms the map,
+// and show it again as soon as they let go.
+function fadeCardWhileInteracting(map, grp) {
+  const layout = grp.closest(".venue-map-layout");
+  if (!layout || !layout.querySelector(".venue-map-details")) return;
+
+  // Every finger or mouse button pressed on the map; the card comes back once all are lifted.
+  const activePointers = new Set();
+  const fade = () => layout.classList.add("venue-map-interacting");
+  const restore = () => layout.classList.remove("venue-map-interacting");
+
+  const container = map.getContainer();
+  container.addEventListener("pointerdown", (event) => {
+    activePointers.add(event.pointerId);
+    fade();
+  });
+  // Listen on the whole document so a release outside the map also counts.
+  const release = (event) => {
+    if (!activePointers.delete(event.pointerId)) return;
+    if (activePointers.size === 0) restore();
+  };
+  document.addEventListener("pointerup", release);
+  document.addEventListener("pointercancel", release);
+
+  // Zooming with the wheel or the +/- buttons has no press to release.
+  map.on("zoomstart", fade);
+  map.on("zoomend", () => {
+    if (activePointers.size === 0) restore();
+  });
+}
+
+// Keep the pin's popup clear of the address card floating on the map: Leaflet pans the
+// map until the popup's right edge is this far from the map's right edge.
+function cardPanPadding(grp) {
+  const card = grp.closest(".venue-map-layout")?.querySelector(".venue-map-main + .venue-map-details");
+  if (!card || getComputedStyle(card).position !== "absolute") {
+    return L.point(DEFAULT_PAN_PADDING, DEFAULT_PAN_PADDING);
+  }
+  const mapRight = grp.getBoundingClientRect().right;
+  const cardLeft = card.getBoundingClientRect().left;
+  return L.point(mapRight - cardLeft + CARD_GAP, DEFAULT_PAN_PADDING);
+}
+
 function initMap(grp) {
   const lat = parseCoordinate(grp.dataset.lat);
   const lon = parseCoordinate(grp.dataset.lon);
@@ -66,7 +134,8 @@ function initMap(grp) {
     maxZoom: MAX_ZOOM,
   }).addTo(map);
 
-  const markerOptions = {};
+  // The pin can be focused with the keyboard, so give it a name screen readers can read.
+  const markerOptions = { alt: grp.dataset.address || grp.dataset.markerLabel || "" };
   if (grp.dataset.icon) {
     markerOptions.icon = L.icon({
       iconUrl: grp.dataset.icon,
@@ -79,7 +148,20 @@ function initMap(grp) {
     });
   }
 
-  L.marker([lat, lon], markerOptions).addTo(map);
+  const marker = L.marker([lat, lon], markerOptions).addTo(map);
+  const popupContent = buildPopup(grp.dataset);
+  if (popupContent) {
+    const popup = L.popup({ autoPanPaddingBottomRight: cardPanPadding(grp) }).setContent(popupContent);
+    marker.bindPopup(popup);
+    // The card only floats from tablet width up, so its size changes with the window.
+    window.addEventListener("resize", () => {
+      popup.options.autoPanPaddingBottomRight = cardPanPadding(grp);
+      // Leaflet updates the map size in the next frame; move an open popup after that.
+      requestAnimationFrame(() => popup.update());
+    });
+  }
+
+  fadeCardWhileInteracting(map, grp);
 
   requestAnimationFrame(() => map.invalidateSize());
   maps.push(map);
