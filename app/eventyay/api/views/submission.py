@@ -15,6 +15,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django_filters import rest_framework as filters
 from django_scopes import scopes_disabled
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
+from rest_flex_fields import FIELDS_PARAM, OMIT_PARAM, WILDCARD_VALUES, split_levels
 from rest_framework import serializers, status, viewsets
 from rest_framework.authentication import SessionAuthentication, get_authorization_header
 from rest_framework.decorators import (
@@ -384,6 +385,22 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             get_request_team(self.request),
         )
 
+    def get_list_prefetches(self) -> list[str]:
+        # flex-fields' is_included() misses repeated parameters and treats omit=tags.color as omit=tags.
+        def field_levels(name: str):
+            params = self.request.query_params
+            values = params.getlist(name) or params.getlist(f'{name}[]')
+            return split_levels(values[0].split(',') if len(values) == 1 else values)
+
+        fields, _ = field_levels(FIELDS_PARAM)
+        omit, nested_omit = field_levels(OMIT_PARAM)
+        include_all = not fields or any(wildcard in fields for wildcard in WILDCARD_VALUES or ())
+        return [
+            name
+            for name in ('tags', 'resources')
+            if (include_all or name in fields) and (name not in omit or name in nested_omit)
+        ]
+
     def get_queryset(self):
         if self.api_version == LEGACY:  # pragma: no cover
             return self.get_legacy_queryset()
@@ -399,9 +416,12 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
                 'answers.question.submission_types',
                 'slots.room',
                 'answers',
-                'resources',
             )
         )
+        if self.action == 'list':
+            queryset = queryset.prefetch_related(*self.get_list_prefetches())
+        else:
+            expanded_fields.extend(self.check_expanded_fields('resources'))
         return prefetch_submission_relations(queryset, self.event, expanded_fields)
 
     def perform_destroy(self, request, *args, **kwargs):
