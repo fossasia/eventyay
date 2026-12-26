@@ -373,7 +373,6 @@ class TalkList(EventPermissionRequired, View):
             result['speakers'] = [speaker for speaker in result.get('speakers', []) if speaker['code'] in valid_speaker_codes]
         return JsonResponse(result, encoder=I18nJSONEncoder)
 
-    @csrf_exempt
     def dispatch(self, request, *args, **kwargs):
         return super().dispatch(request, *args, **kwargs)
 
@@ -483,7 +482,6 @@ class TalkUpdate(PermissionRequired, View):
             'schedule',
         ).prefetch_related('submission__speakers').first()
 
-    @csrf_exempt
     def dispatch(self, request, *args, **kwargs):
         return super().dispatch(request, *args, **kwargs)
 
