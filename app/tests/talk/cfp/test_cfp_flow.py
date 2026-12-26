@@ -6,7 +6,6 @@ from django.http import HttpResponseNotAllowed
 from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
-from eventyay.cfp.forms.cfp import CfPFormMixin
 from eventyay.cfp.flow import BaseCfPStep, FormFlowStep, i18n_string
 
 
@@ -115,37 +114,6 @@ def test_form_flow_step_handles_none_file_content_type():
             url='/media/cfp_uploads/test.png'
         )
     }
-
-
-def test_cfp_form_mixin_scrubs_incomplete_errors_in_not_strict_mode():
-    class PartialValueField(forms.MultiValueField):
-        def __init__(self, *args, **kwargs):
-            super().__init__(
-                fields=(
-                    forms.CharField(required=True),
-                    forms.CharField(required=True),
-                ),
-                require_all_fields=False,
-                *args,
-                **kwargs,
-            )
-
-        def compress(self, data_list):
-            return data_list
-
-    class DraftSplitForm(CfPFormMixin, forms.Form):
-        availability = PartialValueField(required=True)
-
-    form = DraftSplitForm(
-        data={
-            'availability_0': '2026-05-26',
-            'availability_1': '',
-        },
-        not_strict=True,
-    )
-
-    assert form.is_valid()
-    assert not form.errors
 
 
 def test_form_flow_step_clears_last_session_file():

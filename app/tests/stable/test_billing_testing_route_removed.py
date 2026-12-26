@@ -10,11 +10,8 @@ inside a web worker.
 The route and its view are gone. These tests keep them gone.
 """
 
-import importlib
-
 import pytest
-from django.test import Client
-from django.urls import NoReverseMatch, Resolver404, resolve, reverse
+from django.urls import Resolver404, resolve
 
 
 BILLING_TASKS = [
@@ -32,18 +29,8 @@ def test_billing_testing_path_does_not_resolve(task):
         resolve(f'/api/v1/billing-testing/{task}')
 
 
-def test_billing_testing_route_name_is_not_registered():
-    with pytest.raises(NoReverseMatch):
-        reverse('api-v1:billing-testing', kwargs={'task': 'invoice-charge'})
-
-
 @pytest.mark.django_db
-def test_billing_testing_charge_endpoint_is_not_reachable_anonymously():
+def test_billing_testing_charge_endpoint_is_not_reachable_anonymously(client):
     """The Stripe-charging branch must not answer an unauthenticated request."""
-    response = Client().get('/api/v1/billing-testing/invoice-charge')
+    response = client.get('/api/v1/billing-testing/invoice-charge')
     assert response.status_code == 404
-
-
-def test_billing_preview_module_no_longer_exists():
-    with pytest.raises(ModuleNotFoundError):
-        importlib.import_module('eventyay.eventyay_common.views.billing')

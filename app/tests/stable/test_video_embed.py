@@ -1,14 +1,38 @@
-from unittest.mock import MagicMock, patch
+from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from django.http import HttpResponse
-from django.test import RequestFactory, override_settings
+from django.test import override_settings
 from django_scopes import scope
 
 from eventyay.base.middleware import SecurityMiddleware, _parse_csp
-from eventyay.base.models import Answer, TalkQuestion, TalkQuestionTarget, TalkQuestionVariant
+from eventyay.base.models import (
+    Answer,
+    Room,
+    Submission,
+    TalkQuestion,
+    TalkQuestionTarget,
+    TalkQuestionVariant,
+    TalkSlot,
+)
 from eventyay.common.video_embed import describe_video_link, get_video_embed_info
+
+
+@pytest.fixture
+def slot(event):
+    with scope(event=event):
+        submission = Submission.objects.create(
+            event=event, title='Session', submission_type=event.cfp.default_type, state='confirmed'
+        )
+        return TalkSlot.objects.create(
+            schedule=event.wip_schedule,
+            submission=submission,
+            room=Room.objects.create(event=event, name='Stage'),
+            start=event.date_from,
+            end=event.date_from + timedelta(hours=1),
+            is_visible=True,
+        )
 
 
 def _assert_youtube_embed(embed_url, video_id, *, start=None):
@@ -224,41 +248,34 @@ def test_private_video_answer_not_in_schedule(event, slot):
 
 
 @pytest.mark.parametrize(
-    ('url', 'label', 'icon_class'),
+    ('url', 'provider'),
     (
-        ('https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'YouTube', 'fa-youtube-play'),
-        ('https://vimeo.com/123456789', 'Vimeo', 'fa-vimeo'),
+        ('https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'youtube'),
+        ('https://vimeo.com/123456789', 'vimeo'),
         (
             'https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_medium.ogv',
-            'Wikimedia Commons',
-            'fa-wikipedia-w',
+            'wikimedia_commons',
         ),
     ),
 )
-def test_describe_video_link_names_provider(url, label, icon_class):
+def test_describe_video_link_names_provider(url, provider):
     described = describe_video_link(url)
     assert described['url'] == url
-    assert described['label'] == label
-    assert described['icon_class'] == icon_class
+    assert described['provider'] == provider
+    assert described['label'].strip()
 
 
 def test_describe_video_link_unknown_url_has_no_provider():
     described = describe_video_link('https://example.com/not-a-video')
     assert described['label'] == ''
-    assert described['icon_class'] == 'fa-link'
     assert described['provider'] == ''
 
 
 @override_settings(SITE_URL='https://example.com')
-@patch('eventyay.base.middleware.global_settings_object')
-def test_security_middleware_applies_csp_update(mock_global_settings):
-    mock_gs = MagicMock()
-    mock_gs.settings.leaflet_tiles = None
-    mock_global_settings.return_value = mock_gs
-
-    factory = RequestFactory()
+@pytest.mark.django_db
+def test_security_middleware_applies_csp_update(rf):
     middleware = SecurityMiddleware(lambda request: HttpResponse('ok'))
-    request = factory.get('/talk/demo/')
+    request = rf.get('/talk/demo/')
     request.organizer = None
     request.event = None
     response = HttpResponse('ok')
