@@ -21,7 +21,9 @@
 				span.inactive-label(v-if="user.moderation_state === 'banned'") {{ $t('banned') }}
 				span.inactive-label(v-else-if="user.moderation_state === 'silenced'") {{ $t('silenced') }}
 				span.inactive-label(v-else-if="user.inactive") {{ $t('inactive') }}
-		.no-results(v-if="!nextPage && !results.length") {{ $t('No people found. People with a private profile may not be listed.') }}
+		.no-results(v-if="!loading && !nextPage && !results.length")
+			span(v-if="minimumSearchChars", v-text="$t('Enter at least {{count}} characters to search.', {count: minimumSearchChars})")
+			span(v-if="!minimumSearchChars") {{ $t('No people found. People with a private profile may not be listed.') }}
 		infinite-scroll(v-if="nextPage", :loading="loading", @load="loadPage")
 </template>
 <script>
@@ -57,7 +59,8 @@ export default {
 			search: '',
 			results: [],
 			loading: false,
-			nextPage: null
+			nextPage: null,
+			minimumSearchChars: 0
 		}
 	},
 	watch: {
@@ -72,6 +75,7 @@ export default {
 		async reloadResults() {
 			this.loading = false
 			this.results = []
+			this.minimumSearchChars = 0
 			this.nextPage = 1
 			await this.loadPage()
 		},
@@ -89,6 +93,7 @@ export default {
 				this.loading = false
 				return
 			}
+			this.minimumSearchChars = newPage.minimumSearchChars || 0
 			this.results.push(...newPage.results.filter(e => !this.exclude.includes(e.id)))
 			if (newPage.isLastPage) {
 				this.nextPage = null

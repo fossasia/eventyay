@@ -126,6 +126,8 @@ class Membership(models.Model):
         related_name="chat_channels",
     )
     volatile = models.BooleanField(default=False)
+    # NULL represents existing memberships whose join provenance is unknown.
+    joined_by_force = models.BooleanField(null=True, default=None)
     hidden = models.BooleanField(default=False)
 
     class Meta:

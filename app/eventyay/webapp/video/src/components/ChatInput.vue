@@ -29,7 +29,9 @@
 				.user(v-for="(option, index) of autocomplete.options", :key="option.id", :class="{selected: index === autocomplete.selected}", :title="option.profile.display_name", @mouseover="selectMention(index)", @click.stop="handleMention")
 					avatar(:user="option", :size="24")
 					.name {{ option.profile.display_name }}
-				.no-results(v-if="!autocomplete.options.length") {{ $t('No people found. People with a private profile may not be listed.') }}
+				.no-results(v-if="!autocomplete.options.length && !autocomplete.failed && !autocomplete.loading")
+					span(v-if="autocomplete.minimumSearchChars", v-text="$t('Enter at least {{count}} characters to search.', {count: autocomplete.minimumSearchChars})")
+					span(v-if="!autocomplete.minimumSearchChars") {{ $t('No people found. People with a private profile may not be listed.') }}
 				button.load-more(v-if="autocomplete.nextPage", type="button", :disabled="autocomplete.loading", @click.stop="loadMoreMentionResults")
 					bunt-progress-circular(v-if="autocomplete.loading", size="small", role="status", :aria-label="$t('Loading')")
 					template(v-else) {{ $t('More') }}
@@ -348,6 +350,7 @@ export default {
 						selected: 0,
 						loading: false,
 						failed: false,
+						minimumSearchChars: 0,
 						nextPage: null,
 					}
 				} else {
@@ -364,6 +367,7 @@ export default {
 			// Show the spinner instead of the previous "No people found" while searching again
 			if (!this.autocomplete.options?.length) this.autocomplete.options = null
 			this.autocomplete.failed = false
+			this.autocomplete.minimumSearchChars = 0
 			const sequence = ++this.autocompleteSearchSequence
 			this.autocompleteSearchTimeout = window.setTimeout(() => {
 				this.loadMentionResults(search, 1, sequence)
@@ -383,6 +387,7 @@ export default {
 				if (page === 1) {
 					this.autocomplete.selected = 0
 				}
+				this.autocomplete.minimumSearchChars = newPage.minimumSearchChars || 0
 				this.autocomplete.nextPage = newPage.isLastPage ? null : page + 1
 			} catch (error) {
 				console.error('Failed to search for people to mention', error)

@@ -690,6 +690,7 @@ class AuthModule(BaseModule):
             result = {
                 "results": [],
                 "isLastPage": True,
+                "minimumSearchChars": search_min_chars,
             }
         else:
             result = await list_users(

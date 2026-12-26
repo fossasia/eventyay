@@ -460,6 +460,7 @@
   "End time must be after start time.": "End time must be after start time.",
   "Enhance the attendee experience on the player.": "Enhance the attendee experience on the player.",
   "Enter URL": "Enter URL",
+  "Enter at least {{count}} characters to search.": "Enter at least {{count}} characters to search.",
   "Enter the LoungeMesh server URL and EVENTYAY_SERVICE_SECRET. The connection will be tested before saving.": "Enter the LoungeMesh server URL and EVENTYAY_SERVICE_SECRET. The connection will be tested before saving.",
   "Entire event": "Entire event",
   "Error code": "Error code",
