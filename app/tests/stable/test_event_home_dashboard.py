@@ -1,5 +1,8 @@
-from datetime import timedelta
+import shutil
+import subprocess
+from datetime import date, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from bs4 import BeautifulSoup
@@ -138,6 +141,10 @@ def test_talk_only_member_has_no_ticket_data_and_track_scoped_counts(client, use
         not in response.content.decode()
     )
     assert 'Hidden ticket' not in response.content.decode()
+    cfp = next(
+        step for step in response.context['home_dashboard']['workflow'] if str(step['label']) == 'Call for Proposals'
+    )
+    assert cfp['url'] != event.orga_urls.cfp
 
 
 @override_settings(SITE_URL='https://testserver')
@@ -241,3 +248,130 @@ def test_ticket_settings_without_order_access_cannot_see_order_totals(client, us
     assert 'Revenue' not in kpis(response)
     assert 'orders_trend' not in response.context['home_dashboard']['analytics']
     assert not any(log.action_type == 'eventyay.order.changed' for log in response.context['logs'])
+
+
+@override_settings(SITE_URL='https://testserver')
+def test_home_schedule_actions_and_cfp_link_for_non_admin_organizer(organizer_client, event, team, user):
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+    with scope(event=event):
+        event.settings.set('create_for', 'all')
+        event.cfp.deadline = now() + timedelta(days=4)
+        event.cfp.save(update_fields=['deadline'])
+        Submission.objects.create(
+            event=event,
+            submission_type=event.submission_types.first(),
+            title='Accepted unscheduled',
+            state=SubmissionStates.ACCEPTED,
+        )
+    assert not user.is_staff
+    response = organizer_client.get(home_url(event))
+    assert response.status_code == 200
+    summary = response.context['home_dashboard']
+    action = next(item for item in summary['actions'] if str(item['label']) == 'Accepted sessions not scheduled')
+    assert action['count'] == 1
+    assert action['url'] == event.orga_urls.schedule
+    cfp_step = next(step for step in summary['workflow'] if str(step['label']) == 'Call for Proposals')
+    assert cfp_step['url'] == event.orga_urls.cfp
+    milestone = next(item for item in summary['milestones'] if str(item['label']) == 'Call for Proposals closes')
+    assert milestone['url'] == event.orga_urls.cfp
+
+
+def test_home_chart_breaks_nonconsecutive_days():
+    from eventyay.eventyay_common.event_dashboard import chart_series
+
+    rows = [
+        {'day': date(2026, 12, 2), 'value': 3},
+        {'day': date(2026, 12, 3), 'value': 5},
+        {'day': date(2026, 12, 8), 'value': 7},
+    ]
+    chart = chart_series(rows, 'value', start=date(2026, 12, 1), end=date(2026, 12, 10))
+    assert chart['first'] == date(2026, 12, 1)
+    assert chart['last'] == date(2026, 12, 10)
+    assert len(chart['segments']) == 2
+    assert not chart['segments'][0]['single']
+    assert chart['segments'][1]['single']
+    assert len(chart['segments'][0]['points'].split()) == 2
+    assert chart['total'] == 15
+    assert chart['values'] == [(row['day'], row['value']) for row in rows]
+
+
+@override_settings(SITE_URL='https://testserver')
+def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
+    organizer_client,
+    event,
+    team,
+    tmp_path,
+):
+    browser = shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('chrome.exe')
+    if browser is None:
+        pytest.skip('Chrome or Chromium is required for the responsive workflow browser test')
+
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+    event.settings.set('create_for', 'all')
+    home_response = organizer_client.get(home_url(event))
+    talks_response = organizer_client.get(
+        reverse('orga:event.dashboard', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    )
+    assert home_response.status_code == talks_response.status_code == 200
+    home_soup = BeautifulSoup(home_response.content, 'html.parser')
+    talks_soup = BeautifulSoup(talks_response.content, 'html.parser')
+    home_timeline = home_soup.select_one('.home-event-dashboard .home-dashboard-workflow')
+    talks_timeline = talks_soup.select_one('.dashboard-timeline-container')
+    assert home_timeline and talks_timeline
+    assert not talks_soup.select_one('.home-event-dashboard')
+
+    stylesheet = Path(__file__).resolve().parents[2] / 'eventyay/static/eventyay-common/css/common_dashboard.css'
+    for name, timeline in [('home', home_timeline), ('talks', talks_timeline)]:
+        wrapper = 'home-event-dashboard' if name == 'home' else 'modern-dashboard'
+        (tmp_path / f'{name}.html').write_text(
+            f'<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="{stylesheet.as_uri()}">'
+            f'<div class="{wrapper}">{timeline}</div>',
+            encoding='utf-8',
+        )
+    harness = tmp_path / 'index.html'
+    harness.write_text(
+        """<!doctype html><iframe id="home" src="home.html" width="390" height="667"></iframe>
+        <iframe id="talks" src="talks.html" width="390" height="667"></iframe>
+        <script>
+        window.addEventListener('load', () => {
+            const home = document.querySelector('#home').contentDocument;
+            const talks = document.querySelector('#talks').contentDocument;
+            const homeGrid = home.querySelector('.dashboard-timeline');
+            const talksGrid = talks.querySelector('.dashboard-timeline');
+            const labels = [...home.querySelectorAll('.timeline-step-label, .timeline-step-summary')];
+            const readable = labels.length === 12 && labels.every(label => {
+                const rect = label.getBoundingClientRect();
+                const styles = home.defaultView.getComputedStyle(label);
+                return rect.width > 1 && rect.height > 1 && styles.position !== 'absolute' &&
+                    rect.left >= 0 && rect.right <= home.documentElement.clientWidth;
+            });
+            const homeStyle = home.defaultView.getComputedStyle(homeGrid);
+            const talksStyle = talks.defaultView.getComputedStyle(talksGrid);
+            const talksLabels = [...talks.querySelectorAll('.timeline-step-label')];
+            const talksCompact = talksStyle.display === 'flex' && talksLabels.length > 0 &&
+                talksLabels.every(label => talks.defaultView.getComputedStyle(label).position === 'absolute');
+            document.body.textContent = readable && homeStyle.display === 'grid' &&
+                homeStyle.gridTemplateColumns.split(' ').length === 3 && talksCompact
+                ? 'Home mobile readable, Talks compact' : 'Responsive workflow failure';
+        });
+        </script>""",
+        encoding='utf-8',
+    )
+    result = subprocess.run(
+        [
+            browser,
+            '--headless',
+            '--disable-dev-shm-usage',
+            '--allow-file-access-from-files',
+            f'--user-data-dir={tmp_path / "chrome"}',
+            '--dump-dom',
+            harness.as_uri(),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert '<body>Home mobile readable, Talks compact</body>' in result.stdout, result.stdout

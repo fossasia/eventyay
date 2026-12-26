@@ -109,22 +109,36 @@ def shop_status(event, selected, current):
     return status['text'], 'muted'
 
 
-def chart_series(rows, key, event=None):
-    """Small line chart generated from real, ordered, non-negative observations."""
+def chart_series(rows, key, event=None, start=None, end=None):
+    """Plot only observed days, breaking lines across unobserved calendar dates."""
     values = [(row['day'], row[key]) for row in rows if row['day'] and row[key] is not None]
     if not values:
-        return {'points': '', 'values': [], 'total': currency(Decimal('0'), event) if event else 0}
-    first, last = values[0][0], values[-1][0]
+        return {'segments': [], 'values': [], 'total': currency(Decimal('0'), event) if event else 0}
+    first = min(start, values[0][0]) if start else values[0][0]
+    last = max(end, values[-1][0]) if end else values[-1][0]
     span = max((last - first).days, 1)
     lo = min(0, *(v for _, v in values))
     hi = max(1, *(v for _, v in values))
-    points = ' '.join(
-        f'{10 + 280 * (day - first).days / span:.1f},{90 - 80 * float((value - lo) / (hi - lo)):.1f}'
-        for day, value in values
-    )
+    groups = []
+    previous = None
+    for day, value in values:
+        if previous is None or (day - previous).days > 1:
+            groups.append([])
+        x = f'{10 + 280 * (day - first).days / span:.1f}'
+        y = f'{90 - 80 * float((value - lo) / (hi - lo)):.1f}'
+        groups[-1].append((x, y))
+        previous = day
+    segments = [
+        {
+            'points': ' '.join(f'{x},{y}' for x, y in group),
+            'single': len(group) == 1,
+            'x': group[0][0],
+            'y': group[0][1],
+        }
+        for group in groups
+    ]
     return {
-        'points': points,
-        'single': len(values) == 1,
+        'segments': segments,
         'axis_low': currency(lo, event) if event else lo,
         'axis_high': currency(hi, event) if event else hi,
         'first': first,
@@ -178,8 +192,10 @@ def ticket_summary(event, selected, cutoff, timezone):
         **counts,
         'revenue': revenue,
         'pending': orders.filter(status=Order.STATUS_PENDING, require_approval=True).count(),
-        'orders_trend': chart_series(order_rows, 'value'),
-        'revenue_trend': chart_series(revenue_rows, 'value', event),
+        'orders_trend': chart_series(order_rows, 'value', start=cutoff, end=now().astimezone(timezone).date()),
+        'revenue_trend': chart_series(
+            revenue_rows, 'value', event, start=cutoff, end=now().astimezone(timezone).date()
+        ),
         'product_mix': chart_distribution(product_mix),
         'product_mix_total': sum(row['value'] for row in product_mix),
     }
@@ -416,7 +432,7 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
     can_submissions = talk_available and (admin or user.has_perm('base.orga_list_submission', event))
     can_schedule = talk_available and (admin or user.has_perm('base.orga_view_schedule', event))
     can_speaker = talk_available and (admin or user.has_perm('base.orga_list_speakerprofile', event))
-    can_edit_schedule = talk_available and (admin or user.has_perm('base.orga_edit_schedule', event))
+    can_edit_schedule = can_schedule and (admin or ticket_permission('can_change_submissions'))
     can_edit_talk = talk_available and (admin or user.has_perm('base.orga_update_submission', event))
     status, tone = event_status(event, selected, current)
     shop, shop_tone = shop_status(event, selected, current)
@@ -427,11 +443,7 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
     orders_url = ticket_url('control:event.orders') if can_orders else None
     order_overview_url = ticket_url('control:event.orders.overview') if can_orders else None
     schedule_url = event.orga_urls.schedule if can_schedule else None
-    cfp_url = (
-        event.orga_urls.cfp
-        if talk_available and (admin or user.has_perm('base.change_settings.event', event))
-        else None
-    )
+    cfp_url = event.orga_urls.cfp if talk_available and (admin or user.has_perm('base.update_event', event)) else None
 
     kpis = [metric(_('Event status'), status, 'flag', settings_url, tone)]
     cards, actions = [], []
