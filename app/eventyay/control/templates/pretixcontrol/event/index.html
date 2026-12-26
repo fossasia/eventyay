@@ -10,58 +10,31 @@
 
 {% block title %}{{ request.event.name }}{% endblock %}
 {% block body_class %}dashboard-print{% endblock %}
+{% block custom_header %}
+    {{ block.super }}
+    <link rel="stylesheet" href="{% static 'eventyay-common/css/common_dashboard.css' %}">
+{% endblock %}
 {% block content %}
     {% trans 'Tickets dashboard' as dashboard_title %}
     {% include 'common/includes/header_nav.html' with header_title=dashboard_title header_event_subtitle=True header_component_link='pretixcontrol/event/component_link.html' %}
-    {% if has_overpaid_orders %}
-        <div class="alert alert-warning">
-            {% blocktrans trimmed %}
-                This event contains <strong>overpaid orders</strong>, for example due to duplicate payment attempts.
-                You should review the cases and consider refunding the overpaid amount to the user.
-            {% endblocktrans %}
-            <a href="{% url "control:event.orders" event=request.event.slug organizer=request.event.organizer.slug %}?status=overpaid"
-                    class="btn btn-primary">{% trans "Show overpaid orders" %}</a>
-        </div>
-    {% endif %}
-    {% if has_pending_refunds %}
-        <div class="alert alert-warning">
-            {% blocktrans trimmed %}
-                This event contains <strong>pending refunds</strong> that you should take care of.
-            {% endblocktrans %}
-            <a href="{% url "control:event.orders.refunds" event=request.event.slug organizer=request.event.organizer.slug %}"
-                    class="btn btn-primary">{% trans "Show pending refunds" %}</a>
-        </div>
-    {% endif %}
-    {% if has_cancellation_requests %}
-        <div class="alert alert-warning">
-            {% blocktrans trimmed %}
-                This event contains <strong>requested cancellations</strong> that you should take care of.
-            {% endblocktrans %}
-            <a href="{% url "control:event.orders" event=request.event.slug organizer=request.event.organizer.slug %}?status=rc"
-                    class="btn btn-primary">{% trans "Show orders requesting cancellation" %}</a>
-        </div>
-    {% endif %}
-    {% if has_pending_approvals %}
-        <div class="alert alert-warning">
-            {% blocktrans trimmed %}
-                This event contains <strong>pending approvals</strong> that you should take care of.
-            {% endblocktrans %}
-            <a href="{% url "control:event.orders" event=request.event.slug organizer=request.event.organizer.slug %}?status=pa"
-                    class="btn btn-primary">{% trans "Show orders pending approval" %}</a>
-        </div>
-    {% endif %}
-    {% if has_pending_orders_with_full_payment %}
-        <div class="alert alert-warning">
-            {% blocktrans trimmed %}
-                This event contains <strong>fully paid orders</strong> that are not marked as paid, probably
-                because no quota was left at the time their payment arrived. You should review the cases and consider
-                either refunding the customer or creating more space.
-            {% endblocktrans %}
-            <a href="{% url "control:event.orders" event=request.event.slug organizer=request.event.organizer.slug %}?status=pendingpaid"
-                    class="btn btn-primary">{% trans "Show affected orders" %}</a>
-        </div>
-    {% endif %}
-    {% eventsignal request.event "eventyay.control.signals.event_dashboard_top" request=request %}
+    <div class="td-dashboard tickets-dashboard">
+    {% eventsignal request.event "eventyay.control.signals.event_dashboard_top" request=request subevent=subevent %}
+    {% if dashboard_actions or actions %}
+        <section class="td-section" aria-labelledby="ticket-action-heading">
+            <div class="td-section-heading">
+                <h2 id="ticket-action-heading" class="td-section-title"><span class="fa fa-exclamation-triangle" aria-hidden="true"></span>{% trans "Action required" %}</h2>
+            </div>
+            {% if dashboard_actions %}
+                <div class="td-action-grid">
+                    {% for card in dashboard_actions %}
+                        <article class="td-action-card td-action-{{ card.severity }} td-action-card-active">
+                            <div class="td-action-header"><span class="td-action-icon" aria-hidden="true"><span class="fa {{ card.icon }}"></span></span><span class="td-action-title">{{ card.title }}</span></div>
+                            <p class="td-action-desc">{{ card.description }}</p>
+                            <a class="td-action-btn" href="{{ card.url }}">{{ card.button }} <span aria-hidden="true">&gt;</span></a>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% endif %}
     {% if actions|length > 0 %}
         <div class="panel panel-danger">
             <div class="panel-heading">
@@ -95,11 +68,20 @@
         </div>
     {% endif %}
 
+        </section>
+    {% endif %}
+
     {% if request.event.has_subevents %}
         <form class="form-inline helper-display-inline" action="" method="get">
+            <input type="hidden" name="chart_range" value="{{ chart_range|default:'all' }}">
+            {% if chart_from %}<input type="hidden" name="chart_from" value="{{ chart_from|date:'Y-m-d' }}">{% endif %}
+            {% if chart_to %}<input type="hidden" name="chart_to" value="{{ chart_to|date:'Y-m-d' }}">{% endif %}
             {% include "pretixcontrol/event/fragment_subevent_choice_simple.html" %}
         </form>
         <br>
+    {% endif %}
+    {% if can_view_orders %}
+        {% include "pretixcontrol/event/dashboard/summary.html" %}
     {% endif %}
     <div class="dashboard custom">
         {% if not request.event.has_subevents or subevent %}
@@ -107,9 +89,10 @@
         {% endif %}
         {% include "pretixcontrol/event/fragment_info_box.html" %}
     </div>
+    {% if widgets %}
     <div class="dashboard">
         {% for w in widgets %}
-            <div class="widget-container widget-{{ w.display_size|default:"small" }} {% if w.lazy %}widget-lazy-loading{% endif %}" data-lazy-id="{{ w.lazy }}">
+            <div class="widget-container widget-{{ w.display_size|default:"small" }} {% if w.lazy %}widget-lazy-loading{% endif %}" {% if w.lazy %}data-lazy-id="{{ w.lazy }}"{% endif %}>
                 {% if w.url %}{# backwards compatibility #}
                     <a href="{{ w.url }}" class="widget">
                         {% if w.lazy %}
@@ -121,7 +104,7 @@
                 {% elif w.link %}
                     <a href="{{ w.link }}" class="widget">
                         {% if w.lazy %}
-                            <span class="fa fa-cog fa-4x´"></span>
+                            <span class="fa fa-cog fa-4x"></span>
                         {% else %}
                             {{ w.content|safe }}
                         {% endif %}
@@ -138,12 +121,17 @@
             </div>
         {% endfor %}
     </div>
+    {% endif %}
 
     {% if can_view_orders %}
+        <section class="td-section" aria-labelledby="ticket-analytics-title">
+        <div class="td-section-heading"><h2 id="ticket-analytics-title" class="td-section-title"><span class="fa fa-bar-chart" aria-hidden="true"></span>{% trans "Analytics" %}</h2></div>
         {% if stats_has_orders %}
-            <div class="panel panel-default">
-                <div class="panel-heading">
-                    <h3 class="panel-title">{% trans "Orders by day" %}</h3>
+            {% include "pretixcontrol/event/dashboard/chart_filter.html" %}
+            <div class="td-analytics-top-row">
+            <div class="td-analytics-card">
+                <div class="td-analytics-card-header">
+                    <h3 class="td-analytics-card-title">{% trans "Orders by day" %}</h3>
                 </div>
                 <div class="panel-body">
                     <div id="obd_chart" class="chart"></div>
@@ -156,9 +144,9 @@
                     </p>
                 </div>
             </div>
-            <div class="panel panel-default">
-                <div class="panel-heading">
-                    <h3 class="panel-title">{% trans "Revenue over time" %}</h3>
+            <div class="td-analytics-card">
+                <div class="td-analytics-card-header">
+                    <h3 class="td-analytics-card-title">{% trans "Revenue over time" %}</h3>
                 </div>
                 <div class="panel-body">
                     <div id="rev_chart" class="chart"></div>
@@ -180,9 +168,10 @@
                     </p>
                 </div>
             </div>
-            <div class="panel panel-default">
-                <div class="panel-heading">
-                    <h3 class="panel-title">{% trans "Orders by product" %}</h3>
+            </div>
+            <div class="td-analytics-card">
+                <div class="td-analytics-card-header">
+                    <h3 class="td-analytics-card-title">{% trans "Orders by product" %}</h3>
                 </div>
                 <div class="panel-body">
                     <div id="obp_chart" class="chart"></div>
@@ -289,18 +278,18 @@
             <script type="application/json" id="obp-data">{{ stats_obp_data|escapejson }}</script>
             <script type="application/text" id="currency">{{ request.event.currency }}</script>
             <script type="application/javascript" src="{% static 'pretixplugins/statistics/statistics.js' %}" defer></script>
+        {% else %}
+            <p class="text-muted">{% trans "No order analytics yet." %}</p>
         {% endif %}
+        </section>
     {% endif %}
 
-    <p>&nbsp;</p>
-    <div class="panel panel-default items">
-        <div class="panel-heading">
-            <h3 class="panel-title">
-                {% trans "Internal comment" %}
-            </h3>
+    <section class="td-section" aria-labelledby="ticket-note-title">
+        <div class="td-section-heading">
+            <h2 id="ticket-note-title" class="td-section-title"><span class="fa fa-sticky-note" aria-hidden="true"></span>{% trans "Internal note" %}</h2>
         </div>
-        <div class="panel-body">
-            <form class="form" method="post"
+        <div>
+            <form class="form td-note-form" method="post"
                   action="{% url "control:event.comment" event=request.event.slug organizer=request.event.organizer.slug %}">
                 {% csrf_token %}
                 <div class="row">
@@ -308,26 +297,22 @@
                 </div>
                 {% if not comment_form.readonly %}
                     <p class="text-right flip">
-                        <br>
-                        <button class="btn btn-default">
-                            {% trans "Update comment" %}
+                        <button class="td-note-btn" type="submit">
+                            {% trans "Save note" %}
                         </button>
                     </p>
                 {% endif %}
             </form>
         </div>
-    </div>
-    <div class="panel panel-default">
-        <div class="panel-heading">
-            <h3 class="panel-title">
-                {% trans "Event logs" %}
-            </h3>
-        </div>
-        <ul class="list-group">
+    </section>
+    <section class="td-section" aria-labelledby="ticket-log-heading">
+        <div class="td-section-heading"><h2 id="ticket-log-heading" class="td-section-title"><span class="fa fa-history" aria-hidden="true"></span>{% trans "Recent activity" %}</h2></div>
+        {% if logs %}
+        <div class="td-activity-table-wrap" tabindex="0" role="region" aria-label="{% trans 'Recent activity' %}">
+        <table class="td-activity-table"><thead><tr><th scope="col">{% trans "Date and time" %}</th><th scope="col">{% trans "User" %}</th><th scope="col">{% trans "Type" %}</th><th scope="col">{% trans "Reference" %}</th><th scope="col">{% trans "Message" %}</th></tr></thead><tbody>
             {% for log in logs %}
-                <li class="list-group-item logentry">
-                    <div class="row">
-                        <div class="col-lg-2 col-sm-6 col-xs-12">
+                <tr class="logentry">
+                        <td>
                             <span class="fa fa-clock-o"></span> {{ log.datetime|date:"SHORT_DATETIME_FORMAT" }}
                             {% if log.shredded %}
                                 <span class="fa fa-eraser fa-danger fa-fw"
@@ -335,8 +320,8 @@
                                       title="{% trans "Personal data was cleared from this log entry." %}">
                                 </span>
                             {% endif %}
-                        </div>
-                        <div class="col-lg-2 col-sm-6 col-xs-12">
+                        </td>
+                        <td>
                             {% if log.user %}
                                 {% if log.user.is_staff %}
                                     <span class="fa fa-id-card fa-danger fa-fw"
@@ -358,13 +343,14 @@
                                 <span class="fa fa-key fa-fw"></span>
                                 {{ log.api_token.name }}
                             {% endif %}
-                        </div>
-                        <div class="col-lg-2 col-sm-12 col-xs-12">
+                        </td>
+                        <td><span class="td-activity-badge type-default">{{ log.content_type.name|default_if_none:"" }}</span></td>
+                        <td>
                             {% if log.display_object %}
                                 <span class="fa fa-flag"></span> {{ log.display_object|safe }}
                             {% endif %}
-                        </div>
-                        <div class="col-lg-6 col-sm-12 col-xs-12">
+                        </td>
+                        <td class="td-activity-msg">
                             {{ log.display }}
                             {% if staff_session %}
                                 <a href="" class="btn btn-default btn-xs" data-expandlogs data-id="{{ log.pk }}">
@@ -372,16 +358,17 @@
                                     {% trans "Inspect" %}
                                 </a>
                             {% endif %}
-                        </div>
-                    </div>
-                </li>
+                        </td>
+                </tr>
             {% endfor %}
-        </ul>
-        <div class="panel-footer">
-            <a href="{% url "control:event.log" event=request.event.slug organizer=request.event.organizer.slug %}">
+        </tbody></table></div>
+        {% else %}<p class="text-muted">{% trans "No recent activity." %}</p>{% endif %}
+        <div>
+            <a class="td-analytics-view-all td-analytics-view-all-visible" href="{% url "control:event.log" event=request.event.slug organizer=request.event.organizer.slug %}">
                 {% trans "Show more logs" %}
             </a>
         </div>
+    </section>
     </div>
 
 {% endblock %}

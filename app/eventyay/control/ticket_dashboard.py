@@ -1,0 +1,235 @@
+"""Structured, permission-gated data for the Tickets dashboard."""
+
+import datetime
+import json
+from decimal import Decimal
+from urllib.parse import urlencode
+
+from django.db.models import Count, Q, Sum
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.dateparse import parse_date
+from django.utils.translation import gettext_lazy as _
+from django_scopes import scope
+
+from eventyay.base.models import Order, OrderPosition, Product, Quota, WaitingListEntry
+from eventyay.base.services.quotas import QuotaAvailability
+
+
+def _url(event, name, *, filters=None, **kwargs):
+    url = reverse(name, kwargs={'organizer': event.organizer.slug, 'event': event.slug, **kwargs})
+    return f'{url}?{urlencode(filters)}' if filters else url
+
+
+def _total(values):
+    # An unlimited quota makes the aggregate of quota assignments unlimited.
+    return None if any(value is None for value in values) else sum(values)
+
+
+def _quota_rows(event, subevent):
+    quotas = event.quotas.all()
+    if subevent is not None:
+        quotas = quotas.filter(subevent=subevent)
+    quotas = list(quotas.select_related('subevent', 'event').prefetch_related('products', 'variations__product'))
+    availability = QuotaAvailability(full_results=True)
+    availability.queue(*quotas)
+    availability.compute()
+    rows = []
+    for quota in quotas:
+        status, left = availability.results[quota]
+        paid = availability.count_paid_orders[quota]
+        pending = availability.count_pending_orders[quota]
+        if quota.closed:
+            label, severity = _('Closed'), 'default'
+        elif status == Quota.AVAILABILITY_GONE:
+            label, severity = _('Sold out'), 'danger'
+        elif status == Quota.AVAILABILITY_ORDERED:
+            label, severity = _('Reserved by orders'), 'warning'
+        elif status == Quota.AVAILABILITY_RESERVED:
+            label, severity = _('Reserved'), 'warning'
+        elif quota.size is None:
+            label, severity = _('Unlimited'), 'success'
+        else:
+            label, severity = _('Available'), 'success'
+        rows.append(
+            {
+                'name': quota.name,
+                'subevent': quota.subevent,
+                'products': [str(product) for product in quota.products.all()]
+                + [f'{variation.product} – {variation}' for variation in quota.variations.all()],
+                'paid': paid,
+                'pending': pending,
+                'ordered': paid + pending,
+                'remaining': left,
+                'capacity': quota.size,
+                'status': label,
+                'severity': severity,
+                'url': _url(event, 'control:event.products.quotas.show', quota=quota.pk),
+            }
+        )
+    return rows, {
+        'ordered': sum(row['ordered'] for row in rows),
+        'paid': sum(row['paid'] for row in rows),
+        'pending': sum(row['pending'] for row in rows),
+        'remaining': _total([row['remaining'] for row in rows]),
+        'capacity': _total([row['capacity'] for row in rows]),
+    }
+
+
+def _checkin_rows(event, subevent):
+    checkin_lists = event.checkin_lists.all()
+    if subevent is not None:
+        checkin_lists = checkin_lists.filter(subevent=subevent)
+    rows = []
+    eligible, inside = [], []
+    for checkin_list in checkin_lists.select_related('subevent', 'event'):
+        # Reuse the list's own eligibility and entry/exit semantics, including
+        # pending orders, restricted products, and exit scans.
+        positions = checkin_list.positions.order_by().values_list('pk', flat=True)
+        present = checkin_list.positions_inside.order_by().values_list('pk', flat=True)
+        total, checked_in = positions.count(), present.count()
+        eligible.append(positions)
+        inside.append(present)
+        rows.append(
+            {
+                'name': checkin_list.name,
+                'subevent': checkin_list.subevent,
+                'checked_in': checked_in,
+                'total': total,
+                'percent': round(100 * checked_in / total, 1) if total else 0,
+                'url': _url(event, 'control:event.orders.checkinlists.show', list=checkin_list.pk),
+            }
+        )
+    # A position may belong to multiple lists. Count it only once across lists.
+    if len(rows) > 1:
+        total = eligible[0].union(*eligible[1:]).count()
+        checked_in = inside[0].union(*inside[1:]).count()
+    elif rows:
+        total, checked_in = rows[0]['total'], rows[0]['checked_in']
+    else:
+        total = checked_in = 0
+    return rows, {
+        'checked_in': checked_in,
+        'total': total,
+        'percent': round(100 * checked_in / total, 1) if total else 0,
+    }
+
+
+def ticket_dashboard_context(event, subevent=None):
+    with scope(organizer=event.organizer, event=event):
+        positions = OrderPosition.objects.filter(order__event=event)
+        waiting_list = WaitingListEntry.objects.filter(event=event, voucher__isnull=True)
+        if subevent is not None:
+            positions = positions.filter(subevent=subevent)
+            waiting_list = waiting_list.filter(subevent=subevent)
+        attendees = positions.filter(product__admission=True).aggregate(
+            ordered=Count('pk', filter=Q(order__status__in=(Order.STATUS_PAID, Order.STATUS_PENDING))),
+            paid=Count('pk', filter=Q(order__status=Order.STATUS_PAID)),
+        )
+        if subevent is not None:
+            total_revenue = positions.filter(order__status=Order.STATUS_PAID).aggregate(total=Sum('price'))['total']
+        else:
+            total_revenue = event.orders.filter(status=Order.STATUS_PAID).aggregate(total=Sum('total'))['total']
+        current_time = timezone.now()
+        active_products = (
+            Product.objects.filter(event=event, active=True)
+            .filter(
+                (Q(available_until__isnull=True) | Q(available_until__gte=current_time))
+                & (Q(available_from__isnull=True) | Q(available_from__lte=current_time))
+            )
+            .count()
+        )
+        sales_rows, sales_total = _quota_rows(event, subevent)
+        checkin_rows, checkin_total = _checkin_rows(event, subevent)
+        filters = {'subevent': subevent.pk} if subevent is not None else {}
+        shop_status = event.ticket_component_presale_status
+        # Do not imply a real public sale while the component runs in test mode.
+        if shop_status['is_live'] and not event.testmode and not event.private_testmode_tickets_enabled:
+            selected = subevent or event
+            if selected.presale_has_ended:
+                shop_status = {**shop_status, 'class': 'off', 'text': _('Sale over')}
+            elif not selected.presale_is_running:
+                shop_status = {**shop_status, 'class': 'off', 'text': _('Presale has not started')}
+        return {
+            'shop_status': shop_status,
+            'attendees': attendees,
+            'revenue': total_revenue or Decimal('0.00'),
+            'waiting_list': waiting_list.count(),
+            'active_products': active_products,
+            'sales_rows': sales_rows,
+            'sales_total': sales_total,
+            'checkin_rows': checkin_rows,
+            'checkin_total': checkin_total,
+            'orders_link': _url(event, 'control:event.orders', filters={**filters, 'status': 'np'}),
+            'paid_link': _url(event, 'control:event.orders', filters={**filters, 'status': 'p'}),
+            'revenue_link': _url(event, 'control:event.orders.overview', filters=filters),
+            'waiting_link': _url(event, 'control:event.orders.waitinglist', filters={**filters, 'status': 'w'}),
+            'checkin_link': _url(event, 'control:event.orders.checkinlists'),
+        }
+
+
+def filter_statistics_range(request, context):
+    """Filter cached time-based datasets without altering the original cached values."""
+    selected = request.GET.get('chart_range', 'all')
+    start = end = None
+    if selected in ('7', '30'):
+        end = timezone.localdate()
+        start = end - datetime.timedelta(days=int(selected) - 1)
+    elif selected == 'custom':
+        try:
+            start = parse_date(request.GET.get('chart_from', ''))
+            end = parse_date(request.GET.get('chart_to', ''))
+        except ValueError:
+            pass
+        if not start or not end or start > end:
+            context['chart_range_error'] = _('Choose a valid start and end date.')
+            start = end = None
+    else:
+        selected = 'all'
+    context.update(chart_range=selected, chart_from=start, chart_to=end)
+    if start is None or end is None:
+        return
+    first, last = start.isoformat(), end.isoformat()
+    for key in ('stats_obd_data', 'stats_rev_data'):
+        rows = json.loads(context[key])
+        # Revenue is cumulative; subtract the opening balance to display
+        # revenue within the selected period, not earlier transactions.
+        opening = 0
+        if key == 'stats_rev_data':
+            for row in rows:
+                if row['date'] >= first:
+                    break
+                opening = row['revenue']
+        filtered = [row for row in rows if first <= row['date'] <= last]
+        if key == 'stats_rev_data':
+            for row in filtered:
+                row['revenue'] = round(row['revenue'] - opening, 2)
+        context[key] = json.dumps(filtered)
+
+    if 'stats_obp_data' in context:
+        event = request.event
+        with scope(organizer=event.organizer, event=event):
+            positions = OrderPosition.objects.filter(order__event=event, order__datetime__date__range=(start, end))
+            if context.get('subevent') is not None:
+                positions = positions.filter(subevent=context['subevent'])
+            counts = (
+                positions.values('product')
+                .annotate(ordered=Count('pk'), paid=Count('pk', filter=Q(order__status=Order.STATUS_PAID)))
+                .order_by()
+            )
+            names = {product.pk: str(product) for product in event.products.all()}
+            data = []
+            for row in counts:
+                name = names[row['product']]
+                short_name = name if len(name) < 15 else name[:15] + '…'
+                data.append(
+                    {
+                        'item': name,
+                        'item_short': short_name,
+                        'product': name,
+                        'product_short': short_name,
+                        'ordered': row['ordered'],
+                        'paid': row['paid'],
+                    }
+                )
+            context['stats_obp_data'] = json.dumps(data)

@@ -1,8 +1,7 @@
+import datetime
 from datetime import timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
-
-import datetime
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
@@ -34,12 +33,12 @@ from django.utils.translation import ngettext, pgettext
 from eventyay.base.decimal import round_decimal
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import (
-    Product,
-    ProductCategory,
-    ProductVariation,
     Order,
     OrderPosition,
     OrderRefund,
+    Product,
+    ProductCategory,
+    ProductVariation,
     Question,
     Quota,
     RequiredAction,
@@ -55,17 +54,21 @@ from eventyay.control.signals import (
     event_dashboard_widgets,
     user_dashboard_widgets,
 )
-from eventyay.plugins.statistics.views import get_statistics_context
+from eventyay.control.ticket_dashboard import filter_statistics_range, ticket_dashboard_context
 from eventyay.helpers.daterange import daterange
+from eventyay.plugins.statistics.views import get_statistics_context
 
 from ...base.models.orders import CancellationRequest
 from ..logdisplay import OVERVIEW_BANLIST
+
 
 NUM_WIDGET = '<div class="numwidget"><span class="num">{num}</span><span class="text">{text}</span></div>'
 
 
 @receiver(signal=event_dashboard_widgets)
 def base_widgets(sender, subevent=None, lazy=False, **kwargs):
+    if kwargs.get('structured'):
+        return []
     if not lazy:
         prodc = (
             Product.objects.filter(
@@ -253,11 +256,15 @@ def waitinglist_widgets(sender, subevent=None, lazy=False, **kwargs):
             }
         )
 
+    if kwargs.get('structured'):
+        return [widget for widget in widgets if widget.get('lazy') != 'waitinglist-length']
     return widgets
 
 
 @receiver(signal=event_dashboard_widgets)
 def quota_widgets(sender, subevent=None, lazy=False, **kwargs):
+    if kwargs.get('structured'):
+        return []
     widgets = []
     quotas = sender.quotas.filter(subevent=subevent)
 
@@ -295,6 +302,8 @@ def quota_widgets(sender, subevent=None, lazy=False, **kwargs):
 
 @receiver(signal=event_dashboard_widgets)
 def shop_state_widget(sender, **kwargs):
+    if kwargs.get('structured'):
+        return []
     request = kwargs.get('request')
     is_common = bool(request and request.path.startswith('/common/'))
     if is_meetup_event(sender):
@@ -357,6 +366,8 @@ def shop_state_widget(sender, **kwargs):
 
 @receiver(signal=event_dashboard_widgets)
 def checkin_widget(sender, subevent=None, lazy=False, **kwargs):
+    if kwargs.get('structured'):
+        return []
     widgets = []
     qs = sender.checkin_lists.filter(subevent=subevent)
     for cl in qs:
@@ -441,6 +452,7 @@ def event_index(request, organizer, event):
             subevent=subevent,
             lazy=True,
             request=request,
+            structured=True,
         ):
             widgets.extend(result)
 
@@ -480,10 +492,18 @@ def event_index(request, organizer, event):
             readonly=not can_change_event_settings,
         ),
         'can_view_orders': can_view_orders,
+        'can_change_event_settings': can_change_event_settings,
+        'can_change_items': request.user.has_event_permission(
+            request.organizer, request.event, 'can_change_items', request=request
+        ),
     }
 
+    ctx['comment_form'].fields['comment'].widget.attrs['class'] += ' td-note-textarea'
+
     if can_view_orders:
+        ctx['ticket_dashboard'] = ticket_dashboard_context(request.event, subevent)
         ctx.update(get_statistics_context(request, subevent=subevent))
+        filter_statistics_range(request, ctx)
 
     ctx['has_overpaid_orders'] = (
         can_view_orders
@@ -520,6 +540,55 @@ def event_index(request, organizer, event):
     ctx['has_cancellation_requests'] = (
         can_view_orders and CancellationRequest.objects.filter(order__event=request.event).exists()
     )
+
+    kw = {'event': request.event.slug, 'organizer': request.event.organizer.slug}
+    order_url = reverse('control:event.orders', kwargs=kw)
+    ctx['dashboard_actions'] = [
+        card for flag, card in (
+            ('has_overpaid_orders', {
+                'title': _('Overpaid orders detected'), 'severity': 'danger', 'icon': 'fa-warning',
+                'description': _(
+                    'Review overpayments, for example from duplicate payment attempts, '
+                    'and consider refunding the extra amount.'
+                ),
+                'url': order_url + '?status=overpaid', 'button': _('Show overpaid orders'),
+            }),
+            ('has_pending_refunds', {
+                'title': _('Pending refunds'), 'severity': 'warning', 'icon': 'fa-undo',
+                'description': _('There are pending refunds that you should take care of.'),
+                'url': reverse('control:event.orders.refunds', kwargs=kw), 'button': _('Show pending refunds'),
+            }),
+            ('has_cancellation_requests', {
+                'title': _('Requested cancellations'), 'severity': 'warning', 'icon': 'fa-times-circle',
+                'description': _('Review outstanding cancellation requests.'),
+                'url': order_url + '?status=rc', 'button': _('Show orders requesting cancellation'),
+            }),
+            ('has_pending_approvals', {
+                'title': _('Pending approvals'), 'severity': 'warning', 'icon': 'fa-clock-o',
+                'description': _('There are orders awaiting your approval.'),
+                'url': order_url + '?status=pa', 'button': _('Show orders pending approval'),
+            }),
+            ('has_pending_orders_with_full_payment', {
+                'title': _('Fully paid orders not marked as paid'),
+                'severity': 'danger', 'icon': 'fa-exclamation-triangle',
+                'description': _(
+                    'Review paid orders that are not marked as paid, and consider refunding the customer or adding capacity.'
+                ),
+                'url': order_url + '?status=pendingpaid', 'button': _('Show affected orders'),
+            }),
+        ) if ctx[flag]
+    ]
+
+    if can_view_orders and ctx['can_change_items']:
+        sold_out = sum(row['severity'] == 'danger' for row in ctx['ticket_dashboard']['sales_rows'])
+        if sold_out:
+            ctx['dashboard_actions'].append({
+                'title': _('Sold-out quotas'), 'severity': 'warning', 'icon': 'fa-ticket',
+                'description': ngettext(
+                    '%(count)s quota is sold out.', '%(count)s quotas are sold out.', sold_out
+                ) % {'count': sold_out},
+                'url': reverse('control:event.products.quotas', kwargs=kw), 'button': _('View quotas'),
+            })
 
     for a in ctx['actions']:
         a.display = a.display(request)
@@ -562,6 +631,7 @@ def event_index_widgets_lazy(request, organizer, event):
             subevent=subevent,
             lazy=False,
             request=request,
+            structured=request.GET.get('dashboard') == 'tickets',
         ):
             widgets.extend(result)
 

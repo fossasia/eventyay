@@ -1,0 +1,10 @@
+{% load i18n money %}
+{% if url %}<a href="{{ url }}" class="td-kpi-card td-kpi-{{ color }}">{% else %}<div class="td-kpi-card td-kpi-{{ color }}">{% endif %}
+    <div class="td-kpi-top">
+        <span class="td-kpi-icon" aria-hidden="true"><span class="fa {{ icon }}"></span></span>
+        <span class="td-kpi-label">{{ label }}</span>
+    </div>
+    <div class="td-kpi-value">{% if currency %}{{ value|money:currency }}{% else %}{{ value }}{% endif %}</div>
+    {% if hint %}<div class="td-kpi-hint">{{ hint }}</div>{% endif %}
+    {% if url %}<div class="td-kpi-link">{% trans "View details" %} <span aria-hidden="true">&gt;</span></div>{% endif %}
+{% if url %}</a>{% else %}</div>{% endif %}
