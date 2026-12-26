@@ -25,6 +25,8 @@ description: Docker Compose, container services, deployment
 | `redis` | `redis:latest` | Message broker and cache |
 | `db` | `postgres:15` | PostgreSQL database |
 
+Janus, Coturn, and Jitsi are on the `video` profile. `video-test-sync` runs on `docker compose up` and reads `VIDEO_SERVER_TEST_MODE` from `.env.dev` (default `0` when unset): `1` adds those containers, `0` removes their containers and best-effort removes their volumes and images. The database volume and app image stay. Validate video-server changes through a Cloudflare Tunnel redirect rather than raw localhost. The dedicated-host stack in `deployment/video-servers/docker-compose.yml` is separate and must not run on the same Docker host.
+
 ## Building and Running (Development)
 
 ```bash
@@ -41,8 +43,8 @@ docker compose up -d --build
 docker compose logs -f web
 docker compose logs -f worker
 
-# Stop all services
-docker compose down
+# Stop all services, including the video profile when those containers exist
+docker compose --profile video down
 ```
 
 ## Running a Management Command Inside a Container

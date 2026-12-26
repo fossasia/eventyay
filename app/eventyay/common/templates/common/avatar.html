@@ -5,61 +5,104 @@
 
 
 <div class="avatar-form form-group row">
-    <label class="col-md-3 col-form-label">
+    <label class="col-md-3 col-form-label" for="{{ form.avatar.id_for_label }}">
         <span>{{ form.avatar.label }}<span class="d-inline text-danger">{% if form.avatar.field.required or form.avatar.field.widget.is_required %} *{% endif %}</span></span>
         {% if not form.avatar.field.required and not form.avatar.field.widget.is_required %}<span class="optional">{% translate "Optional" %}</span>{% endif %}
     </label>
     <div class="avatar-form-fields col-md-9">
-        <div class="d-flex align-items-start hide-label">
-            <div>
-                <div class="avatar-upload hide-label">
-                    {{ form.avatar.as_field_group }}
+        {% if form.use_default_profile_photo %}
+            {% if form.user.default_speaker_photo or form.use_default_profile_photo.value %}
+                <div class='form-check mb-0'>
+                    {{ form.use_default_profile_photo }}
+                    <label class='form-check-label' for='{{ form.use_default_profile_photo.id_for_label }}'>
+                        {{ form.use_default_profile_photo.label }}
+                    </label>
                 </div>
-                {% if request.event.cfp.enable_gravatar %}
-                    <div class="form-check mt-3 mb-1">
-                        {{ form.get_gravatar }}
-                        <label class="form-check-label" for="{{ form.get_gravatar.id_for_label }}">
-                            {{ form.get_gravatar.label }}
-                        </label>
-                    </div>
-                    {% if form.get_gravatar.help_text %}
-                        <div class="form-text text-muted mb-2">
-                            {{ form.get_gravatar.help_text }}
-                        </div>
-                    {% endif %}
-                {% endif %}
-            </div>
-            {% if user %}
-                {% with gravatar_url="https://www.gravatar.com/avatar/"|add:user.gravatar_parameter|add:"?s=140&d=identicon" %}
-                <div class="form-image-preview {% if not user.avatar_url %}{% if not user.get_gravatar or not request.event.cfp.enable_gravatar %}d-none{% endif %}{% endif %}">
-                    <a href="{% if user.avatar_url %}{{ user.avatar_url }}{% elif user.get_gravatar and request.event.cfp.enable_gravatar %}{{ gravatar_url }}{% endif %}"
-                       data-lightbox="{% if user.avatar_url %}{{ user.avatar_url }}{% elif user.get_gravatar and request.event.cfp.enable_gravatar %}{{ gravatar_url }}{% endif %}">
-
-                        <img loading="lazy"
-                             class="avatar"
-                             data-gravatar="{{ user.gravatar_parameter }}"
-                             data-avatar="{% if user.avatar_url %}{{ user.avatar_url }}{% endif %}"
-                             alt="{{ form.avatar.label }}"
-                             {% if user.avatar_url %}src="{{ user.avatar_url }}"
-                             {% elif user.get_gravatar and request.event.cfp.enable_gravatar %}src="{{ gravatar_url }}"{% endif %} />
-
-                    </a>
-                </div>
-                {% endwith %}
-            {% else %}
-                <div class="form-image-preview d-none">
-                    <a href="" data-lightbox="">
-                        <img loading="lazy" class="avatar" data-gravatar="" data-avatar="" alt="{{ form.avatar.label }}" />
-                    </a>
-                </div>
+                <small class='form-text text-muted mb-2' id='{{ form.use_default_profile_photo.auto_id }}_helptext'>
+                    {{ form.use_default_profile_photo.help_text }}
+                </small>
+                {{ form.use_default_profile_photo.errors }}
             {% endif %}
-        </div>
+        {% endif %}
+        <fieldset data-event-photo-controls>
+            <div class='avatar-upload'>
+                {{ form.avatar }}
+                {% with preview_url=form.avatar_preview_url %}
+                    <div class="form-image-preview {% if not preview_url %}d-none{% endif %}">
+                        <a href="{{ preview_url }}" data-lightbox="{{ preview_url }}">
+                            <img loading="lazy"
+                                 class="avatar"
+                                 data-avatar="{{ preview_url }}"
+                                 alt="{{ form.avatar.label }}"
+                                 {% if preview_url %}src="{{ preview_url }}"{% endif %} />
+                        </a>
+                    </div>
+                {% endwith %}
+            </div>
+            <input type='hidden' name='{{ form.avatar.html_name }}_crop' data-photo-crop>
+            <div class='text-danger' role='alert' data-photo-error
+                 data-unsupported='{{ form.photo_messages.unsupported }}'
+                 data-invalid='{{ form.photo_messages.invalid }}'
+                 data-too-large='{{ form.photo_messages.too_large }}'
+                 data-too-many-pixels='{{ form.photo_messages.too_many_pixels }}'
+                 data-too-small='{{ form.photo_messages.too_small }}'
+                 data-animated='{{ form.photo_messages.animated }}'></div>
+            {% for error in form.avatar.errors %}
+                <div class='invalid-feedback d-block'>{{ error }}</div>
+            {% endfor %}
+            {% if form.avatar.help_text %}
+                <small class='form-text text-muted' id='{{ form.avatar.auto_id }}_helptext'>{{ form.avatar.help_text }}</small>
+            {% endif %}
+            <dialog class='speaker-crop' aria-labelledby='{{ form.avatar.auto_id }}-crop-title'>
+                <div class='modal-header'>
+                    <h4 class='modal-title' id='{{ form.avatar.auto_id }}-crop-title'>{% translate 'Crop Image' %}</h4>
+                    <button type='button' class='close' data-cancel aria-label='{% translate "Close" %}'>
+                        <span aria-hidden='true'>&times;</span>
+                    </button>
+                </div>
+                <div class='modal-body'>
+                    <div class='speaker-crop-stage' tabindex='0' role='group' aria-label='{% translate "Crop area" %}'
+                         aria-describedby='{{ form.avatar.auto_id }}-crop-help'>
+                        <img alt='{% translate "Speaker photo" %}'>
+                    </div>
+                    <p class='text-muted' id='{{ form.avatar.auto_id }}-crop-help'>
+                        {% translate 'Drag the square or use the arrow keys to move it. Drag a corner to resize it.' %}
+                    </p>
+                    <div class='speaker-crop-controls'>
+                        <div class='speaker-crop-preview' aria-hidden='true'></div>
+                        <div>
+                            {% translate 'Preview' %}
+                            <span class='speaker-crop-size text-muted'></span>
+                        </div>
+                        <label for='{{ form.avatar.auto_id }}-zoom'>{% translate 'Zoom' %}</label>
+                        <input id='{{ form.avatar.auto_id }}-zoom' type='range' min='1' step='any' value='1'>
+                    </div>
+                </div>
+                <div class='modal-footer'>
+                    <small class='text-muted'>{% translate 'Minimum crop size: 600 × 600 pixels.' %}</small>
+                    <button type='button' class='btn btn-secondary' data-cancel>{% translate 'Cancel' %}</button>
+                    <button type='button' class='btn btn-primary' data-apply disabled>{% translate 'Apply Crop' %}</button>
+                </div>
+            </dialog>
+        </fieldset>
+        {% if form.use_default_profile_photo and form.user.default_speaker_photo %}
+            {% with preview_url=form.user.default_speaker_photo_url %}
+                <div class='form-image-preview' data-default-photo-preview hidden>
+                    <a href='{{ preview_url }}' data-lightbox='{{ preview_url }}'>
+                        <img loading='lazy' class='avatar' src='{{ preview_url }}' alt='{% translate "Default profile photo" %}'>
+                    </a>
+                </div>
+            {% endwith %}
+        {% endif %}
     </div>
 </div>
 
 {% compress css %}
     <link rel="stylesheet" href="{% static "common/css/avatar.css" %}">
 {% endcompress %}
-{% compress js %}
-    <script defer src="{% static "cfp/js/profile.js" %}"></script>
-{% endcompress %}
+<link rel='stylesheet' href='{% static "vendored/cropperjs/cropper.min.css" %}'>
+<script defer src='{% static "vendored/cropperjs/cropper.min.js" %}'></script>
+<script type='module' src='{% static "cfp/js/profile.js" %}'></script>
+{% if form.use_default_profile_photo %}
+    <script type='module' src='{% static "cfp/js/default-profile-photo.js" %}'></script>
+{% endif %}

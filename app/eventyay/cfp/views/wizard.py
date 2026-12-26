@@ -3,18 +3,56 @@ import logging
 from django.contrib import messages
 from django.db import transaction
 from django.http import Http404
-from django.shortcuts import redirect
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.crypto import get_random_string
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
 from django.views import View
 from django_scopes import scope
 
+from eventyay.base.models import SubmissionStates
 from eventyay.cfp.views.event import EventPageMixin
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.text.phrases import phrases
+from eventyay.person.forms.profile import RequiredSpeakerPhotoCopyError
+
 
 logger = logging.getLogger(__name__)
+
+
+def proposal_limit_message(cfp, user):
+    limit = cfp.max_proposals_per_speaker
+    states = cfp.own_proposal_states(user)
+    count = len(states)
+    withdrawable = sum(
+        SubmissionStates.WITHDRAWN in SubmissionStates.valid_next_states.get(state, ()) for state in states
+    )
+    if count > limit:
+        # The organizer lowered the limit after the speaker had submitted more.
+        status = ngettext(
+            'You have already submitted {count} proposal. The maximum for this event is {limit}.',
+            'You have already submitted {count} proposals. The maximum for this event is {limit}.',
+            count,
+        ).format(count=count, limit=limit)
+    else:
+        status = ngettext(
+            'You have already submitted {count} proposal, the maximum for this event.',
+            'You have already submitted {count} proposals, the maximum for this event.',
+            count,
+        ).format(count=count)
+    if withdrawable < count - limit + 1:
+        # Rejected, confirmed and canceled proposals cannot be withdrawn by the speaker.
+        advice = _('To submit a new one, please contact the organizers.')
+    elif count > limit:
+        advice = _('To submit a new one, withdraw proposals until you have fewer than {limit}.').format(limit=limit)
+    else:
+        advice = ngettext(
+            'To submit a new one, withdraw your existing proposal first.',
+            'To submit a new one, withdraw one of your existing proposals first.',
+            count,
+        )
+    return f'{status} {advice}'
 
 
 class SubmitStartView(EventPageMixin, View):
@@ -35,8 +73,26 @@ class SubmitStartView(EventPageMixin, View):
 
 
 class SubmitWizard(EventPageMixin, View):
-    @transaction.atomic
     def dispatch(self, request, *args, **kwargs):
+        # Profile forms that copied a default photo; undone if the transaction rolls back.
+        request.default_photo_rollback_forms = []
+        committed = False
+        try:
+            response = self.dispatch_atomic(request, *args, **kwargs)
+            committed = True
+        except RequiredSpeakerPhotoCopyError as exc:
+            messages.error(request, exc.messages[0])
+            profile_step = request.event.cfp_flow.steps_dict['profile']
+            query = {'draft': 1} if request.POST.get('action') == 'draft' else None
+            response = redirect(profile_step.get_step_url(request, query=query))
+        finally:
+            if not committed:
+                for form in request.default_photo_rollback_forms:
+                    form.rollback_default_photo()
+        return response
+
+    @transaction.atomic
+    def dispatch_atomic(self, request, *args, **kwargs):
         self.event = self.request.event
         request.access_code = None
         if access_code := request.GET.get('access_code'):
@@ -58,6 +114,8 @@ class SubmitWizard(EventPageMixin, View):
         if not request.event.cfp.is_open and not request.access_code:
             messages.error(request, _('Proposals are closed'))
             return redirect(reverse('cfp:event.start', kwargs={'organizer': request.event.organizer.slug, 'event': request.event.slug}))
+        if request.event.cfp.proposal_limit_reached(request.user):
+            return self.limit_reached(request)
         step = None
         for step in request.event.cfp_flow.steps:
             if not step.is_applicable(request):
@@ -109,6 +167,11 @@ class SubmitWizard(EventPageMixin, View):
 
         # We are done, or at least the data checks out. Time to save results.
         request.event.cfp_flow.steps_dict['user'].done(request)
+        if not draft:
+            # Check again now that we know who is submitting.
+            request.event.cfp.lock_speaker_for_limit(request.user)
+            if request.event.cfp.proposal_limit_reached(request.user):
+                return self.limit_reached(request)
         for step in valid_steps:
             if step.identifier != 'user':
                 step.done(request, draft=draft)
@@ -121,3 +184,11 @@ class SubmitWizard(EventPageMixin, View):
                 messages.warning(request, phrases.cfp.submission_email_fail)
 
         return redirect(reverse('cfp:event.user.submissions', kwargs={'organizer': request.event.organizer.slug, 'event': request.event.slug}))
+
+    @staticmethod
+    def limit_reached(request):
+        return render(
+            request,
+            'cfp/event/submission_limit_reached.html',
+            {'message': proposal_limit_message(request.event.cfp, request.user)},
+        )

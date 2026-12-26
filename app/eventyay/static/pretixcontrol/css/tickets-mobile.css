@@ -241,13 +241,11 @@
     margin-bottom: 0;
   }
 
-  #page-wrapper .tickets-table.table-flip tbody td.list-reorder,
   #page-wrapper .tickets-table.table-flip tbody td.list-actions {
     flex-wrap: wrap;
     justify-content: space-between;
   }
 
-  #page-wrapper .tickets-table.table-flip tbody td.list-reorder .btn,
   #page-wrapper .tickets-table.table-flip tbody td.list-actions .btn {
     flex: 0 0 auto;
     margin: 0;
@@ -298,6 +296,33 @@
 
   #page-wrapper .tickets-table.table-flip tbody tr {
     position: relative;
+  }
+
+  #page-wrapper .tickets-table.table-flip tbody[data-dnd-url] + tbody {
+    margin-top: 1.5rem;
+  }
+
+  #page-wrapper .tickets-table.table-flip tbody td.dragsort-handle-column {
+    position: absolute;
+    inset-inline-start: 0;
+    top: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+  }
+
+  #page-wrapper .tickets-table.table-flip tbody[data-dnd-url] td.list-indicators:not(:has(*)) {
+    display: none;
+  }
+
+  #page-wrapper .tickets-table.table-flip .dragsort-handle {
+    width: 44px;
+    height: 44px;
+  }
+
+  #page-wrapper .tickets-table.table-flip tbody td.dragsort-handle-column + .list-name-cell {
+    padding-inline-start: 44px;
+    min-height: 44px;
   }
 
   #page-wrapper .tickets-table.table-flip tbody td.list-select {
@@ -675,6 +700,77 @@
     clip: auto;
     white-space: normal;
     border: 0;
+  }
+
+  #page-wrapper .table-responsive:has(.vouchers-table) {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #page-wrapper .vouchers-table {
+    table-layout: fixed;
+    width: 100%;
+    min-width: 860px;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents {
+    min-width: 880px;
+  }
+
+  #page-wrapper .vouchers-table th {
+    overflow-wrap: break-word;
+  }
+
+  #page-wrapper .vouchers-table td {
+    overflow-wrap: anywhere;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-select {
+    width: 36px;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-code {
+    width: 28%;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-redemptions {
+    width: 14%;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-expiry {
+    width: 12%;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-tag {
+    width: 12%;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-product {
+    width: auto;
+  }
+
+  #page-wrapper .vouchers-table .vouchers-col-actions {
+    width: 100px;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-code {
+    width: 27%;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-redemptions {
+    width: 12%;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-expiry {
+    width: 10%;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-tag {
+    width: 10%;
+  }
+
+  #page-wrapper .vouchers-table.vouchers-table-subevents .vouchers-col-date {
+    width: 14%;
   }
 
   #page-wrapper .vouchers-table .vouchers-select-all-text {

@@ -38,7 +38,13 @@
         const pills = Array.from(switcher.querySelectorAll('.page-language-pill'));
         if (!pills.length) return;
 
-        const units = collectUnits(form);
+        const scopeEl = switcher.closest('[data-language-switcher-scope]') || form;
+        const localesFieldName = switcher.getAttribute('data-locales-field') || 'page_locales';
+        const removeConfirmTemplate =
+            switcher.getAttribute('data-remove-confirm') ||
+            'Remove "{name}" from all page content? This cannot be undone.';
+
+        const units = collectUnits(scopeEl);
 
         const apply = (locale) => {
             units.forEach((unit) => {
@@ -94,15 +100,17 @@
                 const locale = normalize(pill.getAttribute('data-locale'));
                 const label = pill.querySelector('.page-language-pill-name');
                 const name = label ? label.textContent.trim() : locale;
-                if (!window.confirm('Remove "' + name + '" from all page content? This cannot be undone.')) return;
+                if (!window.confirm(removeConfirmTemplate.replace('{name}', name))) return;
 
                 // POST to the dedicated remove endpoint which clears every
                 // content key for this locale across all tabs, then updates page_locales.
                 const removeUrl = switcher.getAttribute('data-remove-url');
-                if (!removeUrl) return;
+                if (!removeUrl || !URL.canParse(removeUrl, window.location.href)) return;
+                const removeTarget = new URL(removeUrl, window.location.href);
+                if (!['http:', 'https:'].includes(removeTarget.protocol) || removeTarget.origin !== window.location.origin) return;
                 const form2 = document.createElement('form');
                 form2.method = 'post';
-                form2.action = removeUrl;
+                form2.action = removeTarget.href;
                 const csrf = document.querySelector('[name=csrfmiddlewaretoken]');
                 if (csrf) form2.appendChild(csrf.cloneNode());
                 const inp = document.createElement('input');
@@ -120,11 +128,11 @@
         const addSelect = switcher.querySelector('.page-language-add');
         if (addSelect) {
             addSelect.addEventListener('change', () => {
-                const locale = normalize(addSelect.value);
+                const locale = String(addSelect.value || '').trim();
                 if (!locale) return;
                 const input = document.createElement('input');
                 input.type = 'hidden';
-                input.name = 'page_locales';
+                input.name = localesFieldName;
                 input.value = locale;
                 switcher.appendChild(input);
                 form.submit();
@@ -133,7 +141,7 @@
 
         refreshIndicators();
         refreshRemoveButtons();
-        form.addEventListener('input', refreshIndicators);
+        scopeEl.addEventListener('input', refreshIndicators);
         apply(normalize(pills[0].getAttribute('data-locale')));
     }
 

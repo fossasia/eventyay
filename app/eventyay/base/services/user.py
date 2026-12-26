@@ -1,29 +1,38 @@
+import logging
 import operator
 from collections import namedtuple
 from datetime import timedelta
 from functools import reduce
+from typing import Any, TypedDict
 
+from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
+from channels.exceptions import ChannelFull
 from channels.layers import get_channel_layer
 from django.core.cache import cache
 from django.core.paginator import InvalidPage, Paginator
-from django.db.models import CharField, Exists, OuterRef, Q
-from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast, Lower
-from django.db.transaction import atomic
+from django.db.models import Case, CharField, Exists, F, Func, OuterRef, Q, TextField, Value, When
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim, Upper
+from django.db.models.lookups import Exact
+from django.db.transaction import atomic, on_commit
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
+from redis.exceptions import RedisError
 
+from eventyay.base.models import AuditLog
+from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
+from eventyay.base.models.event import EventView
+from eventyay.base.models.orders import Order, OrderPosition
+from eventyay.base.models.room import AnonymousInvite, RoomView
+from eventyay.base.operational_logging import OUTCOME_FAILURE, is_safe_identifier, log_event
+from eventyay.core.permissions import Permission
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.features.live.channels import GROUP_USER
 from eventyay.features.live.exceptions import ConsumerException
-from eventyay.base.models import AuditLog
-from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
-from eventyay.base.models.room import AnonymousInvite
-from eventyay.base.models.event import EventView
-from eventyay.base.models.orders import Order, OrderPosition
-from eventyay.core.permissions import Permission
-from eventyay.base.operational_logging import OUTCOME_FAILURE, is_safe_identifier, log_event
+
+
+logger = logging.getLogger(__name__)
 
 _WIKI_PROFILE_FIELD_KEYS = (
     "wikimedia_username",
@@ -42,7 +51,9 @@ _ACCOUNT_HASH_MISS_TTL = 60
 def display_wikimedia_username_from_profile(profile, stored_username):
     if stored_username:
         return stored_username
-    fields = (profile or {}).get("fields") or {}
+    fields = (profile or {}).get("fields")
+    if not isinstance(fields, dict):
+        return ""
     for key in _WIKI_PROFILE_FIELD_KEYS:
         val = fields.get(key)
         if isinstance(val, str) and val.strip():
@@ -79,6 +90,24 @@ def _order_email_hash_keys(email):
     if lowered != normalized:
         keys.add(encode_email(lowered).upper())
     return tuple(keys)
+
+
+def _account_email_token_ids(email):
+    """Email-hash tokens for this account address, including its lowercase form.
+
+    An order contact email is not an account. Ticket links hash the purchaser
+    address as stored, and that must not attach those personas to the account.
+    """
+    return {key.upper() for key in _order_email_hash_keys(email)}
+
+
+def _persona_contact_conflicts(video_user, account_email):
+    """True when this persona already names a different account."""
+    contact = video_contact_email_from_profile(
+        video_user.profile if isinstance(video_user.profile, dict) else {}
+    )
+    account = (account_email or "").strip().lower()
+    return bool(contact and account and contact.lower() != account)
 
 
 def _make_ticket_row(order_code, ticket_code, contact_email):
@@ -161,7 +190,9 @@ def _unresolved_hash_tokens(token_ids, ticket_by_token):
 
 
 def video_contact_email_from_profile(profile):
-    return ((profile or {}).get("contact_email") or "").strip()
+    # Profiles can come from a signed token, so the value may not be text.
+    contact_email = (profile or {}).get("contact_email")
+    return contact_email.strip() if isinstance(contact_email, str) else ""
 
 
 def video_display_name_from_profile(profile):
@@ -243,6 +274,28 @@ def admin_public_fields_from_user_row(user_row, ticket_by_token, account_by_toke
         "order_code": ticket.get("order_code"),
         "ticket_code": ticket.get("ticket_code"),
     }
+
+
+def resolve_account_names_by_email(emails):
+    """Return a lowercase email -> account full name map for platform users."""
+    uniq = list(dict.fromkeys((e or "").strip().lower() for e in emails if e))
+    if not uniq:
+        return {}
+    email_conditions = reduce(
+        operator.or_, (Q(email__iexact=e) for e in uniq), Q()
+    )
+    with scopes_disabled():
+        rows = list(
+            User.objects.filter(event__isnull=True)
+            .filter(email_conditions)
+            .values("email", "fullname")
+        )
+    result = {}
+    for row in rows:
+        email = (row.get("email") or "").strip().lower()
+        if email and email not in result:
+            result[email] = (row.get("fullname") or "").strip()
+    return result
 
 
 def resolve_wikimedia_usernames_by_email(emails):
@@ -364,34 +417,45 @@ def apply_video_jwt_contact_to_profile(user, event_id, token_id):
     if not contact_email:
         return
     profile = dict(user.profile or {})
-    if profile.get("contact_email") == contact_email:
+    stored = (profile.get("contact_email") or "").strip()
+    if stored.lower() == contact_email.lower():
+        return
+    # A hash can collide. An explicit other contact email stays on this persona.
+    if stored:
         return
     profile["contact_email"] = contact_email
     user.profile = profile
     user.save(update_fields=["profile"])
 
 
-def _latest_paid_ticket_row_for_email(event_id, email):
-    """Return the latest paid ticket row for an order email on this event."""
-    normalized = (email or "").strip()
-    if not normalized:
-        return None
+def latest_paid_ticket_rows_by_email(event_id, emails):
+    """Map each lowercased order email to its latest paid ticket row on this event."""
+    if not emails:
+        return {}
+    wanted = {e.strip().lower() for e in emails if e and e.strip()}
+    if not wanted:
+        return {}
+    result = {}
     with scopes_disabled():
-        pos = (
-            OrderPosition.objects.filter(
+        rows = (
+            OrderPosition.objects.annotate(buyer_email=Lower("order__email"))
+            .filter(
+                buyer_email__in=wanted,
                 order__event_id=event_id,
-                order__email__iexact=normalized,
                 order__status=Order.STATUS_PAID,
                 addon_to__isnull=True,
                 canceled=False,
             )
             .select_related("order")
             .order_by("-order__datetime", "positionid")
-            .first()
         )
-    if not pos:
-        return None
-    return _make_ticket_row(pos.order.code, pos.secret, pos.order.email)
+        for pos in rows:
+            key = (pos.order.email or "").strip().lower()
+            if key and key not in result:
+                result[key] = _make_ticket_row(
+                    pos.order.code, pos.secret, pos.order.email
+                )
+    return result
 
 
 def build_admin_ticket_rows_by_token(event_id, token_ids):
@@ -486,30 +550,9 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
             for t in need_hash
             if t.upper() in hash_to_email
         ]
-        emails = list(dict.fromkeys(resolved))
-        positions_by_email = {}
-        if emails:
-            email_conditions = reduce(
-                operator.or_, (Q(order__email__iexact=e) for e in emails), Q()
-            )
-            with scopes_disabled():
-                rows = (
-                    OrderPosition.objects.filter(
-                        email_conditions,
-                        order__event_id=event_id,
-                        order__status=Order.STATUS_PAID,
-                        addon_to__isnull=True,
-                        canceled=False,
-                    )
-                    .select_related("order")
-                    .order_by("order__email", "-order__datetime", "positionid")
-                )
-                for pos in rows:
-                    key = (pos.order.email or "").strip().lower()
-                    if key and key not in positions_by_email:
-                        positions_by_email[key] = _make_ticket_row(
-                            pos.order.code, pos.secret, pos.order.email
-                        )
+        positions_by_email = latest_paid_ticket_rows_by_email(
+            event_id, list(dict.fromkeys(resolved))
+        )
         for t in need_hash:
             email = hash_to_email.get(t.upper())
             if not email:
@@ -528,13 +571,17 @@ def build_admin_ticket_lookups(event_id, token_ids):
     account_by_token = (
         resolve_account_fields_by_token_ids(unresolved) if unresolved else {}
     )
-    for token in unresolved:
-        email = (_ticket_lookup(account_by_token, token).get("email") or "").strip()
-        if not email:
-            continue
-        row = _latest_paid_ticket_row_for_email(event_id, email)
+    email_by_token = {
+        token: (_ticket_lookup(account_by_token, token).get("email") or "").strip()
+        for token in unresolved
+    }
+    rows_by_email = latest_paid_ticket_rows_by_email(
+        event_id, list(dict.fromkeys(e for e in email_by_token.values() if e))
+    )
+    for token, email in email_by_token.items():
+        row = rows_by_email.get(email.lower())
         if row:
-            ticket_by_token[token] = row
+            ticket_by_token[token] = dict(row)
             _cache_email_hash_hits(event_id, email)
     return ticket_by_token, account_by_token
 
@@ -561,6 +608,22 @@ def _resolve_admin_fields_for_users(event_id, users_data):
                 email = (fields.get("email") or "").strip().lower()
                 if email and email in email_to_wikimedia:
                     fields["wikimedia_username"] = email_to_wikimedia[email]
+    account_tokens = []
+    for user_row in users_data:
+        token = _video_token_base(user_row.get("token_id"))
+        if _is_email_hash_uid_token(token):
+            account_tokens.append(token)
+    account_by_token = (
+        resolve_account_fields_by_token_ids(account_tokens) if account_tokens else {}
+    )
+    verified_email_by_id = {
+        user_row["id"]: _account_email_for_admin_row(user_row, account_by_token)
+        for user_row in users_data
+    }
+    account_names = resolve_account_names_by_email(verified_email_by_id.values())
+    for user_id, fields in admin_fields_by_id.items():
+        email = verified_email_by_id.get(user_id, "")
+        fields["account_name"] = account_names.get(email, "")
     return admin_fields_by_id
 
 
@@ -703,6 +766,532 @@ def get_public_users(
     ]
 
 
+def _account_email_for_admin_row(user_row, account_by_token):
+    """Account address for a persona whose token is that account's email hash.
+
+    A ticket or contact address can match some other account. Moderators only
+    see an account name when the token identifies that account, which is the
+    same rule as linking the persona for profile sync.
+    """
+    token = _video_token_base(user_row.get("token_id"))
+    if not _is_email_hash_uid_token(token):
+        return ""
+    account = _ticket_lookup(account_by_token, token)
+    email = (account.get("email") or "").strip().lower()
+    if not email or token.upper() not in _account_email_token_ids(email):
+        return ""
+    profile = user_row.get("profile") if isinstance(user_row.get("profile"), dict) else {}
+    contact = video_contact_email_from_profile(profile)
+    if contact and contact.lower() != email:
+        return ""
+    return email
+
+
+def _video_token_base(token_id):
+    raw = (token_id or "").strip()
+    if raw.endswith(":orga"):
+        return raw[:-5]
+    return raw
+
+
+def platform_user_for_video_user(video_user):
+    """Platform account for this persona when its token is that account's email hash.
+
+    The token has to be a hash of the account address itself. A matching order
+    contact email does not prove the persona belongs to that account, and a
+    token that is not an email hash is not an account.
+    """
+    if video_user is None or not video_user.event_id or video_user.type != User.UserType.PERSON:
+        return None
+    base = _video_token_base(video_user.token_id)
+    if not _is_email_hash_uid_token(base):
+        return None
+    profile = video_user.profile if isinstance(video_user.profile, dict) else {}
+    contact = video_contact_email_from_profile(profile)
+    account = _ticket_lookup(resolve_account_fields_by_token_ids([base]), base)
+    email = (account.get("email") or "").strip()
+    if not email or base.upper() not in _account_email_token_ids(email):
+        return None
+    if contact and contact.lower() != email.lower():
+        return None
+    with scopes_disabled():
+        return User.objects.filter(event__isnull=True, email__iexact=email).first()
+
+
+def account_fullname_for_video_user(video_user):
+    """Account full name for the nav and for moderation. Empty when there is no account."""
+    if video_user is None:
+        return ""
+    cached = getattr(video_user, "_account_fullname", None)
+    if cached is not None:
+        return cached
+    if not getattr(video_user, "event_id", None):
+        name = (getattr(video_user, "fullname", None) or "").strip()
+        video_user._account_fullname = name
+        return name
+    platform_user = platform_user_for_video_user(video_user)
+    name = (platform_user.fullname or "").strip() if platform_user else ""
+    video_user._account_fullname = name
+    return name
+
+
+def account_profile_revision_for_video_user(video_user):
+    """Internal monotonic profile revision for ordering client updates, or None if unlinked."""
+    if video_user is None:
+        return None
+    cached = getattr(video_user, "_account_profile_revision", None)
+    if cached is not None:
+        return cached
+    if not getattr(video_user, "event_id", None):
+        profile = getattr(video_user, "profile", None)
+        rev = int(profile.get("video_profile_revision") or 0) if isinstance(profile, dict) else 0
+        video_user._account_profile_revision = rev
+        return rev
+    platform_user = platform_user_for_video_user(video_user)
+    if platform_user is None:
+        return None
+    profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    rev = int(profile.get("video_profile_revision") or 0)
+    video_user._account_profile_revision = rev
+    return rev
+
+
+def account_video_users(platform_user):
+    """Event video personas that belong to this platform account."""
+    email = (platform_user.email or "").strip()
+    if not email:
+        return []
+    token_ids = _account_email_token_ids(email)
+    if not token_ids:
+        return []
+    token_query = Q()
+    for token in token_ids:
+        token_query |= Q(token_id=token) | Q(token_id=f"{token}:orga")
+    with scopes_disabled():
+        rows = (
+            User.objects.filter(
+                event__isnull=False,
+                deleted=False,
+                type=User.UserType.PERSON,
+            )
+            .filter(token_query)
+            .select_related("event")
+        )
+        seen = set()
+        users = []
+        account_email = email.lower()
+        for user in rows:
+            if user.id in seen:
+                continue
+            contact = video_contact_email_from_profile(
+                user.profile if isinstance(user.profile, dict) else {}
+            ).lower()
+            # A 7-character hash can collide. An explicit other contact email wins.
+            if contact and contact != account_email:
+                continue
+            seen.add(user.id)
+            users.append(user)
+        return users
+
+
+def _canonical_public_identity(platform_user):
+    profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    name = video_display_name_from_profile(profile)
+    if not name:
+        return None
+    show = profile.get("video_show_publicly")
+    avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
+    return {
+        "display_name": name,
+        "avatar": avatar,
+        "show_publicly": show if isinstance(show, bool) else None,
+    }
+
+
+def _shared_show_publicly(siblings):
+    """Stay public only when every linked persona is already public.
+
+    One private persona keeps the shared profile private. No personas means
+    private. An explicit account flag is applied by the caller instead.
+    """
+    flags = [bool(user.show_publicly) for user in siblings]
+    if not flags:
+        return False
+    return all(flags)
+
+
+def _promote_public_identity(platform_user, siblings):
+    """Pick one public name from existing video personas.
+
+    A custom name (anything other than the account name) wins over a copy of
+    the account name. The most recently used custom name is the one that is kept.
+    Visibility stays public only when every persona is public.
+    """
+    fullname = (platform_user.fullname or "").strip()
+    fallback = fullname or ((platform_user.email or "").split("@")[0] if platform_user.email else "")
+    named = []
+    custom = []
+    for user in siblings:
+        profile = user.profile if isinstance(user.profile, dict) else {}
+        if profile.get("video_display_name_override"):
+            continue
+        name = video_display_name_from_profile(profile)
+        if not name:
+            continue
+        named.append(user)
+        if not fullname or name != fullname:
+            custom.append(user)
+
+    def recent(user):
+        return user.last_login or user.date_joined or now()
+
+    pool = custom or named
+    pool.sort(key=recent, reverse=True)
+    chosen = pool[0] if pool else None
+    display_name = (
+        video_display_name_from_profile(chosen.profile if isinstance(chosen.profile, dict) else {})
+        if chosen
+        else fallback
+    )
+    avatar = None
+    for user in ([chosen] if chosen else []) + [user for user in pool if user is not chosen]:
+        profile = user.profile if isinstance(user.profile, dict) else {}
+        if isinstance(profile.get("avatar"), dict):
+            avatar = profile["avatar"]
+            break
+    stored_profile = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+    if "video_show_publicly" in stored_profile and stored_profile["video_show_publicly"] is not None:
+        show_publicly = bool(stored_profile["video_show_publicly"])
+    else:
+        show_publicly = _shared_show_publicly(siblings)
+    return {
+        "display_name": display_name,
+        "avatar": avatar,
+        "show_publicly": show_publicly,
+    }
+
+
+def _profile_dict(profile):
+    """Copy a JSON profile. Values that are not objects are treated as empty."""
+    if isinstance(profile, dict):
+        return dict(profile)
+    return {}
+
+
+def _store_canonical_public_identity(platform_user, identity):
+    profile = _profile_dict(platform_user.profile)
+    profile["display_name"] = identity["display_name"]
+    if identity.get("show_publicly") is not None:
+        profile["video_show_publicly"] = bool(identity["show_publicly"])
+    if identity.get("avatar") is not None:
+        profile["avatar"] = identity["avatar"]
+    stored = _profile_dict(platform_user.profile)
+    if profile == stored:
+        return
+    profile["video_profile_revision"] = int(stored.get("video_profile_revision") or 0) + 1
+    platform_user.profile = profile
+    platform_user.save(update_fields=["profile"])
+
+
+def _apply_public_identity(user, identity):
+    # Reload under the account lock. A moderator can save this persona after
+    # the sync read it, and the loaded profile would erase that edit.
+    if user.pk:
+        with scopes_disabled():
+            locked = User.objects.select_for_update().filter(pk=user.pk).first()
+        if locked is None:
+            return False
+        user.profile = locked.profile
+        user.show_publicly = locked.show_publicly
+    profile = _profile_dict(user.profile)
+    name = identity["display_name"]
+    avatar = identity.get("avatar")
+    show = identity.get("show_publicly")
+    # An organizer rename belongs to this event until the person saves their own profile.
+    keep_name = bool(profile.get("video_display_name_override"))
+    changed = False if keep_name else video_display_name_from_profile(profile) != name
+    if changed:
+        profile["display_name"] = name
+    if avatar is not None and profile.get("avatar") != avatar:
+        profile["avatar"] = avatar
+        changed = True
+    fields = []
+    if changed:
+        user.profile = profile
+        fields.append("profile")
+    if show is not None and bool(user.show_publicly) != bool(show):
+        user.show_publicly = bool(show)
+        fields.append("show_publicly")
+    if fields:
+        user.save(update_fields=fields)
+    return bool(fields)
+
+
+def _account_personas(platform_user, current=None):
+    users = account_video_users(platform_user)
+    seen = set()
+    ordered = []
+    for user in users:
+        if user.id in seen:
+            continue
+        seen.add(user.id)
+        ordered.append(user)
+    if (
+        current is not None
+        and current.id not in seen
+        and not _persona_contact_conflicts(current, platform_user.email)
+    ):
+        with scopes_disabled():
+            fresh_current = User.objects.filter(pk=current.pk).select_related("event").first()
+        ordered.append(fresh_current if fresh_current is not None else current)
+    return ordered
+
+
+def _persona_update_payload(user, account_name):
+    if getattr(user, "_account_fullname", None) is None:
+        user._account_fullname = account_name or ""
+    config = user.event.config if user.event_id and user.event is not None else None
+    trait_badges_map = config.get("trait_badges_map") if isinstance(config, dict) else None
+    return user.serialize_public(
+        trait_badges_map=trait_badges_map,
+        include_client_state=True,
+        include_personal_data=True,
+    )
+
+
+def _schedule_persona_refresh(user, account_name, revision=None):
+    """Tell connected clients after commit so they do not reload a stale row."""
+    user_pk = user.pk
+    group = GROUP_USER.format(id=user_pk)
+
+    def send():
+        layer = get_channel_layer()
+        if layer is None:
+            return
+        try:
+            with scopes_disabled():
+                fresh_user = User.objects.filter(pk=user_pk).select_related("event").first()
+            if fresh_user is None:
+                return
+            fresh_user._account_fullname = account_name or ""
+            payload = _persona_update_payload(fresh_user, account_name)
+            if revision is not None:
+                payload["profile_revision"] = revision
+            async_to_sync(layer.group_send)(
+                group,
+                {
+                    "type": "user.broadcast",
+                    "event_type": "user.updated",
+                    "data": payload,
+                    "socket": None,
+                },
+            )
+        except (RedisError, ChannelFull, OSError):
+            logger.warning("Could not notify connected video clients of a profile change")
+
+    send.persona_profile_refresh = True
+    on_commit(send)
+
+
+def _fanout_public_identity(platform_user, identity, current=None, personas=None, notify_all=False):
+    ordered = list(personas) if personas is not None else _account_personas(platform_user, current)
+    changed = False
+    for user in ordered:
+        if _apply_public_identity(user, identity):
+            changed = True
+    if changed or notify_all:
+        account_name = (platform_user.fullname or "").strip()
+        stored = platform_user.profile if isinstance(platform_user.profile, dict) else {}
+        revision = int(stored.get("video_profile_revision") or 0)
+        for user in ordered:
+            _schedule_persona_refresh(user, account_name, revision=revision)
+    return ordered
+
+
+def _lock_platform_account(platform_user):
+    """Lock the account row so sync and a privacy toggle cannot pass each other.
+
+    The caller must already be inside a transaction. The returned row is the
+    current database state, not the object the caller loaded earlier.
+    """
+    if platform_user is None or not platform_user.pk or platform_user.event_id:
+        return None
+    with scopes_disabled():
+        return (
+            User.objects.select_for_update()
+            .filter(pk=platform_user.pk, event__isnull=True)
+            .first()
+        )
+
+
+def sync_video_user_with_account_profile(video_user, platform_user=None):
+    """Copy the account public profile onto this video persona and its siblings.
+
+    Ticket-only personas with no platform account are left unchanged.
+    The account row is locked from the visibility read through the persona writes.
+    """
+    if (
+        video_user is None
+        or video_user.type != User.UserType.PERSON
+        or not video_user.event_id
+        or video_user.deleted
+    ):
+        return video_user
+    if platform_user is None:
+        platform_user = platform_user_for_video_user(video_user)
+    if platform_user is None or platform_user.event_id or _persona_contact_conflicts(video_user, platform_user.email):
+        video_user._account_fullname = ""
+        return video_user
+    with atomic():
+        platform_user = _lock_platform_account(platform_user)
+        if platform_user is None:
+            video_user._account_fullname = ""
+            return video_user
+        video_user._account_fullname = (platform_user.fullname or "").strip()
+        identity = _canonical_public_identity(platform_user)
+        personas = None
+        if identity is None or identity.get("show_publicly") is None:
+            personas = _account_personas(platform_user, video_user)
+            if identity is None:
+                identity = _promote_public_identity(platform_user, personas)
+                if not identity["display_name"]:
+                    return video_user
+            else:
+                identity["show_publicly"] = _shared_show_publicly(personas)
+            _store_canonical_public_identity(platform_user, identity)
+        ordered = _fanout_public_identity(
+            platform_user,
+            identity,
+            current=video_user,
+            personas=personas,
+        )
+        for user in ordered:
+            if user.id == video_user.id:
+                video_user.profile = user.profile
+                video_user.show_publicly = user.show_publicly
+                break
+        video_user._account_profile_revision = int(
+            (platform_user.profile or {}).get("video_profile_revision") or 0
+        )
+    return video_user
+
+
+def publish_video_visibility(video_user):
+    """Copy this persona's visibility flag without writing name or avatar.
+
+    The caller has already stored the requested flag. Connected clients are
+    notified so another open video area does not keep the previous flag.
+    """
+    if video_user is None:
+        return video_user
+    if video_user.type != User.UserType.PERSON or not video_user.event_id:
+        if video_user.pk:
+            video_user.save(update_fields=["show_publicly"])
+        return video_user
+    with atomic():
+        platform_user = platform_user_for_video_user(video_user)
+        if platform_user is None or _persona_contact_conflicts(video_user, platform_user.email):
+            video_user.save(update_fields=["show_publicly"])
+            return video_user
+        platform_user = _lock_platform_account(platform_user)
+        video_user.save(update_fields=["show_publicly"])
+        if platform_user is None:
+            return video_user
+        show = bool(video_user.show_publicly)
+        stored = _profile_dict(platform_user.profile)
+        if stored.get("video_show_publicly") is not show:
+            stored["video_show_publicly"] = show
+            stored["video_profile_revision"] = int(stored.get("video_profile_revision") or 0) + 1
+            platform_user.profile = stored
+            platform_user.save(update_fields=["profile"])
+        account_name = (platform_user.fullname or "").strip()
+        video_user._account_fullname = account_name
+        revision = int(stored.get("video_profile_revision") or 0)
+        changed_personas = []
+        for user in _account_personas(platform_user, video_user):
+            if user.id != video_user.id and bool(user.show_publicly) != show:
+                user.show_publicly = show
+                user.save(update_fields=["show_publicly"])
+                changed_personas.append(user)
+            _schedule_persona_refresh(user, account_name, revision=revision)
+        video_user._visibility_changed_personas = changed_personas
+    return video_user
+
+
+def video_visibility_room_targets(video_user, previous_show):
+    """Open rooms for this user and every linked persona whose visibility changed."""
+    personas = []
+    if bool(previous_show) != bool(getattr(video_user, "show_publicly", False)):
+        personas.append(video_user)
+    for persona in getattr(video_user, "_visibility_changed_personas", None) or []:
+        if persona.pk != video_user.pk:
+            personas.append(persona)
+    notes = []
+    for persona in personas:
+        room_ids = list(
+            RoomView.objects.filter(user=persona, end__isnull=True)
+            .values_list("room_id", flat=True)
+            .distinct()
+        )
+        if room_ids:
+            notes.append((persona, room_ids))
+    return notes
+
+
+def video_visibility_room_messages(video_user, previous_show):
+    """Viewer packets with the event loaded while synchronous ORM is allowed."""
+    messages = []
+    for persona, room_ids in video_visibility_room_targets(video_user, previous_show):
+        config = {}
+        if persona.event_id:
+            event = persona.event
+            if event is not None:
+                config = event.config or {}
+        trait_badges_map = config.get("trait_badges_map") if isinstance(config, dict) else None
+        messages.append(
+            {
+                "user_id": str(persona.id),
+                "user": persona.serialize_public(trait_badges_map=trait_badges_map),
+                "room_ids": [str(room_id) for room_id in room_ids],
+            }
+        )
+    return messages
+
+
+def publish_video_public_profile(video_user, include_visibility=False):
+    """Store this persona's public name and avatar on the account.
+
+    Visibility is included only when the caller is changing it. An empty
+    display name does not restore the account's previous visibility, and a
+    visibility-only update does not rewrite the stored name or avatar.
+    """
+    if video_user is None or video_user.type != User.UserType.PERSON or not video_user.event_id:
+        return video_user
+    platform_user = platform_user_for_video_user(video_user)
+    if platform_user is None:
+        return video_user
+    profile = video_user.profile if isinstance(video_user.profile, dict) else {}
+    name = video_display_name_from_profile(profile)
+    if not name:
+        if include_visibility:
+            return publish_video_visibility(video_user)
+        return sync_video_user_with_account_profile(video_user, platform_user)
+    with atomic():
+        platform_user = _lock_platform_account(platform_user)
+        if platform_user is None:
+            return video_user
+        avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
+        identity = {
+            "display_name": name,
+            "avatar": avatar,
+            "show_publicly": bool(video_user.show_publicly) if include_visibility else None,
+        }
+        _store_canonical_public_identity(platform_user, identity)
+        video_user._account_fullname = (platform_user.fullname or "").strip()
+        _fanout_public_identity(platform_user, identity, current=video_user, notify_all=True)
+    return video_user
+
+
 def get_user(
     event=None,
     *,
@@ -722,12 +1311,12 @@ def get_user(
     anonymous_invite = None
     token_traits = None
     if with_platform_user:
+        from eventyay.eventyay_common.utils import encode_email
+        from eventyay.eventyay_common.video.permissions import video_attendee_trait
         from eventyay.eventyay_common.video.traits_sync import (
             apply_live_team_video_traits,
             is_platform_event_admin,
         )
-        from eventyay.eventyay_common.video.permissions import video_attendee_trait
-        from eventyay.eventyay_common.utils import encode_email
 
         token_id = encode_email(with_platform_user.email)
         base_traits = ['attendee', video_attendee_trait(event.slug)]
@@ -758,10 +1347,10 @@ def get_user(
                     'contact_email': with_platform_user.email,
                 },
             )
-            return user
+            return sync_video_user_with_account_profile(user, with_platform_user)
     elif with_token:
-        from eventyay.eventyay_common.video.traits_sync import apply_live_team_video_traits
         from eventyay.eventyay_common.video.permissions import video_attendee_trait
+        from eventyay.eventyay_common.video.traits_sync import apply_live_team_video_traits
 
         if is_organizer:
             token_id = f"{with_token['uid']}:orga"
@@ -774,10 +1363,14 @@ def get_user(
             # On attendee side, attendee sessions only have attendee traits.
             # Strip any organizer, admin, or moderator traits.
             raw_traits = with_token.get("traits") or []
+            from eventyay.eventyay_common.video.permissions import managed_video_trait_values
+            managed_traits = managed_video_trait_values(event.slug)
             token_traits = [
                 t for t in raw_traits
-                if t != 'admin'
-                and not (isinstance(t, str) and (t.endswith('-organizer') or t.endswith('-moderator') or t.endswith('-video-moderator')))
+                if isinstance(t, str)
+                and t != 'admin'
+                and t not in managed_traits
+                and not (t.endswith('-organizer') or t.endswith('-moderator') or t.endswith('-video-moderator'))
             ]
             attendee_trait = video_attendee_trait(event.slug)
             if 'attendee' not in token_traits:
@@ -808,6 +1401,8 @@ def get_user(
                 user = get_user_by_id(event.id, user.id)
             if token_id:
                 apply_video_jwt_contact_to_profile(user, event.id, token_id)
+        if with_token or with_platform_user:
+            return sync_video_user_with_account_profile(user, with_platform_user)
         return user
 
     traits = token_traits if with_token else None
@@ -832,6 +1427,7 @@ def get_user(
             traits=traits,
             pretalx_id=with_token.get("pretalx_id") if with_token else None,
         )
+        return sync_video_user_with_account_profile(user)
     else:
         user = create_user(
             event_id=event.id,
@@ -881,20 +1477,41 @@ def create_user(
 
 @atomic
 def update_user(
-    event_id, id, *, traits=None, data=None, is_admin=False, serialize=True
+    event_id,
+    id,
+    *,
+    traits=None,
+    data=None,
+    is_admin=False,
+    serialize=True,
+    by_user=None,
 ):
     # TODO: Exception handling
+    # Lock the account before this persona. Sync locks the account and then
+    # writes personas, so the opposite order deadlocks.
+    if not is_admin and isinstance((data or {}).get("profile"), dict):
+        with scopes_disabled():
+            preview = User.objects.filter(id=id, event_id=event_id).first()
+        if (
+            preview is not None
+            and preview.event_id
+            and preview.type == User.UserType.PERSON
+        ):
+            account = platform_user_for_video_user(preview)
+            if account is not None:
+                _lock_platform_account(account)
     user = (
         User.objects.select_related("event")
         .select_for_update()
         .get(id=id, event_id=event_id)
     )
+    actor = by_user if by_user is not None else (None if is_admin else user)
 
     if traits is not None:
         if user.traits != traits:
             AuditLog.objects.create(
                 event_id=event_id,
-                user=user,
+                user=by_user,
                 type="auth.user.traits.changed",
                 data={
                     "object": str(user.pk),
@@ -909,16 +1526,34 @@ def update_user(
         save_fields = []
         if "profile" in data and not isinstance(data["profile"], dict):
             raise ConsumerException("user.profile.invalid", "Profile must be an object.")
+        if (
+            "profile" in data
+            and data["profile"].get("display_name") is not None
+            and not isinstance(data["profile"].get("display_name"), str)
+        ):
+            raise ConsumerException("user.profile.invalid", "Display name must be a string.")
         if "profile" in data:
+            stored = user.profile if isinstance(user.profile, dict) else {}
+            # Clients send the whole profile back, so an invalid value stored by
+            # older code must not block saving the other values.
+            fields = data["profile"].get("fields", {})
+            if not isinstance(fields, dict) and ("fields" not in stored or fields != stored["fields"]):
+                raise ConsumerException("user.profile.invalid", "Profile fields must be an object.")
             # Server-only keys are set from the ticket, never by the client.
             profile = {k: v for k, v in data["profile"].items() if k not in PRIVATE_PROFILE_KEYS}
-            stored = user.profile if isinstance(user.profile, dict) else {}
             profile.update({k: v for k, v in stored.items() if k in PRIVATE_PROFILE_KEYS})
+            old_name = video_display_name_from_profile(stored)
+            new_name = video_display_name_from_profile(profile)
+            if is_admin:
+                if new_name != old_name:
+                    profile["video_display_name_override"] = True
+            else:
+                profile.pop("video_display_name_override", None)
             data = {**data, "profile": profile}
         if "profile" in data and data["profile"] != user.profile:
             AuditLog.objects.create(
                 event_id=event_id,
-                user=user,
+                user=actor,
                 type="auth.user.profile.changed",
                 data={
                     "object": str(user.pk),
@@ -935,7 +1570,7 @@ def update_user(
         if is_admin and "pretalx_id" in data and data["pretalx_id"] != user.pretalx_id:
             AuditLog.objects.create(
                 event_id=event_id,
-                user=user,
+                user=actor,
                 type="auth.user.pretalx_id.changed",
                 data={
                     "object": str(user.pk),
@@ -962,7 +1597,14 @@ def update_user(
 
         if save_fields:
             user.save(update_fields=save_fields)
+        # Event moderators may edit this persona only. Account-wide publication
+        # is the person's own profile save.
+        if "profile" in save_fields and not is_admin:
+            user = publish_video_public_profile(user)
 
+    # Cache the revision while this call is still synchronous. The live
+    # broadcast reads it so clients can order the update.
+    account_profile_revision_for_video_user(user)
     return (
         user.serialize_public(
             trait_badges_map=user.event.config.get("trait_badges_map")
@@ -970,6 +1612,19 @@ def update_user(
         if serialize
         else user
     )
+
+
+def video_broadcast_payload(user, payload):
+    """Add the current profile revision to an update for this user's clients.
+
+    A client that already has a revision ignores profile fields when the update
+    does not carry one. Moderator edits keep the current revision, so that
+    value has to be sent with the update.
+    """
+    revision = getattr(user, "_account_profile_revision", None)
+    if revision is None:
+        return payload
+    return {**payload, "profile_revision": revision}
 
 
 
@@ -1204,6 +1859,17 @@ def unblock_user(event, blocking_user: User, blocked_user_id) -> bool:
     return True
 
 
+def admin_user_search_q(search_term):
+    """Admin-only user search; the queryset must be annotated with ``id_text``."""
+    return (
+        Q(token_id__icontains=search_term)
+        | Q(email__icontains=search_term)
+        | Q(profile__contact_email__icontains=search_term)
+        | Q(wikimedia_username__icontains=search_term)
+        | Q(id_text__istartswith=search_term)
+    )
+
+
 @database_sync_to_async
 def list_users(
     event_id,
@@ -1250,14 +1916,8 @@ def list_users(
             )
 
         if include_admin_info:
-            conditions.append(Q(token_id__icontains=search_term))
-            conditions.append(
-                Q(email__icontains=search_term) | Q(profile__contact_email__icontains=search_term)
-            )
-            conditions.append(Q(wikimedia_username__icontains=search_term))
-
             qs = qs.annotate(id_text=Cast('id', output_field=CharField()))
-            conditions.append(Q(id_text__istartswith=search_term))
+            conditions.append(admin_user_search_q(search_term))
 
             with scopes_disabled():
                 matching_tokens = set(
@@ -1340,6 +2000,229 @@ def list_users(
             "results": [],
             "isLastPage": True,
         }
+
+
+USER_TABLE_PAGE_SIZES = (25, 50, 100)
+USER_TABLE_DEFAULT_ORDER_BY = "last_active"
+USER_TABLE_ORDER_FIELDS = {
+    "id": F("id"),
+    "name": Lower("name_text"),
+    "organization": Lower("organization"),
+    # No "email": rows can show a ticket or account email that is resolved
+    # only after paging, so sorting by the stored email would misplace them.
+    "last_active": F("last_login"),
+    "moderation_state": F("moderation_state"),
+}
+
+
+def _buyer_email_spellings(event_id, emails):
+    """Stored spellings of the given lowercased emails, as each one has its own hash token."""
+    if not emails:
+        return set()
+    orders = Order.objects.filter(event_id=event_id, status=Order.STATUS_PAID)
+    accounts = User.objects.filter(event__isnull=True)
+    return {
+        email
+        for qs in (orders, accounts)
+        for email in qs.annotate(lower_email=Lower("email"))
+        .filter(lower_email__in=emails)
+        .values_list("email", flat=True)
+    }
+
+
+def account_email_search_q(search_term):
+    """Match users without a stored email by the platform account email their row shows.
+
+    The queryset must be annotated with ``contact_email`` and ``token_upper``.
+    """
+    with scopes_disabled():
+        account_emails = User.objects.filter(
+            event__isnull=True, email__icontains=search_term
+        ).values_list("email", flat=True)
+        tokens = {token for email in account_emails for token in _order_email_hash_keys(email)}
+    return Q(contact_email__isnull=True, token_upper__in=tokens)
+
+
+def paid_ticket_search_q(event_id, search_term):
+    """Match users by the code of a paid ticket, the same way the table finds their ticket.
+
+    The queryset must be annotated with ``token_upper``: older rows may store a lowercase token.
+    """
+    with scopes_disabled():
+        tickets = OrderPosition.objects.filter(
+            Q(secret__icontains=search_term) | Q(order__code__icontains=search_term),
+            order__event_id=event_id,
+            order__status=Order.STATUS_PAID,
+            addon_to__isnull=True,
+            canceled=False,
+        ).values_list("pseudonymization_id", "secret", "order__email")
+        matches = list(tickets)
+        # A buyer-email token shows only the buyer's latest paid ticket in the
+        # table, so it may only match through that ticket.
+        latest_by_email = latest_paid_ticket_rows_by_email(
+            event_id, list({email for _, _, email in matches if email})
+        )
+        tokens = set()
+        shown_buyers = set()
+        for pseudonymization_id, secret, email in matches:
+            if pseudonymization_id:
+                tokens.add(pseudonymization_id.upper())
+            buyer = (email or "").strip().lower()
+            latest = latest_by_email.get(buyer)
+            if latest and latest["ticket_code"] == secret:
+                shown_buyers.add(buyer)
+                tokens.update(_order_email_hash_keys(email))
+        for email in _buyer_email_spellings(event_id, shown_buyers):
+            tokens.update(_order_email_hash_keys(email))
+        # Older users have only the hash of their buyer email as token; the table
+        # shows that email, so searching for it has to find them too.
+        buyer_emails = (
+            Order.objects.filter(
+                event_id=event_id,
+                status=Order.STATUS_PAID,
+                email__icontains=search_term,
+            )
+            .values_list("email", flat=True)
+            .distinct()
+        )
+        for email in buyer_emails:
+            tokens.update(_order_email_hash_keys(email))
+    return Q(token_upper__in=tokens)
+
+
+class UserTableResult(TypedDict):
+    results: list[dict[str, Any]]
+    total: int
+    page: int
+    total_pages: int
+    page_size: int
+
+
+def profile_text(*path):
+    """Text value at ``path`` in ``User.profile``, with blank strings as NULL."""
+    *parents, key = path
+    source = "profile"
+    for parent in parents:
+        source = KeyTransform(parent, source)
+    return NullIf(KeyTextTransform(key, source), Value("", output_field=TextField()))
+
+
+def stored_contact_email():
+    """The email a row shows before ticket and account fallbacks, or NULL.
+
+    Follows ``video_contact_email_from_profile``: the profile value counts only
+    when it is text, and blank values fall through to ``User.email``.
+    """
+    blank = Value("", output_field=TextField())
+    is_text = Exact(
+        Func(KeyTransform("contact_email", "profile"), function="jsonb_typeof", output_field=TextField()),
+        "string",
+    )
+    from_profile = Case(
+        When(is_text, then=Trim(KeyTextTransform("contact_email", "profile"))),
+        output_field=TextField(),
+    )
+    return Coalesce(
+        NullIf(from_profile, blank),
+        NullIf(Trim(Cast("email", TextField())), blank),
+    )
+
+
+@database_sync_to_async
+def list_users_table(
+    event_id,
+    page=1,
+    page_size=USER_TABLE_PAGE_SIZES[0],
+    search="",
+    order_by=USER_TABLE_DEFAULT_ORDER_BY,
+    order="desc",
+    trait_badges_map=None,
+    include_banned=False,
+    include_private=False,
+) -> UserTableResult:
+    """One page of the organizer users table, including users without a display name."""
+    if page_size not in USER_TABLE_PAGE_SIZES:
+        page_size = USER_TABLE_PAGE_SIZES[0]
+    if not isinstance(order_by, str) or order_by not in USER_TABLE_ORDER_FIELDS:
+        order_by = USER_TABLE_DEFAULT_ORDER_BY
+
+    qs = User.objects.filter(
+        event_id=event_id,
+        deleted=False,
+        type=User.UserType.PERSON,
+    ).annotate(
+        name_text=profile_text("display_name"),
+        organization=profile_text("fields", "company"),
+        contact_email=Lower(stored_contact_email()),
+    )
+    if not include_private:
+        qs = qs.filter(show_publicly=True)
+    if not include_banned:
+        qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
+
+    if search:
+        qs = qs.annotate(
+            id_text=Cast("id", output_field=CharField()),
+            token_upper=Upper("token_id"),
+        ).filter(
+            Q(name_text__icontains=search)
+            | Q(organization__icontains=search)
+            | admin_user_search_q(search)
+            | paid_ticket_search_q(event_id, search)
+            | account_email_search_q(search)
+        )
+
+    ordering = USER_TABLE_ORDER_FIELDS[order_by]
+    if order == "asc":
+        qs = qs.order_by(ordering.asc(nulls_last=True), "id")
+    else:
+        qs = qs.order_by(ordering.desc(nulls_last=True), "-id")
+
+    paginator = Paginator(
+        qs.values(
+            "id",
+            "profile",
+            "traits",
+            "last_login",
+            "moderation_state",
+            "token_id",
+            "email",
+            "wikimedia_username",
+            "organization",
+        ),
+        page_size,
+    )
+    # Pages past the end fall back to the last page, e.g. after users were deleted.
+    current = paginator.get_page(page)
+    rows = list(current.object_list)
+    for row in rows:
+        # A signed token can create a user whose profile is not an object.
+        if not isinstance(row["profile"], dict):
+            row["profile"] = {}
+    admin_fields_by_id = _resolve_admin_fields_for_users(event_id, rows)
+    return {
+        "results": [
+            {
+                "id": str(u["id"]),
+                "profile": public_profile(u["profile"]) or {},
+                "organization": u["organization"],
+                "last_login": u["last_login"].isoformat() if u["last_login"] else None,
+                "badges": sorted(
+                    {
+                        badge
+                        for trait, badge in (trait_badges_map or {}).items()
+                        if trait in (u["traits"] or [])
+                    }
+                ),
+                **admin_fields_by_id[u["id"]],
+            }
+            for u in rows
+        ],
+        "total": paginator.count,
+        "page": current.number,
+        "total_pages": paginator.num_pages,
+        "page_size": page_size,
+    }
 
 
 async def user_broadcast(event_type, data, user_id, socket_id):

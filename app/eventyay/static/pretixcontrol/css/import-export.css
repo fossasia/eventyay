@@ -42,10 +42,6 @@
   background: transparent;
 }
 
-.banktransfer-filter-row {
-  margin-bottom: 20px;
-}
-
 /* File Picker Wrapper Styles */
 .eventyay-file-pick-wrapper {
   display: flex;
@@ -100,31 +96,27 @@
   text-overflow: ellipsis;
 }
 
-/* Form layout for Import Attendees & Bank Transfers */
-.import-file-group,
-.banktransfer-file-group {
+/* Form layout for importing attendees */
+.import-file-group {
   display: flex;
   align-items: center;
   margin-top: 20px;
   margin-bottom: 10px;
 }
 
-.import-file-label,
-.banktransfer-file-label {
+.import-file-label {
   font-weight: bold;
   margin-bottom: 0;
   margin-right: 15px;
   white-space: nowrap;
 }
 
-.import-file-input-wrapper,
-.banktransfer-file-input-wrapper {
+.import-file-input-wrapper {
   width: 50%;
 }
 
 .submit-group.panel,
-.import-submit-group,
-.banktransfer-submit-group {
+.import-submit-group {
   background-color: #fff;
   border: 1px solid #e3e3e3;
   border-radius: 4px;
@@ -136,50 +128,35 @@
 }
 
 .submit-group.panel .btn,
-.import-submit-group .btn,
-.banktransfer-submit-group .btn {
+.import-submit-group .btn {
   width: auto;
   display: inline-block;
 }
 
-/* Banktransfer unresolved transactions table */
-table.transaction-list td.actions {
-  width: 100px;
-}
-
-table.transaction-list td.discard {
-  width: 50px;
-}
-
 /* Mobile responsive adjustments */
 @media (max-width: 767px) {
-  .import-file-group,
-  .banktransfer-file-group {
+  .import-file-group {
     flex-direction: column;
     align-items: flex-start;
     gap: 0.5rem;
   }
 
-  .import-file-label,
-  .banktransfer-file-label {
+  .import-file-label {
     margin-right: 0;
   }
 
-  .import-file-input-wrapper,
-  .banktransfer-file-input-wrapper {
+  .import-file-input-wrapper {
     width: 100%;
   }
 
   .submit-group.panel,
-  .import-submit-group,
-  .banktransfer-submit-group {
+.import-submit-group {
     text-align: center;
     flex-direction: column;
   }
 
   .submit-group.panel .btn,
-  .import-submit-group .btn,
-  .banktransfer-submit-group .btn {
+  .import-submit-group .btn {
     width: 100%;
   }
 }

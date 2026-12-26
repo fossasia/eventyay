@@ -299,6 +299,11 @@ def _format_invite_expiry(invite) -> str:
     return f'{date_format(expires, "SHORT_DATETIME_FORMAT")} ({timezone.key})'
 
 
+def _log_team_invite_url_if_debug(invite) -> None:
+    if settings.DEBUG:
+        logger.info('Team invitation URL for %s: %s', invite.email, invite.invitation_url)
+
+
 def send_team_invite(invite, *, locale=None, reminder=False) -> bool:
     """Send the invitation (or reminder) email that matches the invitee's account status."""
     team = invite.team
@@ -316,6 +321,7 @@ def send_team_invite(invite, *, locale=None, reminder=False) -> bool:
         'url': invite.invitation_url,
         'expires': _format_invite_expiry(invite),
     }
+    _log_team_invite_url_if_debug(invite)
     try:
         mail(
             invite.email,
@@ -364,6 +370,7 @@ def invite_to_team(team, email, *, invited_by=None, locale=None, log_kwargs=None
         data={'email': invite.email, 'user': user.pk if user else None},
         **log_kwargs,
     )
+    _log_team_invite_url_if_debug(invite)
     transaction.on_commit(lambda: send_team_invite(invite, locale=locale))
     return invite
 
@@ -392,7 +399,11 @@ def resend_team_invite(invite, *, locale=None, log_kwargs=None):
 
 
 def _lock_open_invite(invite, user):
-    invite = TeamInvite.all_objects.select_for_update().select_related('team__organizer').get(pk=invite.pk)
+    invite = (
+        TeamInvite.all_objects.select_related('team__organizer')
+        .select_for_update(of=('self', 'team'))
+        .get(pk=invite.pk)
+    )
     if invite.is_expired:
         raise TeamInviteError(
             _('This invitation has expired. Please contact the event organizer if you still want to join the team.')
@@ -406,9 +417,13 @@ def _lock_open_invite(invite, user):
     return invite
 
 
-def accept_team_invite(invite, user):
-    """Add ``user`` to the invited team. Only the intended recipient can accept an open invite."""
+def accept_team_invite(invite: TeamInvite, user: User) -> TeamInvite:
+    """Add the active recipient of an open invite to the invited team."""
     with transaction.atomic():
+        # Match user deactivation's lock order so its membership check sees the committed invite response.
+        user = User.objects.select_for_update(no_key=True).filter(pk=user.pk, is_active=True).first()
+        if user is None:
+            raise TeamInviteError(_('You must have an active account to accept this invitation.'))
         invite = _lock_open_invite(invite, user)
         team = invite.team
         team.members.add(user)

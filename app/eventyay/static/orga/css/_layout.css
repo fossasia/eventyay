@@ -228,24 +228,37 @@ details.card {
   }
 }
 
-@keyframes sidebar-hold-width {
-  from,
-  to {
-    min-width: 250px;
+/* Motion follows the Video organiser sidebar (OrganiserSidebar.vue).
+   sidebar.js adds .sidebar-motion after it applies the stored sidebar
+   state, so loading a page does not animate the sidebar. */
+@media (prefers-reduced-motion: no-preference) {
+  aside.sidebar.sidebar-motion {
+    transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  /* margin, not margin-left: RTL offsets the content with margin-right. */
+  aside.sidebar.sidebar-motion ~ #page-content {
+    transition: margin 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  aside.sidebar:not(.sidebar-uncollapsed) {
-    transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+/* The peek opens over the page, raised and with a shadow. */
+@media (min-width: 769px) {
+  aside.sidebar:not(.sidebar-uncollapsed):focus-within {
+    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
+    z-index: 160;
   }
-  aside.sidebar:not(.sidebar-uncollapsed):focus-within > * {
-    animation: sidebar-hold-width 0.2s;
+  html.rtl aside.sidebar:not(.sidebar-uncollapsed):focus-within {
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
   }
-  @media (hover: hover) {
-    aside.sidebar:not(.sidebar-uncollapsed):hover > * {
-      animation: sidebar-hold-width 0.2s;
-    }
+}
+
+@media (min-width: 769px) and (hover: hover) {
+  aside.sidebar:not(.sidebar-uncollapsed):hover {
+    box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
+    z-index: 160;
+  }
+  html.rtl aside.sidebar:not(.sidebar-uncollapsed):hover {
+    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.15);
   }
 }
 
@@ -378,6 +391,8 @@ aside.sidebar {
 
   .nav-link {
     padding: 10px 15px;
+    /* Keep labels on one line while the rail width changes. */
+    white-space: nowrap;
 
     &:last-child {
       border-bottom: 1px solid #e7e7e7;
@@ -1139,6 +1154,61 @@ table .color-square {
   margin-top: 3px;
 }
 
+#access-codes {
+  width: 100%;
+  table-layout: auto;
+}
+
+#access-codes th,
+#access-codes td {
+  vertical-align: middle;
+}
+
+#access-codes .access-code-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.85rem;
+  row-gap: 0.35rem;
+}
+
+#access-codes .access-code-values--comma {
+  column-gap: 0.35rem;
+}
+
+#access-codes .access-code-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+#access-codes .color-square {
+  margin-top: 0;
+  flex: 0 0 auto;
+}
+
+#access-codes td.access-code-actions {
+  width: 1%;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+#access-codes .access-code-actions-row {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  vertical-align: middle;
+}
+
+#access-codes .access-code-actions-row .btn {
+  margin: 0;
+  flex: 0 0 auto;
+}
+
 .track-badge {
   display: inline-flex;
   align-items: flex-start;
@@ -1379,28 +1449,18 @@ table .color-square {
   }
 }
 
-.submission-page-actions {
-  margin-left: auto;
-  text-align: right;
+.talk-list-page-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 0.35rem;
+  margin-block-end: 0.75rem;
 }
 
-.submission-page-actions__primary {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.submission-page-actions__nav .navigation-button {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
+.talk-list-page-actions > .btn {
+  max-inline-size: 100%;
+  white-space: normal;
 }
 
 #review-filter-form {
@@ -2896,14 +2956,60 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
     top: var(--navbar-height);
     margin-top: 0;
     height: calc(100vh - var(--navbar-height));
-    display: none;
+    width: 250px;
+    z-index: 600;
+    /* Off-canvas drawer: slides in like the Video sidebar. Hidden
+       links stay out of the tab order while it is closed. */
+    transform: translateX(-100%);
+    visibility: hidden;
   }
 
   aside.sidebar-uncollapsed {
-    display: flex;
-    z-index: 600;
+    transform: translateX(0);
+    visibility: visible;
   }
 
+  /* In RTL the drawer sits on the right, so it leaves to the right. */
+  html.rtl aside.sidebar {
+    transform: translateX(100%);
+  }
+
+  html.rtl aside.sidebar.sidebar-uncollapsed {
+    transform: translateX(0);
+  }
+
+  /* Draw the closed drawer like the open one, so its labels stay
+     visible while it slides out. */
+  aside.sidebar a.nav-link i + span {
+    display: inline-block;
+  }
+
+  aside.sidebar .nav-fold div > a {
+    display: block;
+  }
+
+  aside.sidebar #nav-search #search-context-icon .fa-stack-1x,
+  aside.sidebar #nav-search #search-context-icon .fa-stack-2x {
+    margin-left: 0;
+  }
+
+  aside.sidebar #nav-search #search-context-text,
+  aside.sidebar #nav-search .arrow {
+    display: flex;
+  }
+}
+
+@media (max-width: 768px) and (prefers-reduced-motion: no-preference) {
+  aside.sidebar.sidebar-motion {
+    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.2s;
+  }
+
+  aside.sidebar.sidebar-motion.sidebar-uncollapsed {
+    transition-delay: 0s;
+  }
+}
+
+@media (max-width: 768px) {
   fieldset .alert.col-md-9.offset-md-3 {
     margin: 0;
   }
@@ -2999,63 +3105,6 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
     flex: 1;
   }
 
-  #page-content .submission-list-header {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  #page-content .submission-page-actions {
-    margin-left: 0;
-    width: 100%;
-    text-align: left;
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  #page-content .submission-page-actions__primary {
-    flex-direction: row;
-    flex-wrap: nowrap;
-    align-items: stretch;
-    width: 100%;
-  }
-
-  #page-content .submission-page-actions__primary > .btn {
-    flex: 1 1 0;
-    white-space: normal;
-    gap: 0.3rem;
-    padding: 0.35rem 0.4rem;
-    min-height: 2.5rem;
-    font-size: 0.75rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1.2;
-    text-align: center;
-  }
-
-  #page-content .submission-page-actions__primary > .btn .fa {
-    flex: 0 0 auto;
-  }
-
-  #page-content .submission-page-actions__nav {
-    order: -1;
-    justify-content: flex-start;
-    margin-bottom: 0.35rem;
-  }
-
-  #page-content .submission-page-actions .btn-link {
-    flex: 0 0 auto;
-    width: 2.5rem;
-    min-height: 2.5rem;
-    text-align: center;
-    padding: 0.25rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--color-border);
-    border-radius: var(--size-border-radius, 4px);
-  }
-
   #page-content .d-md-flex.justify-content-between {
     flex-direction: column;
     align-items: stretch;
@@ -3079,23 +3128,6 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
     font-size: 0.75rem;
     padding: 0.35rem 0.3rem;
     white-space: nowrap;
-  }
-
-  #page-content .navigation-button {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-    width: 100%;
-    margin-left: 0;
-  }
-
-  #page-content .navigation-button a.header-nav.btn {
-    flex: 1 1 calc(50% - 0.2rem);
-    min-width: 0;
-    text-align: center;
-    font-size: 0.8125rem;
-    padding: 0.35rem 0.5rem;
-    white-space: normal;
   }
 
   #page-content .submission-page-tabs {
@@ -3668,6 +3700,25 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
   }
 }
 
+/* Below the 768px breakpoint used by the shared event nav, stack the nav buttons in a grid. */
+@media (max-width: 767px) {
+  #page-content .navigation-button {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  #page-content .navigation-button a.header-nav.btn {
+    flex: 1 1 calc(50% - 0.2rem);
+    min-width: 0;
+    text-align: center;
+    font-size: 0.8125rem;
+    padding: 0.35rem 0.5rem;
+    white-space: normal;
+  }
+}
 
 .import-preview-cell {
   max-height: 150px;
@@ -3752,8 +3803,26 @@ a.btn-speaker-not-arrived {
   color: var(--color-white);
 }
 
+.speaker-list-table {
+  width: 100%;
+  max-width: 100%;
+}
+
+.speaker-list-table th,
 .speaker-list-table td {
+  min-width: 0;
   vertical-align: middle;
+}
+
+.speaker-list-table thead th {
+  white-space: normal;
+  overflow-wrap: break-word;
+  vertical-align: bottom;
+}
+
+.speaker-header-controls {
+  display: inline-block;
+  white-space: nowrap;
 }
 
 table thead .sort-link {
@@ -3767,8 +3836,9 @@ table thead .sort-link.sort-active {
 }
 
 .speaker-list-table .speaker-sessions-cell {
-  max-width: 26rem;
-  min-width: 10rem;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .speaker-session-list {
@@ -3778,9 +3848,7 @@ table thead .sort-link.sort-active {
 }
 
 .speaker-session-list li {
-  display: flex;
-  align-items: baseline;
-  gap: 0.35rem;
+  display: block;
 }
 
 .speaker-session-list li + li {
@@ -3788,15 +3856,198 @@ table thead .sort-link.sort-active {
 }
 
 .speaker-session-list a {
-  flex: 0 1 auto;
+  display: inline;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .speaker-session-list .badge.submission-state {
-  flex: 0 0 auto;
+  vertical-align: baseline;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.speaker-list-toolbar:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+
+.speaker-bulk-send-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.95rem;
+  font-weight: 600;
+  line-height: 1.25;
+  border-radius: 0.25rem;
+}
+
+.speaker-bulk-send-btn .fa {
+  font-size: 0.95em;
+}
+
+.speaker-selected-count {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.speaker-list-toolbar .btn-link {
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+  line-height: 1.25;
+}
+
+/* Match Featured column: large square form-check boxes from common checkbox styles. */
+.speaker-list-table .checkbox-column,
+.submission-bulk-form .checkbox-column {
+  width: 3rem;
+  min-width: 3rem;
+  max-width: 3.5rem;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+  vertical-align: middle !important;
+  text-align: center;
+}
+
+.speaker-list-table .checkbox-column {
+  width: 1%;
+  min-width: 2.25rem;
+  max-width: 2.75rem;
+  padding-left: 0.35rem;
+  padding-right: 0.35rem;
+}
+
+.speaker-list-table .dragsort-handle-column {
+  padding-left: 0.25rem;
+  padding-right: 0.25rem;
+}
+
+.speaker-list-table .checkbox-column .form-check,
+.submission-bulk-form .checkbox-column .form-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+}
+
+.speaker-list-table .checkbox-column input[type="checkbox"],
+.submission-bulk-form .checkbox-column input[type="checkbox"] {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.speaker-voucher-cell {
+  min-width: 0;
+  max-width: 14rem;
+  vertical-align: middle;
+  overflow: visible;
+}
+
+.speaker-voucher-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.speaker-voucher-status-main {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
+  overflow: visible;
+}
+
+/* Match TeamShifts / Semantic UI label colors used in pretixcontrol. */
+.speaker-voucher-badge {
+  display: inline-block;
+  flex: 0 1 auto;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0.3em 0.55em;
+  border-radius: 0.25em;
+  color: #fff;
+  font-size: 75%;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: left;
+  white-space: normal;
+  vertical-align: baseline;
+}
+
+.speaker-voucher-badge--claimed {
+  background-color: #21ba45;
+}
+
+.speaker-voucher-badge--sent {
+  background-color: #2185d0;
+}
+
+.speaker-voucher-badge--withdrawn {
+  background-color: #f2711c;
+}
+
+.speaker-voucher-badge--default {
+  background-color: #767676;
+}
+
+.speaker-voucher-sent-date {
+  display: block;
+  line-height: 1.3;
+}
+
+.speaker-voucher-bulk-skipped {
+  margin-top: 0.65rem;
+  font-size: 0.8125rem;
+}
+
+.speaker-voucher-bulk-immediate {
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+#speaker-voucher-bulk-confirm .speaker-voucher-confirm-summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0.35rem 0 0;
+  font-size: 0.925rem;
+}
+
+#speaker-voucher-bulk-confirm .speaker-voucher-confirm-summary dt {
+  margin: 0;
+  font-weight: 600;
+}
+
+#speaker-voucher-bulk-confirm .speaker-voucher-confirm-summary dd {
+  margin: 0;
+}
+
+#speaker-voucher-bulk-confirm h4 {
+  margin: 0 0 0.5rem;
+  font-size: 1.15rem;
+}
+
+.speaker-voucher-ineligible {
+  white-space: nowrap;
+}
+
+.speaker-voucher-action-form {
+  display: inline-flex;
+  margin: 0;
 }
 
 .speaker-actions-cell {
@@ -3815,8 +4066,9 @@ button.btn-speaker-not-arrived {
   white-space: nowrap;
 }
 
-/* Contained horizontal scroll so laptop widths can reach action columns
-   without #page-content { overflow-x: hidden } clipping them. */
+/* Keep a contained horizontal scroll fallback so #page-content { overflow-x: hidden }
+   cannot clip columns when the table is wider than the available area.
+   overflow-x: auto shows a scrollbar only when content does not fit. */
 .talk-list-table-scroll {
   display: block;
   width: 100%;
@@ -3828,43 +4080,292 @@ button.btn-speaker-not-arrived {
   display: none;
 }
 
+#page-content .speaker-list-filters .search-form.filter-form {
+  display: flex;
+  width: 100%;
+  margin: 0;
+}
+
+#page-content .speaker-list-filters .search-form.filter-form > .form-group {
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+#page-content .speaker-list-filters .search-form.filter-form > .form-group .form-control,
+#page-content .speaker-list-filters .search-form.filter-form > .form-group input[type="search"],
+#page-content .speaker-list-filters .search-form.filter-form > .form-group input[type="text"],
+#page-content .speaker-list-filters .search-form.filter-form > .form-group select,
+#page-content .speaker-list-filters .search-form.filter-form > .form-group .choices {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  box-sizing: border-box;
+}
+
+#page-content .speaker-list-filters .search-form.filter-form > .form-group .choices__inner {
+  min-height: 2.5rem;
+  height: auto;
+  padding: 0 2rem 0 0.5rem;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+#page-content .speaker-list-filters .search-form.filter-form > button[type="submit"] {
+  min-height: 2.5rem;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
 @media (min-width: 769px) {
   .talk-list-table-scroll {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
 
+  #page-content .speaker-list-filters .search-submit-group {
+    --speaker-filter-height: 2.5rem;
+    padding: 0.75rem 1rem;
+  }
+
+  #page-content .speaker-list-filters .search-form.filter-form {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+  }
+
+  #page-content .speaker-list-filters .search-form.filter-form > .form-group {
+    display: flex;
+    align-items: center;
+    flex: 1 1 12.5rem;
+    min-width: 11rem;
+    width: auto;
+  }
+
+  #page-content .speaker-list-filters .search-form.filter-form > .form-group .form-control,
+  #page-content .speaker-list-filters .search-form.filter-form > .form-group input[type="search"],
+  #page-content .speaker-list-filters .search-form.filter-form > .form-group input[type="text"],
+  #page-content .speaker-list-filters .search-form.filter-form > .form-group select {
+    height: var(--speaker-filter-height);
+    min-height: var(--speaker-filter-height);
+  }
+
+  #page-content .speaker-list-filters .search-form.filter-form > .form-group .choices__inner {
+    min-height: var(--speaker-filter-height);
+  }
+
+  #page-content .speaker-list-filters .search-form.filter-form > .form-group .choices__list--single {
+    padding: 0;
+  }
+
+  #page-content .speaker-list-filters .search-form.filter-form > button[type="submit"] {
+    flex: 0 0 auto;
+    align-self: center;
+    width: auto;
+    min-width: 6.5rem;
+    height: var(--speaker-filter-height);
+    min-height: var(--speaker-filter-height);
+    padding: 0 1rem;
+    line-height: 1;
+  }
+
   .speaker-list-table {
     width: 100%;
-    min-width: 56rem;
-  }
-
-  .speaker-list-table th:first-child,
-  .speaker-list-table td:first-child {
-    max-width: 16rem;
-    min-width: 10rem;
-  }
-
-  .speaker-list-table td:first-child a {
-    display: block;
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    table-layout: auto;
   }
 
-  .speaker-list-table td:first-child .user-name-display {
+  .speaker-list-table th.speaker-list-count-col,
+  .speaker-list-table td.numeric,
+  .speaker-list-table .speaker-list-featured-col,
+  .speaker-list-table td.submission_featured {
+    width: 1%;
+    text-align: center;
+  }
+
+  .speaker-list-table th.speaker-list-name-cell,
+  .speaker-list-table td.speaker-list-name-cell {
+    min-width: 0;
+    width: 22%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .speaker-list-table th.speaker-sessions-cell,
+  .speaker-list-table td.speaker-sessions-cell {
+    min-width: 0;
+    width: 34%;
+  }
+
+  .speaker-list-table th.speaker-voucher-cell,
+  .speaker-list-table td.speaker-voucher-cell {
+    width: 14%;
+  }
+
+  .speaker-list-table th.speaker-actions-cell,
+  .speaker-list-table td.speaker-actions-cell {
+    width: 1%;
+  }
+
+  .speaker-list-table td.speaker-list-name-cell a {
+    display: inline;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .speaker-list-table td.speaker-list-name-cell .user-name-display {
     display: inline;
   }
 }
 
-@media (min-width: 769px) and (max-width: 1280px) {
+@media (min-width: 769px) and (max-width: 1024px) {
+  .speaker-list-table {
+    font-size: 0.78rem;
+  }
+
+  .speaker-list-table th,
+  .speaker-list-table td {
+    padding: 0.25rem 0.15rem;
+  }
+
+  .speaker-list-table .dragsort-handle-column,
+  .speaker-list-table .checkbox-column {
+    width: 1%;
+    min-width: 1.5rem;
+    padding-left: 0.125rem;
+    padding-right: 0.125rem;
+  }
+
+  .speaker-list-table thead th,
+  .speaker-list-table th.speaker-list-count-col,
+  .speaker-list-table th.speaker-list-featured-col,
+  .speaker-list-table th.speaker-voucher-cell,
+  .speaker-list-table th.speaker-actions-cell {
+    overflow-wrap: break-word;
+  }
+
+  .speaker-list-table th.speaker-list-count-col {
+    font-size: 0.72rem;
+  }
+
+  .speaker-list-table .speaker-header-controls {
+    white-space: normal;
+  }
+
+  .speaker-list-table .speaker-voucher-cell .btn,
+  .speaker-list-table .speaker-actions-cell,
+  .speaker-list-table button.btn-speaker-arrived,
+  .speaker-list-table button.btn-speaker-not-arrived {
+    white-space: normal;
+    line-height: 1.15;
+  }
+
+  .speaker-list-table .speaker-voucher-cell .btn,
+  .speaker-list-table button.btn-speaker-arrived,
+  .speaker-list-table button.btn-speaker-not-arrived {
+    font-size: 0.72rem;
+    padding: 0.15rem 0.3rem;
+  }
+}
+
+@media (min-width: 1025px) and (max-width: 1099px) {
+  .speaker-list-table th,
+  .speaker-list-table td {
+    padding: 0.35rem 0.3rem;
+  }
+
+  .speaker-list-table .dragsort-handle-column {
+    padding-left: 0.2rem;
+    padding-right: 0.2rem;
+  }
+}
+
+@media (min-width: 1100px) {
+  .speaker-list-table th,
+  .speaker-list-table td {
+    padding: 0.4rem 0.65rem;
+  }
+
+  .speaker-list-table .dragsort-handle-column {
+    padding-left: 0.25rem;
+    padding-right: 0.25rem;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1400px) {
   .speaker-action-label--long {
     display: none;
   }
 
   .speaker-action-label--short {
     display: inline;
+  }
+}
+
+@media (max-width: 768px) {
+  #page-content .speaker-list-filters .search-submit-group {
+    padding: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+
+  #page-content .speaker-list-filters .search-form.filter-form {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  #page-content .speaker-list-filters .search-form.filter-form > .form-group {
+    width: 100%;
+    min-width: 0;
+  }
+
+  #page-content .speaker-list-filters .search-form.filter-form > .form-group input[type="search"],
+  #page-content .speaker-list-filters .search-form.filter-form > .form-group input[type="text"] {
+    min-height: 2.5rem;
+  }
+
+  #page-content .speaker-list-filters .search-form.filter-form > button[type="submit"] {
+    width: 100%;
+    height: 2.5rem;
+  }
+
+  #page-content .speaker-list-filters .choices__list--dropdown {
+    max-width: 100%;
+  }
+
+  #page-content .speaker-list-filters .choices__list--dropdown .choices__item {
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  .speaker-list-table .speaker-voucher-cell,
+  .speaker-list-table .speaker-sessions-cell,
+  .speaker-list-table .speaker-list-name-cell {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .speaker-list-table td.speaker-list-name-cell a,
+  .speaker-list-table td.speaker-sessions-cell .speaker-session-list,
+  .speaker-list-table td.speaker-sessions-cell .speaker-session-list a {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
+
+  .speaker-list-table td.speaker-voucher-cell .speaker-voucher-status {
+    align-items: flex-end;
+  }
+
+  .speaker-list-table td.speaker-voucher-cell .speaker-voucher-badge {
+    text-align: right;
   }
 }
 
@@ -3913,6 +4414,51 @@ button.btn-speaker-not-arrived {
   overflow: hidden;
   color: #333;
   z-index: 9999;
+}
+
+#speaker-voucher-bulk-confirm.orga-confirm-dialog {
+  width: min(420px, 92vw);
+  max-width: 92vw;
+  max-height: min(80vh, 520px);
+  overflow: auto;
+  padding: 1.25rem 1.35rem;
+}
+
+#speaker-voucher-bulk-confirm .orga-confirm-dialog-actions {
+  margin-top: 1rem;
+}
+
+.speaker-voucher-mail-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.speaker-voucher-mail-preview .mail-preview {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 12rem;
+  margin: 0;
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--color-border, #ced4da);
+  border-radius: 6px;
+  background: #fff;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.speaker-voucher-mail-preview .mail-preview > strong {
+  display: block;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--color-border, #e9ecef);
+  font-size: 1.05rem;
+}
+
+.speaker-voucher-preview-note {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.4;
 }
 
 .orga-confirm-dialog-title,
@@ -3970,4 +4516,30 @@ button.btn-speaker-not-arrived {
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.submission-bulk-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0 0 0.75rem;
+  padding: 0.75rem;
+  background: var(--color-grey-lightest);
+  border-radius: var(--size-border-radius, 4px);
+}
+
+.submission-bulk-bar select {
+  width: auto;
+  max-width: 100%;
+}
+
+.submission-bulk-bar__clear {
+  margin-left: auto;
+}
+
+@media (max-width: 768px) {
+  .submission-bulk-bar__clear {
+    margin-left: 0;
+  }
 }

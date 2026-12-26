@@ -33,7 +33,8 @@ from django_otp import match_token
 from oauth2_provider.views import AuthorizationView
 from webauthn.helpers import generate_challenge
 
-from eventyay.base.auth import get_auth_backends
+from eventyay.helpers.http import redirect_to_local_url
+from eventyay.base.auth import SPAM_ACCOUNT_ERROR, get_auth_backends
 from eventyay.base.forms.auth import (
     PASSWORD_COMPLEXITY_ERROR,
     LoginForm,
@@ -211,7 +212,7 @@ def _respond_to_invite(request, invite):
             decline_team_invite(invite, request.user)
         else:
             messages.error(request, _('Please accept or decline the invitation.'))
-            return redirect(request.path)
+            return redirect_to_local_url(request.path)
     except TeamInviteError as e:
         messages.error(request, str(e))
         return redirect('eventyay_common:dashboard')
@@ -303,7 +304,7 @@ def invite(request: HttpRequest, token):
                         inv.team.name
                     ),
                 )
-                return redirect(request.path)
+                return redirect_to_local_url(request.path)
     ctx['form'] = form
     ctx['password_requirement'] = PASSWORD_COMPLEXITY_ERROR
     pw_errors = form.errors.get('password', []) if form.is_bound else []
@@ -478,6 +479,13 @@ class Login2FAView(TemplateView):
         if fail:
             messages.error(request, _('Please try again.'))
             return redirect('auth.login')
+        if self.user.is_spam:
+            # The account was suspended after the password step (or after confirming
+            # its email); a correct second factor must not sign it in.
+            request.session.pop('eventyay_auth_2fa_user', None)
+            request.session.pop('eventyay_auth_2fa_time', None)
+            messages.error(request, SPAM_ACCOUNT_ERROR)
+            return redirect('auth.login')
         return super().dispatch(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
@@ -542,8 +550,11 @@ class Login2FAView(TemplateView):
             del request.session['eventyay_auth_2fa_user']
             del request.session['eventyay_auth_2fa_time']
             if 'next' in request.GET and url_has_allowed_host_and_scheme(request.GET.get('next'), allowed_hosts=None):
-                return redirect(request.GET.get('next'))
-            return redirect(reverse('eventyay_common:dashboard'))
+                response = redirect(request.GET.get('next'))
+            else:
+                response = redirect(reverse('eventyay_common:dashboard'))
+            # Same cookie a login without a second factor gets from set_cookie_after_logged_in.
+            return set_cookie_after_logged_in(request, response)
         else:
             log_event('core', 'auth.login', OUTCOME_FAILURE, error_code='2fa_failed', user_id=getattr(self.user, 'pk', None))
             messages.error(request, _('Invalid code, please try again.'))

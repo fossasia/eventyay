@@ -1,6 +1,6 @@
 {% load i18n %}
 {% if avail.0 > 0 and avail.1 != None %}
-    <p><small>
+    <p class="quota-left"><small>
         {% blocktrans trimmed with num=avail.1 %}
             {{ num }} currently available
         {% endblocktrans %}

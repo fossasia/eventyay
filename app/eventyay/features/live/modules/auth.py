@@ -2,23 +2,26 @@ import datetime
 import logging
 import time
 import uuid
+from collections.abc import Iterable, Mapping
+from typing import TypedDict
 from urllib.parse import urljoin
 
 import jwt
 from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
+from channels.exceptions import ChannelFull
 from django.conf import settings
 from django.core.signing import dumps
 from django.db import DatabaseError
 from django.urls import reverse
-from sentry_sdk import configure_scope
+from redis.exceptions import RedisError
+from sentry_sdk import set_user
 
 from eventyay.base.models import User
 from eventyay.base.models.auth import ShortToken
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.core.permissions import Permission
 from eventyay.base.services.announcement import get_announcements
-from eventyay.features.live.modules.announcement import is_announcements_enabled
 from eventyay.base.services.chat import ChatService
 from eventyay.base.services.connections import (
     get_user_connection_count,
@@ -35,13 +38,17 @@ from eventyay.base.services.user import (
     get_public_users,
     get_user_by_id,
     list_users,
+    list_users_table,
     login,
+    publish_video_visibility,
     set_user_banned,
     set_user_free,
     set_user_silenced,
     unblock_user,
     update_user,
     user_broadcast,
+    video_broadcast_payload,
+    video_visibility_room_messages,
 )
 from eventyay.core.utils.redis import aredis
 from eventyay.core.utils.statsd import statsd
@@ -52,6 +59,127 @@ from eventyay.features.live.modules.base import BaseModule
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 
 logger = logging.getLogger(__name__)
+
+
+class KioskJwtConfig(TypedDict, total=False):
+    secret: str
+    audience: str
+    issuer: str
+
+
+class KioskLoginPayload(TypedDict, total=False):
+    uid: str
+    traits: list[str]
+
+
+def kiosk_jwt_config(event) -> KioskJwtConfig | None:
+    jwt_secrets = (event.config or {}).get("JWT_secrets") or []
+    if not jwt_secrets:
+        return None
+    return jwt_secrets[0]
+
+
+def decode_kiosk_login_payload(
+    long_token: str, jwt_config: Mapping[str, str]
+) -> KioskLoginPayload | None:
+    try:
+        payload = jwt.decode(
+            long_token,
+            jwt_config.get("secret", ""),
+            algorithms=["HS256"],
+            audience=jwt_config.get("audience", ""),
+            issuer=jwt_config.get("issuer", ""),
+        )
+    except jwt.InvalidTokenError:
+        return None
+    if payload.get("traits") != ["-kiosk"]:
+        return None
+    return payload
+
+
+def existing_kiosk_short_tokens(
+    event, token_ids: Iterable[str | None], jwt_config: Mapping[str, str]
+) -> dict[str, str]:
+    """Return unexpired launch tokens for the given kiosk ids."""
+    wanted = {token_id for token_id in token_ids if token_id}
+    found: dict[str, str] = {}
+    if not wanted:
+        return found
+    now = datetime.datetime.now(datetime.timezone.utc)
+    rows = (
+        ShortToken.objects.filter(
+            event=event,
+            expires__gt=now,
+            kiosk_token_id__in=wanted,
+        )
+        .only("short_token", "long_token", "kiosk_token_id")
+        .order_by("id")
+    )
+    for row in rows:
+        token_id = row.kiosk_token_id
+        if not token_id or token_id in found:
+            continue
+        payload = decode_kiosk_login_payload(row.long_token, jwt_config)
+        if payload and payload.get("uid") == token_id:
+            found[token_id] = row.short_token
+    return found
+
+
+def create_kiosk_login_token(
+    event, token_id: str, jwt_config: Mapping[str, str]
+) -> str:
+    iat = datetime.datetime.now(datetime.timezone.utc)
+    exp = iat + datetime.timedelta(days=365)
+    payload = {
+        "iss": jwt_config.get("issuer", ""),
+        "aud": jwt_config.get("audience", ""),
+        "exp": exp,
+        "iat": iat,
+        "uid": token_id,
+        "traits": ["-kiosk"],
+    }
+    token = jwt.encode(payload, jwt_config.get("secret", ""), algorithm="HS256")
+    short_token = ShortToken(
+        event=event,
+        long_token=token,
+        expires=exp,
+        kiosk_token_id=token_id,
+    )
+    short_token.save()
+    return short_token.short_token
+
+
+def issue_kiosk_login_token(event, token_id):
+    """Return a kiosk login token, reusing an unexpired one when it exists."""
+    jwt_config = kiosk_jwt_config(event)
+    if not jwt_config or not token_id:
+        return None
+    existing = existing_kiosk_short_tokens(event, [token_id], jwt_config)
+    if token_id in existing:
+        return existing[token_id]
+    return create_kiosk_login_token(event, token_id, jwt_config)
+
+
+def attach_kiosk_launch_tokens(event, users):
+    jwt_config = kiosk_jwt_config(event)
+    if not jwt_config:
+        for user in users:
+            user["token"] = None
+        return users
+    existing = existing_kiosk_short_tokens(
+        event,
+        [user.get("token_id") for user in users],
+        jwt_config,
+    )
+    for user in users:
+        token_id = user.get("token_id")
+        if not token_id:
+            user["token"] = None
+            continue
+        if token_id not in existing:
+            existing[token_id] = create_kiosk_login_token(event, token_id, jwt_config)
+        user["token"] = existing[token_id]
+    return users
 
 DROP_EXCESS_CHANNELS_LUA = """
 local total_channels = redis.call("LLEN", KEYS[1])
@@ -64,6 +192,12 @@ local channels_to_drop = redis.call("LRANGE", KEYS[1], 0, num_to_drop - 1)
 redis.call("LTRIM", KEYS[1], num_to_drop, -1)
 return channels_to_drop
 """
+
+
+def announcements_enabled(event_config):
+    # login() already resolved the event setting in its sync context, so no extra DB read here.
+    live_features = (event_config or {}).get("world", {}).get("live_features", {})
+    return bool(live_features.get("announcements"))
 
 
 class AuthModule(BaseModule):
@@ -103,7 +237,11 @@ class AuthModule(BaseModule):
             is_authorized_session_user = False
             if session_user and getattr(session_user, "is_authenticated", False):
                 from eventyay.eventyay_common.video.traits_sync import is_platform_event_admin
-                is_admin = await database_sync_to_async(is_platform_event_admin)(session_user, session_key=session_key)
+                is_admin = await database_sync_to_async(is_platform_event_admin)(
+                    session_user,
+                    session_key=session_key,
+                    require_session_key=True,
+                )
                 has_perm = await database_sync_to_async(
                     lambda: session_user.has_event_permission(
                         self.consumer.event.organizer, self.consumer.event
@@ -157,11 +295,10 @@ class AuthModule(BaseModule):
                 await self.consumer.send_error(code="auth.invalid_token")
                 return
 
+            from eventyay.eventyay_common.video.traits_sync import is_organizer_token_traits
+
             token_traits = token.get("traits") or []
-            token_has_organizer = any(
-                t == "admin" or (isinstance(t, str) and t.endswith("-organizer"))
-                for t in token_traits
-            )
+            token_has_organizer = is_organizer_token_traits(self.consumer.event.slug, token_traits)
             kwargs["token"] = token
             # Only grant organizer mode to tokens if requested in organizer area AND holding organizer traits
             kwargs["is_organizer"] = bool(is_organizer_requested and token_has_organizer)
@@ -177,6 +314,12 @@ class AuthModule(BaseModule):
             return
 
         self.consumer.user = login_result.user
+        self.consumer.is_organizer = bool(kwargs.get("is_organizer", False))
+        platform_user = kwargs.get("platform_user")
+        self.consumer.platform_user = platform_user
+        self.consumer.platform_user_id = getattr(platform_user, "pk", None) if platform_user else None
+        self.consumer.session_key = kwargs.get("session_key")
+        self.consumer.platform_auth_checked = True
         self._current_view = login_result.view
 
         live_features = (getattr(self.consumer.event, "config", None) or {}).get("live_features", {})
@@ -185,8 +328,7 @@ class AuthModule(BaseModule):
             await self.consumer.send_error(code="kiosks.disabled", message="Kiosks are currently disabled.")
             return
         if settings.SENTRY_DSN:
-            with configure_scope() as scope:
-                scope.user = {"id": str(self.consumer.user.id)}
+            set_user({"id": str(self.consumer.user.id)})
 
         async with aredis() as redis:
             redis_read = await redis.hgetall(f"chat:read:{self.consumer.user.id}")
@@ -199,7 +341,7 @@ class AuthModule(BaseModule):
             [
                 "authenticated",
                 {
-                    "user.config": self.consumer.user.serialize_public(
+                    "user.config": await database_sync_to_async(self.consumer.user.serialize_public)(
                         trait_badges_map=self._event_config().get(
                             "trait_badges_map"
                         ),
@@ -214,7 +356,7 @@ class AuthModule(BaseModule):
                         await get_announcements(
                             event=self.consumer.event.id, moderator=False
                         )
-                        if is_announcements_enabled(self.consumer.event)
+                        if announcements_enabled(login_result.event_config)
                         else []
                     ),
                 },
@@ -355,14 +497,18 @@ class AuthModule(BaseModule):
             data=body,
             is_admin=False,
             serialize=False,
+            by_user=self.consumer.user,
         )
         self.consumer.user = user
         await self.consumer.send_success()
         await user_broadcast(
             "user.updated",
-            user.serialize_public(
-                trait_badges_map=self._event_config().get("trait_badges_map"),
-                include_client_state=True,
+            video_broadcast_payload(
+                user,
+                user.serialize_public(
+                    trait_badges_map=self._event_config().get("trait_badges_map"),
+                    include_client_state=True,
+                ),
             ),
             user.pk,
             self.consumer.socket_id,
@@ -382,50 +528,45 @@ class AuthModule(BaseModule):
 
         old_show_publicly = bool(self.consumer.user.show_publicly)
 
-        def _save_and_get_active_room_ids(user, value):
-            from eventyay.base.models.room import RoomView
-
+        def _save_and_collect_room_targets(user, value, previous):
             user.show_publicly = value
-            user.save(update_fields=["show_publicly"])
-            return list(
-                RoomView.objects.filter(user=user, end__isnull=True)
-                .values_list("room_id", flat=True)
-                .distinct()
-            )
+            publish_video_visibility(user)
+            return video_visibility_room_messages(user, previous)
 
-        active_room_ids = await database_sync_to_async(_save_and_get_active_room_ids)(
-            self.consumer.user, show_publicly
+        room_targets = await database_sync_to_async(_save_and_collect_room_targets)(
+            self.consumer.user, show_publicly, old_show_publicly
         )
 
-        if old_show_publicly != show_publicly and active_room_ids:
+        if room_targets:
             from eventyay.features.live.channels import GROUP_ROOM_VIEWERS
 
-            for room_id in active_room_ids:
-                if show_publicly:
-                    await self.consumer.channel_layer.group_send(
-                        GROUP_ROOM_VIEWERS.format(id=room_id),
-                        {
+            for notice in room_targets:
+                for room_id in notice["room_ids"]:
+                    if show_publicly:
+                        message = {
                             "type": "room.viewer.added",
-                            "user": self.consumer.user.serialize_public(
-                                trait_badges_map=self._event_config().get(
-                                    "trait_badges_map"
-                                )
-                            ),
+                            "user": notice["user"],
                             "_show_publicly": True,
-                            "_room": str(room_id),
-                        },
-                    )
-                else:
-                    await self.consumer.channel_layer.group_send(
-                        GROUP_ROOM_VIEWERS.format(id=room_id),
-                        {
+                            "_room": room_id,
+                        }
+                    else:
+                        message = {
                             "type": "room.viewer.removed",
-                            "user_id": str(self.consumer.user.id),
+                            "user_id": notice["user_id"],
                             "_show_publicly": False,
                             "_visibility_changed": True,
-                            "_room": str(room_id),
-                        },
-                    )
+                            "_room": room_id,
+                        }
+                    try:
+                        await self.consumer.channel_layer.group_send(
+                            GROUP_ROOM_VIEWERS.format(id=room_id),
+                            message,
+                        )
+                    except (RedisError, ChannelFull, OSError):
+                        logger.warning(
+                            "Could not notify room %s of a visibility change",
+                            room_id,
+                        )
 
         await self.consumer.send_success({"show_publicly": show_publicly})
 
@@ -438,12 +579,16 @@ class AuthModule(BaseModule):
             data=body,
             is_admin=True,
             serialize=False,
+            by_user=self.consumer.user,
         )
         await user_broadcast(
             "user.updated",
-            user.serialize_public(
-                trait_badges_map=self._event_config().get("trait_badges_map"),
-                include_client_state=user.type == User.UserType.KIOSK,
+            video_broadcast_payload(
+                user,
+                user.serialize_public(
+                    trait_badges_map=self._event_config().get("trait_badges_map"),
+                    include_client_state=user.type == User.UserType.KIOSK,
+                ),
             ),
             user.pk,
             self.consumer.socket_id,
@@ -522,6 +667,16 @@ class AuthModule(BaseModule):
             ),
             trait_badges_map=self._event_config().get("trait_badges_map"),
         )
+        if body.get("type") == User.UserType.KIOSK and users:
+            can_launch = await self.consumer.event.has_permission_async(
+                user=self.consumer.user,
+                permission=Permission.EVENT_KIOSKS_MANAGE,
+            )
+            if can_launch:
+                users = await database_sync_to_async(attach_kiosk_launch_tokens)(
+                    self.consumer.event,
+                    users,
+                )
         await self.consumer.send_success({"results": users})
 
     @command("list.search")
@@ -555,6 +710,28 @@ class AuthModule(BaseModule):
                     user=self.consumer.user,
                 ),
             )
+        await self.consumer.send_success(result)
+
+    @command("list.table")
+    @require_event_permission(Permission.EVENT_USERS_LIST)
+    async def user_table(self, body):
+        body = body if isinstance(body, dict) else {}
+        result = await list_users_table(
+            self.consumer.event.id,
+            page=body.get("page", 1),
+            page_size=body.get("page_size"),
+            search=str(body.get("search") or "").strip(),
+            order_by=body.get("order_by"),
+            order=body.get("order", "desc"),
+            trait_badges_map=self._event_config().get("trait_badges_map"),
+            include_banned=await self.consumer.event.has_permission_async(
+                user=self.consumer.user,
+                permission=Permission.EVENT_USERS_MANAGE,
+            ),
+            include_private=await self.consumer.event.has_organizer_role_async(
+                user=self.consumer.user,
+            ),
+        )
         await self.consumer.send_success(result)
 
     @command("delete")
@@ -721,28 +898,7 @@ class AuthModule(BaseModule):
                 trait_badges_map=None,
                 include_client_state=True,
             )
-            cfg = self._event_config()
-            jwt_secrets = cfg.get("JWT_secrets") or []
-            if not jwt_secrets:
-                # Fail gracefully if JWT secrets are not configured
-                user["token"] = None
-                return user
-            jwt_config = jwt_secrets[0]
-            iat = datetime.datetime.now(datetime.timezone.utc)
-            exp = iat + datetime.timedelta(days=365)
-            payload = {
-                "iss": jwt_config.get("issuer", ""),
-                "aud": jwt_config.get("audience", ""),
-                "exp": exp,
-                "iat": iat,
-                "uid": user["token_id"],
-                "traits": ["-kiosk"],
-            }
-
-            token = jwt.encode(payload, jwt_config.get("secret", ""), algorithm="HS256")
-            st = ShortToken(event=self.consumer.event, long_token=token, expires=exp)
-            st.save()
-            user["token"] = st.short_token
+            user["token"] = issue_kiosk_login_token(self.consumer.event, user.get("token_id"))
             return user
 
         user = await get_user(body.get("id"))
@@ -784,12 +940,16 @@ class AuthModule(BaseModule):
             data={"profile": profile},
             is_admin=True,
             serialize=False,
+            by_user=self.consumer.user,
         )
         await user_broadcast(
             "user.updated",
-            user.serialize_public(
-                trait_badges_map=self._event_config().get("trait_badges_map"),
-                include_client_state=True,
+            video_broadcast_payload(
+                user,
+                user.serialize_public(
+                    trait_badges_map=self._event_config().get("trait_badges_map"),
+                    include_client_state=True,
+                ),
             ),
             user.pk,
             self.consumer.socket_id,

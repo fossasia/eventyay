@@ -14,9 +14,7 @@ The following plugins are declared as Git dependencies in
 ===========================  ======================================  ========
 Plugin package               Repository                              Branch
 ===========================  ======================================  ========
-``eventyay-paypal``          ``fossasia/eventyay-paypal``            ``main``
 ``eventyay-stripe``          ``fossasia/eventyay-stripe``            ``main``
-``eventyay-bitpay``          ``fossasia/eventyay-bitpay``            ``main``
 ``eventyay-socialmedia``     ``fossasia/eventyay-socialmedia``       ``main``
 ``exhibition``               ``fossasia/eventyay-exhibition``        ``main``
 ``eventyay-teamshifts``      ``fossasia/eventyay-teamshifts``        ``main``

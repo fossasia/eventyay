@@ -1,14 +1,14 @@
 <template lang="pug">
 .c-room-header
 	.ui-page-header(v-if="!modules['page.markdown'] && !modules['page.landing'] && $route.name !== 'room:manage'")
-		bunt-icon-button.btn-back(@click="onBack", :tooltip="$t('Back to Overview')", tooltip-placement="bottom-start", :tooltip-fixed="true") arrow-left
+		bunt-icon-button.btn-back(@click="onBack", :aria-label="$t('Back to Overview')") arrow-left
 		.room-info
 			.room-name(v-if="room && room.name", v-html="$emojify(room.name)")
 			.room-session(v-if="currentSession") {{ $localize(currentSession.title) }}
 		//- bunt-icon-button(v-if="$features.enabled('schedule-control')", @click="showEditSchedule = true") calendar_edit
 		.actions
-			bunt-icon-button(v-if="modules['call.bigbluebutton'] && hasPermission('room:bbb.recordings')", :tooltip="$t('Recordings')", tooltipPlacement="bottom-end", @click="showRecordingsPrompt = true") file-video-outline
-	router-view(:room="room", :modules="modules")
+			bunt-icon-button(v-if="modules['call.bigbluebutton'] && hasPermission('room:bbb.recordings')", :aria-label="$t('Recordings')", @click="showRecordingsPrompt = true") file-video-outline
+	router-view(v-if="!roomId || room", :room="room", :modules="modules")
 	transition(name="prompt")
 		recordings-prompt(v-if="showRecordingsPrompt && room", :room="room", @close="showRecordingsPrompt = false")
 </template>
@@ -20,7 +20,6 @@ import { inferRoomType, inferType } from 'lib/room-types'
 import { hasOrganizerTraits } from 'lib/traitGrants'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
 import RecordingsPrompt from 'components/RecordingsPrompt'
-
 const PERMISSIONS_TO_MANAGE = [
 	'room:chat.moderate',
 	'room:question.moderate',
@@ -109,10 +108,17 @@ export default {
 	watch: {
 		room: {
 			handler: 'scheduleRedirectIfUninitiated',
-			deep: true
+			deep: true,
+			immediate: true
 		},
-		rooms: 'scheduleRedirectIfUninitiated',
-		roomId: 'scheduleRedirectIfUninitiated'
+		rooms: {
+			handler: 'scheduleRedirectIfUninitiated',
+			immediate: true
+		},
+		roomId: {
+			handler: 'scheduleRedirectIfUninitiated',
+			immediate: true
+		}
 	},
 	methods: {
 		scheduleRedirectIfUninitiated() {
@@ -179,39 +185,81 @@ export default {
 	background-color: $clr-white
 	min-height: 0
 	min-width: 0
-	> .ui-page-header
-		justify-content: space-between
+	> .ui-page-header, .v-app & > .ui-page-header
+		justify-content: flex-start
+		align-items: center
+		box-sizing: border-box
+		height: 64px
+		min-height: 64px
+		padding: 0 16px
+		margin-bottom: 0
+		border-bottom: none
 		.btn-back
 			icon-button-style(style: clear)
+			display: none
 			flex: none
 		.room-info
-			padding: 0 12px
+			padding: 0
 			flex: 1
 			display: flex
-			align-items: baseline
+			align-items: center
 			min-width: 0
 			.room-name
 				ellipsis()
-				font-size: 24px
-				line-height: 56px
-				font-weight: 600
-				// TODO decopypaste
+				font-size: 26px
+				line-height: 1.25
+				font-weight: 500
+				color: #1e293b
 				.emoji
 					display: inline-block
 					vertical-align: middle
-					width: 36px
+					width: 1.2em
 					height: @width
 					&.needs-space
 						margin-right: 8px
 			.room-session
 				margin-left: 8px
-				font-size: 18px
+				font-size: 16px
+				font-weight: 500
+				color: #64748b
 				ellipsis()
-			+below('m')
+		.actions
+			flex: none
+			display: flex
+			align-items: center
+			gap: 8px
+			margin-left: auto
+			.bunt-icon-button
+				icon-button-style(style: clear)
+		+below('m')
+			flex-direction: row
+			flex-wrap: nowrap
+			align-items: center
+			padding: 0 8px 0 2px
+			height: 44px
+			min-height: 44px
+			gap: 2px
+			> .bunt-icon-button:first-child
+				order: 0
+				align-self: center
+				margin-right: 0
+			.btn-back
+				display: inline-flex
+				width: 32px !important
+				height: 32px !important
+				min-width: 32px !important
+				padding: 0 !important
+				.mdi
+					font-size: 20px
+			.room-info
+				order: 0
+				flex: 1 1 auto
+				width: auto
 				padding: 0 4px 0 0
 				.room-name
 					font-size: 16px
 					line-height: 40px
+					font-weight: 600
 					.emoji
 						width: 22px
 						height: @width
@@ -219,25 +267,7 @@ export default {
 							margin-right: 4px
 				.room-session
 					font-size: 13px
-		.actions
-			flex: none
-			display: flex
-			align-items: center
-			gap: 8px
-			.bunt-icon-button
-				icon-button-style(style: clear)
-		+below('m')
-			padding: 0 8px 0 2px
-			height: 44px
-			min-height: 44px
-			gap: 2px
-			> .bunt-icon-button:first-child
-				margin-right: 0
-			.btn-back
-				width: 32px !important
-				height: 32px !important
-				min-width: 32px !important
-				padding: 0 !important
-				.mdi
-					font-size: 20px
+			.actions
+				order: 0
+				margin-left: auto
 </style>

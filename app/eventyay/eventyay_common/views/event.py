@@ -20,7 +20,7 @@ from django.db import transaction
 from django.db.models.deletion import ProtectedError
 from django.db.models import Case, F, Max, Min, Prefetch, Q, Sum, When, IntegerField, Count
 from django.db.models.functions import Coalesce, Greatest
-from django.http import HttpRequest, HttpResponseRedirect, JsonResponse
+from django.http import HttpRequest, JsonResponse
 from django.shortcuts import redirect
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -35,6 +35,7 @@ from rest_framework import views
 from django.views import View
 from django.apps import apps
 
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.timezones import localize_datetime
 
 from eventyay.base.i18n import language
@@ -51,10 +52,12 @@ from eventyay.base.meetup import (
     is_meetup_event,
     provision_meetup_event,
 )
-from eventyay.base.models import Event, EventMetaValue, GlobalPluginConfig, Organizer, Quota
+from eventyay.base.models import Event, EventAnonymizationRun, GlobalPluginConfig, Organizer, Quota
 from eventyay.base.models.submission import Submission, SpeakerRole
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.base.services.announcement import send_to_event_after_commit
 from eventyay.base.services.notifications import notify_organizer_followers
+from eventyay.base.services.organizer_creation import is_event_core_team_member
 from eventyay.base.models.cfp import default_fields
 from eventyay.consts import DEFAULT_PLUGINS
 from eventyay.base.services import tickets
@@ -79,6 +82,11 @@ from eventyay.control.views import PaginationMixin, UpdateView
 from eventyay.control.views.event import DecoupleMixin, EventSettingsViewMixin, EventPlugins as ControlEventPlugins
 from eventyay.control.views.product import MetaDataEditorMixin
 from eventyay.eventyay_common.forms.event import EventCommonSettingsForm
+from eventyay.eventyay_common.permissions import (
+    get_cloneable_event_ids,
+    managed_event_entry_url,
+    review_only_event_ids,
+)
 from eventyay.eventyay_common.utils import (
     EventCreatedFor,
     check_create_permission,
@@ -183,12 +191,6 @@ class EventList(PaginationMixin, ListView):
             'organizer',
             '_settings_objects',
             'organizer___settings_objects',
-            'organizer__meta_properties',
-            Prefetch(
-                'meta_values',
-                EventMetaValue.objects.select_related('property'),
-                to_attr='meta_values_cached',
-            ),
         )
 
         query_set = query_set.annotate(
@@ -257,6 +259,13 @@ class EventList(PaginationMixin, ListView):
                 
         from eventyay.base.services.stats import attach_dashboard_stats
         ctx['events'] = attach_dashboard_stats(ctx['events'])
+        ctx['cloneable_event_ids'] = get_cloneable_event_ids(self.request, ctx['events'])
+        review_only_ids = review_only_event_ids(self.request.user, ctx['events'], self.request)
+        for listed_event in ctx['events']:
+            listed_event.entry_url = managed_event_entry_url(
+                listed_event,
+                review_only=listed_event.pk in review_only_ids,
+            )
 
         ctx['event_series_creation_enabled'] = is_event_series_creation_enabled(self.request)
         ctx['meetup_creation_enabled'] = is_meetup_creation_enabled(self.request)
@@ -384,11 +393,13 @@ class EventCreateView(TemplateView):
 
         return initial_form
 
-    @cached_property
+    @property
     def clone_from(self):
-        if hasattr(self, '_clone_from'):
-            return self._clone_from
-        return None
+        return getattr(self, '_clone_from', None)
+
+    @clone_from.setter
+    def clone_from(self, value):
+        self._clone_from = value
 
     @property
     def is_meetup_request(self):
@@ -398,15 +409,18 @@ class EventCreateView(TemplateView):
             or is_meetup_event(self.clone_from)
         )
 
-    def dispatch(self, request, *args, **kwargs):
-        is_series = request.GET.get('series') == '1' or request.POST.get('has_subevents') == 'on'
-        if is_series and not is_event_series_creation_enabled(request):
-            raise PermissionDenied(_('Event series creation is currently disabled.'))
+    def check_meetup_permissions(self, request):
         if self.is_meetup_request:
             if not is_meetup_creation_enabled(request):
                 raise PermissionDenied(_('Meetup creation is currently disabled.'))
             if not self.get_create_organizer_queryset().exists():
                 raise PermissionDenied(_('You do not have permission to create meetup events.'))
+
+    def dispatch(self, request, *args, **kwargs):
+        is_series = request.GET.get('series') == '1' or request.POST.get('has_subevents') == 'on'
+        if is_series and not is_event_series_creation_enabled(request):
+            raise PermissionDenied(_('Event series creation is currently disabled.'))
+        self.check_meetup_permissions(request)
         return super().dispatch(request, *args, **kwargs)
 
     def get_foundation_form(self):
@@ -532,7 +546,7 @@ class EventCreateView(TemplateView):
         legacy_data = request.session.get(self.legacy_session_key, {})
         foundation_post = legacy_data.get('foundation')
         if not foundation_post:
-            return redirect(request.path)
+            return redirect_to_local_url(request.path)
 
         foundation_form = EventWizardFoundationForm(
             data=foundation_post,
@@ -558,7 +572,16 @@ class EventCreateView(TemplateView):
         if step == 'copy':
             basics_post = legacy_data.get('basics')
             if not basics_post:
-                return redirect(request.path)
+                return redirect_to_local_url(request.path)
+            copy_from_event = request.POST.get('copy-copy_from_event')
+            if copy_from_event:
+                try:
+                    self.clone_from = self.get_clone_queryset().get(pk=copy_from_event)
+                except Event.DoesNotExist:
+                    self.clone_from = None
+            else:
+                self.clone_from = None
+            self.check_meetup_permissions(request)
             basics_form_class = MeetupEventWizardBasicsForm if self.is_meetup_request else EventWizardBasicsForm
             basics_form = basics_form_class(
                 data=basics_post,
@@ -573,12 +596,6 @@ class EventCreateView(TemplateView):
                 is_video_creation=foundation_form.cleaned_data.get('is_video_creation', True),
                 restrict_locale_choices=False,
             )
-            copy_from_event = request.POST.get('copy-copy_from_event')
-            if copy_from_event:
-                try:
-                    self._clone_from = self.get_clone_queryset().get(pk=copy_from_event)
-                except Event.DoesNotExist:
-                    self._clone_from = None
             if basics_form.is_valid():
                 request.session.pop(self.legacy_session_key, None)
                 return self.create_event(foundation_form, basics_form)
@@ -586,7 +603,7 @@ class EventCreateView(TemplateView):
                 self.get_context_data(foundation_form=foundation_form, basics_form=basics_form)
             )
 
-        return redirect(request.path)
+        return redirect_to_local_url(request.path)
 
     @staticmethod
     def serialize_post_data(post_data):
@@ -618,25 +635,24 @@ class EventCreateView(TemplateView):
             global_default_plugins = GlobalPluginConfig.get_default_enabled_modules()
 
             ticketing_plugins = [
-                'eventyay.plugins.banktransfer',
                 'eventyay.plugins.manualpayment',
             ]
 
             installed_apps = {app.name for app in apps.get_app_configs()}
 
-            for plugin_name in ['eventyay_stripe', 'eventyay_paypal']:
-                if plugin_name in installed_apps:
-                    ticketing_plugins.append(plugin_name)
+            if 'eventyay_stripe' in installed_apps:
+                ticketing_plugins.append('eventyay_stripe')
 
             all_plugins = list(dict.fromkeys(default_plugins + global_default_plugins + ticketing_plugins))
             globally_disabled = GlobalPluginConfig.get_disabled_modules()
-            all_plugins = [m for m in all_plugins if m not in globally_disabled]
+            all_plugins = [m for m in all_plugins if m not in globally_disabled and m not in settings.EVENTYAY_PLUGINS_EXCLUDE]
             event.plugins = ','.join(all_plugins)
 
             event.has_subevents = foundation_data['has_subevents']
             event.is_video_creation = final_is_video_creation
-            event.testmode = False
-            event.private_testmode = False
+            # Defensive safeguard: ensure newly created draft events initialize
+            # in an unpublished state before any clone data copying or provisioning.
+            event.reset_publishing_and_testmode_state()
             basics_form.save()
             if self.clone_from:
                 event.clone_from(self.clone_from, new_secrets=True)
@@ -708,6 +724,7 @@ class EventCreateView(TemplateView):
                     payment_stripe_secret_key=basics_data.get('payment_stripe_secret_key', ''),
                     payment_stripe_merchant_country=basics_data.get('payment_stripe_merchant_country', ''),
                     is_private=is_private,
+                    is_clone=bool(self.clone_from),
                 )
 
         return redirect(
@@ -786,6 +803,18 @@ class EventUpdate(
         context['is_video_enabled'] = is_video_enabled(self.object)
         context['is_meetup_event'] = is_meetup_event(self.object)
         context['is_talk_event_created'] = False
+        can_anonymize_ticketing = (
+            is_event_core_team_member(self.request.user, self.object)
+            or self.request.user.has_active_staff_session(self.request.session.session_key)
+        )
+        context['can_anonymize_ticketing'] = can_anonymize_ticketing
+        if can_anonymize_ticketing:
+            with scope(event=self.object):
+                context['ticketing_anonymization_run'] = EventAnonymizationRun.objects.filter(
+                    event=self.object
+                ).first()
+        else:
+            context['ticketing_anonymization_run'] = None
         from eventyay.base.gmail.models import GmailOAuthCredential
 
         context['gmail_migration_pending'] = not GmailOAuthCredential.is_table_available()
@@ -893,6 +922,9 @@ class EventUpdate(
                 user=self.request.user,
                 data={k: self.request.event.settings.get(k) for k in self.sform.changed_data},
             )
+            if 'announcements_enabled' in self.sform.changed_data:
+                # Connected video clients read live_features.announcements from their config.
+                send_to_event_after_commit(self.request.event.pk, {'type': 'event.update'})
 
         has_updates = any(
             (
@@ -1031,7 +1063,7 @@ class EventUpdate(
                 return self.form_invalid(form)
         else:
             messages.warning(self.request, _("You haven't made any changes."))
-            return HttpResponseRedirect(self.request.path)
+            return redirect_to_local_url(self.request.path)
 
     @staticmethod
     def reset_timezone(zone, dt):
@@ -1180,7 +1212,7 @@ class EventLive(TemplateView):
                     self.request,
                     _('Please resolve the billing information before publishing the event.'),
                 )
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
             with transaction.atomic():
                 event.live = True
                 event.save()
@@ -1194,13 +1226,13 @@ class EventLive(TemplateView):
                     self.request,
                     _('You cannot unpublish the event while tickets are published. Please switch ticketing to private test mode first.'),
                 )
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
             if event.talks_published:
                 messages.error(
                     self.request,
                     _('You cannot unpublish the event while talks are published. Please switch talks to private test mode first.'),
                 )
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
 
             with transaction.atomic():
                 event.live = False
@@ -1215,7 +1247,7 @@ class EventLive(TemplateView):
             mode = request.POST.get('ticketing_mode')
             if not ticketing_ready:
                 messages.error(self.request, _('Please set up ticketing before changing ticket modes.'))
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
             with transaction.atomic():
                 previous_testmode = event.testmode
                 previous_private = event.private_testmode
@@ -1228,7 +1260,7 @@ class EventLive(TemplateView):
                 elif mode == 'public_test':
                     if not event.live:
                         messages.error(self.request, _('Publish the event before testing tickets publicly.'))
-                        return redirect(self.request.path)
+                        return redirect_to_local_url(self.request.path)
                     event.tickets_published = True
                     event.settings.private_testmode_tickets = False
                     event.private_testmode = event.settings.get('private_testmode_talks', False, as_type=bool)
@@ -1237,10 +1269,10 @@ class EventLive(TemplateView):
                 elif mode == 'public_sales':
                     if not event.live:
                         messages.error(self.request, _('Publish the event before publishing tickets.'))
-                        return redirect(self.request.path)
+                        return redirect_to_local_url(self.request.path)
                     if ticket_issues:
                         messages.error(self.request, _('Please resolve the ticketing issues before publishing tickets.'))
-                        return redirect(self.request.path)
+                        return redirect_to_local_url(self.request.path)
 
                     if event.testmode and self.request.POST.get('delete_test_orders') == 'yes':
                         try:
@@ -1256,7 +1288,7 @@ class EventLive(TemplateView):
                                     'created by plug-ins) do not allow it.'
                                 ),
                             )
-                            return redirect(self.request.path)
+                            return redirect_to_local_url(self.request.path)
 
                     event.tickets_published = True
                     event.settings.private_testmode_tickets = False
@@ -1267,7 +1299,7 @@ class EventLive(TemplateView):
                     messages.success(self.request, _('Tickets are now publicly sold.'))
                 else:
                     messages.error(self.request, _('Unknown ticketing mode.'))
-                    return redirect(self.request.path)
+                    return redirect_to_local_url(self.request.path)
                 event.save()
                 if previous_testmode != event.testmode:
                     self.request.event.log_action(
@@ -1295,7 +1327,7 @@ class EventLive(TemplateView):
                 elif mode == 'public':
                     if not event.live:
                         messages.error(self.request, _('Publish the event before publishing talks.'))
-                        return redirect(self.request.path)
+                        return redirect_to_local_url(self.request.path)
                     event.talks_published = True
                     event.settings.private_testmode_talks = False
                     event.settings.talks_testmode = False
@@ -1303,7 +1335,7 @@ class EventLive(TemplateView):
                     messages.success(self.request, _('Talk pages are now published.'))
                 else:
                     messages.error(self.request, _('Unknown talk mode.'))
-                    return redirect(self.request.path)
+                    return redirect_to_local_url(self.request.path)
                 event.save()
                 if previous_private != event.private_testmode:
                     self.request.event.log_action(
@@ -1315,12 +1347,12 @@ class EventLive(TemplateView):
         elif request.POST.get('toggle_video_visibility') is not None:
             if not is_video_enabled(event):
                 messages.error(self.request, _('Please configure video settings before changing visibility.'))
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
             current_setting = event.settings.get('venueless_show_public_link', False)
             new_setting = not current_setting
             if new_setting and not event.live:
                 messages.error(self.request, _('Publish the event before enabling public video link.'))
-                return redirect(self.request.path)
+                return redirect_to_local_url(self.request.path)
             event.settings.set('venueless_show_public_link', new_setting)
             if new_setting:
                 messages.success(self.request, _('Video link is now visible on public pages.'))
@@ -1614,8 +1646,9 @@ class EventCloneView(EventSettingsViewMixin, EventPermissionRequiredMixin, FormV
             new_event.plugins = old_event.plugins
         new_event.has_subevents = old_event.has_subevents
         new_event.is_video_creation = old_event.is_video_creation
-        new_event.testmode = False
-        new_event.private_testmode = False
+        # Defensive safeguard: ensure clone starts in an unpublished draft state
+        # before copy_data_from enforces model-level clone state.
+        new_event.reset_publishing_and_testmode_state()
         
         new_event.timezone = form.cleaned_data['timezone']
         new_event.locale = form.cleaned_data['locale']

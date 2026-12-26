@@ -163,6 +163,41 @@ class SpeakerRole(models.Model):
         return f'SpeakerRole(submission={self.submission.code}, speaker={self.user})'
 
 
+def load_speaker_event_names(event, user_ids) -> dict:
+    """Map user ids to their speaker name for ``event``, in one query.
+
+    Users without an event name are left out. Removed profiles map to a
+    placeholder, so callers never fall back to the account name for them.
+    When several profiles exist for one user, the newest row wins. A newest
+    row with no name is left out.
+    """
+    user_ids = list(user_ids)
+    if not user_ids:
+        return {}
+    from .profile import REMOVED_SPEAKER_NAME, SpeakerProfile
+
+    with scope(event=event):
+        rows = (
+            SpeakerProfile.objects.filter(event=event, user_id__in=user_ids)
+            .order_by('pk')
+            .values_list('user_id', 'display_name', 'removed_at')
+        )
+        # The last row for a user is the newest. A blank newest name is omitted
+        # so callers fall back to the account name instead of an older profile.
+        # The removed-speaker label stays lazy until the mail is rendered in
+        # the recipient's language.
+        newest = {}
+        for user_id, display_name, removed_at in rows:
+            newest[user_id] = (display_name, removed_at)
+        names = {}
+        for user_id, (display_name, removed_at) in newest.items():
+            if removed_at:
+                names[user_id] = REMOVED_SPEAKER_NAME
+            elif isinstance(display_name, str) and display_name.strip():
+                names[user_id] = display_name.strip()
+        return names
+
+
 class Submission(GenerateCode, PretalxModel):
     """Submissions are, next to :class:`~pretalx.event.models.event.Event`, the
     central model in pretalx.
@@ -520,20 +555,25 @@ class Submission(GenerateCode, PretalxModel):
         valid_next_states = SubmissionStates.valid_next_states.get(self.state, [])
 
         if self.state == new_state:
-            self.pending_state = None
-            self.save(update_fields=['state', 'pending_state'])
-            self.update_talk_slots()
+            with transaction.atomic():
+                self.pending_state = None
+                self.save(update_fields=['state', 'pending_state'])
+                self.update_talk_slots()
             return
         if force or new_state in valid_next_states:
             old_state = self.state
             self.state = new_state
             self.pending_state = None
-            update_fields = ['state', 'pending_state']
+            # State changes must move ``updated`` so schedule polling
+            # (``filter_updated``) can see a newly accepted session.
+            self.updated = now()
+            update_fields = ['state', 'pending_state', 'updated']
             if new_state in SubmissionStates.terminal_states:
                 self.is_featured = False
                 update_fields.append('is_featured')
-            self.save(update_fields=update_fields)
-            self.update_talk_slots()
+            with transaction.atomic():
+                self.save(update_fields=update_fields)
+                self.update_talk_slots()
             submission_state_change.send_robust(
                 self.event,
                 submission=self,
@@ -600,7 +640,8 @@ class Submission(GenerateCode, PretalxModel):
                     schedule=self.event.wip_schedule,
                 )
         TalkSlot.objects.filter(submission=self, schedule=self.event.wip_schedule).update(
-            is_visible=self.state == SubmissionStates.CONFIRMED
+            is_visible=self.state == SubmissionStates.CONFIRMED,
+            updated=now(),
         )
 
     update_talk_slots.alters_data = True
@@ -637,41 +678,17 @@ class Submission(GenerateCode, PretalxModel):
             template.text = template_text
             template.save()
         if self.event.mail_settings['mail_on_new_submission']:
-            admin_emails = list(
-                filter(None, (
-                    self.event.teams.filter(can_change_event_settings=True)
-                    .values_list('members__email', flat=True)
-                    .distinct()
-                ))
+            orga_mails = self.event.create_orga_notice_mails(
+                MailTemplateRoles.NEW_SUBMISSION_INTERNAL,
+                context_kwargs={
+                    'user': person,
+                    'submission': self,
+                },
+                submission=self,
+                extra_context={'orga_url': self.orga_urls.base.full()},
             )
-            admin_emails = [e for e in admin_emails if e and e.strip()]
-            if not admin_emails:
-                fallback_source = (
-                    self.event.settings.get('mail_reply_to')
-                    or self.event.organizer.settings.get('contact_mail')
-                    or self.event.settings.mail_from
-                )
-                if fallback_source:
-                    raw_fallback = next(
-                        (a.strip() for a in fallback_source.split(',') if a.strip()),
-                        None,
-                    )
-                    if raw_fallback:
-                        admin_emails = [raw_fallback]
-
-            for admin_email in admin_emails:
-                self.event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION_INTERNAL).to_mail(
-                    user=admin_email,
-                    event=self.event,
-                    context_kwargs={
-                        'user': person,
-                        'submission': self,
-                    },
-                    context={'orga_url': self.orga_urls.base.full()},
-                    skip_queue=True,
-                    commit=False,
-                    locale=self.event.locale,
-                )
+            if orga_mails:
+                self.event.deliver_orga_mails(orga_mails)
 
     def make_submitted(
         self,
@@ -938,10 +955,67 @@ class Submission(GenerateCode, PretalxModel):
             return []
         return self.current_slots
 
-    @cached_property
+    @property
+    def speaker_event_names(self) -> dict:
+        """Each speaker's name for this event, keyed by user id.
+
+        Speakers without an event name are left out. Removed profiles map to
+        a placeholder. A bulk send can preload the map; otherwise one query
+        is cached on this submission.
+        """
+        # Local import: mail context is loaded with the mail models.
+        from eventyay.mail.context import current_preloaded_speaker_names
+
+        preloaded = current_preloaded_speaker_names()
+        if preloaded is not None:
+            # Keep this beside the instance cache. A mail preload must not
+            # replace the map the schedule export stored for later pages.
+            token = id(preloaded)
+            cached_view = self.__dict__.get('_preloaded_speaker_name_view')
+            if cached_view is None or cached_view[0] != token:
+                speaker_ids = [speaker.pk for speaker in self.speakers.all()]
+                filtered = {pk: preloaded[pk] for pk in speaker_ids if pk in preloaded}
+                cached_view = (token, filtered)
+                self.__dict__['_preloaded_speaker_name_view'] = cached_view
+            return cached_view[1]
+        # Schedule export seeds this cache for the whole grid. The previous
+        # cached_property stored the same map under ``speaker_event_names``.
+        cached = self.__dict__.get('_speaker_event_name_cache')
+        if cached is None and isinstance(self.__dict__.get('speaker_event_names'), dict):
+            cached = self.__dict__['speaker_event_names']
+        if cached is None:
+            speaker_ids = [speaker.pk for speaker in self.speakers.all()]
+            cached = load_speaker_event_names(self.event, speaker_ids)
+            self.__dict__['_speaker_event_name_cache'] = cached
+        return cached
+
+    def speaker_event_name(self, speaker, *, account_fallback=True) -> str:
+        """The speaker's name for this event.
+
+        Falls back to the account's display name, or with
+        ``account_fallback=False`` to the account name only, never the email.
+        """
+        # Local import: mail context is loaded with the mail models.
+        from eventyay.mail.context import current_preloaded_speaker_names
+
+        preloaded = current_preloaded_speaker_names()
+        if preloaded is not None:
+            name = preloaded.get(speaker.pk)
+        else:
+            name = self.speaker_event_names.get(speaker.pk)
+        if name is not None:
+            return name
+        return speaker.get_display_name() if account_fallback else (speaker.fullname or '')
+
+    @property
     def display_speaker_names(self):
-        """Helper method for a consistent speaker name display."""
-        return ', '.join(speaker.get_display_name() for speaker in self.speakers.all())
+        """Helper method for a consistent speaker name display.
+
+        Uses each speaker's name for this event, falling back to the account name.
+        The removed-speaker label is translated when this string is built.
+        """
+        names = (self.speaker_event_name(speaker) for speaker in self.speakers.all())
+        return ', '.join(str(name) for name in names if name)
 
     @property
     def display_title(self):
@@ -1130,39 +1204,56 @@ class Submission(GenerateCode, PretalxModel):
 
         from .auth import User
         from .mail import MailTemplateRoles
-        from .profile import SpeakerProfile
+        from .profile import SpeakerProfile, give_account_first_name
         from .speaker_invitation import SpeakerInvitation
 
         user_created = False
         context = {}
-        try:
-            speaker = User.objects.get(email__iexact=email)
-            if not speaker.profiles.filter(event=self.event).exists():
-                SpeakerProfile.objects.create(user=speaker, event=self.event)
-            normalized_name = name.strip() if name else ""
-            if normalized_name and speaker.fullname != normalized_name:
-                speaker.fullname = normalized_name
-                speaker.save(update_fields=['fullname'])
-        except User.DoesNotExist:
-            speaker = create_user(email=email, name=name, event=self.event)
-            user_created = True
-            context['invitation_link'] = build_absolute_uri(
-                'cfp:event.new_recover',
-                kwargs={
-                    'organizer': self.event.organizer.slug,
-                    'event': self.event.slug,
-                    'token': speaker.pw_reset_token,
-                },
-            )
+        with transaction.atomic(), scope(event=self.event):
+            try:
+                # Lock User before SpeakerProfile (same order as delete_event_profile)
+                # so a submission link never commits without an event profile.
+                speaker = User.objects.select_for_update().get(email__iexact=email)
+                profiles = list(
+                    SpeakerProfile.objects.select_for_update()
+                    .filter(user=speaker, event=self.event)
+                    .order_by('-pk')
+                )
+                if not profiles:
+                    profile = SpeakerProfile.objects.create(user=speaker, event=self.event)
+                    is_removed = False
+                else:
+                    profile = profiles[0]
+                    is_removed = any(p.removed_at is not None for p in profiles)
+                normalized_name = name.strip() if name else ""
+                if normalized_name and not is_removed:
+                    # The organizer's name for this speaker applies to this event only.
+                    if profile.display_name != normalized_name:
+                        profile.display_name = normalized_name
+                        profile.save(update_fields=['display_name'])
+                    # An account without a name takes its first one from here.
+                    give_account_first_name(speaker, normalized_name)
+            except User.DoesNotExist:
+                speaker = create_user(email=email, name=name, event=self.event)
+                user_created = True
+                is_removed = False
+                profile = SpeakerProfile.objects.get(user=speaker, event=self.event)
+                context['invitation_link'] = build_absolute_uri(
+                    'cfp:event.new_recover',
+                    kwargs={
+                        'organizer': self.event.organizer.slug,
+                        'event': self.event.slug,
+                        'token': speaker.pw_reset_token,
+                    },
+                )
 
-        if biography and not is_empty_rich_text(biography):
-            profile = SpeakerProfile.objects.get(user=speaker, event=self.event)
-            if is_empty_rich_text(profile.biography):
-                profile.biography = biography
-                profile.save(update_fields=['biography'])
+            if biography and not is_empty_rich_text(biography) and not is_removed:
+                if is_empty_rich_text(profile.biography):
+                    profile.biography = biography
+                    profile.save(update_fields=['biography'])
 
-        self.speakers.add(speaker)
-        self.log_action('eventyay.submission.speakers.add', person=user, orga=True)
+            self.speakers.add(speaker)
+            self.log_action('eventyay.submission.speakers.add', person=user, orga=True)
         context['user'] = speaker
         template = self.event.get_mail_template(
             MailTemplateRoles.EXISTING_SPEAKER_INVITE if not user_created else MailTemplateRoles.NEW_SPEAKER_INVITE
@@ -1227,12 +1318,13 @@ class Submission(GenerateCode, PretalxModel):
         if not _from:
             raise ValueError('Please enter a sender for this invitation.')
 
-        subject = phrases.cfp.invite_subject.format(speaker=_from.get_display_name())
+        speaker_name = load_speaker_event_names(self.event, [_from.pk]).get(_from.pk) or _from.get_display_name()
+        subject = phrases.cfp.invite_subject.format(speaker=speaker_name)
         text = phrases.cfp.invite_text.format(
             event=self.event.name,
             title=self.title,
             url=self.urls.accept_invitation.full(),
-            speaker=_from.get_display_name(),
+            speaker=speaker_name,
         )
 
         address = (to or '').strip().lower()
@@ -1344,10 +1436,19 @@ def invalidate_schedule_cache_on_submission_change(sender, instance, **kwargs):
     if not event_id:
         return
 
+    should_bump = False
     with scope(event=instance.event):
-        if not TalkSlot.objects.filter(
+        on_released_schedule = TalkSlot.objects.filter(
             submission_id=instance.pk,
             schedule__version__isnull=False,
-        ).exists():
-            return
-    bump_schedule_cache_version_on_commit(event_id)
+        ).exists()
+        if on_released_schedule:
+            should_bump = True
+        elif instance.event.get_feature_flag('show_accepted_publicly'):
+            # Public coming-soon pages read unscheduled accepted sessions.
+            # A state change also drops a session that just left an accepted state.
+            update_fields = kwargs.get('update_fields')
+            state_changed = update_fields is None or 'state' in update_fields
+            should_bump = instance.state in SubmissionStates.accepted_states or state_changed
+    if should_bump:
+        bump_schedule_cache_version_on_commit(event_id)

@@ -40,7 +40,6 @@ EXPECTED_CORE_RECEIVERS = frozenset({
     'eventyay.common.signals.process_scheduled_emails',
     'eventyay.event.services.clean_cached_files',
     'eventyay.event.services.periodic_event_services',
-    'eventyay.person.tasks.refetch_gravatars',
     'eventyay.person.tasks.run_update_check',
 })
 

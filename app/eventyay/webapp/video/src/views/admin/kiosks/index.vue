@@ -2,10 +2,14 @@
 .c-admin-kiosk
 	.ui-page-header
 		h2 {{ $t('Kiosks') }}
+		organiser-module-nav
 		.actions
 			bunt-link-button.btn-create(:to="{name: 'admin:kiosks:new'}") {{ $t('Create a new kiosk') }}
 			bunt-input.search(name="search", :placeholder="$t('Search kiosks')", icon="search", v-model="search")
-	.kiosks-list
+	.error(v-if="loadError")
+		span {{ $t('Failed to load kiosks.') }}
+		bunt-button(@click="loadKiosks") {{ $t('Retry') }}
+	.kiosks-list(v-else-if="kiosks")
 		.header
 			.name {{ $t('Name') }}
 			.room {{ $t('Room') }}
@@ -16,21 +20,25 @@
 					.name {{ kiosk.profile.display_name }}
 					.room {{ roomsLookup[kiosk.profile.room_id] ? roomsLookup[kiosk.profile.room_id].name : '' }}
 				.actions-col
-					a.open-link(:href="getKioskLoginUrl(kiosk)", target="_blank", rel="noopener", :title="$t('Open kiosk in new tab')", @click.stop)
+					a.open-link(v-if="kiosk.token", :href="getKioskLoginUrl(kiosk)", target="_blank", rel="noopener", :title="$t('Open kiosk in new tab')", @click.stop)
 						i.mdi.mdi-open-in-new
-		bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script>
-import { mapGetters } from 'vuex'
+import { mapGetters, mapState } from 'vuex'
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminKiosks',
+	components: { OrganiserModuleNav },
 	data() {
 		return {
 			kiosks: null,
-			search: ''
+			search: '',
+			loadError: false,
+			_unwatchConnected: null,
+			_isUnmounted: false
 		}
 	},
 	computed: {
@@ -42,10 +50,46 @@ export default {
 		}
 	},
 	async created() {
-		this.kiosks = (await api.call('user.list', {type: 'kiosk'})).results
+		await this.loadKiosks()
+		if (!this.kiosks && !this.loadError) {
+			this.watchConnectedForLoad()
+		}
+	},
+	beforeUnmount() {
+		this._isUnmounted = true
+		this.clearConnectedWatcher()
 	},
 	methods: {
+		clearConnectedWatcher() {
+			if (!this._unwatchConnected) return
+			this._unwatchConnected()
+			this._unwatchConnected = null
+		},
+		watchConnectedForLoad() {
+			if (this._unwatchConnected || this._isUnmounted) return
+			this._unwatchConnected = this.$store.watch(
+				state => state.connected,
+				(connected) => {
+					if (connected && !this.kiosks && !this.loadError) {
+						this.loadKiosks()
+					}
+				}
+			)
+		},
+		async loadKiosks() {
+			if (this._isUnmounted) return
+			this.loadError = false
+			try {
+				this.kiosks = (await api.call('user.list', {type: 'kiosk'})).results
+				this.clearConnectedWatcher()
+			} catch (error) {
+				if (this._isUnmounted) return
+				console.error('Failed to load kiosks', error)
+				this.loadError = true
+			}
+		},
 		getKioskLoginUrl(kiosk) {
+			if (!kiosk?.token) return ''
 			return `${window.location.origin}/login/${kiosk.token}`
 		}
 	}
@@ -61,18 +105,8 @@ export default {
 	background-color: $clr-white
 	.ui-page-header
 		.actions
-			display: flex
-			align-items: center
-			gap: 8px
-			margin-left: auto
 			.btn-create
 				themed-button-primary()
-		.search
-			input-style(size: compact)
-			padding: 0
-			margin: 0
-			flex: none
-			background-color: $clr-white
 	.kiosks-list
 		flex-table()
 		.kiosk

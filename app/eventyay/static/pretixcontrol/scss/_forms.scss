@@ -38,12 +38,28 @@ td > .form-group > .checkbox {
   width: 100%;
 }
 
-[data-formset] .form-group:not([data-formset-form-deleted]):last-of-type [data-formset-move-down-button],
-[data-formset] .form-group:not([data-formset-form-deleted]):first-of-type [data-formset-move-up-button] {
-  cursor: not-allowed;
-  pointer-events: none; // Future-proof disabling of clicks
-  @include opacity(.65);
-  @include box-shadow(none);
+[data-dnd-url] {
+  .panel-heading, .tax-rule-line {
+    position: relative;
+    padding-inline-start: 42px;
+
+    > .dragsort-handle {
+      position: absolute;
+      inset-inline-start: 8px;
+      top: 10px;
+    }
+  }
+
+  .reorder-placeholder {
+    outline: 2px dashed $brand-primary;
+    outline-offset: -2px;
+    background: lighten($brand-primary, 43%);
+    opacity: .55;
+  }
+
+  &[aria-busy] .dragsort-handle {
+    cursor: progress;
+  }
 }
 
 div[data-formset-body], div[data-formset-form], div[data-nested-formset-form], div[data-nested-formset-body] {
@@ -341,9 +357,28 @@ div.mail-preview {
   padding-bottom: 7px;
 }
 .reldatetime {
+  .reldatetime-controls {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    max-width: 100%;
+  }
+  .reldatetime-inline-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px 8px;
+  }
+  .reldatetime-text {
+    white-space: nowrap;
+  }
   input[type=text], select {
     display: inline-block;
     max-width: 200px;
+  }
+  input.timepickerfield {
+    width: 110px;
+    max-width: 110px;
   }
   input[type=number] {
     display: inline-block;
@@ -385,7 +420,6 @@ input[type=number].short {
     }
   }
   .leaflet-container {
-    height: 200px;
     margin: 0;
   }
 }

@@ -1,6 +1,8 @@
+from django.db.models import Q
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.functional import cached_property
+from django.utils.timezone import now
 from django.views.generic import TemplateView
 
 from eventyay.base.models import CachedFile
@@ -13,7 +15,8 @@ class DownloadView(TemplateView):
     @cached_property
     def object(self) -> CachedFile:
         try:
-            o = get_object_or_404(CachedFile, id=self.kwargs['id'], web_download=True)
+            available = CachedFile.objects.filter(Q(expires__isnull=True) | Q(expires__gt=now()))
+            o = get_object_or_404(available, id=self.kwargs['id'], web_download=True)
             if o.session_key:
                 if o.session_key != self.request.session.session_key:
                     raise Http404()
@@ -26,7 +29,7 @@ class DownloadView(TemplateView):
             return HttpResponse('1' if self.object.file else '0')
         elif self.object.file:
             resp = ChunkBasedFileResponse(self.object.file.file, content_type=self.object.type)
-            resp['Content-Disposition'] = 'attachment; filename="{}"'.format(self.object.filename)
+            resp['Content-Disposition'] = f'attachment; filename="{self.object.filename}"'
             return resp
         else:
             return super().get(request, *args, **kwargs)

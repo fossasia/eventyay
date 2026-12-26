@@ -6,7 +6,7 @@
 			p.subtitle {{ $t('Configure the streams and fallback player for this stage.') }}
 		.header-actions
 			.btn-add-scheduled-group
-				bunt-button.btn-add-scheduled(@click="addScheduledStream")
+				bunt-button.btn-add-scheduled(:disabled="loading", @click="addScheduledStream")
 					i.mdi.mdi-plus(aria-hidden="true")
 					span {{ $t('Add scheduled streams') }}
 				.info-tooltip-wrapper(
@@ -17,10 +17,7 @@
 				)
 					i.mdi.mdi-information-outline(aria-hidden="true")
 
-	.loading-container(v-if="loading")
-		bunt-progress-circular(size="large")
-
-	.streams-container(v-else)
+	.streams-container(v-if="!loading")
 		.streams-list
 			.stream-card(
 				v-for="(stream, index) in streams"
@@ -29,7 +26,6 @@
 			)
 				.stream-card-header
 					.header-left
-						span.drag-handle(v-if="streams.length > 1", :title="$t('Drag to reorder')") :::
 						span.stream-title {{ $t('Stream') }} {{ index + 1 }}
 					button.btn-delete-stream(
 						v-if="streams.length > 1 || isScheduledMode"
@@ -156,7 +152,7 @@
 							:subtitle="$t('Add multi-language audio or video interpretation channels specifically for this stream.')"
 							:entries="stream.config.language_streams"
 							:roomId="roomId"
-							:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId }, hash: '#room-' + roomId }"
+							:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId } }"
 							:translationModelSetup="interpretationConfig.interpreter === 'voxbento' ? !!interpretationConfig.translation_model : true"
 							:fallbackEntries="pluginLanguageStreamEntries"
 							:interpreter="interpretationConfig.interpreter"
@@ -171,10 +167,6 @@
 				i.mdi.mdi-plus(aria-hidden="true")
 				span {{ $t('Add scheduled streams') }}
 
-		.tool-section(v-if="!creating && showPluginLanguageStreams && syncStatus === 'loading'")
-			.tool-section-header
-				h3 {{ $t('Caption settings') }}
-			bunt-progress-circular(size="small")
 
 		.tool-section(v-if="!creating && showPluginLanguageStreams && syncStatus === 'error'")
 			.tool-section-header
@@ -215,12 +207,7 @@
 
 		.interpretation-plugin-language-streams(v-if="showPluginLanguageStreams && isInterpretationFeatureAvailable")
 			template(v-if="interpretationConfig.room_enabled && (interpretationConfig.interpreter === 'voxbento' || interpretationConfig.interpreter === 'manual')")
-				.tool-section.interpretation-channels-loading(v-if="isLanguageStreamsLoading")
-					.tool-section-header
-						h3 {{ isScheduledMode ? $t('Default interpretation channels (room fallback)') : $t('Interpretation channels') }}
-						p.subtitle {{ $t('Add multi-language audio or video interpretation channels for attendees.') }}
-					bunt-progress-circular(size="small")
-				.tool-section.interpretation-channels-error(v-else-if="isLanguageStreamsError")
+				.tool-section.interpretation-channels-error(v-if="isLanguageStreamsError")
 					.tool-section-header
 						h3 {{ isScheduledMode ? $t('Default interpretation channels (room fallback)') : $t('Interpretation channels') }}
 						p.subtitle {{ $t('Live translations and transcripts are provided by the eventyay-interpretation plugin.') }}
@@ -234,7 +221,7 @@
 					:subtitle="isScheduledMode ? $t('These channels will be used whenever a stream schedule does not define its own specific interpretation channels.') : ''"
 					:entries="pluginLanguageStreamEntries"
 					:roomId="roomId"
-					:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId }, hash: '#room-' + roomId }"
+					:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId } }"
 					:translationModelSetup="interpretationConfig.interpreter === 'voxbento' ? !!interpretationConfig.translation_model : true"
 					:fallbackEntries="pluginLanguageStreamEntries"
 					:interpreter="interpretationConfig.interpreter"
@@ -1282,10 +1269,6 @@ export default defineComponent({
 				display: flex
 				align-items: center
 				gap: 8px
-				.drag-handle
-					color: $clr-grey-400
-					font-size: 18px
-					cursor: grab
 				.stream-title
 					font-size: 15px
 					font-weight: 600
@@ -1635,8 +1618,6 @@ export default defineComponent({
 	
 	.interpretation-plugin-language-streams
 		margin-top: 24px
-		padding-top: 16px
-		border-top: 1px solid $clr-grey-300
 		
 		.new-room-hint
 			font-size: 13px
@@ -1670,7 +1651,7 @@ export default defineComponent({
 			gap: 10px
 			.btn-danger
 				themed-button-primary()
-				background-color: $clr-danger !important
+				background-color: $clr-danger
 			.btn-cancel
 				themed-button-secondary()
 

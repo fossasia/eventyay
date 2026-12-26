@@ -16,13 +16,15 @@
 	.questions(v-if="questions && module.config.active", :class="{'can-vote': hasPermission('room:question.vote')}", v-scrollbar.y="")
 		.empty-placeholder(v-if="sortedQuestions.length === 0") {{ $t('No questions yet, why not ask one?') }}
 		question(v-for="question of sortedQuestions", :question="question", :key="question.id")
+	connection-lost-prompt(v-if="showInputConnectionLost", inline)
 </template>
 <script>
 import { mapState, mapGetters } from 'vuex'
 import Question from './Question'
+import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
 
 export default {
-	components: { Question },
+	components: { Question, ConnectionLostPrompt },
 	props: {
 		module: {
 			type: Object,
@@ -39,10 +41,15 @@ export default {
 		return {
 			question: '',
 			showAskingForm: false,
-			hasLoaded: false
+			hasLoaded: false,
+			questionQueued: false
 		}
 	},
 	computed: {
+		...mapState(['connected', 'offlineInput']),
+		showInputConnectionLost() {
+			return Boolean(this.offlineInput?.pendingRun)
+		},
 		...mapState('question', ['questions']),
 		...mapGetters(['hasPermission']),
 		sortedQuestions() {
@@ -63,6 +70,13 @@ export default {
 		}
 	},
 	watch: {
+		'offlineInput.pendingRun'(pending, was) {
+			if (was && !pending && this.questionQueued) {
+				this.question = ''
+				this.showAskingForm = false
+				this.questionQueued = false
+			}
+		},
 		sortedQuestions() {
 			// HACK suppress firing event on `question.list`
 			if (this.hasLoaded) {
@@ -74,9 +88,14 @@ export default {
 	},
 	methods: {
 		async submitQuestion() {
-			await this.$store.dispatch('question/submitQuestion', this.question) // TODO error handling
+			const sent = await this.$store.dispatch('question/submitQuestion', this.question)
+			if (!sent) {
+				this.questionQueued = true
+				return
+			}
 			this.question = ''
 			this.showAskingForm = false
+			this.questionQueued = false
 		}
 	}
 }
@@ -85,6 +104,7 @@ export default {
 .c-questions
 	display: flex
 	flex-direction: column
+	position: relative
 	min-height: 0
 	flex: auto
 	.deactivated

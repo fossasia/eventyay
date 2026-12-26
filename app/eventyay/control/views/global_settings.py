@@ -1,24 +1,27 @@
 import json
 import logging
 import secrets
-import smtplib
 
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.mail import EmailMessage
+from django.core.paginator import Paginator
 from django.core.validators import validate_email
 from django.db import IntegrityError, OperationalError, ProgrammingError
 from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, reverse
 from django.urls import NoReverseMatch, reverse_lazy
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.generic import DeleteView, FormView, RedirectView, TemplateView
+from i18nfield.strings import LazyI18nString
 from python_http_client.exceptions import HTTPError
 
 from eventyay.api.models import OAuthApplication
 from eventyay.base.email import CustomSMTPBackend, SendGridEmail
+from eventyay.base.gmail.errors import GmailDailyLimitError, GmailPermanentError, GmailTemporaryError
 from eventyay.base.models import Event, GlobalPluginConfig, LogEntry, Organizer, OrderPayment, OrderRefund
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.plugins import get_all_plugins
@@ -28,17 +31,27 @@ from eventyay.base.services.turnstile import test_turnstile_connection
 from eventyay.base.services.update_check import check_result_table, update_check
 from eventyay.base.models.privacy import ThirdPartyService, enabled_consent_categories
 from eventyay.base.settings import GlobalSettingsObject
+from eventyay.common.branding import (
+    PLATFORM_NAME_SETTING,
+    coerce_platform_name_storage,
+    get_platform_branding_for_request,
+)
 from eventyay.common.sanitizers import sanitize_rich_text
 from eventyay.control.forms.global_settings import (
+    PLATFORM_NAME_LOCALES_SETTING,
     GlobalSettingsForm,
     GlobalTicketingSettingsForm,
     SSOConfigForm,
     PrivacySettingsForm,
+    get_platform_name_locales,
 )
 from eventyay.control.permissions import (
     AdministratorPermissionRequiredMixin,
     StaffMemberRequiredMixin,
 )
+
+from eventyay.control.views import PaginationMixin
+from eventyay.control.views.anonymization import get_anonymization_runs, ticketing_retention_url
 
 
 logger = logging.getLogger(__name__)
@@ -66,6 +79,8 @@ class GlobalSettingsView(AdministratorPermissionRequiredMixin, FormView):
             return redirect(reverse('eventyay_admin:admin.global.ticketing') + '#tab-payment-gateways')
         if tab in ('cart',):
             return redirect(reverse('eventyay_admin:admin.global.ticketing') + '#tab-cart')
+        if tab in ('platform_info', 'platform-info', 'branding'):
+            return redirect(reverse('eventyay_admin:admin.global.settings') + '#tab-platform-info')
         if tab in ('meta_data', 'metadata', 'meta-data'):
             return redirect(reverse('eventyay_admin:admin.global.settings') + '#tab-meta-data')
         if tab in ('update_check', 'update', 'update-check'):
@@ -94,13 +109,20 @@ class GlobalSettingsView(AdministratorPermissionRequiredMixin, FormView):
         context['test_turnstile_feedback'] = self.request.session.pop('admin_test_turnstile_feedback', None)
         context['business_settings_url'] = business_settings_url()
         context['gs'] = GlobalSettingsObject()
+        context['platform_branding'] = get_platform_branding_for_request(self.request)
         context['gs'].settings.set('update_check_ack', True)
         context['tbl'] = check_result_table()
         return context
 
     def form_valid(self, form):
         form.save()
-        messages.success(self.request, _('Your changes have been saved.'))
+        if getattr(form, 'failed_image_uploads', None):
+            messages.error(
+                self.request,
+                _('Some settings were saved, but the uploaded image could not be stored. The previous image was kept.'),
+            )
+        else:
+            messages.success(self.request, _('Your changes have been saved.'))
         return super().form_valid(form)
 
     def form_invalid(self, form):
@@ -111,9 +133,59 @@ class GlobalSettingsView(AdministratorPermissionRequiredMixin, FormView):
         return reverse('eventyay_admin:admin.global.settings')
 
 
-class GlobalTicketingSettingsView(AdministratorPermissionRequiredMixin, FormView):
+class PlatformBrandingLocaleRemoveView(AdministratorPermissionRequiredMixin, View):
+    """Remove a language from platform_name and platform_name_locales (mirrors PagesLocaleRemoveView)."""
+
+    def post(self, request, *args, **kwargs):
+        locale = (request.POST.get('locale') or '').strip().lower()
+        valid_codes = {code.lower(): code for code, _name in settings.LANGUAGES}
+        fallback_url = reverse('eventyay_admin:admin.global.settings') + '#tab-platform-info'
+        if not locale or locale not in valid_codes:
+            messages.error(request, _('Invalid language code.'))
+            return redirect(fallback_url)
+
+        canonical_locale = valid_codes[locale]
+        gs = GlobalSettingsObject().settings
+        locales = get_platform_name_locales(gs)
+
+        if canonical_locale not in locales:
+            messages.warning(request, _('That language is not currently active.'))
+            return redirect(fallback_url)
+
+        if len(locales) <= 1:
+            messages.error(request, _('You must keep at least one language.'))
+            return redirect(fallback_url)
+
+        data = coerce_platform_name_storage(gs.get(PLATFORM_NAME_SETTING))
+        if isinstance(data, dict) and canonical_locale in data:
+            del data[canonical_locale]
+            gs.set(PLATFORM_NAME_SETTING, LazyI18nString(data))
+
+        locales = [code for code in locales if code != canonical_locale]
+        gs.set(PLATFORM_NAME_LOCALES_SETTING, locales)
+
+        messages.success(request, _('Language removed from platform name.'))
+
+        referer = request.POST.get('next') or request.META.get('HTTP_REFERER') or ''
+        if referer and url_has_allowed_host_and_scheme(
+            referer, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+        ):
+            return redirect(referer)
+        return redirect(fallback_url)
+
+
+class GlobalTicketingSettingsView(AdministratorPermissionRequiredMixin, PaginationMixin, FormView):
     template_name = 'pretixcontrol/admin/ticketing_settings.html'
     form_class = GlobalTicketingSettingsForm
+
+    paginate_by = PaginationMixin.DEFAULT_PAGINATION
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        paginator = Paginator(get_anonymization_runs(), context['page_size'])
+        page = paginator.get_page(self.request.GET.get('page'))
+        context.update(runs=page.object_list, page_obj=page, is_paginated=paginator.num_pages > 1)
+        return context
 
     def form_valid(self, form):
         form.save()
@@ -130,7 +202,7 @@ class GlobalTicketingSettingsView(AdministratorPermissionRequiredMixin, FormView
 
 class TicketingRetentionRedirectView(AdministratorPermissionRequiredMixin, RedirectView):
     def get_redirect_url(self, *args, **kwargs):
-        return reverse('eventyay_admin:admin.global.ticketing') + '#tab-data-retention'
+        return ticketing_retention_url()
 
 
 class LegacyBusinessSettingsRedirectView(AdministratorPermissionRequiredMixin, RedirectView):
@@ -219,6 +291,15 @@ class DeleteOAuthApplicationView(AdministratorPermissionRequiredMixin, DeleteVie
 
 class MessageView(AdministratorPermissionRequiredMixin, TemplateView):
     template_name = 'pretixcontrol/global_message.html'
+
+
+def log_gmail_test_failure(error: GmailTemporaryError | GmailDailyLimitError | GmailPermanentError) -> None:
+    # Gmail exception messages can include the raw HTTP response.
+    response = getattr(error.__cause__, 'resp', None)
+    logger.warning(
+        'Admin Gmail test failed (%s, HTTP status=%s)',
+        type(error).__name__, getattr(response, 'status', None),
+    )
 
 
 class GlobalSettingsTestEmailView(AdministratorPermissionRequiredMixin, View):
@@ -376,48 +457,28 @@ class GlobalSettingsTestEmailView(AdministratorPermissionRequiredMixin, View):
                     'Please verify these fields and try again.'
                 ),
             )
-        except HTTPError as e:
+        except HTTPError:
             log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='test_failed', backend='sendgrid')
             logger.exception('Admin SendGrid test failed')
-            return self._respond(
-                request,
-                'error',
-                _('SendGrid test email failed to connect or send. HTTP Error: %(err)s') % {'err': e},
-            )
-        except ImportError as e:
+            return self._respond(request, 'error', _('SendGrid test email failed to connect or send.'))
+        except ImportError:
             log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='gmail_missing_deps', backend='gmail')
             logger.exception('Admin Gmail test failed because dependencies are missing')
-            return self._respond(request, 'error', str(e))
-        except Exception as e:
-            from eventyay.base.gmail.errors import (
-                GmailDailyLimitError,
-                GmailPermanentError,
-                GmailRateLimitError,
-                GmailTemporaryError,
+            return self._respond(request, 'error', _('The Gmail test could not run because dependencies are missing.'))
+        except GmailTemporaryError as exc:
+            log_gmail_test_failure(exc)
+            return self._respond(
+                request,
+                'warning',
+                _('Gmail test email is temporarily delayed. Please try again later.'),
             )
-
-            if isinstance(e, (GmailRateLimitError, GmailTemporaryError)):
-                return self._respond(
-                    request,
-                    'warning',
-                    _('Gmail test email is temporarily delayed because of rate limits: %(err)s') % {'err': e},
-                )
-            elif isinstance(e, (GmailDailyLimitError, GmailPermanentError)):
-                return self._respond(
-                    request,
-                    'error',
-                    _('Gmail test email could not be sent: %(err)s') % {'err': e},
-                )
-            elif isinstance(e, (smtplib.SMTPException, OSError)):
-                log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='test_failed', backend='smtp')
-                logger.exception('Admin SMTP test failed')
-                return self._respond(
-                    request,
-                    'error',
-                    _('Test email failed to connect or send: %(err)s') % {'err': e},
-                )
-            else:
-                raise
+        except (GmailDailyLimitError, GmailPermanentError) as exc:
+            log_gmail_test_failure(exc)
+            return self._respond(request, 'error', _('Gmail test email could not be sent.'))
+        except OSError:
+            log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='test_failed', backend='smtp')
+            logger.exception('Admin SMTP test failed')
+            return self._respond(request, 'error', _('Test email failed to connect or send.'))
 
         recipients_str = ', '.join(recipients)
         logger.info('Admin test email sent to %d recipient(s)', len(recipients))

@@ -107,12 +107,13 @@ class SendGridEmail:
         # attachment.content_id = "Balance Sheet"
         return attachment
 
-    def send_messages(self, emails):
+    def send_messages(self, emails: Iterable[EmailMessage]) -> int:
+        sent_count = 0
         for email in emails:
             html_content = None
             plain_text_content = None
             try:
-                message_context = email.message().as_bytes(linesep='\r\n')
+                message_context = email.message().as_bytes()
                 msg = BytesParser(policy=policy.default).parsebytes(message_context)
                 for part in msg.walk():
                     content_type = part.get_content_type()
@@ -146,7 +147,10 @@ class SendGridEmail:
                 attachments.append(self.build_attachment(attachment))
 
             message.attachment = attachments
-            sg.send(message)
+            response = sg.send(message)
+            if 200 <= response.status_code < 300:
+                sent_count += 1
+        return sent_count
 
 
 class CustomSMTPBackend(EmailBackend):
@@ -503,7 +507,7 @@ def get_email_context(**kwargs):
 
 
 def _placeholder_payment(order, payment):
-    if not payment:
+    if not payment or not payment.payment_provider:
         return None
     if 'payment' in inspect.signature(payment.payment_provider.order_pending_mail_render).parameters:
         return str(payment.payment_provider.order_pending_mail_render(order, payment))

@@ -1,12 +1,15 @@
-import string
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from django.dispatch import receiver
 from django.template.defaultfilters import date as _date
 from django.utils.timezone import now
+from django.utils.translation import get_language, override
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import override
 
 from eventyay.helpers.formats.variants import get_notification_date_format
+from eventyay.helpers.placeholders import find_malformed_placeholders, find_placeholder_names
+from eventyay.mail.signals import talk_register_mail_placeholders
 from eventyay.schedule.notifications import (
     get_current_notifications,
     get_full_notifications,
@@ -14,11 +17,12 @@ from eventyay.schedule.notifications import (
 )
 
 from .placeholders import SimpleFunctionalMailTextPlaceholder
-from eventyay.mail.signals import talk_register_mail_placeholders
 
 
 def get_mail_context(**kwargs):
-    event = kwargs['event']
+    event = kwargs.get('event')
+    if event is None:
+        kwargs.pop('event', None)
     if 'submission' in kwargs and 'slot' not in kwargs:
         slot = kwargs['submission'].slot
         if slot and slot.start and slot.room:
@@ -45,10 +49,14 @@ def get_available_placeholders(event, kwargs):
 
 
 def get_used_placeholders(text):
+    """Return the placeholder names in a string, i18n string or dict of translations.
+
+    Braces that are not a ``{placeholder}`` slot are plain text, see ``escape_stray_braces()``.
+    """
     if not text:
         return set()
     if isinstance(text, str):
-        return {element[1].replace('\\_', '_') for element in string.Formatter().parse(text) if element[1]}
+        return set(find_placeholder_names(text))
     if getattr(text, 'data', None):
         return get_used_placeholders(text.data)
     if isinstance(text, dict):
@@ -63,6 +71,22 @@ def get_invalid_placeholders(text, valid_placeholders):
     return get_used_placeholders(text) - set(valid_placeholders)
 
 
+def get_malformed_placeholders(text, valid_placeholders):
+    """Mistyped placeholders such as ``{ event_name }`` that would otherwise be sent as plain text."""
+    if not text:
+        return []
+    if isinstance(text, str):
+        malformed = find_malformed_placeholders(text, set(valid_placeholders))
+    elif getattr(text, 'data', None):
+        return get_malformed_placeholders(text.data, valid_placeholders)
+    elif isinstance(text, dict):
+        malformed = [token for lang in text.values() for token in get_malformed_placeholders(lang, valid_placeholders)]
+    else:
+        return []
+    # The same typo repeated in the text or in several languages is reported once.
+    return list(dict.fromkeys(malformed))
+
+
 def get_all_reviews(submission):
     reviews = submission.reviews.all().filter(text__isnull=False)
     if not reviews:
@@ -71,6 +95,77 @@ def get_all_reviews(submission):
     if not texts:
         return ''
     return '\n\n--------------\n\n'.join(texts)
+
+
+def account_name(user) -> str:
+    """Account name for mail, never None and never blank whitespace.
+
+    A blank ``fullname`` falls back to ``get_display_name()``. A real user
+    whose display name is that same whitespace then falls back to ``str(user)``,
+    which is the email or another account identity.
+    """
+    fullname = getattr(user, 'fullname', None)
+    if isinstance(fullname, str) and fullname.strip():
+        return fullname.strip()
+    get_display_name = getattr(user, 'get_display_name', None)
+    if callable(get_display_name):
+        display = get_display_name() or ''
+        if isinstance(display, str) and display.strip():
+            return display.strip()
+    rendered = str(user).strip() if user is not None else ''
+    if not rendered or rendered.lower() == 'none':
+        return ''
+    if isinstance(fullname, str) and rendered == fullname.strip():
+        return ''
+    return rendered
+
+
+def current_preloaded_speaker_names():
+    """Event-name map for the bulk send in progress, or ``None``."""
+    return _preloaded_speaker_names.get()
+
+
+_preloaded_speaker_names: ContextVar[dict | None] = ContextVar('preloaded_speaker_names', default=None)
+
+
+@contextmanager
+def preloaded_speaker_names(names):
+    """Reuse one event-name lookup while several mails are rendered."""
+    token = _preloaded_speaker_names.set(names)
+    try:
+        yield
+    finally:
+        _preloaded_speaker_names.reset(token)
+
+
+def speaker_names_for(event, users):
+    """Load event speaker names for a bulk send, in one query."""
+    from eventyay.base.models.submission import load_speaker_event_names
+
+    user_ids = []
+    for user in users:
+        if isinstance(user, int):
+            user_ids.append(user)
+            continue
+        pk = getattr(user, 'pk', None)
+        if pk is not None:
+            user_ids.append(pk)
+    return load_speaker_event_names(event, user_ids)
+
+
+def get_recipient_name(user, event) -> str:
+    if event is None:
+        return account_name(user)
+
+    preloaded = _preloaded_speaker_names.get()
+    if preloaded is not None:
+        return preloaded.get(getattr(user, 'pk', None)) or account_name(user)
+
+    # Local import: the submission models are loaded with the mail models.
+    from eventyay.base.models.submission import load_speaker_event_names
+
+    event_names = load_speaker_event_names(event, [user.pk])
+    return event_names.get(user.pk) or account_name(user)
 
 
 def placeholder_aliases(identifiers, args, func, sample, explanation=None):
@@ -93,7 +188,7 @@ def placeholder_aliases(identifiers, args, func, sample, explanation=None):
 
 @receiver(talk_register_mail_placeholders, dispatch_uid='pretalx_register_base_placeholders')
 def base_placeholders(sender, **kwargs):
-    with override(sender.locale):
+    with override(sender.locale if sender is not None else get_language()):
         date_format = get_notification_date_format()
         time = _date(now().replace(hour=9, minute=0), date_format)
         time2 = _date(now().replace(hour=11, minute=0), date_format)
@@ -268,7 +363,7 @@ def base_placeholders(sender, **kwargs):
         SimpleFunctionalMailTextPlaceholder(
             'name',
             ['user'],
-            lambda user: user.fullname,
+            lambda user: get_recipient_name(user, sender),
             _('Jane Doe'),
             _('The addressed user’s full name'),
         ),

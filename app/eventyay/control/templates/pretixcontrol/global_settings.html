@@ -6,12 +6,14 @@
 
 {% block custom_header %}
     <link rel="stylesheet" type="text/css" href="{% static 'orga/css/_flags.css' %}" />
+    <link rel="stylesheet" type="text/css" href="{% static 'control/css/admin-pages-language-switcher.css' %}" />
+    <script defer src="{% static 'control/js/admin-pages-language-switcher.js' %}"></script>
     <script type="text/javascript" src="{% static 'move-email-elements/moveEmailElements.js' %}"></script>
     <script type="text/javascript"
             src="{% static 'control/js/global-settings-pages.js' %}"
             data-business-redirect-url="{{ business_settings_url }}"
             data-ticketing-redirect-url="{% url 'eventyay_admin:admin.global.ticketing' %}"></script>
-    <script type="text/javascript" src="{% static 'control/js/admin-test-email.js' %}"></script>
+    <script type="module" src="{% static 'control/js/admin-test-email.js' %}"></script>
     <script type="text/javascript" src="{% static 'control/js/admin-test-turnstile.js' %}"></script>
 {% endblock %}
 
@@ -22,9 +24,61 @@
         {% bootstrap_form_errors form %}
         <div class="tabbed-form">
             {% for group_key, group_label, field_names in form.field_groups %}
-                <fieldset id="tab-{{ group_key }}">
+                <fieldset id="tab-{{ group_key }}"{% if group_key == "platform-info" %} data-language-switcher-scope{% endif %}>
                     <legend>{{ group_label }}</legend>
-                    {% if group_key == "meta-data" %}
+                    {% if group_key == "platform-info" %}
+                        <p class="help-block">
+                            {% translate "Customize the platform name and icon displayed in the navigation bar across all components." %}
+                        </p>
+                        <div class="page-language-switcher"
+                             data-page-language-switcher
+                             data-locales-field="platform_name_locales"
+                             data-remove-url="{% url 'eventyay_admin:admin.global.settings.platform_locale.remove' %}"
+                             data-remove-confirm="{% translate 'Remove {name} from platform name? This cannot be undone.' %}">
+                            <span class="page-language-switcher-label">{% trans "Language" %}</span>
+                            <div class="btn-group page-language-pills" role="group" aria-label="{% trans 'Select language' %}">
+                                {% for code, name in form.platform_locale_choices %}
+                                    <button type="button"
+                                            class="btn btn-default btn-sm page-language-pill{% if forloop.first %} active{% endif %}"
+                                            data-locale="{{ code }}">
+                                        <span class="page-language-pill-name">{{ name }}</span>
+                                        <span class="page-language-pill-dot" aria-hidden="true" title="{% trans 'Has content' %}"></span>
+                                    </button>
+                                {% endfor %}
+                            </div>
+                            {% if form.available_platform_locale_choices %}
+                                <select class="form-control input-sm page-language-add" aria-label="{% trans 'Add language' %}">
+                                    <option value="">{% trans "+ Add language" %}</option>
+                                    {% for code, name in form.available_platform_locale_choices %}
+                                        <option value="{{ code }}">{{ name }}</option>
+                                    {% endfor %}
+                                </select>
+                            {% endif %}
+                            {{ form.platform_name_locales }}
+                        </div>
+                        {% bootstrap_field form.platform_name layout='control' %}
+                        <div class='form-group'>
+                            <label class='col-md-3 control-label'>
+                                {% translate 'Current platform icon' %}
+                            </label>
+                            <div class='col-md-9'>
+                                <div class='platform-icon-preview-box'>
+                                    <img src='{{ platform_branding.icon_url }}'
+                                         alt='{{ platform_branding.name }}'
+                                         class='platform-icon-preview-img' />
+                                    <span class='platform-icon-preview-name' dir='auto'>{{ platform_branding.name }}</span>
+                                </div>
+                                <span class='help-block'>
+                                    {% if platform_branding.is_custom_icon %}
+                                        {% translate "Custom platform icon active. Check 'Reset to default icon' below and save to restore the default icon." %}
+                                    {% else %}
+                                        {% translate 'Currently using the default Eventyay icon.' %}
+                                    {% endif %}
+                                </span>
+                            </div>
+                        </div>
+                        {% bootstrap_field form.platform_icon layout='control' %}
+                    {% elif group_key == "meta-data" %}
                         <p class="help-block">
                             {% translate "Configure the default meta data and social sharing settings for the platform." %}
                         </p>
@@ -117,11 +171,14 @@
                                     {% trans "Sends a test email to the entered recipient address or comma-separated recipient addresses to verify the email settings are working." %}
                                 </span>
                                 <div id="admin-test-email-feedback"
-                                     class="{% if test_email_feedback %}alert alert-{% if test_email_feedback.level == 'success' %}success{% else %}danger{% endif %}{% endif %}"
-                                     role="status"
+                                     class="{% if test_email_feedback %}alert alert-dismissible alert-{% if test_email_feedback.level == 'success' %}success{% else %}danger{% endif %}{% endif %}"
+                                     role="{% if test_email_feedback and test_email_feedback.level != 'success' %}alert{% else %}status{% endif %}"
                                      aria-live="polite"
                                      {% if not test_email_feedback %}hidden{% endif %}>
-                                    {% if test_email_feedback %}{{ test_email_feedback.message }}{% endif %}
+                                    <button type="button" class="close" data-close-alert="hide" aria-label="{% trans 'Close' %}">
+                                        <span aria-hidden="true">&times;</span>
+                                    </button>
+                                    <span class="flash-message-text" data-feedback-text>{% if test_email_feedback %}{{ test_email_feedback.message }}{% endif %}</span>
                                 </div>
 
                             </div>
@@ -224,10 +281,15 @@
                                     {% trans "Tests connectivity to Cloudflare Turnstile servers and verifies the secret key." %}
                                 </span>
                                 <div id="admin-test-turnstile-feedback"
-                                     class="{% if test_turnstile_feedback %}alert alert-{% if test_turnstile_feedback.level == 'success' %}success{% else %}danger{% endif %}{% else %}hidden{% endif %}"
-                                     role="status"
+                                     class="{% if test_turnstile_feedback %}alert alert-dismissible alert-{% if test_turnstile_feedback.level == 'success' %}success{% else %}danger{% endif %}{% else %}hidden{% endif %}"
+                                     role="{% if test_turnstile_feedback and test_turnstile_feedback.level != 'success' %}alert{% else %}status{% endif %}"
                                      aria-live="polite">
-                                    {% if test_turnstile_feedback %}{{ test_turnstile_feedback.message }}{% endif %}
+                                    {% if test_turnstile_feedback %}
+                                        <button type="button" class="close" data-dismiss="alert" aria-label="{% trans 'Close' %}">
+                                            <span aria-hidden="true">&times;</span>
+                                        </button>
+                                        <div class="flash-message-text">{{ test_turnstile_feedback.message }}</div>
+                                    {% endif %}
                                 </div>
                             </div>
                         </div>

@@ -6,9 +6,11 @@ from contextlib import suppress
 from csp.decorators import csp_exempt
 from django import forms
 from django.conf import settings
-from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured, PermissionDenied
+from django.core.exceptions import FieldDoesNotExist, FieldError, ImproperlyConfigured, PermissionDenied
+from django.db import transaction
 from django.db.models import Case, CharField, F, Q, Value, When
 from django.db.models.functions import Lower
+from django.db.models.signals import post_save
 from django.http import FileResponse, Http404, HttpRequest, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import translation
@@ -77,51 +79,50 @@ class Sortable:
     Lower() if so.
 
     In the main class, you'll have to call sort_queryset() in get_queryset.
-    In the template, do this:
+    In the template, load `orga_sort` and use `sort_links`:
 
+    {% load i18n orga_sort %}
     <th>
-        {% trans "Title" %}
-        <a href="{% querystring sort='-title' %}"><i class="fa fa-caret-down"></i></a>
-        <a href="{% querystring sort='title' %}"><i class="fa fa-caret-up"></i></a>
+        {% translate "Title" %}
+        {% sort_links 'title' _('title') 'text' %}
     </th>
     """
 
     sortable_fields = []
     secondary_sort = {}
     default_sort_field = None
+    sort_aliases = {}
+
+    def _normalize_sort_key(self, sort_key: str) -> str:
+        if not sort_key or sort_key == 'default':
+            return sort_key
+        prefix = '-' if sort_key.startswith('-') else ''
+        plain_key = sort_key[1:] if prefix else sort_key
+        mapped = self.sort_aliases.get(plain_key, plain_key)
+        return f'{prefix}{mapped}'
 
     @context
     def current_sort(self) -> str:
-        return self.request.GET.get('sort') or ''
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
+        if not sort_key or sort_key == 'default':
+            return ''
+        plain_key = sort_key[1:] if sort_key.startswith('-') else sort_key
+        if plain_key not in self.sortable_fields:
+            return ''
+        return sort_key
 
     def _get_secondary_sort(self, key):
         secondary_sort_config = getattr(self, 'secondary_sort', None) or {}
         return list(secondary_sort_config.get(key, []) or [])
 
-    def _sort_queryset(self, qs, fields):
-        fields = [key for key in fields if key]
-        # If the model does not have a Meta.ordering, we need to add a
-        # final sort key to make sure the sorting is stable.
-        if not qs.model._meta.ordering and 'pk' not in fields and '-pk' not in fields:
-            fields += ['pk']
-        if fields:
-            qs = qs.order_by(*fields)
-        return qs
-
-    def sort_queryset(self, qs):
-        sort_key = self.request.GET.get('sort') or ''
-        if not sort_key or sort_key == 'default':
-            sort_key = getattr(self, 'default_sort_field', None) or ''
-        plain_key = sort_key[1:] if sort_key.startswith('-') else sort_key
-        if plain_key not in self.sortable_fields:
-            return self._sort_queryset(qs, self._get_secondary_sort(''))
-
-        is_text = False
-        is_i18n = False
+    def _get_sort_target_field(self, qs, plain_key):
         target_field = None
         if '__' not in plain_key:
             with suppress(FieldDoesNotExist):
                 target_field = qs.model._meta.get_field(plain_key)
+            if target_field is None and plain_key in qs.query.annotations:
+                with suppress(FieldError):
+                    target_field = qs.query.annotations[plain_key].output_field
         else:
             split_key = plain_key.split('__')
             if len(split_key) == 2:
@@ -130,10 +131,52 @@ class Sortable:
                     rel_model = getattr(rel, 'related_model', None)
                     if rel_model:
                         target_field = rel_model._meta.get_field(split_key[1])
+        return target_field
 
-        if target_field is not None:
-            is_text = isinstance(target_field, CharField)
-            is_i18n = isinstance(target_field, I18nFieldMixin)
+    def _sort_queryset(self, qs, fields):
+        resolved_fields = []
+        annotations = {}
+        for index, key in enumerate(fields):
+            if not key:
+                continue
+            if isinstance(key, str):
+                plain = key[1:] if key.startswith('-') else key
+                target_field = self._get_sort_target_field(qs, plain)
+                if (
+                    target_field is not None
+                    and isinstance(target_field, CharField)
+                    and not isinstance(target_field, I18nFieldMixin)
+                ):
+                    alias = 'key' if index == 0 else f'sort_key_{index}'
+                    annotations[alias] = Lower(plain)
+                    key = f'-{alias}' if key.startswith('-') else alias
+            resolved_fields.append(key)
+        if annotations:
+            qs = qs.annotate(**annotations)
+        # If the model does not have a Meta.ordering, we need to add a
+        # final sort key to make sure the sorting is stable.
+        if not qs.model._meta.ordering and 'pk' not in resolved_fields and '-pk' not in resolved_fields:
+            resolved_fields += ['pk']
+        if resolved_fields:
+            qs = qs.order_by(*resolved_fields)
+        return qs
+
+    def sort_queryset(self, qs):
+        sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
+        if not sort_key or sort_key == 'default':
+            sort_key = getattr(self, 'default_sort_field', None) or ''
+        plain_key = sort_key[1:] if sort_key.startswith('-') else sort_key
+        if plain_key not in self.sortable_fields:
+            default_sort = getattr(self, 'default_sort_field', None) or ''
+            default_plain = default_sort[1:] if default_sort.startswith('-') else default_sort
+            if default_plain and default_plain in self.sortable_fields:
+                sort_key = default_sort
+                plain_key = default_plain
+            else:
+                return self._sort_queryset(qs, self._get_secondary_sort(''))
+
+        target_field = self._get_sort_target_field(qs, plain_key)
+        is_i18n = isinstance(target_field, I18nFieldMixin) if target_field is not None else False
 
         if is_i18n:
             req = getattr(self, 'request', None)
@@ -167,11 +210,6 @@ class Sortable:
                     *self._get_secondary_sort(plain_key),
                 )
             return qs
-        elif is_text:
-            # TODO: this only sorts direct lookups case insensitively
-            # A sorting field like 'speaker__name' will not be found
-            qs = qs.annotate(key=Lower(plain_key))
-            sort_key = '-key' if plain_key != sort_key else 'key'
 
         return self._sort_queryset(qs, [sort_key] + self._get_secondary_sort(plain_key))
 
@@ -536,6 +574,8 @@ class ActionConfirmMixin:
 class OrderActionMixin:
     """Change an ordered model with a POST endpoint to a CRUDView list view."""
 
+    reorder_visible_page = False
+
     extra_actions = {
         'list': {'post': 'order_handler'},
     }
@@ -556,6 +596,31 @@ class OrderActionMixin:
         if order:
             order = order.split(',')
             queryset = self.get_queryset()
+            if self.reorder_visible_page:
+                # Substitute only the visible rows, preserving the order of other pages.
+                current = {str(obj.pk): obj for obj in queryset}
+                submitted = set(order)
+                if len(submitted) != len(order) or not submitted.issubset(current):
+                    raise Http404
+                replacements = iter(order)
+                changed = []
+                for index, pk in enumerate(current):
+                    obj = current[next(replacements)] if pk in submitted else current[pk]
+                    if obj.position != index:
+                        obj.position = index
+                        changed.append(obj)
+                if changed:
+                    with transaction.atomic():
+                        self.model.objects.bulk_update(changed, ['position'])
+                        # bulk_update() skips save() / post_save, which Track and SubmissionType
+                        # rely on to invalidate their cached API catalogs after commit.
+                        post_save.send(
+                            sender=self.model,
+                            instance=changed[0],
+                            created=False,
+                            update_fields={'position'},
+                        )
+                return self.list(request, *args, **kwargs)
             for index, pk in enumerate(order):
                 obj = get_object_or_404(queryset, pk=pk)
                 obj.position = index

@@ -1,5 +1,8 @@
 <template lang="pug">
-.pretalx-schedule(:style="{'--scrollparent-width': scrollParentWidth + 'px', '--schedule-max-width': scheduleMaxWidth + 'px', '--pretalx-sticky-date-offset': '0px'}", :class="isSpeakerView ? ['speaker-view'] : isTalkView ? ['talk-view'] : sessionsMode ? ['sessions-view', 'list-schedule'] : showGrid ? ['grid-schedule'] : ['list-schedule']")
+.pretalx-schedule(:style="{'--scrollparent-width': scrollParentWidth + 'px', '--schedule-max-width': scheduleMaxWidth + 'px', '--pretalx-sticky-date-offset': '0px'}", :class="[isSpeakerView ? 'speaker-view' : isTalkView ? 'talk-view' : sessionsMode ? ['sessions-view', 'list-schedule'] : showGrid ? 'grid-schedule' : 'list-schedule', { 'is-fullscreen': isFullscreen, 'is-printing-fullscreen': isPrintingFullscreen }]")
+	.print-event-title(v-if="resolvedEventName") {{ resolvedEventName }}
+	.print-incomplete-notice(role="status")
+		| {{ $t('Some schedule days were still loading or failed to load, so this printout may be incomplete. Use the Print button in the schedule toolbar to load all days before printing.') }}
 	template(v-if="scheduleUnavailable")
 		.schedule-unavailable
 			.info-message {{ noScheduleMessage }}
@@ -56,12 +59,20 @@
 			@update:shareStarredSessions="updateShareStarredSessions",
 			@resetFilters="onlyFavs = false; resetAllFilters()",
 			@saveTimezone="saveTimezone",
+			:preparePrint="preparePrint",
+			:printReady="printCoverageComplete",
+			:holdIncompletePrint="holdsPrintForCoverage",
 			@toggleSessionsMode="sessionsMode = !sessionsMode",
 			@setTimeDensityMinutes="setTimeDensityMinutes($event)",
+			@fullscreen-change="onFullscreenChange($event)",
+			@print-fullscreen-change="isPrintingFullscreen = $event",
+			@print-state-change="onPrintStateChange($event)",
+			@print-error="onPrintError",
 			@goToNow="goToNow")
-		bunt-progress-circular(v-if="dayLoading", size="huge")
-		grid-schedule-wrapper(ref="scheduleDisplay", v-else-if="showGrid && !sessionsMode",
+		bunt-progress-circular(v-if="dayLoading && !isPrinting", size="huge")
+		grid-schedule-wrapper(ref="scheduleDisplay", v-else-if="showGrid && !sessionsMode && currentDay",
 			:sessions="gridDisplaySessions",
+			:printSessions="printGridSessions",
 			:rooms="rooms",
 			:days="days",
 			:currentDay="currentDay",
@@ -73,8 +84,9 @@
 			:favs="favs",
 			:showFavCount="showPopularityOnSchedule",
 			:onHomeServer="onHomeServer",
-			:disableAutoScroll="disableAutoScroll",
+			:disableAutoScroll="disableAutoScroll || Boolean(schedule?.compact)",
 			:forceScrollDay="forceScrollDay",
+			:pendingGoToNow="pendingGoToNow",
 			:density="'default'",
 			:timeDensityMinutes="timeDensityMinutes",
 			@changeDay="setCurrentDay($event)",
@@ -96,8 +108,9 @@
 			:includeDateSortKey="sortIncludeDate",
 			:includePopularitySortKey="sortIncludePopularity",
 			:onHomeServer="onHomeServer",
-			:disableAutoScroll="disableAutoScroll",
+			:disableAutoScroll="disableAutoScroll || Boolean(schedule?.compact)",
 			:forceScrollDay="forceScrollDay",
+			:pendingGoToNow="pendingGoToNow",
 			:showBreaks="!sessionsMode",
 			:density="'default'",
 			@changeDay="setCurrentDay($event)",
@@ -153,7 +166,7 @@ import FavButton from '~/components/FavButton'
 import Session from '~/components/Session'
 import SessionModal from '~/components/SessionModal'
 import ListPagination from '~/components/ListPagination.vue'
-import { findScrollParent, isDocumentScroller, readScrollOffset, writeScrollOffset, runWithoutSmoothScroll, getLocalizedString, getSessionTime, getSessionTypeLabel, isProperSession, isPopularityFeatureEnabled, isPopularitySortAvailable, isPopularityVisibleOnSchedule, normalizePopularityCount, computeTalkExporters, areScheduleExportsDisabled, resolveScheduleApiBase, talksToScheduleSessions, buildSessionsBySpeaker, talkToSession, sortSessionsByStart, isTalkSchedulePending, visiblePageItems, pageStatusRange, getCsrfToken, loadStarredSharingPreference, updateStarredSharingPreference, fetchWidgetScheduleData, fetchTalkScheduleDetail, mergeCompactScheduleDay, sessionIntersectsDay, serializeScheduleFiltersToUrl, parseScheduleFiltersFromUrl, normalizeLocaleCode, localePrimary, localesMatch } from '~/utils'
+import { findScrollParent, isDocumentScroller, readScrollOffset, writeScrollOffset, runWithoutSmoothScroll, getLocalizedString, getSessionTime, getSessionTypeLabel, isProperSession, isPopularityFeatureEnabled, isPopularitySortAvailable, isPopularityVisibleOnSchedule, normalizePopularityCount, computeTalkExporters, areScheduleExportsDisabled, resolveScheduleApiBase, talksToScheduleSessions, buildSessionsBySpeaker, talkToSession, sortSessionsByStart, isTalkSchedulePending, visiblePageItems, pageStatusRange, getCsrfToken, loadStarredSharingPreference, updateStarredSharingPreference, fetchWidgetScheduleData, fetchTalkScheduleDetail, mergeCompactScheduleDay, sessionIntersectsDay, serializeScheduleFiltersToUrl, parseScheduleFiltersFromUrl, normalizeLocaleCode, localePrimary, localesMatch, shouldAutoScrollSchedule } from '~/utils'
 const SpeakersList = defineAsyncComponent(() => import('~/components/SpeakersList'))
 const FeaturedSpeakers = defineAsyncComponent(() => import('~/components/FeaturedSpeakers'))
 const SpeakerDetail = defineAsyncComponent(() => import('~/components/SpeakerDetail'))
@@ -162,6 +175,7 @@ import { changeScheduleLanguage } from './i18n.js'
 import { getLanguageNativeLabel } from '../../i18n/index.js'
 import { isShiftSchedule, resolveMode } from './teamshifts-adapter'
 import { logOperational } from './operationalLog.js'
+import { isPrintCoverageComplete, scheduleHoldsPrintCoverage, sessionsForPrintGrid } from './schedulePrint'
 
 
 const markdownIt = MarkdownIt({
@@ -174,6 +188,10 @@ export default {
 	components: { FavButton, LinearSchedule, GridScheduleWrapper, Session, SessionModal, ScheduleToolbar, SpeakersList, FeaturedSpeakers, SpeakerDetail, TalkDetail, ListPagination },
 	props: {
 		eventUrl: String,
+		eventName: {
+			type: String,
+			default: ''
+		},
 		locale: String,
 		format: {
 			type: String,
@@ -334,6 +352,8 @@ export default {
 			scheduleError: false,
 			scheduleUnavailable: false,
 			onHomeServer: false,
+			initialAutoScrollDone: false,
+			pendingGoToNow: false,
 			loggedIn: false,
 			_initialized: false,
 			apiUrl: null,
@@ -343,6 +363,9 @@ export default {
 			modalContent: null,
 			scheduleMeta: null,
 			sessionsMode: false,
+			isFullscreen: false,
+			isPrinting: false,
+			isPrintingFullscreen: false,
 			searchQuery: '',
 			featuredPage: 1,
 			featuredTotalCount: 0,
@@ -376,6 +399,16 @@ export default {
 		}
 	},
 	computed: {
+		resolvedEventName () {
+			if (this.eventName) return this.eventName
+			const title = this.schedule?.title
+			if (title) return getLocalizedString(title)
+			if (this.scheduleMeta?.event_name) return this.scheduleMeta.event_name
+			if (typeof document !== 'undefined' && document.title) {
+				return document.title.replace(/\s*-\s*[^-]+$/, '').trim()
+			}
+			return ''
+		},
 		isShiftMode () {
 			return isShiftSchedule(this.schedule)
 		},
@@ -390,8 +423,11 @@ export default {
 			return this.schedule ? Math.min(this.scrollParentWidth, 78 + (this.schedule.rooms?.length || 0) * 365) : this.scrollParentWidth
 		},
 		showGrid () {
-			// Always allow a distinct calendar grid view when not explicitly in list format
-			return this.format !== 'list'
+			// Always allow a distinct calendar grid view when not explicitly in list format,
+			// unless there are no timed days (e.g. only pending accepted sessions).
+			if (this.format === 'list') return false
+			if (this.days && !this.days.length) return false
+			return true
 		},
 		exportsDisabled () {
 			return areScheduleExportsDisabled({
@@ -571,6 +607,25 @@ export default {
 			return !this.showGrid || this.sessionsMode || !!this.searchQuery || this.onlyFavs
 				|| this.hasActiveAttributeFilters || this.recordingFilter !== 'all'
 		},
+		holdsPrintForCoverage () {
+			return scheduleHoldsPrintCoverage(this.schedule, this)
+		},
+		isTodayActive () {
+			if (!this.currentDay || !this.resolvedNow) return false
+			const todayStr = this.resolvedNow.clone().tz(this.currentTimezone).format('YYYY-MM-DD')
+			return this.currentDay === todayStr
+		},
+		shouldAutoScrollToNow () {
+			if (this.initialAutoScrollDone) return false
+			const fragment = this._initialFragment !== undefined ? this._initialFragment : (window.location.hash || '').slice(1)
+			return shouldAutoScrollSchedule({
+				disableAutoScroll: this.disableAutoScroll,
+				fragment,
+				currentDay: this.currentDay,
+				now: this.resolvedNow,
+				timezone: this.currentTimezone,
+			})
+		},
 		scheduleNeedsText () {
 			if (!this.schedule?.compact) return false
 			return !this.showGrid || this.sessionsMode || !!this.searchQuery
@@ -578,10 +633,30 @@ export default {
 		scheduleCoverageComplete () {
 			if (!this.schedule?.compact) return true
 			if (this.schedule.view_timezone !== this.currentTimezone) return false
+			if (!this.schedule.days?.length) return true
 			const targetDay = this.selectedDay || this.currentDay
 			const days = this.scheduleNeedsEveryDay ? this.schedule.days : [targetDay]
 			return !!days?.length && days.every(day => this.loadedScheduleDays[day]
 				&& (!this.scheduleNeedsText || this.textReadyDays[day]))
+		},
+		printCoverageComplete () {
+			return isPrintCoverageComplete({
+				holds: this.holdsPrintForCoverage,
+				schedule: this.schedule,
+				currentTimezone: this.currentTimezone,
+				loadedDays: this.loadedScheduleDays,
+				textReadyDays: this.textReadyDays,
+				needsText: this.scheduleNeedsText,
+			})
+		},
+		printGridSessions () {
+			return sessionsForPrintGrid({
+				holds: this.holdsPrintForCoverage,
+				showGrid: this.showGrid,
+				sessionsMode: this.sessionsMode,
+				complete: this.printCoverageComplete,
+				sessions: this.sessions,
+			})
 		},
 		gridDisplaySessions () {
 			if (!this.sessions) return this.sessions
@@ -811,6 +886,7 @@ export default {
 		this._compactTimezoneGeneration = 0
 		// Gotta get the fragment early, before anything else sneakily modifies it
 		const fragment = window.location.hash.slice(1)
+		this._initialFragment = fragment
 		await changeScheduleLanguage(this.locale)
 		moment.locale(this.locale)
 		this.userTimezone = moment.tz.guess()
@@ -917,18 +993,30 @@ export default {
 			return
 		}
 		this.currentTimezone = this.getSavedTimezone()
+		const resolveCurrentDay = () => {
+			const pool = (this.allDays?.length ? this.allDays : this.days) || []
+			if (pool.length) {
+				const todayStr = this.now.clone().tz(this.currentTimezone).format('YYYY-MM-DD')
+				const todayDay = pool.find(d => d.clone().tz(this.currentTimezone).format('YYYY-MM-DD') === todayStr)
+				return todayDay ? todayStr : pool[0].format('YYYY-MM-DD')
+			}
+			if (Array.isArray(this.schedule?.days) && this.schedule.days.length) {
+				const todayStr = this.now.clone().tz(this.currentTimezone).format('YYYY-MM-DD')
+				const hasToday = this.schedule.days.includes(todayStr)
+				return hasToday ? todayStr : this.schedule.days[0]
+			}
+			return null
+		}
+		const initialDay = resolveCurrentDay()
+		if (initialDay) this.currentDay = initialDay
 		if (this.schedule.compact) {
 			this.noteCompactPayload(this.schedule)
 			if (this.currentTimezone !== this.schedule.view_timezone) {
 				await this.reloadCompactIndex()
 			}
 		}
-		const knownDays = this.allDays || []
-		if (knownDays.length) {
-			const todayStr = this.now.clone().tz(this.currentTimezone).format('YYYY-MM-DD')
-			const todayDay = knownDays.find(d => d.clone().tz(this.currentTimezone).format('YYYY-MM-DD') === todayStr)
-			this.currentDay = todayDay ? todayStr : knownDays[0].format('YYYY-MM-DD')
-		}
+		const finalDay = resolveCurrentDay()
+		if (finalDay) this.currentDay = finalDay
 		this.now = moment.tz(this.currentTimezone)
 		setInterval(() => this.now = moment.tz(this.currentTimezone), 30000)
 		this.featuredPagingReady = this.isFeaturedPage
@@ -1135,17 +1223,30 @@ export default {
 				})
 			})
 		},
-		async syncCompactCoverage () {
+		async syncCompactCoverage ({ throwOnError = false, allDays = false } = {}) {
 			if (!this.schedule?.compact || this.isTalkView || this.isSpeakerView || this.isFeaturedPage) return
-			if (this.scheduleNeedsEveryDay) {
+			if (allDays || this.scheduleNeedsEveryDay) {
 				this.dayLoading = true
+				let loadFailed = false
 				try {
 					await this.ensureAllScheduleDays({ includeText: this.scheduleNeedsText })
 					this.pruneFavsAfterCompactCoverage()
 				} catch (error) {
+					loadFailed = true
 					console.error('Failed to load schedule days', error)
+					if (throwOnError) throw error
 				} finally {
 					this.dayLoading = false
+				}
+				if (loadFailed) return
+				if (!allDays && (this.shouldAutoScrollToNow || (this._pendingGoToNow && this.isTodayActive))) {
+					this.initialAutoScrollDone = true
+					this.$nextTick(async () => {
+						await new Promise(resolve => requestAnimationFrame(resolve))
+						this.$refs.scheduleDisplay?.scrollToNow?.()
+						this.pendingGoToNow = false
+						this._pendingGoToNow = false
+					})
 				}
 				return
 			}
@@ -1173,17 +1274,29 @@ export default {
 				this.$nextTick(async () => {
 					if (!ownsRequest()) return
 					if (navigatingTo && navigatingTo === this.currentDay) this.forceScrollDay++
+					const shouldScroll = this.shouldAutoScrollToNow || (this._pendingGoToNow && this.isTodayActive)
 					// A date click has already moved to that day. Prepending the
 					// previous day here pushes it back under the old room bar.
-					if (!navigatingTo) await this.maybeLoadPreviousGridDay()
+					if (!navigatingTo && !shouldScroll) await this.maybeLoadPreviousGridDay()
 					if (!ownsRequest()) return
 					await this.maybeLoadNextGridDay()
 					if (!ownsRequest()) return
+					if (shouldScroll) {
+						this.initialAutoScrollDone = true
+						const isSmooth = Boolean(this._pendingGoToNow)
+						await this.$nextTick()
+						await new Promise(resolve => requestAnimationFrame(resolve))
+						this.$refs.scheduleDisplay?.scrollToNow?.({ smooth: isSmooth })
+						this.pendingGoToNow = false
+						this._pendingGoToNow = false
+					}
 					if (this._toolbarJumpTimer) window.clearTimeout(this._toolbarJumpTimer)
 					this._toolbarJumpTimer = window.setTimeout(() => this.releaseToolbarJump(navigatingTo), 180)
 				})
 				this.pruneFavsAfterCompactCoverage()
 			} catch (error) {
+				this.pendingGoToNow = false
+				this._pendingGoToNow = false
 				console.error('Failed to load schedule day', requestedDay, error)
 			} finally {
 				if (this._coverageGeneration === generation) this.dayLoading = false
@@ -1485,11 +1598,48 @@ export default {
 			const scroller = this.fullscreenScroller()
 			if (scroller) this.bindScrollParent(scroller)
 			else this.bindScrollParent(this._pageScrollParent || null)
-			this.$nextTick(() => { this.forceScrollDay++ })
+			this.$nextTick(() => {
+				if (scroller && this.isTodayActive && !this.disableAutoScroll) {
+					this.$refs.scheduleDisplay?.scrollToNow?.()
+				} else {
+					this.forceScrollDay++
+				}
+			})
+		},
+		onFullscreenChange (active) {
+			this.isFullscreen = Boolean(active)
+			this.$nextTick(() => this.syncFullscreenScrollParent())
+		},
+		onPrintStateChange (active) {
+			this.isPrinting = Boolean(active)
+			if (!this.isPrinting || !this.holdsPrintForCoverage || this.printCoverageComplete) return
+			this.ensureAllScheduleDays({ includeText: this.scheduleNeedsText }).then(() => {
+				this.pruneFavsAfterCompactCoverage()
+			}).catch(error => {
+				console.error('Failed to load schedule days for printing', error)
+			})
+		},
+		/**
+		 * @throws {Error} when compact schedule days fail to load or coverage stays incomplete
+		 */
+		async preparePrint () {
+			// Propagates errors to ScheduleToolbar.printSchedule(), which aborts printing and surfaces an error.
+			this.isPrinting = true
+			if (this.holdsPrintForCoverage) {
+				await this.syncCompactCoverage({ throwOnError: true, allDays: true })
+				if (!this.printCoverageComplete) {
+					throw new Error('Incomplete compact schedule coverage for printing')
+				}
+			}
+			await this.$nextTick()
+		},
+		onPrintError () {
+			this.pushErrorMessage(this.$t('Could not load all schedule days for printing. Please try again.'))
 		},
 		fullscreenScroller () {
 			const root = this.$el
 			if (!root) return null
+			if (this.isFullscreen) return root
 			const shadow = typeof root.getRootNode === 'function' ? root.getRootNode() : null
 			// The widget is a custom element. document.fullscreenElement is the
 			// shadow host; the schedule root inside the shadow is the scroller.
@@ -1505,12 +1655,13 @@ export default {
 		},
 		setCurrentDay (day) {
 			if (this.selectedDay) return
-			const dayStr = day.format('YYYY-MM-DD')
+			const dayStr = typeof day === 'string' ? day : (day.format ? day.format('YYYY-MM-DD') : String(day))
 			if (this._toolbarDay && dayStr !== this._toolbarDay) return
+			if (this._pendingGoToNow && dayStr !== this._pendingGoToNowDay) return
 			const pool = (this.allDays && this.allDays.length) ? this.allDays : (this.days || [])
-			const matchingDays = pool.filter(d => d.format('YYYY-MM-DD') === dayStr)
+			const matchingDays = pool.filter(d => (typeof d === 'string' ? d : d.format('YYYY-MM-DD')) === dayStr)
 			if (!matchingDays.length) return
-			const nextDay = matchingDays[0].format('YYYY-MM-DD')
+			const nextDay = typeof matchingDays[0] === 'string' ? matchingDays[0] : matchingDays[0].format('YYYY-MM-DD')
 			if (nextDay === this.currentDay) return
 			this._fromScrollDay = true
 			this.currentDay = nextDay
@@ -1538,6 +1689,10 @@ export default {
 			document.documentElement.style.scrollBehavior = ''
 		},
 		selectDay (dayId) {
+			if (dayId !== this._pendingGoToNowDay) {
+				this.pendingGoToNow = false
+				this._pendingGoToNow = false
+			}
 			const isToggleOff = this.selectedDay === dayId
 			if (isToggleOff) {
 				this.selectedDay = null
@@ -1564,9 +1719,34 @@ export default {
 			const today = todayMoment.format('YYYY-MM-DD')
 			const todayExists = this.allDays.some(day => day.format('YYYY-MM-DD') === today)
 			if (!todayExists) return
+			if (this._toolbarDay) {
+				window.clearTimeout(this._toolbarJumpTimer)
+				this.releaseToolbarJump(this._toolbarDay)
+			}
+			if (this.currentDay === today) {
+				this.pendingGoToNow = true
+				this._pendingGoToNow = true
+				this._pendingGoToNowDay = today
+				this.$nextTick(async () => {
+					await new Promise(resolve => requestAnimationFrame(resolve))
+					this.$refs.scheduleDisplay?.scrollToNow?.({ smooth: true })
+					this.pendingGoToNow = false
+					this._pendingGoToNow = false
+				})
+				return
+			}
+			this.pendingGoToNow = true
+			this._pendingGoToNow = true
+			this._pendingGoToNowDay = today
 			this.changeDay(todayMoment)
-			this.$nextTick(() => {
-				this.$refs.scheduleDisplay?.scrollToNow?.()
+			if (this.schedule?.compact && !this.scheduleNeedsEveryDay) {
+				return
+			}
+			this.$nextTick(async () => {
+				await new Promise(resolve => requestAnimationFrame(resolve))
+				this.$refs.scheduleDisplay?.scrollToNow?.({ smooth: true })
+				this.pendingGoToNow = false
+				this._pendingGoToNow = false
 			})
 		},
 		onWindowResize () {
@@ -1969,7 +2149,7 @@ export default {
 		line-height: 1.5
 
 .pretalx-schedule, dialog.pretalx-modal
-	color: rgb(13 15 16)
+	color: var(--color-text, inherit)
 
 :host(:fullscreen)
 	background: #fff
@@ -1983,7 +2163,7 @@ export default {
 	flex-direction: column
 	min-height: 0
 	font-size: 14px
-	--pretalx-clr-text: rgb(13,15,16)
+	--pretalx-clr-text: var(--color-text, rgb(13, 15, 16))
 	fullscreen-root()
 		background: #fff
 		padding: 0 8px
@@ -1997,6 +2177,14 @@ export default {
 		fullscreen-root()
 	&:-webkit-full-screen
 		fullscreen-root()
+	&.is-fullscreen
+		fullscreen-root()
+		position: fixed
+		inset: 0
+		width: 100vw
+		height: 100vh
+		max-width: 100vw
+		z-index: 20000
 	&.grid-schedule
 		overflow-x: clip
 		margin: 0 auto
@@ -2076,61 +2264,5 @@ export default {
 	&:hover .pretalx
 		color: #3aa57c
 
-@media print
-	.pretalx-schedule
-		height: auto !important
-		overflow: visible !important
-		&:fullscreen
-			padding: 0
-		.days
-			position: static !important
-		.error-messages
-			display: none
-	.pretalx-modal
-		display: none !important
-	.c-linear-schedule-session, .break
-		break-inside: avoid
-		page-break-inside: avoid
-		box-shadow: none !important
-		border: 1px solid #ccc !important
-		-webkit-print-color-adjust: exact
-		print-color-adjust: exact
-		color-adjust: exact
-		.time-box
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
-		.info
-			border: 1px solid #ccc !important
-			border-left: none !important
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
-		.session-icons
-			display: none
-	.c-linear-schedule-session
-		.info
-			background: #fff !important
-	.break
-		.info
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
-	.c-grid-schedule
-		overflow: visible !important
-		.timeslice
-			position: static !important
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
-			&.gap::before
-				display: none
-		.c-linear-schedule-session .time-box,
-		.break .time-box
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
-	.powered-by
-		display: none
-
+@import 'styles/schedulePrint.styl'
 </style>

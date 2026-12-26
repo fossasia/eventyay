@@ -95,6 +95,15 @@
                 </div>
             </div>
         </form>
+    {% elif 'can_view_orders' in request.eventpermset %}
+        <div class='btn-toolbar' role='toolbar'>
+            <div class='btn-group' role='group'>
+                <a href='{% eventurl request.event "presale:event.order" order=order.code secret=order.secret %}'
+                        class='btn btn-default' target='_blank'>
+                    {% trans "View order as user" %}
+                </a>
+            </div>
+        </div>
     {% endif %}
     {% if order.is_expired_by_time %}
         <form action="{% url "control:event.order.transition" event=request.event.slug organizer=request.event.organizer.slug code=order.code %}"
@@ -511,7 +520,7 @@
                                                                 <img src="{{ q.answer.backend_file_url }}?token={% answer_token request q.answer %}" alt="{{ q.answer.file_name }}">
                                                             </a>
                                                         {% endif %}
-                                                    {% elif q.type == "M" %}
+                                                    {% elif q.type == 'M' and not q.answer.other_answer %}
                                                         {{ q.answer|rich_text_snippet }}
                                                     {% else %}
                                                         {{ q.answer|linebreaksbr }}
@@ -682,7 +691,7 @@
                                                 {% endif %}
                                             </td>
                                             <td>
-                                                {{ p.payment_provider.verbose_name }}
+                                                {{ p.payment_provider.verbose_name|default:p.provider }}
                                                 {% if p.state == "pending" or p.state == "created" %}
                                                     <a href="{% url "control:event.order.payments.cancel" event=request.event.slug organizer=request.event.organizer.slug code=order.code payment=p.pk %}"
                                                             class="btn btn-delete btn-danger btn-xs" data-toggle="tooltip"
@@ -771,7 +780,7 @@
                                                 <td class="order-datetime" data-datetime="{{ r.execution_date.isoformat }}">{{ r.execution_date|date:"SHORT_DATETIME_FORMAT" }} <span class="text-muted tz-indicator-inline"></span></td>
                                                 <td>{{ r.get_source_display }}</td>
                                                 <td>
-                                                    {{ r.payment_provider.verbose_name }}
+                                                    {{ r.payment_provider.verbose_name|default:r.provider }}
                                                 </td>
                                                 <td>
                                                     {% if r.payment %}
@@ -791,11 +800,13 @@
                                                                 title="{% trans "Cancel transfer" %}">
                                                             <span class="fa fa-times"></span>
                                                         </a>
-                                                        <a href="{% url "control:event.order.refunds.done" event=request.event.slug organizer=request.event.organizer.slug code=order.code refund=r.pk %}"
-                                                                class="btn btn-primary btn-xs" data-toggle="tooltip"
-                                                                title="{% trans "Confirm as done" %}">
-                                                            <span class="fa fa-check"></span>
-                                                        </a>
+                                                        {% if r.can_mark_done_manually %}
+                                                            <a href="{% url "control:event.order.refunds.done" event=request.event.slug organizer=request.event.organizer.slug code=order.code refund=r.pk %}"
+                                                                    class="btn btn-primary btn-xs" data-toggle="tooltip"
+                                                                    title="{% trans "Confirm as done" %}">
+                                                                <span class="fa fa-check"></span>
+                                                            </a>
+                                                        {% endif %}
                                                     {% elif r.state == "external" %}
                                                         <a href="{% url "control:event.order.refunds.cancel" event=request.event.slug organizer=request.event.organizer.slug code=r.order.code refund=r.pk %}?next={{ request.get_full_path|urlencode }}"
                                                                 class="btn btn-default btn-xs" data-toggle="tooltip">

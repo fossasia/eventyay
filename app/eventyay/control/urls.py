@@ -18,9 +18,11 @@ from eventyay.control.views import (
     organizer_views,
     pages,
     pdf,
+    reordering,
     search,
     shredder,
     subevents,
+    ticketing_retention,
     typeahead,
     user,
     users,
@@ -185,6 +187,12 @@ urlpatterns = [
                 url(r'^logs/$', event.EventLog.as_view(), name='event.log'),
                 url(r'^live/$', event.EventLive.as_view(), name='event.live'),
                 url(r'^delete/$', event.EventDelete.as_view(), name='event.delete'),
+                url(r'^anonymize/$', event.EventAnonymize.as_view(), name='event.anonymize'),
+                url(
+                    r'^anonymize/export/$',
+                    event.EventAnonymizationExport.as_view(),
+                    name='event.anonymize.export',
+                ),
                 url(r'^requiredactions/$', event.EventActions.as_view(), name='event.requiredactions'),
                 url(
                     r'^requiredactions/(?P<id>\d+)/discard$',
@@ -194,6 +202,9 @@ urlpatterns = [
                 url(r'^comment/$', event.EventComment.as_view(), name='event.comment'),
                 url(r'^quickstart/$', event.QuickSetupView.as_view(), name='event.quick'),
                 url(r'^settings/$', event.EventUpdate.as_view(), name='event.settings'),
+                url(
+                    r'^settings/data-retention/$', ticketing_retention.EventRetention.as_view(), name='event.retention'
+                ),
                 url(
                     r'^settings/plugins$',
                     RedirectView.as_view(
@@ -237,6 +248,7 @@ urlpatterns = [
                 url(r'^settings/display', event.DisplaySettings.as_view(), name='event.settings.display'),
                 url(r'^settings/tax/$', event.TaxList.as_view(), name='event.settings.tax'),
                 url(r'^settings/tax/(?P<rule>\d+)/$', event.TaxUpdate.as_view(), name='event.settings.tax.edit'),
+                path('settings/tax/<int:rule>/reorder/', reordering.tax_rules, name='event.settings.tax.reorder'),
                 url(r'^settings/tax/add$', event.TaxCreate.as_view(), name='event.settings.tax.add'),
                 url(
                     r'^settings/tax/(?P<rule>\d+)/delete$', event.TaxDelete.as_view(), name='event.settings.tax.delete'
@@ -263,8 +275,19 @@ urlpatterns = [
                 url(r'^products/$', product.ProductList.as_view(), name='event.products'),
                 url(r'^products/add$', product.ProductCreate.as_view(), name='event.products.add'),
                 url(r'^products/(?P<product>\d+)/$', product.ProductUpdateGeneral.as_view(), name='event.product'),
-                url(r'^products/(?P<product>\d+)/up$', product.product_move_up, name='event.products.up'),
-                url(r'^products/(?P<product>\d+)/down$', product.product_move_down, name='event.products.down'),
+                path('products/reorder/<int:category>/', reordering.products, name='event.products.reorder'),
+                path(
+                    'products/<int:product>/variations/reorder/',
+                    reordering.product_rows,
+                    {'kind': 'variations'},
+                    name='event.products.variations.reorder',
+                ),
+                path(
+                    'products/<int:product>/addons/reorder/',
+                    reordering.product_rows,
+                    {'kind': 'addons'},
+                    name='event.products.addons.reorder',
+                ),
                 url(
                     r'^products/(?P<product>\d+)/delete$', product.ProductDelete.as_view(), name='event.products.delete'
                 ),
@@ -282,14 +305,7 @@ urlpatterns = [
                     product.CategoryDelete.as_view(),
                     name='event.products.categories.delete',
                 ),
-                url(
-                    r'^categories/(?P<category>\d+)/up$', product.category_move_up, name='event.products.categories.up'
-                ),
-                url(
-                    r'^categories/(?P<category>\d+)/down$',
-                    product.category_move_down,
-                    name='event.products.categories.down',
-                ),
+                path('categories/reorder/', reordering.categories, name='event.products.categories.reorder'),
                 url(
                     r'^categories/(?P<category>\d+)/$',
                     product.CategoryUpdate.as_view(),
@@ -328,6 +344,11 @@ urlpatterns = [
                     r'^questions/(?P<question>\d+)/change$',
                     product.QuestionUpdate.as_view(),
                     name='event.products.questions.edit',
+                ),
+                path(
+                    'questions/<int:question>/options/reorder/',
+                    reordering.options,
+                    name='event.products.questions.options.reorder',
                 ),
                 path('questions/<int:question>/options/', product.question_options_ajax, name='event.products.questions.options'),
                 url(r'^questions/add$', product.QuestionCreate.as_view(), name='event.products.questions.add'),
@@ -547,6 +568,12 @@ urlpatterns = [
                 url(r'^orders/export/$', orders.ExportView.as_view(), name='event.orders.export'),
                 url(r'^orders/export/do$', orders.ExportDoView.as_view(), name='event.orders.export.do'),
                 url(r'^orders/refunds/$', orders.RefundList.as_view(), name='event.orders.refunds'),
+                url(r'^orders/refunds/bulk/$', orders.OrderBulkRefundView.as_view(), name='event.orders.refunds.bulk'),
+                url(
+                    r'^orders/refunds/bulk/(?P<batch>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/$',
+                    orders.OrderBulkRefundDetailView.as_view(),
+                    name='event.orders.refunds.bulk.detail',
+                ),
                 url(r'^orders/go$', orders.OrderGo.as_view(), name='event.orders.go'),
                 url(r'^orders/bulk-action$', orders.OrderBulkAction.as_view(), name='event.orders.bulk_action'),
                 url(r'^orders/$', orders.OrderList.as_view(), name='event.orders'),

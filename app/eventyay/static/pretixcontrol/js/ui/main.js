@@ -637,7 +637,7 @@ var form_handlers = function (el) {
         $s.select2({
             theme: "bootstrap",
             delay: 100,
-            allowClear: !$s.prop("required"),
+            allowClear: !$s.prop("required") && $s.attr('data-select2-format') !== 'attendee',
             width: '100%',
             language: $("body").attr("data-select2-locale"),
             placeholder: $(this).attr("data-placeholder"),
@@ -656,6 +656,21 @@ var form_handlers = function (el) {
                 if (!res.id) {
                     return res.text;
                 }
+                if ($s.attr('data-select2-format') === 'attendee') {
+                    var result = document.createElement('span');
+                    result.className = 'attendee-result';
+                    var primary = document.createElement('span');
+                    primary.className = 'attendee-result__primary';
+                    primary.textContent = res.attendee_name || res.email || res.text;
+                    var secondary = document.createElement('span');
+                    secondary.className = 'attendee-result__secondary';
+                    var orderLabel = gettext('Order');
+                    secondary.textContent = res.attendee_name
+                        ? res.email + ' · ' + orderLabel + ' ' + res.order_code + ' · ' + res.ticket_type
+                        : gettext('No name') + ' · ' + orderLabel + ' ' + res.order_code + ' · ' + res.ticket_type;
+                    result.append(primary, secondary);
+                    return result;
+                }
                 var $ret = $("<span>").append(
                     $("<span>").addClass("primary").append($("<div>").text(res.text).html())
                 );
@@ -668,6 +683,22 @@ var form_handlers = function (el) {
                 }
                 return $ret;
             },
+            templateSelection: function (res) {
+                if ($s.attr('data-select2-format') !== 'attendee' || !res.id) {
+                    return res.text;
+                }
+                if (!res.order_code && !res.ticket_type) {
+                    return res.text;
+                }
+                var parts = [res.attendee_name || res.email || res.text];
+                if (res.order_code) {
+                    parts.push(res.order_code);
+                }
+                if (res.ticket_type) {
+                    parts.push(res.ticket_type);
+                }
+                return parts.join(' · ');
+            },
         }).on("select2:select", function () {
             // Allow continuing to select
             if ($s.prop("multiple")) {
@@ -676,6 +707,56 @@ var form_handlers = function (el) {
                 }, 50);
             }
         });
+
+        if ($s.attr('data-select2-format') === 'attendee' && $s.prop('multiple')) {
+            var $searchField = $s.next('.select2-container').find('.select2-search__field');
+            var $searchContainer = $searchField.parent();
+            var sizeAttendeeSearch = function () {
+                var selected = $s.val() || [];
+                if (selected.length === 0) {
+                    $searchContainer.css({ flex: '1 0 100%', width: '100%' });
+                } else {
+                    $searchContainer.css({ flex: '1 1 6em', width: 'auto' });
+                }
+
+                if ($searchField.val() === '') {
+                    $searchField[0].style.width = selected.length === 0 ? '100%' : '6em';
+                }
+            };
+
+            $searchField.on('input', sizeAttendeeSearch);
+            $s.on('select2:open select2:close select2:select select2:unselect change', function () {
+                window.requestAnimationFrame(sizeAttendeeSearch);
+            });
+            sizeAttendeeSearch();
+
+            $s.next('.select2-container')[0].addEventListener('keydown', function (event) {
+                if (event.key !== 'Backspace' || event.target !== $searchField[0]) {
+                    return;
+                }
+
+                var selected = $s.val() || [];
+                if (selected.length === 0) {
+                    return;
+                }
+
+                var selectedData = $s.select2('data');
+                var lastSelected = selectedData[selectedData.length - 1];
+                var searchText = $searchField.val();
+                if (searchText !== '' && (!lastSelected || searchText !== lastSelected.text)) {
+                    return;
+                }
+
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                $s.val(selected.slice(0, -1));
+                $searchField.val('');
+                $s.trigger('change');
+                $s[0].dispatchEvent(new Event('change', { bubbles: true }));
+                $searchField[0].dispatchEvent(new Event('input', { bubbles: true }));
+                sizeAttendeeSearch();
+            }, true);
+        }
     });
 
     el.find('[data-model-select2=event]').each(function () {
@@ -863,6 +944,8 @@ $(function () {
             reorderMode: 'animate'
         }
     );
+    document.documentElement.dataset.eventyayFormsetsReady = 'true';
+    document.dispatchEvent(new Event('eventyay:formsets-ready'));
     $("[data-formset]").on("formAdded", "div", function (event) {
         form_handlers($(event.target));
     });
@@ -1058,86 +1141,151 @@ $(function () {
         });
 
         var $form = $toggle.closest("form");
+        var formEl = $form.get(0);
+        var batchActionsEl = $batchSelectActions.get(0);
+        var actionButtonEls = Array.from($actionButtons);
+        var hasPerActionEligibility = actionButtonEls.some(function (btn) {
+            return btn.hasAttribute("data-batch-eligibility-attr");
+        });
         var update = function() {
-             var nrOfChecked = $checkboxes.filter(":checked").length;
-             var allChecked = nrOfChecked == $checkboxes.length;
-             var $checked = $checkboxes.filter(":checked");
-             var eligibilityMode = $batchSelectActions.is("[data-batch-disabled-reason-ineligible]");
-             var nrEligibleChecked = eligibilityMode ? $checked.filter('[data-batch-eligible="true"]').length : nrOfChecked;
-             var nrIneligibleChecked = eligibilityMode ? (nrOfChecked - nrEligibleChecked) : 0;
-             var $actionHint = $batchSelectActions.find("[data-batch-action-hint]");
-            var reasonNone = $batchSelectActions.attr("data-batch-disabled-reason-none");
-            var reasonAllIneligible = $batchSelectActions.attr("data-batch-disabled-reason-ineligible");
-            var reasonPartialSkip = $batchSelectActions.attr("data-batch-partial-skip-notice");
+            var checkboxEls = Array.from($checkboxes);
+            var checkedEls = checkboxEls.filter(function (cb) { return cb.checked; });
+            var nrOfChecked = checkedEls.length;
+            var allChecked = nrOfChecked == checkboxEls.length;
+            var $checked = $checkboxes.filter(":checked");
+            var eligibilityMode = batchActionsEl ? batchActionsEl.hasAttribute("data-batch-disabled-reason-ineligible") : false;
+            var actionHintEl = batchActionsEl ? batchActionsEl.querySelector("[data-batch-action-hint]") : null;
+            var reasonNone = batchActionsEl ? (batchActionsEl.getAttribute("data-batch-disabled-reason-none") || "") : "";
+            var reasonAllIneligible = batchActionsEl ? (batchActionsEl.getAttribute("data-batch-disabled-reason-ineligible") || "") : "";
+            var reasonPartialSkip = batchActionsEl ? (batchActionsEl.getAttribute("data-batch-partial-skip-notice") || "") : "";
             var actionsDisabled = false;
-            var disabledReason = "";
 
             if (!nrOfChecked) countLabels.empty();
             else countLabels.text(" ("+nrOfChecked+")");
 
             if (!allChecked) $selectAll.find("input").prop("checked", false);
 
-            if (!nrOfChecked) {
-                // Nothing selected at all — disable
-                actionsDisabled = true;
-                disabledReason = reasonNone || "";
-            } else if (nrEligibleChecked === 0) {
-                // All selected are ineligible — disable
-                actionsDisabled = true;
-                disabledReason = reasonAllIneligible || "";
-            }
-            // else: at least one eligible order — keep enabled (mixed or all eligible)
-
-            $actionButtons.prop("disabled", actionsDisabled);
-            if (actionsDisabled && disabledReason) {
-                $actionButtons.attr("title", disabledReason);
+            if (hasPerActionEligibility) {
+                var anyActionEnabled = false;
+                var partialSkipMessages = [];
+                actionButtonEls.forEach(function (btn) {
+                    var attr = btn.getAttribute("data-batch-eligibility-attr") || "data-batch-eligible";
+                    var btnEligible = checkedEls.filter(function (cb) {
+                        return cb.getAttribute(attr) === "true";
+                    }).length;
+                    var btnDisabled = !nrOfChecked || btnEligible === 0;
+                    btn.disabled = btnDisabled;
+                    if (btnDisabled) {
+                        var btnReason = !nrOfChecked
+                            ? reasonNone
+                            : (btn.getAttribute("data-batch-disabled-reason-ineligible") || reasonAllIneligible);
+                        if (btnReason) btn.title = btnReason;
+                        else btn.removeAttribute("title");
+                    } else {
+                        anyActionEnabled = true;
+                        btn.removeAttribute("title");
+                        var btnIneligible = nrOfChecked - btnEligible;
+                        var btnPartialNotice = btn.getAttribute("data-batch-partial-skip-notice");
+                        if (btnIneligible > 0 && btnPartialNotice) {
+                            var formattedNotice = btnPartialNotice.replace("{count}", String(btnIneligible));
+                            btn.title = formattedNotice;
+                            if (partialSkipMessages.indexOf(formattedNotice) === -1) {
+                                partialSkipMessages.push(formattedNotice);
+                            }
+                        }
+                    }
+                });
+                actionsDisabled = !nrOfChecked || !anyActionEnabled;
+                if (actionHintEl) {
+                    if (!nrOfChecked) {
+                        actionHintEl.textContent = "";
+                        actionHintEl.hidden = true;
+                    } else if (!anyActionEnabled) {
+                        actionHintEl.textContent = reasonAllIneligible;
+                        actionHintEl.hidden = false;
+                    } else if (partialSkipMessages.length > 0) {
+                        actionHintEl.textContent = partialSkipMessages.join(" ");
+                        actionHintEl.hidden = false;
+                    } else {
+                        actionHintEl.textContent = "";
+                        actionHintEl.hidden = true;
+                    }
+                }
             } else {
-                $actionButtons.removeAttr("title");
-            }
-            if ($actionHint.length) {
+                var nrEligibleChecked = eligibilityMode ? $checked.filter('[data-batch-eligible="true"]').length : nrOfChecked;
+                var nrIneligibleChecked = eligibilityMode ? (nrOfChecked - nrEligibleChecked) : 0;
+                var disabledReason = "";
+
                 if (!nrOfChecked) {
-                    $actionHint.text("").prop("hidden", true);
+                    actionsDisabled = true;
+                    disabledReason = reasonNone;
                 } else if (nrEligibleChecked === 0) {
-                    // All ineligible: show hard error hint
-                    $actionHint.text(reasonAllIneligible || "").prop("hidden", false);
-                } else if (nrIneligibleChecked > 0 && reasonPartialSkip) {
-                    // Mixed: show partial-skip notice
-                    var skipMsg = reasonPartialSkip.replace("{count}", nrIneligibleChecked);
-                    $actionHint.text(skipMsg).prop("hidden", false);
+                    actionsDisabled = true;
+                    disabledReason = reasonAllIneligible;
+                }
+
+                $actionButtons.prop("disabled", actionsDisabled);
+                if (actionsDisabled && disabledReason) {
+                    $actionButtons.attr("title", disabledReason);
                 } else {
-                    $actionHint.text("").prop("hidden", true);
+                    $actionButtons.removeAttr("title");
+                }
+                if (actionHintEl) {
+                    if (!nrOfChecked) {
+                        actionHintEl.textContent = "";
+                        actionHintEl.hidden = true;
+                    } else if (nrEligibleChecked === 0) {
+                        actionHintEl.textContent = reasonAllIneligible;
+                        actionHintEl.hidden = false;
+                    } else if (nrIneligibleChecked > 0 && reasonPartialSkip) {
+                        actionHintEl.textContent = reasonPartialSkip.replace("{count}", String(nrIneligibleChecked));
+                        actionHintEl.hidden = false;
+                    } else {
+                        actionHintEl.textContent = "";
+                        actionHintEl.hidden = true;
+                    }
                 }
             }
+
             $toggle.prop("checked", allChecked).prop("indeterminate", nrOfChecked > 0 && !allChecked);
-            $selectAll.toggleClass("hidden", nrOfChecked !== $checkboxes.length).prop("hidden", nrOfChecked !== $checkboxes.length);
-            
+            $selectAll.toggleClass("hidden", nrOfChecked !== checkboxEls.length).prop("hidden", nrOfChecked !== checkboxEls.length);
             $batchSelectActions.toggleClass("hidden", actionsDisabled);
         }
 
-        if ($batchSelectActions.attr("data-batch-disabled-reason-ineligible") && !$form.data("batch-selection-submit-bound")) {
-            $form.data("batch-selection-submit-bound", true);
-            $form.on("submit", function(ev) {
-                var $batchSelectActions = $(this).find(".batch-select-actions");
-                var $checkboxes = $(this).find("tbody input[type=checkbox]");
-                var reasonNone = $batchSelectActions.attr("data-batch-disabled-reason-none");
-                var $actionHint = $batchSelectActions.find("[data-batch-action-hint]");
-                var nrOfChecked = $checkboxes.filter(":checked").length;
-                var nrEligibleChecked = $checkboxes.filter(":checked").filter('[data-batch-eligible="true"]').length;
+        var hasIneligibleGuard = batchActionsEl ? batchActionsEl.hasAttribute("data-batch-disabled-reason-ineligible") : false;
+        if (formEl && (hasIneligibleGuard || hasPerActionEligibility) && !formEl.hasAttribute("data-batch-selection-submit-bound")) {
+            formEl.setAttribute("data-batch-selection-submit-bound", "1");
+            formEl.addEventListener("submit", function(ev) {
+                var currentBatchActions = formEl.querySelector(".batch-select-actions");
+                var checkedInputs = Array.from(formEl.querySelectorAll("tbody input[type=checkbox]")).filter(function (cb) {
+                    return cb.checked;
+                });
+                var submitReasonNone = currentBatchActions ? (currentBatchActions.getAttribute("data-batch-disabled-reason-none") || "") : "";
+                var currentHint = currentBatchActions ? currentBatchActions.querySelector("[data-batch-action-hint]") : null;
+                var submitterEl = ev.submitter || null;
+                var eligibilityAttr = (submitterEl && submitterEl.getAttribute("data-batch-eligibility-attr")) || "data-batch-eligible";
+                var nrEligibleChecked = checkedInputs.filter(function (cb) {
+                    return cb.getAttribute(eligibilityAttr) === "true";
+                }).length;
 
-                if (!nrOfChecked) {
+                if (checkedInputs.length === 0) {
                     ev.preventDefault();
-                    if ($actionHint.length) {
-                        $actionHint.text(reasonNone || "").prop("hidden", false);
+                    if (currentHint) {
+                        currentHint.textContent = submitReasonNone;
+                        currentHint.hidden = false;
                     }
-                    return false;
+                    return;
                 }
                 if (nrEligibleChecked === 0) {
-                    var reasonAllIneligible = $batchSelectActions.attr("data-batch-disabled-reason-ineligible");
+                    var submitReasonIneligible =
+                        (submitterEl && submitterEl.getAttribute("data-batch-disabled-reason-ineligible")) ||
+                        (currentBatchActions && currentBatchActions.getAttribute("data-batch-disabled-reason-ineligible")) ||
+                        "";
                     ev.preventDefault();
-                    if ($actionHint.length) {
-                        $actionHint.text(reasonAllIneligible || "").prop("hidden", false);
+                    if (currentHint) {
+                        currentHint.textContent = submitReasonIneligible;
+                        currentHint.hidden = false;
                     }
-                    return false;
                 }
             });
         }
@@ -1258,9 +1406,25 @@ $(function () {
 });
 
 $(function () {
-    $('form[method=post]').filter(function () {
+    var $forms = $('form[method=post]').filter(function () {
        return $(this).find("button:not([type=button]), input[type=submit]").length > 0;
-    }).areYouSure( {'message': gettext('You have unsaved changes!')});
+    });
+    $forms.areYouSure({'message': gettext('You have unsaved changes!')});
+
+    // Date pickers, dropdowns, and section toggles still adjust fields after
+    // the first snapshot. Take that settled state as the baseline unless the
+    // organizer has already edited the form.
+    var userEdited = false;
+    $forms.on('input.unsavedBaseline change.unsavedBaseline', function (event) {
+        if (event.originalEvent && event.originalEvent.isTrusted) {
+            userEdited = true;
+        }
+    });
+    window.setTimeout(function () {
+        if (!userEdited) {
+            $forms.trigger('reinitialize.areYouSure');
+        }
+    }, 0);
 
     // Move preview modal to body to avoid z-index and nesting issues
     if ($("#preview-modal").length) {

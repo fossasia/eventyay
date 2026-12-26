@@ -8,11 +8,12 @@
 				:to="{name: 'admin:chat:new'}"
 			) {{ $t('Create a new channel') }}
 			bunt-input.search(name="search", :placeholder="$t('Search channels')", icon="search", v-model="search")
+		organiser-module-nav
 	.error(v-if="error")
 		span {{ $t('Failed to load chat channels.') }}
 		span(v-if="errorCode")  ({{ errorCode }})
 		span(v-if="errorCode === 'protocol.denied'")  {{ $t('You likely lack admin permissions.') }}
-	.rooms-list(v-else)
+	.rooms-list(v-else-if="channels")
 		.header
 			.drag
 			.name {{ $t('Name') }}
@@ -26,19 +27,19 @@
 				:disabled="!!search",
 				v-show="isChannelVisible(room)"
 			)
-		bunt-progress-circular(v-else, size="huge", :page="true")
 </template>
 <script>
 import api from 'lib/api'
 import fuzzysearch from 'lib/fuzzysearch'
 import { isChatManagedRoom, mergeReorderedIds } from 'lib/room-types'
-import { mapGetters } from 'vuex'
+import { mapGetters, mapState } from 'vuex'
 import { SlickList } from 'vue-slicksort'
 import RoomListItem from 'views/admin/rooms/RoomListItem'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminChat',
-	components: { SlickList, RoomListItem },
+	components: { SlickList, RoomListItem, OrganiserModuleNav },
 	data() {
 		return {
 			allRooms: null,
@@ -69,6 +70,7 @@ export default {
 		if (this._unwatchConnected) this._unwatchConnected()
 	},
 	computed: {
+		...mapState(['connected']),
 		...mapGetters(['hasPermission']),
 		canCreate() {
 			return this.hasPermission('world:rooms.create.chat')
@@ -141,18 +143,8 @@ export default {
 	background-color: $clr-white
 	.ui-page-header
 		.actions
-			display: flex
-			align-items: center
-			gap: 8px
-			margin-left: auto
 			.btn-create
 				themed-button-primary()
-		.search
-			input-style(size: compact)
-			padding: 0
-			margin: 0
-			flex: none
-			background-color: $clr-white
 	.rooms-list
 		flex-table()
 		.drag
@@ -167,7 +159,7 @@ export default {
 	background-color: $clr-white
 	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15)
 	cursor: grabbing
-	z-index: 9999
+	z-index: 200
 	> *
 		padding: 0 24px
 </style>

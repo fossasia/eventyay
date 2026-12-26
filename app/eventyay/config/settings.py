@@ -23,6 +23,8 @@ from redis.backoff import ExponentialBackoff
 from rich import print
 
 from eventyay import __version__
+from eventyay.config.sentry import SENTRY_DATA_COLLECTION as SENTRY_DATA_COLLECTION
+from eventyay.config.sentry import initialize_sentry
 from eventyay.consts import DEFAULT_PLUGINS, SizeKey
 
 
@@ -72,6 +74,7 @@ IS_TESTING = active_environment == RunningEnvironment.TESTING
 IS_PRODUCTION = active_environment == RunningEnvironment.PRODUCTION
 
 DEFAULT_AUTH_BACKENDS = ('eventyay.base.auth.NativeAuthBackend',)
+DEFAULT_EXCLUDED_PLUGINS = ('eventyay_paypal', 'eventyay_bitpay')
 
 
 class BaseSettings(_BaseSettings):
@@ -119,6 +122,8 @@ class BaseSettings(_BaseSettings):
     email_use_tls: bool = True
     default_from_email: str = 'info@eventyay.com'
     allowed_hosts: list[str] = []
+    csrf_trusted_origins: list[str] = ['https://eventyay.com']
+    cors_allowed_origins: list[str] = []
     # Used by "Talk" (pretalx). Not sure why it is named like this.
     core_modules: Annotated[tuple[str, ...], Field(default_factory=tuple)]
     # The MultiDomainMiddleware is depending on SITE_URL.
@@ -126,13 +131,12 @@ class BaseSettings(_BaseSettings):
     # or you will get "DisallowedHost" error.
     site_url: HttpUrl = 'http://localhost:8000'
     short_url: HttpUrl = 'http://localhost:8000'
-    talk_hostname: str = 'http://localhost:8000'
     sentry_dsn: str = ''
     instance_name: str = 'eventyay'
     auth_backends: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_AUTH_BACKENDS)]
     obligatory_2fa: bool = False
     plugins_default: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_PLUGINS)]
-    plugins_exclude: Annotated[tuple[str, ...], Field(default_factory=tuple)]
+    plugins_exclude: Annotated[tuple[str, ...], Field(default_factory=lambda: DEFAULT_EXCLUDED_PLUGINS)]
     metrics_enabled: bool = False
     metrics_user: str = 'metrics'
     metrics_passphrase: str = ''
@@ -160,6 +164,8 @@ class BaseSettings(_BaseSettings):
     plugin_dev_mode: bool = False
     fetch_ecb_rates: bool = True
     cache_tickets_hours: int = Field(default=24, ge=1)
+    # Keep the API version independent of the installed Stripe SDK version.
+    stripe_api_version: str = Field(default='2024-11-20.acacia', min_length=1)
     # Days of the month to send unpaid billing invoice reminders.
     billing_reminder_schedule: Annotated[
         list[Annotated[int, Field(ge=1, le=31)]],
@@ -263,6 +269,7 @@ DATABASE_REPLICA = 'default'
 FETCH_ECB_RATES = conf.fetch_ecb_rates
 CACHE_TICKETS_MAX_AGE = timedelta(hours=conf.cache_tickets_hours)
 BILLING_REMINDER_SCHEDULE = conf.billing_reminder_schedule
+STRIPE_API_VERSION = conf.stripe_api_version
 
 DATA_DIR = BASE_DIR / 'data'
 LOG_DIR = DATA_DIR / 'logs'
@@ -408,22 +415,16 @@ CORE_MODULES = (
     )
 )
 
-# Widgets are public embeds served to any origin, so all origins must be allowed.
-# CORS_URLS_REGEX restricts which URL paths receive the header — widget endpoints,
-# event CSS, and /api/v1 (check-in app on access.eventyay.com or local Vite dev).
-CORS_ALLOW_ALL_ORIGINS = True
-
-CORS_URLS_REGEX = (
-    r"^(?:"
-    r".*/widget[s]?/.*|"
-    r".*/schedule/widget/.*|"
-    r".*/static/event\.css|"
-    r".*/static/schedule/.*\.js|"
-    r"/api/v1/.*"
-    r")$"
-)
-
-CORS_ALLOW_HEADERS = [*default_headers, "exhibitor"]
+# Check-in calls /api/v1/ with a device token. Echo that origin, not every site.
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOW_CREDENTIALS = False
+CORS_ALLOWED_ORIGINS = ['https://access.eventyay.com', *conf.cors_allowed_origins]
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    # eventyay-checkin Netlify site, including deploy previews and branch deploys.
+    r'^https://(?:[a-z0-9-]+--)?eventyay-checkin\.netlify\.app$',
+]
+CORS_URLS_REGEX = r'^/api/v1/'
+CORS_ALLOW_HEADERS = [*default_headers, 'exhibitor']
 
 # TODO: This list is only for display. It should not be here.
 PLUGINS = []
@@ -489,6 +490,7 @@ _OURS_MIDDLEWARES = (
 # Correlation IDs must wrap the whole stack so 401/403/5xx from later
 # middleware (including load-shedding 503) still emit operational logs.
 MIDDLEWARE = (
+    'eventyay.common.middleware.domains.WidgetCartCookieMiddleware',
     'eventyay.base.middleware.CorrelationIdMiddleware',
     'eventyay.common.gzip.CompressibleGZipMiddleware',
 ) + _LIBRARY_MIDDLEWARES + _OURS_MIDDLEWARES
@@ -1134,6 +1136,7 @@ HAS_CELERY = True
 CELERY_BROKER_URL = 'memory://' if DOCS_BUILD else increase_redis_db(REDIS_URL, 1)
 CELERY_RESULT_BACKEND = 'cache+memory://' if DOCS_BUILD else increase_redis_db(REDIS_URL, 2)
 CELERY_TASK_ALWAYS_EAGER = True if DOCS_BUILD else conf.celery_always_eager
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TASK_DEFAULT_QUEUE = 'default'
@@ -1161,7 +1164,11 @@ CELERY_TASK_ROUTES = {
     'eventyay.api.webhooks.*': {'queue': 'notifications'},
     'eventyay.plugins.badges.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.export.*': {'queue': 'longrunning'},
+    'eventyay.base.services.bulk_refunds.*': {'queue': 'longrunning'},
     'eventyay.base.services.orderimport.*': {'queue': 'longrunning'},
+    'eventyay.base.services.event_anonymization.*': {'queue': 'longrunning'},
+    'eventyay.base.services.anonymization_export.*': {'queue': 'longrunning'},
+    'eventyay.base.services.ticketing_retention.*': {'queue': 'longrunning'},
     'eventyay.features.importers.tasks.*': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.generate': {'queue': 'longrunning'},
     'eventyay.base.services.tickets.invalidate_cache': {'queue': 'longrunning'},
@@ -1257,8 +1264,7 @@ SERVER_EMAIL = DEFAULT_FROM_EMAIL = conf.default_from_email
 SESSION_COOKIE_NAME = 'eventyay_session'
 LANGUAGE_COOKIE_NAME = 'eventyay_language'
 CSRF_COOKIE_NAME = 'eventyay_csrftoken'
-# TODO: After merging eventyay-xxx componenents, we may not need this.
-CSRF_TRUSTED_ORIGINS = ['http://localhost:1337', 'http://next.eventyay.com:1337', 'https://next.eventyay.com']
+CSRF_TRUSTED_ORIGINS = list(conf.csrf_trusted_origins)
 SESSION_COOKIE_HTTPONLY = True
 # TODO: Remove. We always use Nginx or we are even behind CloudFlare,
 # so trusting X-Forwarded-For is a must, if we want to get real client IP.
@@ -1353,6 +1359,10 @@ ACCOUNT_USER_MODEL_USERNAME_FIELD = None
 # account_email_verification_sent (not to the login page), so ACCOUNT_SIGNUP_REDIRECT_URL
 # below is only reached when the user is already verified (e.g. social auth signup).
 ACCOUNT_EMAIL_VERIFICATION = 'mandatory'
+# Sign the user in when they confirm their email in the browser they signed up
+# in, so they continue to the page they signed up from (e.g. checkout).
+# ConfirmEmailView sends this login through process_login, like the login form.
+ACCOUNT_LOGIN_ON_EMAIL_CONFIRMATION = True
 # Prefer Jinja2 templates for django-allauth
 ACCOUNT_TEMPLATE_EXTENSION = 'jinja'
 ACCOUNT_ADAPTER = 'eventyay.eventyay_common.adapter.CustomAccountAdapter'
@@ -1540,10 +1550,6 @@ BOOTSTRAP3 = {
     },
 }
 
-# TODO: The value is an URL (https://...) but the name is "hostname". Rename it.
-# Also, after merging eventyay-xxx components, we may not need this.
-TALK_HOSTNAME = conf.talk_hostname
-
 # TODO: Remove, why we have to get this information from settings?
 EVENTYAY_VERSION = __version__
 
@@ -1556,21 +1562,11 @@ EVENTYAY_ENVIRONMENT = os.getenv('EVENTYAY_ENVIRONMENT', 'unknown')
 SENTRY_DSN = conf.sentry_dsn
 SENTRY_ENABLED = bool(SENTRY_DSN)
 if SENTRY_DSN:
-    import sentry_sdk
-    from sentry_sdk.integrations.celery import CeleryIntegration
-    from sentry_sdk.integrations.django import DjangoIntegration
-
-    from django.core.exceptions import PermissionDenied
-    from django.http import Http404
-
-    sentry_sdk.init(
+    initialize_sentry(
         dsn=SENTRY_DSN,
-        integrations=[CeleryIntegration(), DjangoIntegration()],
-        send_default_pii=False,
         debug=DEBUG,
         release=EVENTYAY_COMMIT if EVENTYAY_COMMIT != 'unknown' else None,
         environment=active_environment.value,
-        ignore_errors=[Http404, PermissionDenied],
     )
 
 # Multifactor authentication configuration

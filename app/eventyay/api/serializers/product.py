@@ -23,6 +23,7 @@ from eventyay.base.models import (
     Quota,
 )
 from eventyay.base.models.product import default_product_available_until
+from eventyay.common.forms.other_choice import validate_allow_other_setting
 from eventyay.consts import SizeKey
 
 
@@ -475,6 +476,8 @@ class QuestionSerializer(I18nAwareModelSerializer):
             'valid_date_max',
             'valid_datetime_min',
             'valid_datetime_max',
+            'allow_other',
+            'other_label',
         )
 
     def validate_identifier(self, value):
@@ -519,7 +522,16 @@ class QuestionSerializer(I18nAwareModelSerializer):
         if full_data.get('ask_during_checkin') and full_data.get('type') in Question.ASK_DURING_CHECKIN_UNSUPPORTED:
             raise ValidationError(_('This type of question cannot be asked during check-in.'))
 
-        Question.clean_products(event, full_data.get('products'))
+        allow_other_error = validate_allow_other_setting(
+            allow_other=full_data.get('allow_other'),
+            choice_kind=full_data.get('type'),
+            supported_kinds=Question.OTHER_OPTION_TYPES,
+            ask_during_checkin=full_data.get('ask_during_checkin'),
+        )
+        if allow_other_error:
+            raise ValidationError({'allow_other': allow_other_error})
+
+        Question.clean_products(event, full_data.get('products') or [])
         return data
 
     def validate_options(self, value):
@@ -539,7 +551,7 @@ class QuestionSerializer(I18nAwareModelSerializer):
     @transaction.atomic
     def create(self, validated_data):
         options_data = validated_data.pop('options') if 'options' in validated_data else []
-        products = validated_data.pop('products')
+        products = validated_data.pop('products', None) or []
 
         question = Question.objects.create(**validated_data)
         question.products.set(products)
@@ -570,8 +582,11 @@ class QuotaSerializer(I18nAwareModelSerializer):
         full_data = self.to_internal_value(self.to_representation(self.instance)) if self.instance else {}
         full_data.update(data)
 
-        Quota.clean_variations(full_data.get('products'), full_data.get('variations'))
-        Quota.clean_products(event, full_data.get('products'), full_data.get('variations'))
+        products = full_data.get('products') or []
+        variations = full_data.get('variations') or []
+
+        Quota.clean_variations(products, variations)
+        Quota.clean_products(event, products, variations)
         Quota.clean_subevent(event, full_data.get('subevent'))
 
         return data

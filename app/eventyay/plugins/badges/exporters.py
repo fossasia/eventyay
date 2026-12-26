@@ -50,6 +50,9 @@ def searchable_scrolling_checkbox_widget():
 
 
 class BadgeRenderer(Renderer):
+    implicit_flow_groups = True
+    drop_emptied_placeholder_lines = True
+
     def __init__(self, event, layout, bgf, ask_user_fields=None, required_fields=None):
         super().__init__(event, layout, bgf)
         self.ask_user_fields = {str(value) for value in (ask_user_fields or [])}
@@ -63,7 +66,7 @@ class BadgeRenderer(Renderer):
         if hidden_fields is None:
             hidden_fields = {str(value) for value in get_badge_hidden_fields(op)}
             op._badge_hidden_fields_cache = hidden_fields
-            
+
         effective = {field for field in hidden_fields if field in self.ask_user_fields}
         effective -= self.required_fields
         return effective
@@ -71,11 +74,7 @@ class BadgeRenderer(Renderer):
     def _get_text_content(self, op: OrderPosition, order: Order, o: dict, inner=False):
         content = normalize_badge_content_key(o.get('content'))
         if content and content not in ('other', 'other_i18n') and content in self.ask_user_fields:
-            hidden_fields = getattr(op, '_badge_hidden_fields_cache', None)
-            if hidden_fields is None:
-                hidden_fields = {str(value) for value in get_badge_hidden_fields(op)}
-                op._badge_hidden_fields_cache = hidden_fields
-            if content in hidden_fields:
+            if content in self._get_layout_hidden_fields(op):
                 return ''
 
             overrides = getattr(op, '_badge_field_overrides_cache', None)
@@ -400,7 +399,14 @@ def render_nup(input_files: list[str], num_pages: int, output_file: BinaryIO, op
                 pass
 
 
-def render_badges(event, positions, opt, apply_output_pagesize=False, layout_override=None):
+def render_badges(
+    event,
+    positions,
+    opt,
+    apply_output_pagesize=False,
+    layout_override=None,
+    raise_on_ambiguous_default=True,
+):
     from itertools import groupby
 
     # Always resolve assignments from the database for this render call.
@@ -413,7 +419,12 @@ def render_badges(event, positions, opt, apply_output_pagesize=False, layout_ove
 
     op_renderers = []
     for op in positions:
-        layout = layout_override or get_badge_layout_for_position(event, op)
+        try:
+            layout = layout_override or get_badge_layout_for_position(
+                event, op, raise_on_ambiguous_default=raise_on_ambiguous_default
+            )
+        except BadgeLayout.MultipleObjectsReturned as exc:
+            raise ExportError(_('Multiple default badge layouts exist for this event.')) from exc
         if layout is None:
             continue
         if layout.pk not in refreshed_layouts:
@@ -456,14 +467,19 @@ def render_badges(event, positions, opt, apply_output_pagesize=False, layout_ove
     return badge_pdf, len(badge_pdf.pages)
 
 
-def render_pdf(event, positions, opt, layout_override=None):
+def render_pdf(event, positions, opt, layout_override=None, raise_on_ambiguous_default=True):
     Renderer._register_fonts()
     badges_per_page = opt['cols'] * opt['rows']
     outbuffer = BytesIO()
 
     if badges_per_page == 1:
         badge_pdf, _ = render_badges(
-            event, positions, opt, apply_output_pagesize=True, layout_override=layout_override
+            event,
+            positions,
+            opt,
+            apply_output_pagesize=True,
+            layout_override=layout_override,
+            raise_on_ambiguous_default=raise_on_ambiguous_default,
         )
         badge_pdf.write(outbuffer)
     else:
@@ -472,7 +488,11 @@ def render_pdf(event, positions, opt, layout_override=None):
             total_num_pages = 0
             for position_chunk in chunks(list(positions), 200):
                 badge_pdf, num_pages = render_badges(
-                    event, position_chunk, opt, layout_override=layout_override
+                    event,
+                    position_chunk,
+                    opt,
+                    layout_override=layout_override,
+                    raise_on_ambiguous_default=raise_on_ambiguous_default,
                 )
                 out_pdf_name = os.path.join(tmp_dir, f'chunk-{len(page_pdfs)}.pdf')
                 with open(out_pdf_name, 'wb') as out_pdf:

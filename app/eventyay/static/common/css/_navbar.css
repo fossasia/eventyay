@@ -207,8 +207,19 @@ nav.navbar.navbar-inverse .navbar-brand img,
   vertical-align: middle;
   height: 30px;
   width: auto;
+  max-width: 120px;
+  object-fit: contain;
   margin-top: 2px;
   margin-inline-end: 0.2em;
+}
+
+nav.navbar.navbar-inverse .navbar-brand .navbar-brand-text,
+.navbar-inverse .navbar-brand .navbar-brand-text {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 nav.navbar.navbar-inverse .navbar-brand:hover,
@@ -487,6 +498,7 @@ nav.navbar.navbar-inverse #button-sudo:focus i,
   nav.navbar.navbar-inverse .navbar-header {
     display: flex;
     align-items: center;
+    gap: 2px;
     margin: 0;
   }
 
@@ -496,12 +508,41 @@ nav.navbar.navbar-inverse #button-sudo:focus i,
     height: 50px;
     padding: 0;
     margin: 0;
+    margin-inline-end: 6px;
+  }
+
+  nav.navbar.navbar-inverse .navbar-header .mobile-navbar-view-form {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+  }
+
+  nav.navbar.navbar-inverse .navbar-header .mobile-navbar-view-link,
+  nav.navbar.navbar-inverse .navbar-header .mobile-navbar-view-form button.navbar-toggle {
+    float: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 50px;
+    min-height: 50px;
+    padding: 0 8px;
+    margin: 0;
+    font-size: 14px;
+    line-height: 1;
   }
 
   nav.navbar.navbar-inverse .navbar-brand img {
     height: 30px;
+    width: auto;
+    max-width: 96px;
+    object-fit: contain;
     margin: 0;
     margin-inline-end: 5px;
+  }
+
+  nav.navbar.navbar-inverse .navbar-brand .navbar-brand-text {
+    max-width: 130px;
   }
 
   nav.navbar.navbar-inverse #sidebar-toggle {

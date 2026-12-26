@@ -2,12 +2,14 @@ import logging
 import os
 from decimal import Decimal
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from django import forms
 from django.conf import settings as django_settings
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
+from django.utils.timezone import override
 from django.utils.translation import gettext_lazy as _
 from django_countries import countries
 from django_scopes import scope
@@ -80,6 +82,7 @@ class EventCommonSettingsForm(SettingsForm):
         'menu_label_join_video',
         'show_date_to',
         'show_times',
+        'announcements_enabled',
     ]
 
     def clean(self):
@@ -451,6 +454,13 @@ class EventUpdateForm(I18nModelForm):
             return self.cleaned_data['slug']
         return self.instance.slug
 
+    def clean_geo_zoom(self) -> int | None:
+        # A submission without the field at all (e.g. a page rendered before the
+        # field existed) keeps the stored zoom; an empty value still clears it.
+        if self.add_prefix('geo_zoom') not in self.data:
+            return self.instance.geo_zoom
+        return self.cleaned_data['geo_zoom']
+
     class Meta:
         model = Event
         fields = [
@@ -462,6 +472,7 @@ class EventUpdateForm(I18nModelForm):
             'location',
             'geo_lat',
             'geo_lon',
+            'geo_zoom',
         ]
         field_classes = {
             'date_from': SplitDateTimeField,
@@ -470,6 +481,8 @@ class EventUpdateForm(I18nModelForm):
         }
         widgets = {
             'slug': SlugWidget(attrs={'data-slug-source': 'name'}),
+            # Set by the map in the geodata section when the organizer zooms.
+            'geo_zoom': forms.HiddenInput(),
             'date_from': SplitDateTimePickerWidget(),
             'date_to': SplitDateTimePickerWidget(attrs={'data-date-after': '#id_date_from_0'}),
             'date_admission': SplitDateTimePickerWidget(attrs={'data-date-default': '#id_date_from_0'}),
@@ -614,3 +627,13 @@ class EventCloneForm(I18nModelForm):
                 _('You already have an event with this short name. Please choose another one.')
             )
         return slug
+
+    def full_clean(self):
+        # The request runs in the timezone of the event being cloned. Parse the
+        # dates in the timezone chosen here instead, so they keep the entered
+        # wall time and times that do not exist there are rejected.
+        tz_name = self.data.get(self.add_prefix('timezone')) if self.is_bound else None
+        if tz_name in common_timezones:
+            with override(ZoneInfo(tz_name)):
+                return super().full_clean()
+        return super().full_clean()

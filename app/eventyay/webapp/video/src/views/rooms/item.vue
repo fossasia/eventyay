@@ -64,7 +64,8 @@
 					.dropdown-wrapper(v-if="showPluginLanguageDropdown")
 						i.mdi.mdi-account-voice
 						AudioTranslationDropdown(:key="`${room.id}-plugin`", :languages="interpretationLanguages", :selected-language="selectedPluginLanguage", :label="$t('Interpretation')", @languageChanged="handlePluginLanguageChange")
-					.static-audio-pill(v-else)
+					span.interpretation-waiting(v-if="isInterpretationWaiting", role="status") {{ $t('Waiting for the interpreter. You hear the original.') }}
+					.static-audio-pill(v-if="!showPluginLanguageDropdown")
 						i.mdi.mdi-volume-high
 						span {{ $t('Original Audio') }}
 					.interp-volume-box(v-if="hasInterpretationActive")
@@ -143,7 +144,7 @@ import { firstCaptionLanguage, pluginLanguageStreams, roomUsesPluginLanguageStre
 import { fetchListenerToken } from 'lib/interpretation-api'
 import { logOperational } from 'lib/operationalLog'
 import { hasOrganizerTraits } from 'lib/traitGrants'
-import { hasEmbeddedSuite, isRoomVisibleToAttendee } from 'lib/video-providers'
+import { hasEmbeddedSuite, isRoomVisibleToAttendee, supportsPlatformSidebar } from 'lib/video-providers'
 
 export default {
 	name: 'Room',
@@ -227,16 +228,7 @@ export default {
 		},
 		canHaveSidebar() {
 			if (this.roomIsDisabled) return false
-			// Video conference suites (BigBlueButton, Jitsi, Zoom) have their own native in-frame
-			// options for chats, polls, questions, etc.; do not show platform native sidebar for them.
-			// Janus WebRTC uses native platform chat and displays the sidebar when chat.native is attached.
-			if (this.hasEmbeddedCallSuite) return false
-			if (this.room?.modules?.length === 1 && this.modules['chat.native']) return false
-			return Boolean(
-				this.modules['chat.native'] ||
-				this.modules['question'] ||
-				this.modules['poll']
-			)
+			return supportsPlatformSidebar(this.modules)
 		},
 		isMobileLayout() {
 			return Boolean(this.$mq?.below?.m)
@@ -278,6 +270,9 @@ export default {
 		},
 		interpVolume() {
 			return this.$store.state.interpretationVolume ?? 1.0
+		},
+		isInterpretationWaiting() {
+			return Boolean(this.$store.state.interpretationWaitingByRoom[this.room?.id])
 		},
 		captionTextSize() {
 			return Number(this.$store.state.captionTextSize) || 13
@@ -678,11 +673,14 @@ export default {
 				display: flex
 				align-items: center
 				justify-content: center
-				border-radius: 4px
+				border-radius: 0
 				overflow: hidden
 				border: none
 				box-shadow: none
-				background-color: transparent
+				background-color: #000000
+				+below('l')
+					border: 1px solid #e7e7e7
+					border-radius: 4px
 
 				.c-media-source-placeholder
 					position: absolute
@@ -744,6 +742,10 @@ export default {
 				align-items: center
 				gap: 6px
 				flex-wrap: wrap
+
+			.interpretation-waiting
+				font-size: 12px
+				color: var(--clr-text-secondary, #64748b)
 
 			.lang-wrapper,
 			.dropdown-wrapper

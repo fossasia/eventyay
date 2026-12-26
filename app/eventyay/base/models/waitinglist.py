@@ -1,30 +1,50 @@
+import logging
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError
-from django.db import models, transaction
+from django.db import OperationalError, models, transaction
 from django.db.models import JSONField
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
-from django_scopes import ScopedManager
+from django_scopes import ScopedManager, scope
 from phonenumber_field.modelfields import PhoneNumberField
+from psycopg import errors as pg_errors
 
 from eventyay.base.email import get_email_context
 from eventyay.base.i18n import language
-from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.models import Voucher
+from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.base.services.locking import LockReleaseException, LockTimeoutException
 from eventyay.base.services.mail import mail
 from eventyay.base.settings import PERSON_NAME_SCHEMES
+from eventyay.helpers.anonymization import is_anonymized_email
 
 from .base import LoggedModel
 from .event import Event, SubEvent
 from .product import Product, ProductVariation
 
 
+logger = logging.getLogger(__name__)
+RETRY_DELAY = 5
+LOCK_CONTENTION_ERRORS = (pg_errors.LockNotAvailable, pg_errors.DeadlockDetected, pg_errors.SerializationFailure)
+
+
 class WaitingListException(Exception):  # NOQA: N818
+    log_failure = True
+
     def __init__(self, *args):
         super().__init__(*args)
-        log_event('tickets', 'waitinglist.error', OUTCOME_FAILURE, error_code='waitinglist_error')
+        if self.log_failure:
+            log_event('tickets', 'waitinglist.error', OUTCOME_FAILURE, error_code='waitinglist_error')
+
+
+class WaitingListBusy(WaitingListException):  # NOQA: N818
+    log_failure = False
+
+
+class WaitingListUnavailable(WaitingListException):  # NOQA: N818
+    log_failure = False
 
 
 class WaitingListEntry(LoggedModel):
@@ -114,20 +134,59 @@ class WaitingListEntry(LoggedModel):
             scheme = PERSON_NAME_SCHEMES[self.event.settings.name_scheme]
         return scheme['concatenation'](self.name_parts).strip()
 
-    def send_voucher(self, quota_cache=None, user=None, auth=None):
-        availability = (
-            self.variation.check_quotas(count_waitinglist=False, subevent=self.subevent, _cache=quota_cache)
-            if self.variation
-            else self.product.check_quotas(count_waitinglist=False, subevent=self.subevent, _cache=quota_cache)
-        )
-        if availability[1] is None or availability[1] < 1:
-            raise WaitingListException(_('This product is currently not available.'))
-        if self.voucher:
-            raise WaitingListException(_('A voucher has already been sent to this person.'))
-        if '@' not in self.email:
-            raise WaitingListException(_('This entry is anonymized and can no longer be used.'))
+    def send_voucher(self, *, user=None, auth=None, eligible=None):
+        """Reserve a ticket under the booking lock, then queue the voucher email."""
+        event = self.event
+        reserved = False
+        with scope(event=event):
+            try:
+                with event.lock():
+                    self.reserve_voucher(user, auth, eligible)
+                    reserved = True
+            except (LockTimeoutException, LockReleaseException, OperationalError) as exc:
+                if reserved:
+                    logger.warning('Could not release the booking lock for event %s', event.pk, exc_info=True)
+                elif isinstance(exc, OperationalError) and not isinstance(exc.__cause__, LOCK_CONTENTION_ERRORS):
+                    raise
+                else:
+                    raise WaitingListBusy(_('The event is busy. Please try again.')) from exc
+            self.mail_voucher()
 
+    def reserve_voucher(self, user, auth, eligible):
+        """Lock and check the current entry and quotas before creating its voucher."""
         with transaction.atomic():
+            entries = WaitingListEntry.objects.select_related('event', 'product', 'variation', 'subevent')
+            try:
+                self.refresh_from_db(from_queryset=entries.select_for_update(nowait=True, of=('self',)))
+            except WaitingListEntry.DoesNotExist as exc:
+                raise WaitingListException(_('Waiting list entry not found.')) from exc
+            if self.voucher_id:
+                raise WaitingListException(_('A voucher has already been sent to this person.'))
+            if '@' not in self.email or is_anonymized_email(self.email):
+                raise WaitingListException(_('This entry is anonymized and can no longer be used.'))
+
+            # A quota can be linked concurrently. Its foreign key check needs a lock on this product or variation.
+            # Lock and reload eligibility inputs before evaluating eligibility and quota capacity.
+            self.product = Product.objects.select_for_update(nowait=True).get(pk=self.product_id)
+            if self.variation_id:
+                self.variation = ProductVariation.objects.select_for_update(nowait=True).get(pk=self.variation_id)
+                self.variation.product = self.product
+            if eligible is not None and self.subevent_id:
+                self.subevent = SubEvent.objects.select_for_update(nowait=True).get(pk=self.subevent_id)
+                self.subevent.event = self.event
+
+            target = self.variation or self.product
+            quotas = target.quotas.all()
+            if self.subevent_id:
+                quotas = quotas.filter(subevent_id=self.subevent_id)
+            list(quotas.order_by('pk').select_for_update(nowait=True).values_list('pk', flat=True))
+            if eligible is not None:
+                self.event.refresh_from_db()
+                if not eligible(self):
+                    raise WaitingListUnavailable(_('This product is currently not available.'))
+            remaining = target.check_quotas(count_waitinglist=False, subevent=self.subevent)[1]
+            if remaining is not None and remaining < 1:
+                raise WaitingListUnavailable(_('This product is currently not available.'))
             v = Voucher.objects.create(
                 event=self.event,
                 max_usages=1,
@@ -157,8 +216,10 @@ class WaitingListEntry(LoggedModel):
             )
             self.log_action('eventyay.waitinglist.voucher', user=user, auth=auth)
             self.voucher = v
-            self.save()
+            self.save(update_fields=['voucher'])
 
+    def mail_voucher(self):
+        """Send the notification using the reserved entry's locale."""
         with language(self.locale, self.event.settings.region):
             mail(
                 self.email,

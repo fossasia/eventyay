@@ -1,14 +1,8 @@
 <template lang="pug">
 .c-iframe-call-frame(:class="[`size-${size}`, `provider-${providerName}`]")
-	.loading-state(v-if="loading && !error")
-		bunt-progress-circular(size="huge", :page="true")
-		span.loading-text {{ $t('Joining meeting…') }}
-	.error-state(v-else-if="error")
-		.mdi.mdi-alert-circle-outline.state-icon--error
-		p.error-title {{ $t('Could not join meeting room.') }}
-		p.error-detail(v-if="errorMsg") {{ errorMsg }}
-		bunt-button.retry-btn(@click="connect") {{ $t('Retry') }}
-	.iframe-viewport(v-show="!loading && !error && joinUrl")
+	call-connection-state(v-if="error", mode="error", :detail="errorMsg || ''", :size="size", @retry="connect")
+	call-connection-state(v-else-if="!embedReady", mode="connecting", :size="size")
+	.iframe-viewport(v-if="joinUrl && !error", :class="{ 'is-connecting': !embedReady }")
 		iframe.call-iframe(
 			ref="iframeEl",
 			:key="joinKey",
@@ -24,9 +18,18 @@
 <script>
 import api from 'lib/api'
 import { logOperational } from 'lib/operationalLog'
+import {
+	canInspectIframeDocument,
+	isIframeShowingBrowserError,
+	probeEmbedOriginReachable,
+} from 'lib/iframeEmbed'
+import CallConnectionState from 'components/CallConnectionState'
+
+const EMBED_READY_TIMEOUT_MS = 45000
 
 export default {
 	name: 'IframeCallFrame',
+	components: { CallConnectionState },
 	props: {
 		room: {
 			type: Object,
@@ -50,9 +53,11 @@ export default {
 		return {
 			joinUrl: null,
 			joinKey: 0,
-			loading: true,
+			embedReady: false,
+			embedPreflightOk: false,
 			error: null,
 			errorMsg: null,
+			embedReadyTimeout: null,
 		}
 	},
 	computed: {
@@ -85,37 +90,71 @@ export default {
 			) {
 				this.$emit('hangup')
 			}
+			if (
+				data.source === 'loungemesh' &&
+				(data.type === 'ready' || data.event === 'loungemesh:ready' || data.action === 'ready')
+			) {
+				this.finishEmbedReady()
+			}
 		}
 		window.addEventListener('message', this.messageHandler)
 	},
 	beforeUnmount() {
+		this.clearEmbedReadyTimeout()
 		if (this.messageHandler) {
 			window.removeEventListener('message', this.messageHandler)
 		}
 		this.cleanupMedia()
 	},
 	methods: {
+		clearEmbedReadyTimeout() {
+			if (this.embedReadyTimeout) {
+				clearTimeout(this.embedReadyTimeout)
+				this.embedReadyTimeout = null
+			}
+		},
+		scheduleEmbedReadyTimeout() {
+			this.clearEmbedReadyTimeout()
+			this.embedReadyTimeout = setTimeout(() => {
+				if (!this.embedReady && this.joinUrl && !this.error) {
+					this.onIframeError()
+				}
+			}, EMBED_READY_TIMEOUT_MS)
+		},
+		finishEmbedReady() {
+			if (this.embedReady || this.error) return
+			this.clearEmbedReadyTimeout()
+			this.embedReady = true
+			this.$emit('connected')
+			logOperational({ action: 'iframe.load', outcome: 'success', backend: this.providerName })
+		},
 		async connect() {
-			this.loading = true
+			this.embedReady = false
+			this.embedPreflightOk = false
 			this.error = null
 			this.errorMsg = null
 			this.joinUrl = null
 			this.joinKey++
+			this.clearEmbedReadyTimeout()
 			const provider = this.providerName
 			const rpcMethod = `${provider}.room_url`
 			try {
 				const response = await api.call(rpcMethod, { room: this.room.id })
-				if (response?.url) {
-					this.joinUrl = response.url
-					this.$emit('connected')
-					logOperational({ action: `${provider}.join`, outcome: 'success', backend: provider })
-				} else {
+				if (!response?.url) {
 					throw new Error('No join URL returned')
 				}
+				const reachable = await probeEmbedOriginReachable(response.url)
+				if (!reachable) {
+					throw new Error(this.$t('Meeting server is currently unavailable.'))
+				}
+				this.embedPreflightOk = true
+				this.joinUrl = response.url
+				this.scheduleEmbedReadyTimeout()
+				logOperational({ action: `${provider}.join`, outcome: 'success', backend: provider })
 			} catch (err) {
-				this.loading = false
+				this.embedReady = false
 				this.error = err
-				this.errorMsg = err?.message || err?.code || this.$t('Meeting server is currently unavailable.')
+				this.errorMsg = this.$t('Meeting server is currently unavailable.')
 				logOperational({
 					action: `${provider}.join`,
 					outcome: 'failure',
@@ -126,22 +165,40 @@ export default {
 			}
 		},
 		onIframeLoaded() {
-			this.loading = false
-			logOperational({ action: 'iframe.load', outcome: 'success', backend: this.providerName })
+			const iframe = this.$refs.iframeEl
+			if (!iframe || this.error || this.embedReady) return
+			if (!this.embedPreflightOk) {
+				this.onIframeError()
+				return
+			}
+			if (isIframeShowingBrowserError(iframe)) {
+				this.onIframeError()
+				return
+			}
+			if (!canInspectIframeDocument(iframe)) {
+				// Cross-origin: preflight already verified the origin is reachable.
+				this.finishEmbedReady()
+				return
+			}
+			this.finishEmbedReady()
 		},
 		onIframeError() {
-			this.loading = false
+			this.clearEmbedReadyTimeout()
+			this.embedReady = false
 			this.error = true
-			this.errorMsg = this.$t('Meeting server is currently unavailable.')
+			this.errorMsg = this.errorMsg || this.$t('Meeting server is currently unavailable.')
 			logOperational({ action: 'iframe.error', outcome: 'failure', backend: this.providerName, error_code: 'iframe_error' })
+			this.$emit('error', new Error('iframe_error'))
 		},
 		cleanupMedia() {
+			this.clearEmbedReadyTimeout()
 			if (this.$refs.iframeEl) {
 				try {
 					this.$refs.iframeEl.src = 'about:blank'
 				} catch (e) {}
 			}
 			this.joinUrl = null
+			this.embedReady = false
 		},
 		hangup() {
 			this.cleanupMedia()
@@ -160,44 +217,7 @@ export default {
 	flex-direction: column
 	position: relative
 	overflow: hidden
-	background-color: #1e293b
-
-	.loading-state, .error-state
-		flex: auto
-		display: flex
-		flex-direction: column
-		align-items: center
-		justify-content: center
-		color: #f1f5f9
-		gap: 16px
-		padding: 24px
-
-		.loading-text
-			font-size: 16px
-			color: #94a3b8
-			font-weight: 500
-
-		.state-icon--error
-			font-size: 48px
-			color: #ef4444
-
-		.error-title
-			font-size: 18px
-			font-weight: 600
-			color: #f8fafc
-			margin: 0
-
-		.error-detail
-			font-size: 14px
-			color: #94a3b8
-			margin: 0
-			text-align: center
-			max-width: 480px
-
-		.retry-btn
-			background-color: #2185d0
-			color: #ffffff
-			border-radius: 6px
+	background-color: #111827
 
 	.iframe-viewport
 		flex: auto
@@ -206,13 +226,17 @@ export default {
 		position: relative
 		overflow: hidden
 
+		&.is-connecting
+			visibility: hidden
+			position: absolute
+			inset: 0
+			pointer-events: none
+
 		.call-iframe
 			border: none
 			width: 100%
 			height: 100%
 			display: block
 
-	&.size-tiny
-		.loading-state, .error-state
-			display: none
+
 </style>

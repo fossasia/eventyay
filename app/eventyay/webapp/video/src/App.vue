@@ -31,24 +31,10 @@
 			media-source(v-if="call", ref="channelCallSource", :call="call", :background="call.channel !== $route.params.channelId", :key="call.id", @close="$store.dispatch('chat/leaveCall')")
 			#media-source-iframes
 			notifications(:hasBackgroundMedia="isStreamInBackground")
-			.disconnected-warning(v-if="!connected && !dismissedDisconnectedWarning")
-				.warning-content
-					.mdi.mdi-sync.mdi-spin.warning-icon
-					.warning-text
-						span.title {{ $t('Connection lost!') }}
-						span.subtitle {{ $t('Attempting to reconnect…') }}
-				.warning-actions
-					bunt-button.btn-retry(@click="reconnectNow") {{ $t('Retry Now') }}
-					button.btn-dismiss(type="button", @click="dismissedDisconnectedWarning = true", :title="$t('Dismiss')")
-						.mdi.mdi-close
 			transition(name="prompt")
 				greeting-prompt(v-if="showGreetingPrompt", @close="dismissGreetingPrompt")
 		organiser-sidebar(v-if="isAdminRoute", :collapsed="sidebarCollapsed", :show-mobile="showMobileSidebar", @close="showMobileSidebar = false")
 		rooms-sidebar(v-else, :collapsed="sidebarCollapsed", :show-mobile="showMobileSidebar", @close="showMobileSidebar = false")
-	.connecting(v-else-if="!currentFatalError", :class="{'is-organizer': isAdminRoute || isOrganizerArea}")
-		bunt-progress-circular(size="huge")
-		.details(v-if="socketCloseCode == 1006") {{ $t("Connection failed. We'll retry, but if this error occurs repeatedly, the connection might be blocked by a firewall in your network or by a VPN on your device.") }}
-		.details(v-if="socketCloseCode") {{ $t('Error code') }}: {{ socketCloseCode }}
 	.fatal-error(v-if="currentFatalError") {{ currentFatalError.message || currentFatalError.code }}
 </template>
 <script>
@@ -64,6 +50,7 @@ import MediaSource from 'components/MediaSource'
 import Notifications from 'components/notifications'
 import GreetingPrompt from 'components/profile/GreetingPrompt'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
+import { getSidebarArea, loadSavedSidebarState, resolveSidebarCollapsed, toggleSidebarCollapsed } from 'lib/sidebarState'
 
 const mediaModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.bigbluebutton', 'call.janus', 'call.zoom', 'call.jitsi', 'call.loungemesh']
 const stageToolModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.janus']
@@ -147,12 +134,11 @@ export default {
 			backgroundRoom: null,
 			leftRoomId: null,
 			previousRouteName: null,
-			sidebarCollapsed: typeof window !== 'undefined' ? localStorage.getItem('sidebarCollapsed') === '1' : false,
+			savedSidebarCollapsed: loadSavedSidebarState(),
 			showMobileSidebar: false,
 			windowHeight: null,
 			shareStarredSessions: !!window.eventyay?.showPublicly,
 			greetingDismissed: false,
-			dismissedDisconnectedWarning: false,
 		}
 	},
 	computed: {
@@ -212,6 +198,14 @@ export default {
 		},
 		isOrganizerArea() {
 			return Boolean(window.eventyay?.isOrganizerArea || this.isAdminRoute)
+		},
+		sidebarArea() {
+			// The organizer area shares its sidebar state with Home, Tickets and Talks;
+			// the attendee rooms list keeps its own.
+			return getSidebarArea(this.isAdminRoute)
+		},
+		sidebarCollapsed() {
+			return resolveSidebarCollapsed(this.sidebarArea, this.savedSidebarCollapsed[this.sidebarArea])
 		},
 		// TODO since this is used EVERYWHERE, use provide/inject?
 		modules() {
@@ -320,11 +314,6 @@ export default {
 		this.previousRouteName = this.$route?.name ?? null
 	},
 	watch: {
-		connected(val) {
-			if (val) {
-				this.dismissedDisconnectedWarning = false
-			}
-		},
 		'$route': {
 			handler(to, from) {
 				this.previousRouteName = from?.name ?? null
@@ -373,10 +362,6 @@ export default {
 		window.removeEventListener('keydown', this.onKeydown, true)
 	},
 	methods: {
-		reconnectNow() {
-			this.dismissedDisconnectedWarning = false
-			this.$store.dispatch('reconnect')
-		},
 		dismissGreetingPrompt() {
 			this.greetingDismissed = true
 			const worldKey = this.world?.id || this.world?.slug
@@ -454,12 +439,7 @@ export default {
 			if (this.$mq?.below?.m) {
 				this.showMobileSidebar = !this.showMobileSidebar
 			} else {
-				this.sidebarCollapsed = !this.sidebarCollapsed
-				try {
-					localStorage.setItem('sidebarCollapsed', this.sidebarCollapsed ? '1' : '')
-				} catch (e) {
-					// ignore
-				}
+				toggleSidebarCollapsed(this.savedSidebarCollapsed, this.sidebarArea)
 			}
 		},
 		onGlobalPointerDown(event) {
@@ -572,6 +552,7 @@ export default {
 	.app-content
 		flex: 1 1 auto
 		min-height: 0
+		min-width: 0
 		height: calc(100vh - 50px)
 		display: flex
 		flex-direction: column
@@ -580,6 +561,8 @@ export default {
 		z-index: 1
 		transition: padding-left 0.2s cubic-bezier(0.4, 0, 0.2, 1)
 		&.is-admin-view
+			container-type: inline-size
+			container-name: admin-content
 			background: #ffffff !important
 		+above('m')
 			padding-left: 250px !important
@@ -756,6 +739,13 @@ export default {
 		width: 0
 		height: 0
 
+html.schedule-is-fullscreen
+	.c-app-bar,
+	.c-rooms-sidebar,
+	.c-organiser-sidebar,
+	.sidebar-backdrop
+		display: none
+
 @media print
 	@page
 		size: A4 landscape
@@ -794,7 +784,6 @@ export default {
 			break-inside: avoid
 			page-break-inside: avoid
 			box-shadow: none !important
-			border: 1px solid #ccc !important
 			-webkit-print-color-adjust: exact
 			print-color-adjust: exact
 			color-adjust: exact

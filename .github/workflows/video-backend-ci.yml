@@ -23,6 +23,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
+# Poll every second with the same nominal 50s retry window. TCP probes skip
+# the temporary socket-only PostgreSQL server used during initialization.
 jobs:
   python-uv-check:
     name: Backend validation (uv + Django checks)
@@ -34,9 +39,9 @@ jobs:
           - 6379:6379
         options: >-
           --health-cmd="redis-cli ping"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=50
     steps:
       - uses: actions/checkout@v7
 
@@ -81,18 +86,22 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Test video playback, captions and audio recovery
+        run: node --test src/lib/*.test.js src/lib/webrtc/*.test.js src/store/*.test.js
+
       - name: Build video
         run: npm run build
 
   pytest-integration:
-    name: Integration tests (pytest) (shard ${{ matrix.group }}/4)
+    name: Integration tests (pytest) (shard ${{ matrix.group }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     # Starts alongside the Django checks instead of after them; a broken
     # project fails here too, so waiting only delayed every shard.
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4]
+        # Keep SPLITS in refresh-test-durations.yml in sync with this list.
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
       EVY_POSTGRES_USER: eventyay
       EVY_POSTGRES_PASSWORD: eventyay
@@ -115,19 +124,19 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U eventyay -d eventyay-db"
-          --health-interval=10s
+          --health-cmd="pg_isready -h 127.0.0.1 -U eventyay -d eventyay-db"
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=50
       redis:
         image: redis:7
         ports:
           - 6379:6379
         options: >-
           --health-cmd="redis-cli ping"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=50
     steps:
       - uses: actions/checkout@v7
 
@@ -165,9 +174,11 @@ jobs:
         # migration missing from it.
         run: >-
           uv run pytest tests/stable -v --tb=short --durations=10 --reuse-db
-          --splits 4 --group ${{ matrix.group }} --durations-path tests/stable/.test_durations
+          --splits ${{ strategy.job-total }} --group ${{ matrix.group }}
+          --durations-path tests/stable/.test_durations
 
   pytest-integration-result:
+    permissions: {}
     name: Integration tests (pytest)
     runs-on: ubuntu-latest
     needs: pytest-integration
@@ -189,19 +200,19 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U eventyay -d eventyay-db"
-          --health-interval=10s
+          --health-cmd="pg_isready -h 127.0.0.1 -U eventyay -d eventyay-db"
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=50
       redis:
         image: redis:7
         ports:
           - 6379:6379
         options: >-
           --health-cmd="redis-cli ping"
-          --health-interval=10s
+          --health-interval=1s
           --health-timeout=5s
-          --health-retries=5
+          --health-retries=50
     steps:
       - uses: actions/checkout@v7
 

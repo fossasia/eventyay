@@ -3,8 +3,17 @@
 {% load eventurl %}
 
 {% block content %}
+    {% if discovery_homepage %}
+        {% include 'pretixpresale/includes/discovery_banner.html' %}
+    {% endif %}
     {% if search_query %}
         <section class="startpage-events" aria-label="{% trans "Live events" %}">
+            {% if discovery_homepage %}
+                <div class="startpage-section-header">
+                    <h2>{% trans 'Search results' %}</h2>
+                    <a href="{% url 'presale:index' %}">{% trans 'Clear search' %}</a>
+                </div>
+            {% else %}
             <div class="startpage-search-content-bar">
                 <form class="startpage-search-form" action="{% url 'presale:index' %}" method="get" role="search">
                     <div class="startpage-search startpage-search-content">
@@ -23,6 +32,7 @@
                     </div>
                 </form>
             </div>
+            {% endif %}
             <div class="startpage-event-list">
                 {% for event in events %}
                     {% include "pretixpresale/includes/startpage_event_card.html" with event=event %}
@@ -32,7 +42,7 @@
             </div>
         </section>
     {% else %}
-        {% if global_settings.startpage_show_hero %}
+        {% if global_settings.startpage_show_hero and not discovery_homepage %}
         <section class="startpage-hero-content" style="text-align: center; margin-bottom: 3rem; padding: 2rem 1rem;">
             <h1>{% if global_settings.startpage_hero_title %}{{ global_settings.startpage_hero_title }}{% else %}Eventyay – Open Source Event Management Platform{% endif %}</h1>
             <p class="lead" style="font-size: 1.25rem; color: #555; max-width: 800px; margin: 1rem auto;">
@@ -86,7 +96,9 @@
         <section class="startpage-events" aria-label="{{ upcoming_heading }}">
             <div class="startpage-section-header">
                 <h2>{{ upcoming_heading }}</h2>
-                <a class="btn btn-link hidden-xs hidden-sm" href="{% url 'presale:events.upcoming' %}">{% trans "View all upcoming events" %}</a>
+                {% if not discovery_homepage or upcoming_events or featured_events %}
+                    <a class="btn btn-link hidden-xs hidden-sm" href="{% url 'presale:events.upcoming' %}">{% trans "View all upcoming events" %}</a>
+                {% endif %}
             </div>
             <div class="startpage-event-list">
                 {% for event in upcoming_events %}
@@ -96,11 +108,16 @@
                         {% include "pretixpresale/includes/startpage_event_card.html" with event=event is_lcp=forloop.first %}
                     {% endif %}
                 {% empty %}
-                    <p class="startpage-empty">{% trans "No upcoming events available yet." %}</p>
+                    <p class="startpage-empty">
+                        {% trans 'No upcoming events available yet.' %}
+                        {% if discovery_homepage %}{% trans 'Try searching by event name, organizer, or location.' %}{% endif %}
+                    </p>
                 {% endfor %}
             </div>
             <div class="startpage-view-all-mobile">
-                <a class="btn btn-link" href="{% url 'presale:events.upcoming' %}">{% trans "View all upcoming events" %}</a>
+                {% if not discovery_homepage or upcoming_events or featured_events %}
+                    <a class="btn btn-link" href="{% url 'presale:events.upcoming' %}">{% trans "View all upcoming events" %}</a>
+                {% endif %}
             </div>
         </section>
         {% if followed_upcoming_events %}
@@ -120,7 +137,7 @@
             </section>
         {% endif %}
         {% if past_events %}
-            <section class="startpage-events" aria-label="{% trans "Past events" %}">
+            <section class="startpage-events{% if discovery_homepage %} discovery-archive{% endif %}" aria-label="{% trans 'Past events' %}">
                 <div class="startpage-section-header">
                     <h2>{% trans "Past events" %}</h2>
                     <a class="btn btn-link hidden-xs hidden-sm" href="{% url 'presale:events.past' %}">{% trans "View all past events" %}</a>

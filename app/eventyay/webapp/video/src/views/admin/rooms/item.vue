@@ -9,6 +9,8 @@
 			h1(v-if="!inferredType", v-html="$emojify(config.name)")
 			h1(v-else) {{ roomTypeLabel }} :
 				span.room-name(v-html="$emojify(config.name)")
+			organiser-module-nav
+
 		.disabled-provider-alert(v-if="isProviderDisabled")
 			.alert-icon
 				i.fa.fa-exclamation-triangle
@@ -20,7 +22,6 @@
 			p {{ $t('This room does not have a video option yet.') }}
 			VideoProviderDropdown(:label="$t('Add Video')", variant="action", @select="addVideoProvider")
 		edit-form(:config="config", @deleted="roomDeleted")
-	bunt-progress-circular(v-else, size="huge")
 </template>
 <script>
 import { mapGetters } from 'vuex'
@@ -36,10 +37,11 @@ import {
 } from 'lib/video-providers'
 import features from 'features'
 import EditForm from './EditForm'
+import OrganiserModuleNav from 'components/OrganiserModuleNav'
 
 export default {
 	name: 'AdminRoom',
-	components: { EditForm, VideoProviderDropdown },
+	components: { EditForm, VideoProviderDropdown, OrganiserModuleNav },
 	props: {
 		roomId: String
 	},
@@ -143,43 +145,36 @@ export default {
 					this.$router.replace({name: 'admin:chat:item', params: {roomId: this.roomId}})
 					return
 				}
-				await this.applyProviderFromQuery()
+				this.applyProviderFromQuery()
 			} catch (error) {
 				this.error = error
 				this.errorCode = error?.code || error?.message || String(error)
 				console.error(error)
 			}
 		},
-		async applyProvider(roomTypeId) {
+		applyProvider(roomTypeId) {
 			if (this.inferredType) return
 			if (!this.availableProviders.some(provider => provider.roomTypeId === roomTypeId)) return
 			const type = getRoomTypeById(roomTypeId)
 			if (!type) return
-			const previousModuleConfig = this.config.module_config
+			// Keep the choice on the form until Save. Leaving the page drops it.
 			applyVideoProviderToConfig(this.config, type)
-			try {
-				const updated = await api.call('room.config.patch', {
-					room: this.config.id,
-					module_config: this.config.module_config
-				})
-				Object.assign(this.config, updated)
-			} catch (error) {
-				this.config.module_config = previousModuleConfig
-				console.error('Failed to apply video provider: %o', error)
-			}
 		},
-		async applyProviderFromQuery() {
+		applyProviderFromQuery() {
 			const roomTypeId = this.$route.query.provider
 			if (!roomTypeId) return
-			await this.applyProvider(roomTypeId)
-			if (this.$route.query.provider) {
+			// A saved room no longer needs the selection in the URL.
+			// Clearing it before the room is saved remounts this page and drops the draft.
+			if (this.inferredType) {
 				const query = { ...this.$route.query }
 				delete query.provider
 				this.$router.replace({ query })
+				return
 			}
+			this.applyProvider(roomTypeId)
 		},
 		addVideoProvider(provider) {
-			return this.applyProvider(provider.roomTypeId)
+			this.applyProvider(provider.roomTypeId)
 		},
 		roomDeleted() {
 			this.$router.replace({name: 'admin:rooms:index'})
@@ -194,57 +189,75 @@ export default {
 	background: $clr-white
 	min-height: 0
 	min-width: 0
+	width: 100%
 	.bunt-icon-button
 		icon-button-style(style: clear)
 	.ui-page-header
-		background-color: $clr-grey-100
+		background-color: $clr-white
 		.bunt-icon-button
 			margin-right: 8px
 		h1
 			flex: auto
-			font-size: 24px
+			font-size: 30px
 			font-weight: 500
-			margin: 1px 16px 0 0
-			ellipsis()
+			color: #000000
+			margin: 0
+			line-height: 1.35
+			max-width: 100%
+			overflow: hidden
+			text-overflow: ellipsis
+			white-space: nowrap
+			padding-top: 0.05em
+			padding-bottom: 0.12em
+			box-sizing: content-box
 			.room-name
 				margin-left: 8px
-				font-size: 24px
-				line-height: 56px
-				font-weight: 600
-				// TODO decopypaste
+				font-size: inherit
+				line-height: inherit
+				font-weight: 500
 				.emoji
 					display: inline-block
 					vertical-align: middle
-					width: 36px
+					width: 1.2em
 					height: @width
 					&.needs-space
 						margin-right: 8px
-		.actions
-			display: flex
-			flex: none
-			.bunt-button:not(:last-child)
-				margin-right: 16px
 	.mystery-room
 		display: flex
-		flex-direction: column
-		align-items: flex-start
-		gap: 12px
-		padding: 16px 24px
-		border-bottom: 1px solid $clr-grey-200
+		flex-direction: row
+		align-items: center
+		justify-content: space-between
+		gap: 16px
+		margin: 8px 44px 16px 44px
+		padding: 14px 18px
+		background-color: #f8fafc
+		border: 1px solid #e2e8f0
+		border-radius: 4px
+		box-sizing: border-box
+		+below('m')
+			margin: 8px 16px 16px 16px
+			flex-direction: column
+			align-items: stretch
+			gap: 12px
 		p
 			margin: 0
-			font-size: 16px
-			color: $clr-secondary-text-light
+			font-size: 14px
+			color: #475569
 	.disabled-provider-alert
 		display: flex
 		align-items: center
 		gap: 12px
-		padding: 12px 20px
+		margin: 8px 44px 16px 44px
+		padding: 12px 18px
 		background-color: #fef2f2
-		border-bottom: 1px solid #fee2e2
+		border: 1px solid #fecaca
+		border-radius: 4px
 		color: #991b1b
 		font-size: 14px
 		line-height: 1.4
+		box-sizing: border-box
+		+below('m')
+			margin: 8px 16px 16px 16px
 		.alert-icon
 			display: flex
 			align-items: center
@@ -254,4 +267,7 @@ export default {
 			flex-shrink: 0
 		.alert-text
 			flex: 1
+			min-width: 0
 </style>
+
+

@@ -542,6 +542,9 @@ DEFAULT_SETTINGS = {
             ),
         ),
     },
+    'refund_original_method': {'default': 'True', 'type': bool},
+    'refund_specific_methods': {'default': 'True', 'type': bool},
+    'refund_methods': {'default': ['stripe', 'giftcard', 'manual'], 'type': list},
     'payment_explanation': {
         'default': '',
         'type': LazyI18nString,
@@ -594,7 +597,7 @@ DEFAULT_SETTINGS = {
             ),
             help_text=_(
                 'The number of days after placing an order the user has to pay to preserve their reservation. If '
-                'you use slow payment methods like bank transfer, we recommend 14 days. If you only use real-time '
+                'you use slow payment methods like manual payments, we recommend 14 days. If you only use real-time '
                 'payment methods, we recommend still setting two or three days to allow people to retry failed '
                 'payments.'
             ),
@@ -1002,6 +1005,19 @@ DEFAULT_SETTINGS = {
             help_text=_("If disabled, the event's start and end date will be displayed without the time of day."),
         ),
     },
+    'announcements_enabled': {
+        'default': 'False',
+        'type': bool,
+        'serializer_class': serializers.BooleanField,
+        'form_class': forms.BooleanField,
+        'form_kwargs': dict(
+            label=_('Enable announcements'),
+            help_text=_(
+                'Allow organizers to publish announcements across public event pages and send browser '
+                'notifications to registered attendees who have enabled notifications.'
+            ),
+        ),
+    },
     'hide_sold_out': {
         'default': 'False',
         'type': bool,
@@ -1154,6 +1170,12 @@ DEFAULT_SETTINGS = {
     # existing events get download/{download_tickets_pdf} without recreating data.
     'ticketoutput_pdf__enabled': {
         'default': 'True',
+        'type': bool,
+    },
+    # Attendee-facing badge downloads/email attachments are opt-in so enabling the
+    # Badges plugin for check-in stations does not expose badges to attendees.
+    'ticketoutput_badge__enabled': {
+        'default': 'False',
         'type': bool,
     },
     'ticket_download_date': {
@@ -1465,7 +1487,7 @@ DEFAULT_SETTINGS = {
         'serializer_class': serializers.DecimalField,
         'serializer_kwargs': dict(max_digits=10, decimal_places=2, validators=[MinValueValidator(0), MaxValueValidator(100)]),
         'form_kwargs': dict(
-            label=_('Keep a percentual cancellation fee'),
+            label=_('Keep a percentage cancellation fee'),
             validators=[MinValueValidator(0), MaxValueValidator(100)],
         ),
     },
@@ -2616,6 +2638,8 @@ Your {event} team"""
     'seating_minimal_distance': {'default': '0', 'type': float},
     'seating_allow_blocked_seats_for_channel': {'default': [], 'type': list},
     'seating_distance_within_row': {'default': 'False', 'type': bool},
+    'startpage_ticket_event': {'default': '', 'type': str},
+    'startpage_discovery': {'default': 'False', 'type': bool},
     'startpage_header_image': {
         'default': None,
         'type': File,
@@ -2760,6 +2784,18 @@ Your {event} team"""
             widget_kwargs={'attrs': {'placeholder': _('Live Video')}},
             required=False,
         ),
+    },
+    'platform_name_locales': {
+        'default': [],
+        'type': list,
+    },
+    'platform_name': {
+        'default': '',
+        'type': LazyI18nString,
+    },
+    'platform_icon': {
+        'default': None,
+        'type': File,
     },
     'seo_homepage_title': {
         'default': '',
