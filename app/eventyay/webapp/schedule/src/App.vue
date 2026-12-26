@@ -2149,7 +2149,7 @@ export default {
 		line-height: 1.5
 
 .pretalx-schedule, dialog.pretalx-modal
-	color: rgb(13 15 16)
+	color: var(--color-text, inherit)
 
 :host(:fullscreen)
 	background: #fff
@@ -2163,7 +2163,7 @@ export default {
 	flex-direction: column
 	min-height: 0
 	font-size: 14px
-	--pretalx-clr-text: rgb(13,15,16)
+	--pretalx-clr-text: var(--color-text, rgb(13, 15, 16))
 	fullscreen-root()
 		background: #fff
 		padding: 0 8px
