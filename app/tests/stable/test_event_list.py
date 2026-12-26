@@ -4,11 +4,50 @@ from unittest.mock import patch
 
 import pytest
 from bs4 import BeautifulSoup
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 
-from eventyay.base.models import Event, Organizer, Team, User
+from eventyay.base.models import Event, EventMetaProperty, EventMetaValue, Organizer, Team, User
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('params', 'expected_names'),
+    [
+        ({}, ['Workshop', 'Test Event']),
+        ({'ordering': 'date_from'}, ['Test Event', 'Workshop']),
+        ({'meta_region': 'north'}, ['Test Event']),
+        ({'meta_region': 'south'}, ['Workshop']),
+        ({'meta_region': 'west'}, []),
+    ],
+)
+def test_events_list_filters_without_loading_row_metadata(organizer_client, organizer, event, params, expected_names):
+    region = EventMetaProperty.objects.create(organizer=organizer, name='region', default='north')
+    workshop = Event.objects.create(
+        organizer=organizer, name='Workshop', slug='workshop', date_from=event.date_from + timedelta(days=7), live=True
+    )
+    with scope(event=workshop):
+        EventMetaValue.objects.create(event=workshop, property=region, value='south')
+
+    with CaptureQueriesContext(connection) as queries:
+        response = organizer_client.get(reverse('eventyay_common:events'), params)
+
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert [link.get_text(strip=True) for link in soup.select('.event-name-col strong a')] == expected_names
+    if not expected_names:
+        assert 'No events found.' in soup.get_text()
+
+    # The form reads team-scoped properties and checks values inside the event queries.
+    for query in queries:
+        sql = query['sql']
+        if f'FROM "{EventMetaProperty._meta.db_table}"' in sql:
+            assert f'FROM "{Team._meta.db_table}"' in sql
+        if f'FROM "{EventMetaValue._meta.db_table}"' in sql:
+            assert f'FROM "{Event._meta.db_table}"' in sql
 
 
 @pytest.mark.django_db
