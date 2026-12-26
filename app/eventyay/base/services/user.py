@@ -11,7 +11,20 @@ from channels.exceptions import ChannelFull
 from channels.layers import get_channel_layer
 from django.core.cache import cache
 from django.core.paginator import InvalidPage, Paginator
-from django.db.models import Case, CharField, Exists, F, Func, OuterRef, Q, TextField, Value, When
+from django.db.models import (
+    BooleanField,
+    Case,
+    CharField,
+    Exists,
+    F,
+    Func,
+    OuterRef,
+    Q,
+    Subquery,
+    TextField,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim, Upper
 from django.db.models.lookups import Exact
@@ -1661,6 +1674,13 @@ def end_view(view: EventView, delete=False):
         view.save()
 
 
+def reopen_view(view: EventView):
+    # ``start_view`` also ends the views of sessions that are still connected. When another session of the
+    # user leaves, each session that is still connected reopens its own view, so the user keeps an open view
+    # while connected. ``end_view`` sets the real end when that session leaves, as before.
+    EventView.objects.filter(pk=view.pk, end__isnull=False).update(end=None)
+
+
 LoginResult = namedtuple(
     "LoginResult",
     "user event_config chat_channels chat_notification_counts view",
@@ -2008,11 +2028,16 @@ USER_TABLE_ORDER_FIELDS = {
     "id": F("id"),
     "name": Lower("name_text"),
     "organization": Lower("organization"),
-    # No "email": rows can show a ticket or account email that is resolved
-    # only after paging, so sorting by the stored email would misplace them.
+    # Older users show a ticket or account email until it is stored on their
+    # profile, see the backfill_video_contact_emails command.
+    "email": F("contact_email"),
+    "currently_active": F("is_online"),
     "last_active": F("last_login"),
+    "ticket": F("ticket_code"),
     "moderation_state": F("moderation_state"),
 }
+# Same pattern as ``_is_email_hash_uid_token``.
+_EMAIL_HASH_TOKEN_REGEX = r"^[0-9A-Fa-f]{7}$"
 
 
 def _buyer_email_spellings(event_id, emails):
@@ -2128,6 +2153,70 @@ def stored_contact_email():
     )
 
 
+def table_ticket_code(event_id):
+    """The ticket code a row shows, so the table can sort by it before paging.
+
+    Follows ``build_admin_ticket_lookups``: the ticket whose pseudonym is the
+    token, or for an email-hash token the latest paid ticket of the stored
+    contact email. The queryset must be annotated with ``contact_email``.
+    """
+    with scopes_disabled():
+        tickets = OrderPosition.objects.filter(
+            order__event_id=event_id,
+            order__status=Order.STATUS_PAID,
+            addon_to__isnull=True,
+            canceled=False,
+        )
+        # Pseudonyms are stored in upper case, except meetup ones (lower case
+        # hex). Two exact matches keep the unique index usable.
+        by_pseudonym = tickets.filter(
+            Q(pseudonymization_id=OuterRef("token_id"))
+            | Q(pseudonymization_id=Upper(OuterRef("token_id")))
+        )
+        by_buyer_email = (
+            tickets.annotate(buyer_email=Lower("order__email"))
+            .filter(buyer_email=OuterRef("contact_email"))
+            .order_by("-order__datetime", "positionid")
+        )
+    return Coalesce(
+        Subquery(by_pseudonym.values("secret")[:1]),
+        Case(
+            When(
+                token_id__regex=_EMAIL_HASH_TOKEN_REGEX,
+                then=Subquery(by_buyer_email.values("secret")[:1]),
+            ),
+        ),
+    )
+
+
+def _users_table_queryset(event_id, *, include_banned, include_private, track_event_views):
+    """Users of the organizer users table, with the values it sorts by."""
+    if track_event_views:
+        # An open event view means the user is connected right now.
+        is_online = Exists(EventView.objects.filter(user=OuterRef("pk"), end__isnull=True))
+    else:
+        is_online = Value(None, output_field=BooleanField())
+    qs = (
+        User.objects.filter(
+            event_id=event_id,
+            deleted=False,
+            type=User.UserType.PERSON,
+        )
+        .annotate(
+            name_text=profile_text("display_name"),
+            organization=profile_text("fields", "company"),
+            contact_email=Lower(stored_contact_email()),
+            is_online=is_online,
+        )
+        .annotate(ticket_code=table_ticket_code(event_id))
+    )
+    if not include_private:
+        qs = qs.filter(show_publicly=True)
+    if not include_banned:
+        qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
+    return qs
+
+
 @database_sync_to_async
 def list_users_table(
     event_id,
@@ -2139,6 +2228,7 @@ def list_users_table(
     trait_badges_map=None,
     include_banned=False,
     include_private=False,
+    track_event_views=True,
 ) -> UserTableResult:
     """One page of the organizer users table, including users without a display name."""
     if page_size not in USER_TABLE_PAGE_SIZES:
@@ -2146,19 +2236,12 @@ def list_users_table(
     if not isinstance(order_by, str) or order_by not in USER_TABLE_ORDER_FIELDS:
         order_by = USER_TABLE_DEFAULT_ORDER_BY
 
-    qs = User.objects.filter(
-        event_id=event_id,
-        deleted=False,
-        type=User.UserType.PERSON,
-    ).annotate(
-        name_text=profile_text("display_name"),
-        organization=profile_text("fields", "company"),
-        contact_email=Lower(stored_contact_email()),
+    qs = _users_table_queryset(
+        event_id,
+        include_banned=include_banned,
+        include_private=include_private,
+        track_event_views=track_event_views,
     )
-    if not include_private:
-        qs = qs.filter(show_publicly=True)
-    if not include_banned:
-        qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
 
     if search:
         qs = qs.annotate(
@@ -2189,6 +2272,7 @@ def list_users_table(
             "email",
             "wikimedia_username",
             "organization",
+            "is_online",
         ),
         page_size,
     )
@@ -2207,6 +2291,7 @@ def list_users_table(
                 "profile": public_profile(u["profile"]) or {},
                 "organization": u["organization"],
                 "last_login": u["last_login"].isoformat() if u["last_login"] else None,
+                "is_online": u["is_online"],
                 "badges": sorted(
                     {
                         badge
@@ -2222,6 +2307,47 @@ def list_users_table(
         "page": current.number,
         "total_pages": paginator.num_pages,
         "page_size": page_size,
+    }
+
+
+_MAX_BIGINT = 2**63 - 1
+
+
+@database_sync_to_async
+def list_users_table_activity(
+    event_id,
+    ids,
+    include_banned=False,
+    include_private=False,
+    track_event_views=True,
+):
+    """Last active and Currently active of rows the table shows, to refresh them in place."""
+    # Numbers past the bigint range are not valid ids and would fail in the query.
+    user_ids = [
+        int(value)
+        for value in map(str, ids if isinstance(ids, list) else [])
+        # The length check comes first: int() refuses very long digit strings.
+        if value.isascii() and value.isdigit() and len(value) <= 19 and int(value) <= _MAX_BIGINT
+    ]
+    rows = (
+        _users_table_queryset(
+            event_id,
+            include_banned=include_banned,
+            include_private=include_private,
+            track_event_views=track_event_views,
+        )
+        .filter(id__in=user_ids[: max(USER_TABLE_PAGE_SIZES)])
+        .values("id", "last_login", "is_online")
+    )
+    return {
+        "results": [
+            {
+                "id": str(row["id"]),
+                "last_login": row["last_login"].isoformat() if row["last_login"] else None,
+                "is_online": row["is_online"],
+            }
+            for row in rows
+        ]
     }
 
 
