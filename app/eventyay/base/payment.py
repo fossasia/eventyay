@@ -1322,16 +1322,7 @@ class GiftCardPayment(BasePaymentProvider):
                 kwargs['cart_namespace'] = request.resolver_match.kwargs['cart_namespace']
             return eventreverse(self.event, 'presale:event.checkout', kwargs=kwargs)
         except GiftCard.DoesNotExist:
-            if self.event.vouchers.filter(code__iexact=gift_card_code).exists():
-                messages.warning(
-                    request,
-                    _(
-                        'You entered a voucher instead of a gift card. Vouchers can only be entered on the first page '
-                        'of the shop below the product selection.'
-                    ),
-                )
-            else:
-                messages.error(request, _('This gift card is not known.'))
+            messages.error(request, _('This gift card is not known.'))
         except GiftCard.MultipleObjectsReturned:
             messages.error(
                 request,
@@ -1378,16 +1369,7 @@ class GiftCardPayment(BasePaymentProvider):
 
             return True
         except GiftCard.DoesNotExist:
-            if self.event.vouchers.filter(code__iexact=gift_card_code).exists():
-                messages.warning(
-                    request,
-                    _(
-                        'You entered a voucher instead of a gift card. Vouchers can only be entered on the first page '
-                        'of the shop below the product selection.'
-                    ),
-                )
-            else:
-                messages.error(request, _('This gift card is not known.'))
+            messages.error(request, _('This gift card is not known.'))
         except GiftCard.MultipleObjectsReturned:
             messages.error(
                 request,
