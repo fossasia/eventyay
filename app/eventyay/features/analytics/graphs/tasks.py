@@ -115,10 +115,10 @@ def generate_attendee_list(event, input=None):
     for u in event.user_set.all():
         ws.append(
             [
-                str(u.pk),
-                str(u.token_id) if u.token_id else "",
-                u.profile.get("display_name") or "",
-                ",".join(t for t in u.traits),
+                _safe_xlsx_cell(str(u.pk)),
+                _safe_xlsx_cell(str(u.token_id) if u.token_id else ""),
+                _safe_xlsx_cell(u.profile.get("display_name") or ""),
+                _safe_xlsx_cell(",".join(t for t in u.traits)),
             ]
         )
 
@@ -136,6 +136,12 @@ def generate_attendee_list(event, input=None):
     )
     sf.file.save("report.xlsx", ContentFile(io.read()))
     return sf.file.url
+
+
+def _safe_xlsx_cell(val):
+    if isinstance(val, str) and val and val[0] in ('=', '+', '-', '@', '\t', '\r'):
+        return "'" + val
+    return val
 
 
 @app.task(base=EventTask)
@@ -172,8 +178,8 @@ def generate_chat_history(event, input=None):
             [
                 e.timestamp.astimezone(tz).date(),
                 e.timestamp.astimezone(tz).time(),
-                e.sender.profile.get("display_name", ""),
-                msg,
+                _safe_xlsx_cell(e.sender.profile.get("display_name", "")),
+                _safe_xlsx_cell(msg),
             ]
         )
 
@@ -214,9 +220,9 @@ def generate_question_history(event, input=None):
             [
                 e.timestamp.astimezone(tz).date(),
                 e.timestamp.astimezone(tz).time(),
-                e.content,
+                _safe_xlsx_cell(e.content),
                 e.score,
-                e.state,
+                _safe_xlsx_cell(e.state),
             ]
         )
 
@@ -523,7 +529,7 @@ def generate_poll_history(event, input=None):
         ws.column_dimensions["C"].width = 15
         ws.column_dimensions["D"].width = 30
 
-        ws.append([poll.content])
+        ws.append([_safe_xlsx_cell(poll.content)])
         ws.append([])
 
         header = ["Option", "Internal ID", "External ID", "Name"]
@@ -536,10 +542,10 @@ def generate_poll_history(event, input=None):
         ):
             ws.append(
                 [
-                    v.option.content,
-                    str(v.sender.pk),
-                    str(v.sender.token_id) if v.sender.token_id else "",
-                    v.sender.profile.get("display_name") or "",
+                    _safe_xlsx_cell(v.option.content),
+                    _safe_xlsx_cell(str(v.sender.pk)),
+                    _safe_xlsx_cell(str(v.sender.token_id) if v.sender.token_id else ""),
+                    _safe_xlsx_cell(v.sender.profile.get("display_name") or ""),
                 ]
             )
 
@@ -593,10 +599,10 @@ def generate_attendee_session_list(event, input=None):
         talk_start_utc = talk_start.astimezone(datetime.timezone.utc)
         talk_end_utc = talk_end.astimezone(datetime.timezone.utc)
 
-        ws.append([pretalx_uni18n(talk["title"])])
+        ws.append([_safe_xlsx_cell(pretalx_uni18n(talk["title"]))])
         ws.append(
             [
-                str(room_cache[talk["room"]].name) if talk["room"] in room_cache and room_cache[talk["room"]].name else "?",
+                _safe_xlsx_cell(str(room_cache[talk["room"]].name) if talk["room"] in room_cache and room_cache[talk["room"]].name else "?"),
                 talk_start.astimezone(tz).date(),
                 talk_start.astimezone(tz).time(),
                 talk_end.astimezone(tz).time(),
@@ -655,11 +661,11 @@ def generate_attendee_session_list(event, input=None):
 
             ws.append(
                 [
-                    str(u.pk),
-                    str(u.token_id) if u.token_id else "",
-                    u.profile.get("display_name") or "",
+                    _safe_xlsx_cell(str(u.pk)),
+                    _safe_xlsx_cell(str(u.token_id) if u.token_id else ""),
+                    _safe_xlsx_cell(u.profile.get("display_name") or ""),
                     minutes,
-                    ",".join(t for t in u.traits),
+                    _safe_xlsx_cell(",".join(t for t in u.traits)),
                 ]
             )
 
