@@ -356,6 +356,19 @@ def user_client(client, user, event):
 
 
 @override_settings(SITE_URL='http://testserver')
+@pytest.mark.parametrize('expand', ['', 'speakers'])
+def test_blind_review_hides_submission_speakers(client, event, reviewers, proposal, review_phase, expand):
+    with scope(event=event):
+        review_phase.can_see_speaker_names = False
+        review_phase.save(update_fields=['can_see_speaker_names'])
+    client = user_client(client, reviewers[0], event)
+
+    response = client.get(event_url(event, 'submissions/'), {'fields': 'code,speakers', 'expand': expand})
+    assert response.status_code == 200, response.content
+    assert response.json()['results'] == [{'code': proposal.code, 'speakers': []}]
+
+
+@override_settings(SITE_URL='http://testserver')
 def test_reviewer_cannot_change_another_reviewers_review(client, event, reviewers, proposal, review_phase):
     alice, bob = reviewers
     with scope(event=event):
