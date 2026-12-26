@@ -89,6 +89,13 @@ def send_mail_now(
     elif reply_to is not None:
         reply_to = [addr for addr in reply_to if addr] or None
 
+    if sensitive:
+        # Sensitive single-recipient reminders must never copy CC/BCC recipients
+        # (including event default BCC), preserving recipient privacy and ensuring
+        # backend send_messages() == 1 corresponds solely to the intended recipient.
+        cc = None
+        bcc = None
+
     if event:
         event = Event.objects.get(pk=event)
         backend = event.get_mail_backend()
@@ -102,10 +109,11 @@ def send_mail_now(
             reply_to = [formataddr((str(event.name), reply_to))]
         reply_to = reply_to or []
 
-        effective_bcc = [addr for addr in (bcc or []) if addr and addr.strip()]
-        if not effective_bcc and event.settings.mail_bcc:
-            effective_bcc = [addr.strip() for addr in event.settings.mail_bcc.split(',') if addr.strip()]
-        bcc = effective_bcc or None
+        if not sensitive:
+            effective_bcc = [addr for addr in (bcc or []) if addr and addr.strip()]
+            if not effective_bcc and event.settings.mail_bcc:
+                effective_bcc = [addr.strip() for addr in event.settings.mail_bcc.split(',') if addr.strip()]
+            bcc = effective_bcc or None
 
         sender = formataddr((str(event.name), sender or settings.DEFAULT_FROM_EMAIL))
 

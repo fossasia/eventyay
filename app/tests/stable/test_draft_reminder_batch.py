@@ -17,6 +17,7 @@ from eventyay.base.models.draft_reminder import (
     DraftReminderBatchStatus,
     DraftReminderRecipient,
     DraftReminderRecipientStatus,
+    get_reserved_draft_reminder_count,
 )
 from eventyay.base.models.mail import QueuedMail
 from eventyay.base.signals import entitlement_usage_recorded
@@ -1357,4 +1358,112 @@ def test_reconciliation_groups_sent_deliveries_by_effective_delivery_period(
     assert jan_kwargs['idempotency_key'] == f'bulk_mail_draft_reminders_{batch.uuid.hex}_2027-01'
     assert jan_kwargs['occurred_at'] == jan_sent_at
     assert jan_kwargs['metadata']['accounting_period'] == '2027-01'
+
+
+@pytest.mark.django_db
+def test_sensitive_draft_reminder_ignores_event_default_bcc(event, speaker_user, user):
+    """Sensitive draft reminders must remain single-recipient even when event mail_bcc is set."""
+    event.settings.mail_bcc = 'archive@example.org, oversight@example.org'
+    sub = make_draft_submission(event, speaker_user, title='Private Draft')
+
+    with scope(event=event):
+        batch = DraftReminderBatch.objects.create(
+            event=event,
+            created_by=user,
+            subject='Finish your draft',
+            text='Please submit {submission_title}.',
+            total_count=1,
+        )
+        DraftReminderRecipient.objects.create(
+            batch=batch,
+            submission=sub,
+            user=speaker_user,
+        )
+
+    djmail.outbox.clear()
+    send_draft_reminder_batch(batch.pk)
+
+    assert len(djmail.outbox) == 1
+    sent_msg = djmail.outbox[0]
+    assert sent_msg.to == [speaker_user.email]
+    assert sent_msg.cc == []
+    assert sent_msg.bcc == []
+    assert sent_msg.recipients() == [speaker_user.email]
+
+
+@pytest.mark.django_db
+def test_reserved_draft_reminder_count_scopes_sent_rows_to_delivery_month(
+    event, speaker_user, other_speaker, user
+):
+    """Unreconciled SENT rows only reserve quota for their effective UTC delivery month."""
+    third_speaker = User.objects.create_user(
+        email='speaker3@example.com',
+        password='testpass123',
+        fullname='Third Speaker',
+        locale='en',
+    )
+    sub_dec = make_draft_submission(event, speaker_user, title='Dec Draft')
+    sub_jan = make_draft_submission(event, other_speaker, title='Jan Draft')
+    sub_pending = make_draft_submission(event, third_speaker, title='Pending Draft')
+
+    dec_sent_at = datetime(2026, 12, 31, 23, 55, 0, tzinfo=dt_timezone.utc)
+    jan_sent_at = datetime(2027, 1, 1, 0, 5, 0, tzinfo=dt_timezone.utc)
+
+    with scope(event=event):
+        batch = DraftReminderBatch.objects.create(
+            event=event,
+            created_by=user,
+            subject='Cross-Month Unreconciled Batch',
+            text='Body',
+            status=DraftReminderBatchStatus.SENDING,
+            total_count=3,
+            sent_count=2,
+            reconciled=False,
+            created_at=dec_sent_at,
+        )
+        DraftReminderRecipient.objects.create(
+            batch=batch,
+            submission=sub_dec,
+            user=speaker_user,
+            status=DraftReminderRecipientStatus.SENT,
+            sent_at=dec_sent_at,
+        )
+        DraftReminderRecipient.objects.create(
+            batch=batch,
+            submission=sub_jan,
+            user=other_speaker,
+            status=DraftReminderRecipientStatus.SENT,
+            sent_at=jan_sent_at,
+        )
+        DraftReminderRecipient.objects.create(
+            batch=batch,
+            submission=sub_pending,
+            user=third_speaker,
+            status=DraftReminderRecipientStatus.PENDING,
+        )
+
+    # In January before recovery: counts Jan SENT + PENDING (2), excluding Dec SENT.
+    assert (
+        get_reserved_draft_reminder_count(
+            event.organizer_id,
+            at=datetime(2027, 1, 1, 0, 10, 0, tzinfo=dt_timezone.utc),
+        )
+        == 2
+    )
+    # In December: counts Dec SENT + PENDING (2), excluding Jan SENT.
+    assert (
+        get_reserved_draft_reminder_count(
+            event.organizer_id,
+            at=datetime(2026, 12, 31, 23, 59, 0, tzinfo=dt_timezone.utc),
+        )
+        == 2
+    )
+    # In February: neither Dec nor Jan SENT counts, only in-flight PENDING (1).
+    assert (
+        get_reserved_draft_reminder_count(
+            event.organizer_id,
+            at=datetime(2027, 2, 1, 0, 0, 0, tzinfo=dt_timezone.utc),
+        )
+        == 1
+    )
 
