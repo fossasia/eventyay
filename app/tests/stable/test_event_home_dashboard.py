@@ -40,6 +40,7 @@ def test_home_uses_shared_dashboard_sections_and_navigation(organizer_client, ev
     assert soup.select_one('link[href$="eventyay-common/css/common_dashboard.css"]')
     assert len(soup.select('.dashboard-timeline .timeline-step')) == 6
     assert all(step.get_text(strip=True) for step in soup.select('.timeline-step-summary'))
+    assert soup.select_one('#home-public-url')['value'].startswith('https://testserver/')
     assert soup.select_one('#home-public-url')['value'].endswith(f'/{event.organizer.slug}/{event.slug}/')
     assert soup.select_one('[data-clipboard-target="#home-public-url"]')
     assert soup.select_one('#home-actions')
@@ -47,6 +48,11 @@ def test_home_uses_shared_dashboard_sections_and_navigation(organizer_client, ev
     assert soup.select_one('#home-activity')
     assert soup.select_one('#home-milestones')
     assert soup.select_one('#home-analytics')
+    assert soup.select_one('.home-event-dashboard')
+    assert soup.select_one('.home-component-grid')
+    assert soup.select_one('.home-range-filter button[aria-pressed=true]')['value'] == '30'
+    nav_labels = {str(item['label']) for item in response.context['nav_items']}
+    assert {'Ticket reports', 'Users & roles', 'Billing settings'} <= nav_labels
     assert not soup.select('[data-lazy-id="attendees-ordered"]')
     assert any(item.get('active') and str(item['label']) == 'Dashboard' for item in response.context['nav_items'])
 
@@ -93,6 +99,7 @@ def test_home_ticket_data_scopes_selected_subevent_and_date_range(organizer_clie
     assert values['Revenue'] == '25.00 USD'
     summary = response.context['home_dashboard']
     assert summary['analytics']['orders_trend']['total'] == 1
+    assert summary['analytics']['product_mix'][0]['arc'] == '100.00000 0.00000'
     assert summary['analytics']['revenue_trend']['total'] == '0.00 USD'
     assert any(item['count'] == 1 and 'status=pa' in item['url'] for item in summary['actions'])
     response_all = organizer_client.get(home_url(event), {'subevent': first.pk, 'range': 'all'})

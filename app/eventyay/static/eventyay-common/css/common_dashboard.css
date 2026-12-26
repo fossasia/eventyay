@@ -3885,3 +3885,415 @@ h4.od-subchart {
     margin-left: 44px
   }
 }
+
+/* Event Home is a compact overview rather than a module-specific dashboard.
+   Reuse the shared cards, typography, colors and controls with Home-only density. */
+body:has(.home-event-dashboard) #page-content {
+  padding-inline: 24px;
+}
+.home-event-dashboard .modern-dashboard {
+  gap: 8px;
+  padding-bottom: 8px;
+}
+.home-event-dashboard .td-dashboard {
+  --td-card-padding: 12px;
+  --td-card-gap: 10px;
+  --td-card-header-height: 34px;
+  --td-kpi-min-height: 96px;
+  --td-action-min-height: 100px;
+  padding: 0 0 12px;
+}
+.home-event-dashboard .home-dashboard-meta {
+  padding: 0;
+}
+.home-event-dashboard .home-dashboard-header,
+.home-event-dashboard .home-public-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.home-event-dashboard .home-dashboard-header {
+  justify-content: space-between;
+  font-size: 12px;
+}
+.home-event-dashboard .home-public-url {
+  flex: 1 1 260px;
+  justify-content: flex-end;
+}
+.home-event-dashboard .home-public-url input {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 320px;
+  height: 28px;
+  padding: 3px 6px;
+  font-size: 12px;
+  background: #f8fafc;
+}
+.home-event-dashboard .home-public-url button {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.home-event-dashboard .home-dashboard-workflow {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 12px 0 10px;
+}
+.home-event-dashboard .timeline-step-icon {
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+.home-event-dashboard .timeline-step::after {
+  top: 16px;
+}
+.home-event-dashboard .timeline-step-label {
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+.home-event-dashboard .timeline-step-summary {
+  font-size: 11px;
+}
+.home-event-dashboard .td-section {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 0;
+  margin-bottom: 14px;
+}
+.home-event-dashboard .td-section-heading {
+  border: 0;
+  background: transparent;
+  margin: 0 0 8px;
+  padding: 0;
+  gap: 8px;
+}
+.home-event-dashboard .td-section-title {
+  font-size: 18px;
+  gap: 6px;
+}
+.home-event-dashboard .td-section-title .fa {
+  width: 22px;
+  height: 22px;
+  font-size: 12px;
+  background: transparent;
+}
+.home-event-dashboard .home-action-grid {
+  grid-template-columns: repeat(auto-fit,minmax(min(100%, 220px),1fr));
+}
+.home-event-dashboard .td-action-card {
+  gap: 5px;
+  border: 1px solid var(--td-border);
+  box-shadow: none;
+  background: var(--td-blue-soft);
+}
+.home-event-dashboard .td-action-card.td-action-danger {
+  background: var(--td-red-soft);
+}
+.home-event-dashboard .td-action-card.td-action-warning {
+  background: var(--td-orange-soft);
+}
+.home-event-dashboard .td-action-card.td-action-caution {
+  background: var(--td-yellow-soft);
+}
+.home-event-dashboard .td-action-header,
+.home-event-dashboard .td-kpi-top {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.home-event-dashboard .td-action-count {
+  margin: 0;
+  font-size: 20px;
+  flex-shrink: 0;
+}
+.home-event-dashboard .td-action-title,
+.home-event-dashboard .td-kpi-label {
+  font-size: 14px;
+  color: var(--td-text);
+}
+.home-event-dashboard .td-action-desc {
+  font-size: 12px;
+  display: block;
+  overflow: visible;
+  margin: 0;
+}
+.home-event-dashboard .td-action-card .td-action-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #175e99;
+  font-size: 12px;
+  text-decoration: underline;
+}
+.home-event-dashboard .td-kpi-card {
+  background: #fff;
+  border: 1px solid var(--td-border);
+  gap: 6px;
+  box-shadow: none;
+}
+.home-event-dashboard .td-kpi-value {
+  color: var(--td-text);
+  margin-top: 2px;
+  font-size: 22px;
+}
+.home-event-dashboard .td-kpi-link {
+  font-size: 12px;
+  font-weight: 500;
+}
+.home-event-dashboard .home-component-grid {
+  grid-template-columns: repeat(6,minmax(0,1fr));
+}
+.home-event-dashboard .home-component-grid .td-kpi-card {
+  min-height: 135px;
+}
+.home-event-dashboard .td-status-card-value {
+  font-size: 12px;
+  margin: 0;
+  line-height: 1.35;
+  min-height: 0;
+  color: var(--td-muted);
+}
+.home-event-dashboard .td-kpi-green .td-status-card-value {
+  color: #126d36;
+}
+.home-event-dashboard .td-kpi-orange .td-status-card-value {
+  color: #a44400;
+}
+.home-event-dashboard .home-component-grid .td-kpi-link {
+  font-size: 11px;
+  border: 1px solid var(--td-border);
+  border-radius: 3px;
+  text-align: center;
+  padding: 5px 3px;
+}
+.home-event-dashboard .td-stats-table th,
+.home-event-dashboard .td-stats-table td {
+  padding: 5px 2px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.home-event-dashboard .td-kpi-hint {
+  font-size: 12px;
+}
+.home-event-dashboard .td-split-layout {
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.home-event-dashboard .td-split-layout > .td-section {
+  border: 1px solid var(--td-border);
+  border-radius: var(--td-radius);
+  background: #fff;
+  padding: 12px;
+}
+.home-event-dashboard .home-organizer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.home-event-dashboard .home-organizer-avatar {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: 50%;
+  background: var(--td-blue-soft);
+  color: var(--td-blue);
+  font-weight: 600;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+.home-event-dashboard .home-team-label {
+  font-weight: 600;
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+.home-event-dashboard .td-split-layout .label {
+  display: inline-block;
+  margin: 0 2px 5px 0;
+}
+.home-event-dashboard .home-analytics-grid {
+  grid-template-columns: repeat(4,minmax(0,1fr));
+}
+.home-event-dashboard .td-analytics-card {
+  box-shadow: none;
+}
+.home-event-dashboard .td-analytics-card-header {
+  padding: 8px 10px;
+}
+.home-event-dashboard .td-analytics-card-title {
+  min-height: 0;
+  margin: 0;
+}
+.home-event-dashboard .td-analytics-chart-wrap,
+.home-event-dashboard .td-analytics-table-wrap {
+  padding: 8px 10px;
+  flex: 1;
+}
+.home-event-dashboard .td-analytics-view-all {
+  height: auto;
+  min-height: 0;
+  padding: 6px;
+  margin-top: auto;
+}
+.home-event-dashboard .td-activity-table-wrap {
+  border: 1px solid var(--td-border);
+  border-radius: var(--td-radius);
+}
+.home-event-dashboard .td-split-layout .td-activity-table-wrap {
+  border: 0;
+}
+.home-event-dashboard .td-activity-table {
+  margin: 0;
+}
+.home-event-dashboard .td-activity-table td,
+.home-event-dashboard .td-activity-table th {
+  padding: 7px 9px;
+  font-size: 12px;
+}
+@media (max-width: 1450px) {
+  .home-event-dashboard .home-component-grid {
+    grid-template-columns: repeat(3,minmax(0,1fr));
+  }
+}
+@media (max-width: 1100px) {
+  .home-event-dashboard .td-kpi-grid,
+  .home-event-dashboard .home-analytics-grid {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+}
+@media (max-width: 767px) {
+  body:has(.home-event-dashboard) #page-content {
+    padding-inline: 12px;
+  }
+  .home-event-dashboard .home-public-url {
+    justify-content: flex-start;
+  }
+  .home-event-dashboard .home-action-grid,
+  .home-event-dashboard .td-split-layout {
+    grid-template-columns: 1fr;
+  }
+  .home-event-dashboard .home-component-grid {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+  .home-event-dashboard .home-dashboard-workflow .dashboard-timeline {
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 10px;
+  }
+}
+@media (max-width: 420px) {
+  .home-event-dashboard .home-analytics-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.home-event-dashboard .home-range-filter {
+  flex-shrink: 0;
+  margin: 0;
+}
+.home-event-dashboard .home-range-filter .active {
+  background: var(--td-blue);
+  color: #fff;
+}
+.home-event-dashboard #home-analytics + .home-range-filter .btn {
+  padding-inline: 7px;
+}
+.home-event-dashboard .home-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--td-muted);
+}
+.home-event-dashboard .home-mix-chart {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.home-event-dashboard .home-mix-chart > svg {
+  width: 88px;
+  flex: 0 0 88px;
+}
+.home-event-dashboard .home-chart-legend {
+  flex: 1 1 100px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  font-size: 11px;
+}
+.home-event-dashboard .home-chart-legend li {
+  display: grid;
+  grid-template-columns: 9px minmax(0,1fr) auto;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.home-event-dashboard .home-chart-legend li span {
+  overflow-wrap: anywhere;
+}
+.home-event-dashboard .home-chart-legend li svg {
+  width: 9px;
+  height: 9px;
+}
+.home-event-dashboard .home-chart-legend li .home-proposal-bar {
+  grid-column: 2/-1;
+  width: 100%;
+  height: 7px;
+}
+
+.home-event-dashboard .home-dashboard-header .td-quick-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.home-event-dashboard .home-component-grid .td-stats-table th {
+  font-weight: 500;
+}
+.home-event-dashboard .home-component-grid .td-stats-table th,
+.home-event-dashboard .home-component-grid .td-stats-table td {
+  padding: 3px 2px;
+  line-height: 1.3;
+}
+@media (max-width: 767px) {
+  .home-event-dashboard .home-dashboard-header .td-quick-actions {
+    flex: 1 1 100%;
+  }
+  .home-event-dashboard .home-public-url {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+  }
+}
+
+.home-event-dashboard .home-component-tools {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: var(--td-card-gap);
+  margin-top: var(--td-card-gap);
+}
+.home-event-dashboard .home-component-tools .td-kpi-card {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: 0;
+  padding: 8px 12px;
+}
+.home-event-dashboard .home-tool-info {
+  flex: 1 1 100px;
+}
+.home-event-dashboard .home-tool-metric {
+  font-size: 12px;
+  color: var(--td-muted);
+}
+.home-event-dashboard .home-component-tools .td-kpi-link {
+  margin: 0 0 0 auto;
+}
+@media (max-width: 767px) {
+  .home-event-dashboard .home-component-tools {
+    grid-template-columns: 1fr;
+  }
+}

@@ -292,35 +292,67 @@ def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
         return []
 
     event_kwargs = {'organizer': event.organizer.slug, 'event': event.slug}
-    nav = [{
-        'label': _('Dashboard'),
-        'url': reverse('eventyay_common:event.index', kwargs=event_kwargs),
-        'active': url.url_name == 'event.index',
-        'icon': 'tachometer',
-    }]
+    nav = [
+        {
+            'label': _('Dashboard'),
+            'url': reverse('eventyay_common:event.index', kwargs=event_kwargs),
+            'active': url.url_name == 'event.index',
+            'icon': 'tachometer',
+        }
+    ]
     access = get_cached_event_dashboard_access(request, request.user, event.organizer, event)
     if access['has_ticket_access']:
-        nav.append({
-            'label': _('Tickets'), 'url': reverse('control:event.index', kwargs=event_kwargs),
-            'active': False, 'icon': 'ticket',
-        })
+        nav.append(
+            {
+                'label': _('Tickets'),
+                'url': reverse('control:event.index', kwargs=event_kwargs),
+                'active': False,
+                'icon': 'ticket',
+            }
+        )
     if access['has_talk_access'] and (
         event.settings.create_for == EventCreatedFor.BOTH.value or event.settings.talk_schedule_public is not None
     ):
-        nav.append({
-            'label': _('Talks & Speakers'), 'url': reverse('orga:event.dashboard', kwargs=event_kwargs),
-            'active': False, 'icon': 'comments',
-        })
+        nav.append(
+            {
+                'label': _('Talks & Speakers'),
+                'url': reverse('orga:event.dashboard', kwargs=event_kwargs),
+                'active': False,
+                'icon': 'comments',
+            }
+        )
         if request.user.has_perm('base.orga_view_schedule', event):
-            nav.append({
-                'label': _('Schedule'), 'url': event.orga_urls.schedule,
-                'active': False, 'icon': 'calendar',
-            })
+            nav.append(
+                {
+                    'label': _('Schedule'),
+                    'url': event.orga_urls.schedule,
+                    'active': False,
+                    'icon': 'calendar',
+                }
+            )
     if access['has_video_access']:
-        nav.append({
-            'label': _('Video'), 'url': reverse('eventyay_common:event.create_access_to_video', kwargs=event_kwargs),
-            'active': False, 'icon': 'video-camera',
-        })
+        nav.append(
+            {
+                'label': _('Video'),
+                'url': reverse('eventyay_common:event.create_access_to_video', kwargs=event_kwargs),
+                'active': False,
+                'icon': 'video-camera',
+            }
+        )
+    if access['has_ticket_access'] and request.user.has_event_permission(
+        event.organizer,
+        event,
+        'can_view_orders',
+        request=request,
+    ):
+        nav.append(
+            {
+                'label': _('Ticket reports'),
+                'url': reverse('control:event.orders.overview', kwargs=event_kwargs),
+                'active': False,
+                'icon': 'bar-chart',
+            }
+        )
     has_settings_perm = request.user.has_event_permission(
         event.organizer,
         event,
@@ -406,6 +438,29 @@ def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
                 ),
                 'active': (url.url_name == 'event.live'),
                 'icon': 'tachometer',
+            }
+        )
+
+    if all(
+        request.user.has_organizer_permission(event.organizer, permission, request=request)
+        for permission in ('can_change_organizer_settings', 'can_change_teams')
+    ):
+        nav.append(
+            {
+                'label': _('Users & roles'),
+                'url': reverse('eventyay_common:organizer.teams', kwargs={'organizer': event.organizer.slug})
+                + '?section=permissions',
+                'active': False,
+                'icon': 'users',
+            }
+        )
+    if request.user.has_organizer_permission(event.organizer, 'can_change_organizer_settings', request=request):
+        nav.append(
+            {
+                'label': _('Billing settings'),
+                'url': reverse('eventyay_common:organizer.billing', kwargs={'organizer': event.organizer.slug}),
+                'active': False,
+                'icon': 'credit-card',
             }
         )
 

@@ -8,6 +8,7 @@
   {% endcompress %}
 {% endblock %}
 {% block content %}
+  <div class="home-event-dashboard">
   <div class="modern-dashboard">
     {% trans 'Event dashboard' as dashboard_title %}
     {% include 'common/includes/header_nav.html' with header_title=dashboard_title header_event_subtitle=True header_component_link='eventyay_common/event/component_link.html' %}
@@ -17,8 +18,8 @@
         {% include "pretixcontrol/event/fragment_subevent_choice_simple.html" %}
       </form>
     {% endif %}
-    <div class="td-dashboard pt-0 pb-0">
-    <section class="td-section home-dashboard-header" aria-label="{% trans 'Event information' %}">
+    <div class="td-dashboard home-dashboard-meta">
+    <section class="home-dashboard-header" aria-label="{% trans 'Event information' %}">
       <div class="td-quick-actions">
         <span class="label label-{% if home_dashboard.status_tone == 'green' %}success{% elif home_dashboard.status_tone == 'orange' %}warning{% else %}default{% endif %}">{% trans "Event status" %}: {{ home_dashboard.status }}</span>
         <span class="shopstate"><span class="label label-{% if home_dashboard.shop_tone == 'green' %}success{% elif home_dashboard.shop_tone == 'orange' %}warning{% else %}default{% endif %}">{% trans "Ticket shop" %}: {{ home_dashboard.shop }}</span></span>
@@ -29,17 +30,17 @@
           <button type="button" class="btn btn-default btn-xs" aria-haspopup="dialog" aria-controls="event-settings-permission-dialog" data-dialog-target="#event-settings-permission-dialog" data-toggle="dialog">{% trans "Event status details" %}</button>
         {% endif %}
       </div>
-      <label for="home-public-url">{% trans "Public URL" %}</label>
-      <div class="input-group">
+      <div class="home-public-url">
+        <label for="home-public-url" class="sr-only">{% trans "Public URL" %}</label>
         <input id="home-public-url" class="form-control" type="url" readonly value="{{ home_dashboard.public_url }}">
-        <span class="input-group-btn">
+        <span>
           <button type="button" class="btn btn-default btn-clipboard btn-copy-confirm" data-clipboard-target="#home-public-url" aria-label="{% trans 'Copy public URL' %}"><i class="fa fa-copy" aria-hidden="true"></i> {% trans "Copy" %}</button>
         </span>
       </div>
     </section>
     </div>
     <div class="dashboard-timeline-container home-dashboard-workflow" aria-labelledby="event-home-workflow">
-      <h2 class="h4" id="event-home-workflow">{% trans "Event workflow" %}</h2>
+      <h2 class="sr-only" id="event-home-workflow">{% trans "Event workflow" %}</h2>
       <div class="dashboard-timeline">
         {% for step in home_dashboard.workflow %}
           <div class="timeline-step {{ step.phase }}">
@@ -60,14 +61,14 @@
         <h2 class="td-section-title" id="home-actions"><i class="fa fa-exclamation-circle" aria-hidden="true"></i> {% trans "Action required" %}</h2>
       </div>
       {% if home_dashboard.actions %}
-        <div class="td-analytics-bottom-row">
+        <div class="td-analytics-bottom-row home-action-grid">
           {% for item in home_dashboard.actions %}
             <article class="td-action-card td-action-{{ item.tone }}">
               <div class="td-action-header">
                 <span class="td-action-icon"><i class="fa fa-{{ item.icon }}" aria-hidden="true"></i></span>
+                <span class="td-action-count">{{ item.count }}</span>
                 <span class="td-action-title">{{ item.label }}</span>
               </div>
-              <div class="td-action-count">{{ item.count }}</div>
               <p class="td-action-desc">{{ item.description }}</p>
               <a class="td-action-btn" href="{{ item.url }}">{% trans "Review now" %} <span aria-hidden="true">›</span></a>
             </article>
@@ -114,14 +115,14 @@
       <div class="td-section-heading">
         <h2 class="td-section-title" id="home-components"><i class="fa fa-th-large" aria-hidden="true"></i> {% trans "Component dashboards" %}</h2>
       </div>
-      <div class="td-analytics-bottom-row">
-        {% for card in home_dashboard.components %}
+      <div class="td-analytics-bottom-row home-component-grid">
+        {% for card in home_dashboard.primary_components %}
           <article class="td-kpi-card td-kpi-{{ card.tone }}">
             <div class="td-kpi-top">
               <span class="td-kpi-icon"><i class="fa fa-{{ card.icon }}" aria-hidden="true"></i></span>
               <span class="td-kpi-label">{{ card.label }}</span>
             </div>
-            <div class="td-status-card-value">{{ card.value }}</div>
+            <div class="td-status-card-value"><span class="td-status-dot" aria-hidden="true"></span>{{ card.value }}</div>
             {% if card.metrics %}
               <table class="td-stats-table">
                 <tbody>
@@ -139,6 +140,23 @@
           <p class="text-muted">{% trans "No component dashboards are available." %}</p>
         {% endfor %}
       </div>
+      {% if home_dashboard.utility_components %}
+        <div class="home-component-tools">
+          {% for card in home_dashboard.utility_components %}
+            <article class="td-kpi-card td-kpi-{{ card.tone }}">
+              <span class="td-kpi-icon"><i class="fa fa-{{ card.icon }}" aria-hidden="true"></i></span>
+              <div class="home-tool-info">
+                <div class="td-kpi-label">{{ card.label }}</div>
+                <div class="td-status-card-value">{{ card.value }}</div>
+              </div>
+              {% for label, value in card.metrics %}
+                <span class="home-tool-metric">{{ label }}: <strong>{{ value }}</strong></span>
+              {% endfor %}
+              {% if card.url %}<a href="{{ card.url }}" class="td-kpi-link">{% trans "Open dashboard" %} <span aria-hidden="true">›</span></a>{% endif %}
+            </article>
+          {% endfor %}
+        </div>
+      {% endif %}
       {% if home_dashboard.extra_components %}
         <div class="dashboard custom">
           {% for content in home_dashboard.extra_components %}{{ content|safe }}{% endfor %}
@@ -172,8 +190,8 @@
         <div class="td-section-heading">
           <h2 class="td-section-title" id="home-teams"><i class="fa fa-users" aria-hidden="true"></i> {% trans "Organizer and teams" %}</h2>
         </div>
-        <p>{% trans "Organized by" %} <strong>{{ request.organizer }}</strong></p>
-        <p>{% trans "Teams" %}</p>
+        <div class="home-organizer"><span class="home-organizer-avatar" aria-hidden="true">{{ request.organizer.name|first|upper }}</span><div><small>{% trans "Organized by" %}</small><br><strong>{{ request.organizer }}</strong></div></div>
+        <p class="home-team-label">{% trans "Teams" %}</p>
         {% for name in home_dashboard.teams %}<span class="label label-default">{{ name }}</span> {% empty %}<p class="text-muted">{% trans "No teams to display." %}</p>{% endfor %}
         {% if home_dashboard.more_teams %}<span class="label label-info">+{{ home_dashboard.more_teams }} {% trans "more" %}</span>{% endif %}
         {% if home_dashboard.teams_url %}<p><a href="{{ home_dashboard.teams_url }}" class="td-view-all-link">{% trans "Manage teams & roles" %}</a></p>{% endif %}
@@ -253,5 +271,6 @@
     </div>
     </details>
   {% endif %}
+  </div>
   {% include 'eventyay_common/includes/event_settings_permission_dialog.html' with dialog_title_id='event-settings-perm-event-index' %}
 {% endblock %}

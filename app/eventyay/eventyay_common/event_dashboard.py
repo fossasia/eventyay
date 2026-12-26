@@ -21,13 +21,36 @@ from eventyay.common.permissions import is_admin_mode_active
 from eventyay.control.signals import event_dashboard_components, nav_event_common
 from eventyay.eventyay_common.utils import EventCreatedFor
 from eventyay.helpers.plugin_enable import is_video_enabled
-from eventyay.multidomain.urlreverse import eventreverse
+from eventyay.multidomain.urlreverse import build_absolute_uri
 from eventyay.talk_rules.submission import speaker_profiles_for_user, submissions_for_user
 from eventyay.talk_rules.tracks import get_allowed_tracks
 
 
 RANGES = (('7', '7D'), ('30', '30D'), ('90', '3M'), ('365', '1Y'), ('all', _('All')))
 KNOWN_COMPONENTS = frozenset({'socialmedia', 'teamshifts', 'exhibition'})
+CHART_COLORS = ('#2185d0', '#16a34a', '#ca8a04', '#7c3aed', '#dc2626', '#64748b', '#0891b2')
+
+
+def chart_distribution(rows):
+    # Use the same real category totals for the legend and chart geometry.
+    total = sum(row['value'] for row in rows)
+    offset = 0
+    result = []
+    for index, row in enumerate(rows):
+        if not row['value'] or not total:
+            continue
+        percent = 100 * row['value'] / total
+        result.append(
+            {
+                **row,
+                'color': CHART_COLORS[index % len(CHART_COLORS)],
+                'arc': f'{percent:.5f} {100 - percent:.5f}',
+                'offset': f'{-offset:.5f}',
+                'bar_width': f'{percent:.5f}',
+            }
+        )
+        offset += percent
+    return result
 
 
 def metric(label, value, icon, url=None, tone='blue'):
@@ -102,6 +125,8 @@ def chart_series(rows, key, event=None):
     return {
         'points': points,
         'single': len(values) == 1,
+        'axis_low': currency(lo, event) if event else lo,
+        'axis_high': currency(hi, event) if event else hi,
         'first': first,
         'last': last,
         'total': currency(sum(v for _, v in values), event) if event else sum(v for _, v in values),
@@ -155,7 +180,7 @@ def ticket_summary(event, selected, cutoff, timezone):
         'pending': orders.filter(status=Order.STATUS_PENDING, require_approval=True).count(),
         'orders_trend': chart_series(order_rows, 'value'),
         'revenue_trend': chart_series(revenue_rows, 'value', event),
-        'product_mix': product_mix,
+        'product_mix': chart_distribution(product_mix),
         'product_mix_total': sum(row['value'] for row in product_mix),
     }
 
@@ -213,7 +238,7 @@ def talk_summary(event, user, admin, cutoff, timezone, can_list_speaker, can_vie
         'speakers': confirmed_speakers,
         'incomplete': incomplete,
         'unscheduled': confirmed + accepted - scheduled if scheduled is not None else None,
-        'distribution': distribution,
+        'distribution': chart_distribution(distribution),
         'distribution_total': sum(row['value'] for row in distribution),
     }
 
@@ -765,11 +790,13 @@ def build_event_dashboard(request, subevent, permissions, access, timeline):
         'status_tone': tone,
         'shop': shop,
         'shop_tone': shop_tone,
-        'public_url': eventreverse(event, 'presale:event.index'),
+        'public_url': build_absolute_uri(event, 'presale:event.index'),
         'workflow': workflow,
         'actions': actions,
         'kpis': kpis,
         'components': cards,
+        'primary_components': [card for card in cards if card['icon'] not in ('check-square-o', 'id-card-o')],
+        'utility_components': [card for card in cards if card['icon'] in ('check-square-o', 'id-card-o')],
         'extra_components': extra_components,
         'milestones': milestones,
         'teams': teams[:6],
