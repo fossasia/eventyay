@@ -2409,6 +2409,8 @@ class OrderRefund(models.Model):
     def can_mark_done_manually(self) -> bool:
         if self.state not in (self.REFUND_STATE_CREATED, self.REFUND_STATE_TRANSIT):
             return False
+        if self.provider == 'offsetting':
+            return False
         info = self.info_data if self.provider == 'giftcard' else None
         # An API-recorded transfer can be completed manually; a provider reservation needs an actual credit.
         return not (isinstance(info, dict) and info.get(self.GIFT_CARD_PROVIDER_MANAGED) is True)

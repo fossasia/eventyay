@@ -1355,3 +1355,131 @@ def test_real_two_connection_giftcard_reservation_blocks_manual_done_until_credi
             assert event.organizer.issued_gift_cards.filter(
                 pk=pending_refund.info_data['gift_card']
             ).exists()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_refund_paid_order_split_giftcard_and_offsetting_aborted_loop_cancels_unattempted_transfer(
+    client, env, monkeypatch
+):
+    """
+    When a split refund combines a new gift card with an offsetting transfer to another order
+    and the gift-card provider aborts the loop with an unexpected exception, the unattempted
+    transfer must be canceled (not left DONE), the source order's remaining refundable balance
+    must not be reduced by the unattempted transfer, and the destination order must have no
+    payments.
+    """
+    with scope(event=env[0], organizer=env[0].organizer):
+        event = env[0]
+        order = env[2]
+        p = order.payments.last()
+        p.confirm()
+        dest_order = Order.objects.create(
+            code='DEST1',
+            event=event,
+            email='dest@dummy.test',
+            status=Order.STATUS_PENDING,
+            datetime=now(),
+            expires=now() + timedelta(days=10),
+            total=Decimal('10.00'),
+            locale='en',
+        )
+    client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'full',
+        'start-action': 'mark_pending',
+        'refund-new-giftcard': '4.00',
+        'refund-offsetting': '10.00',
+        'order-offsetting': 'DEST1',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
+
+    provider_cls = type(p.payment_provider)
+
+    def raise_unexpected_error(self, refund):
+        raise KeyError('unexpected provider bug')
+
+    monkeypatch.setattr(provider_cls, 'execute_refund', raise_unexpected_error)
+
+    with pytest.raises(KeyError):
+        client.post(REFUND_URL, post_data)
+
+    with scope(event=event, organizer=event.organizer):
+        order.refresh_from_db()
+        dest_order.refresh_from_db()
+        r_gc = order.refunds.get(provider='giftcard')
+        r_offset = order.refunds.get(provider='offsetting')
+        assert r_gc.state == OrderRefund.REFUND_STATE_CREATED
+        assert r_offset.state == OrderRefund.REFUND_STATE_CANCELED
+        assert order.payment_refund_sum == Decimal('10.00')
+        assert dest_order.payments.count() == 0
+        assert dest_order.status == Order.STATUS_PENDING
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_refund_paid_order_offsetting_reserved_then_completed_with_destination_credit(
+    client, env, monkeypatch
+):
+    """
+    Offsetting refunds are reserved in CREATED (not manually completable) before execution and
+    transition to DONE only when OffsettingProvider.execute_refund() creates the destination
+    order payment.
+    """
+    with scope(event=env[0], organizer=env[0].organizer):
+        event = env[0]
+        order = env[2]
+        p = order.payments.last()
+        p.confirm()
+        dest_order = Order.objects.create(
+            code='DEST2',
+            event=event,
+            email='dest2@dummy.test',
+            status=Order.STATUS_PENDING,
+            datetime=now(),
+            expires=now() + timedelta(days=10),
+            total=Decimal('5.00'),
+            locale='en',
+        )
+    client.login(email='dummy@dummy.dummy', password='dummy')
+
+    post_data = {
+        'start-partial_amount': '5.00',
+        'start-mode': 'partial',
+        'start-action': 'mark_pending',
+        'refund-offsetting': '5.00',
+        'order-offsetting': 'DEST2',
+        'perform': 'on',
+    }
+    post_data['refund_revision'] = _get_refund_revision(client, post_data)
+
+    observed_pre_execution = []
+    offsetting_cls = type(event.get_payment_providers()['offsetting'])
+    original_execute = offsetting_cls.execute_refund
+
+    def spy_execute_refund(self, refund):
+        refund.refresh_from_db()
+        observed_pre_execution.append((refund.state, refund.can_mark_done_manually()))
+        return original_execute(self, refund)
+
+    monkeypatch.setattr(offsetting_cls, 'execute_refund', spy_execute_refund)
+
+    resp = client.post(REFUND_URL, post_data, follow=True)
+    assert resp.status_code == 200
+    assert observed_pre_execution == [(OrderRefund.REFUND_STATE_CREATED, False)]
+
+    with scope(event=event, organizer=event.organizer):
+        order.refresh_from_db()
+        dest_order.refresh_from_db()
+        r_offset = order.refunds.get(provider='offsetting')
+        assert r_offset.state == OrderRefund.REFUND_STATE_DONE
+        assert r_offset.execution_date is not None
+        assert order.payment_refund_sum == Decimal('9.00')
+        dest_payment = dest_order.payments.get()
+        assert dest_payment.provider == 'offsetting'
+        assert dest_payment.amount == Decimal('5.00')
+        assert dest_payment.state == OrderPayment.PAYMENT_STATE_CONFIRMED
+        assert dest_order.status == Order.STATUS_PAID
