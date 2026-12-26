@@ -2097,10 +2097,14 @@ class OrderPayment(models.Model):
                 invoices == 0 and self.order.event.settings.get('invoice_generate') in ('True', 'paid')
             ) or 0 < invoices <= cancellations
             if gen_invoice:
-                invoice = generate_invoice(
-                    self.order,
-                    trigger_pdf=not send_mail or not self.order.event.settings.invoice_email_attachment,
-                )
+                try:
+                    invoice = generate_invoice(
+                        self.order,
+                        trigger_pdf=not send_mail or not self.order.event.settings.invoice_email_attachment,
+                    )
+                except Exception:
+                    logger.exception('Failed to generate invoice for order %s after payment confirm', self.order.code)
+                    invoice = None
 
         if send_mail and self.order.sales_channel in self.order.event.settings.mail_sales_channel_placed_paid:
             if is_meetup_event(self.order.event):
