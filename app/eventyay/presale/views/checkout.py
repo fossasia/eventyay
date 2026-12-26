@@ -1,6 +1,7 @@
 import logging
 from urllib.parse import quote
 
+from django.conf import settings
 from django.contrib import messages
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect
@@ -12,6 +13,7 @@ from django.views.generic import View
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.services.cart import CartError
 from eventyay.base.signals import validate_cart
+from eventyay.base.views.tasks import AsyncAction
 from eventyay.common.views.helpers import build_login_url_with_next
 from eventyay.multidomain.urlreverse import eventreverse
 from eventyay.presale.checkoutflow import get_checkout_flow
@@ -36,7 +38,12 @@ class CheckoutView(View):
     def dispatch(self, request, *args, **kwargs):
         self.request = request
 
-        if not cart_exists(request) and 'async_id' not in request.GET:
+        is_asyncaction_call = (
+            request.method == 'GET'
+            and 'async_id' in request.GET
+            and settings.HAS_CELERY
+        )
+        if not cart_exists(request) and not is_asyncaction_call:
             messages.error(request, _('Your cart is empty'))
             log_event('tickets', 'checkout.cart_empty', OUTCOME_FAILURE, error_code='cart_empty', event_id=request.event.pk)
             return self.redirect(self.get_index_url(self.request))
@@ -119,8 +126,9 @@ class CheckoutView(View):
                 logger.debug('Redirecting to first checkout step.')
                 return self.redirect(step.get_step_url(request))
             is_selected = step.identifier == kwargs.get('step', '')
+            is_valid_asyncaction_call = is_asyncaction_call and isinstance(step, AsyncAction)
             if (
-                'async_id' not in request.GET
+                not is_valid_asyncaction_call
                 and not is_selected
                 and not step.is_completed(request, warn=not is_selected)
             ):
