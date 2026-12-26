@@ -90,7 +90,7 @@ def _clean(
 
 _PAGE_TAGS: frozenset[str] = _RICH_TEXT_TAGS | frozenset({'img'})
 _PAGE_ATTRIBUTES: dict[str, set[str]] = {
-    'a': {'href', 'rel'},
+    **_LINK_ATTRIBUTES,
     'img': {'src', 'alt', 'width', 'height', 'title'},
 }
 
