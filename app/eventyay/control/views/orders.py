@@ -1325,7 +1325,7 @@ class OrderRefundView(OrderView):
                 if offsetting_value:
                     refund_selected += offsetting_value
                     try:
-                        order = Order.objects.get(
+                        order = Order.objects.select_related('event').get(
                             code=self.request.POST.get('order-offsetting'),
                             event__organizer=self.request.organizer,
                         )
@@ -1336,19 +1336,31 @@ class OrderRefundView(OrderView):
                         )
                         is_valid = False
                     else:
-                        refunds.append(
-                            OrderRefund(
-                                order=self.order,
-                                payment=None,
-                                source=OrderRefund.REFUND_SOURCE_ADMIN,
-                                state=OrderRefund.REFUND_STATE_DONE,
-                                execution_date=now(),
-                                amount=offsetting_value,
-                                provider='offsetting',
-                                comment=comment,
-                                info=json.dumps({'orders': [order.code]}),
+                        if not self.request.user.has_event_permission(
+                            self.request.organizer,
+                            order.event,
+                            'can_change_orders',
+                            request=self.request,
+                        ):
+                            messages.error(
+                                self.request,
+                                _('You entered an order that could not be found.'),
                             )
-                        )
+                            is_valid = False
+                        else:
+                            refunds.append(
+                                OrderRefund(
+                                    order=self.order,
+                                    payment=None,
+                                    source=OrderRefund.REFUND_SOURCE_ADMIN,
+                                    state=OrderRefund.REFUND_STATE_DONE,
+                                    execution_date=now(),
+                                    amount=offsetting_value,
+                                    provider='offsetting',
+                                    comment=comment,
+                                    info=json.dumps({'orders': [order.code]}),
+                                )
+                            )
 
             if (giftcard_value and not allow_giftcard) or ((manual_value or offsetting_value) and not allow_manual):
                 messages.error(self.request, _('This refund method is disabled in the event cancellation settings.'))
