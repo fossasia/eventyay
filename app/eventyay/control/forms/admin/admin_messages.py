@@ -142,7 +142,8 @@ class AdminComposeForm(ScheduledAtValidationMixin, forms.Form):
             'data-model-select2': 'generic',
             'data-select2-url': '',  # set in __init__
             'data-placeholder': _('Search organisers…'),
-            'data-minimum-input-length': 3,
+            # Short names are found by exact match, see control.views.typeahead.
+            'data-minimum-input-length': 1,
             'data-delay': 250,
         }),
     )
@@ -155,7 +156,8 @@ class AdminComposeForm(ScheduledAtValidationMixin, forms.Form):
             'data-model-select2': 'generic',
             'data-select2-url': '',  # set in __init__
             'data-placeholder': _('Search events…'),
-            'data-minimum-input-length': 3,
+            # Short names are found by exact match, see control.views.typeahead.
+            'data-minimum-input-length': 1,
             'data-delay': 250,
         }),
     )
@@ -381,8 +383,12 @@ class AdminComposeForm(ScheduledAtValidationMixin, forms.Form):
         )
 
         self.fields['selected_users'].widget.attrs['data-select2-url'] = reverse('eventyay_admin:admin.users.select2')
-        self.fields['selected_events'].widget.attrs['data-select2-url'] = reverse('control:events.typeahead')
-        self.fields['selected_organisers'].widget.attrs['data-select2-url'] = reverse('control:organizers.select2')
+        self.fields['selected_events'].widget.attrs['data-select2-url'] = (
+            reverse('control:events.typeahead') + '?exact_short=1'
+        )
+        self.fields['selected_organisers'].widget.attrs['data-select2-url'] = (
+            reverse('control:organizers.select2') + '?exact_short=1'
+        )
 
         initial = kwargs.get('initial', {})
         data = args[0] if args else kwargs.get('data')
