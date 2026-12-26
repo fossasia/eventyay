@@ -195,6 +195,8 @@ class AnswerSerializer(I18nAwareModelSerializer):
 
     def _handle_file_upload(self, data):
         submitted_file_id = data.get('answer', '')
+        if submitted_file_id == 'file:keep':
+            return data
         if isinstance(submitted_file_id, str) and submitted_file_id.startswith('file:'):
             submitted_file_id = submitted_file_id[len('file:') :]
 
