@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from asgiref.sync import async_to_sync, sync_to_async
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
@@ -18,6 +19,7 @@ from eventyay.base.services.user import (
     list_users,
     list_users_table,
     list_users_table_activity,
+    start_view,
     update_user,
 )
 from eventyay.core.permissions import Permission
@@ -643,3 +645,50 @@ async def test_command_refreshes_activity_with_the_same_visibility():
         'track_event_views': False,
     }
     module.consumer.send_success.assert_awaited_once_with({'results': []})
+
+
+class UserGroupLayer:
+    """Sends group messages to the connected sessions of one user, like the channel layer."""
+
+    def __init__(self):
+        self.sessions = {}
+
+    async def group_discard(self, group, channel_name):
+        self.sessions.pop(channel_name, None)
+
+    async def group_send(self, group, message):
+        for module in list(self.sessions.values()):
+            await module.dispatch_event(message)
+
+
+def open_session(layer, user, channel_name):
+    module = AuthModule(SimpleNamespace(user=user, event=user.event, channel_name=channel_name, channel_layer=layer))
+    module._current_view = start_view(user)
+    layer.sessions[channel_name] = module
+    return module
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('first_to_leave', ['older', 'newer'])
+def test_user_stays_active_until_the_last_session_leaves(event, first_to_leave):
+    user = make_video_user(event, 'Ann')
+    layer = UserGroupLayer()
+    sessions = {'older': open_session(layer, user, 'a'), 'newer': open_session(layer, user, 'b')}
+    last_to_leave = 'newer' if first_to_leave == 'older' else 'older'
+
+    def is_active():
+        cache.clear()
+        return table(event)['results'][0]['is_online']
+
+    with (
+        patch('eventyay.features.live.modules.auth.unregister_user_connection', new=AsyncMock()),
+        # Same thread and connection as the test, without the connection cleanup that breaks its transaction.
+        patch('eventyay.features.live.modules.auth.database_sync_to_async', new=sync_to_async),
+    ):
+        assert is_active() is True
+        async_to_sync(sessions[first_to_leave].dispatch_disconnect)(1000)
+        assert is_active() is True
+        async_to_sync(sessions[last_to_leave].dispatch_disconnect)(1000)
+        assert is_active() is False
+
+    assert not EventView.objects.filter(user=user, end__isnull=True).exists()

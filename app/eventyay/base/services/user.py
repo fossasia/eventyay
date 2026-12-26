@@ -1674,6 +1674,13 @@ def end_view(view: EventView, delete=False):
         view.save()
 
 
+def reopen_view(view: EventView):
+    # ``start_view`` also ends the views of sessions that are still connected. When another session of the
+    # user leaves, each session that is still connected reopens its own view, so the user keeps an open view
+    # while connected. ``end_view`` sets the real end when that session leaves, as before.
+    EventView.objects.filter(pk=view.pk, end__isnull=False).update(end=None)
+
+
 LoginResult = namedtuple(
     "LoginResult",
     "user event_config chat_channels chat_notification_counts view",

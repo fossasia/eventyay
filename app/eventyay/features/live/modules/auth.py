@@ -42,6 +42,7 @@ from eventyay.base.services.user import (
     list_users_table_activity,
     login,
     publish_video_visibility,
+    reopen_view,
     set_user_banned,
     set_user_free,
     set_user_silenced,
@@ -55,7 +56,7 @@ from eventyay.core.utils.redis import aredis
 from eventyay.core.utils.statsd import statsd
 from eventyay.features.importers.tasks import conftool_update_schedule
 from eventyay.features.live.channels import GROUP_USER, GROUP_EVENT
-from eventyay.features.live.decorators import command, require_event_permission
+from eventyay.features.live.decorators import command, event, require_event_permission
 from eventyay.features.live.modules.base import BaseModule
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 
@@ -642,10 +643,23 @@ class AuthModule(BaseModule):
                 self.consumer.user.id, self.consumer.channel_name
             )
         if self._current_view and self.consumer.event:
+            track_views = self._event_config().get("track_event_views", True)
             await database_sync_to_async(end_view)(
                 self._current_view,
-                delete=not self._event_config().get("track_event_views", True),
+                delete=not track_views,
             )
+            if track_views and self.consumer.user:
+                # A later login of this user ended the views of its other sessions (see ``start_view``).
+                # The sessions that are still connected reopen their view.
+                await self.consumer.channel_layer.group_send(
+                    GROUP_USER.format(id=self.consumer.user.id),
+                    {"type": "user.view.reopen"},
+                )
+
+    @event("view.reopen")
+    async def reopen_current_view(self, body):
+        if self._current_view and self._event_config().get("track_event_views", True):
+            await database_sync_to_async(reopen_view)(self._current_view)
 
     @command("list")
     @require_event_permission(Permission.EVENT_USERS_LIST)
