@@ -29,9 +29,11 @@ from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
 from eventyay.common.templatetags.event_tags import short_user_label
 from eventyay.base.models import Event
 from eventyay.base.models.room import AnonymousInvite
+from eventyay.base.services.announcement import is_announcements_enabled
 from eventyay.base.services.event import get_event_timezone_name
 from eventyay.base.services.video_theme import build_video_theme_for_event, public_video_header_context
 from eventyay.base.settings import get_video_provider_visibility
+from eventyay.common.branding import get_platform_branding_for_request
 from eventyay.common.gzip import gzip_if_accepted
 from eventyay.common.language import get_ui_language_options
 from eventyay.common.templatetags.vite import fetch_vite_html, VIDEO_DIST_DIR, VIDEO_DEV_SERVER
@@ -191,6 +193,8 @@ class VideoSPAView(View):
             has_interpretation = any('interpretation' in p for p in plugins)
             interpretation_url = safe_reverse('plugins:interpretation:dashboard', organizer=event.organizer.slug, event=event.slug) if has_interpretation else None
 
+            platform_branding = get_platform_branding_for_request(request)
+
             injected = {
                 'isOrganizerArea': self.is_organizer,
                 'hasOrganiserPermissions': can_manage,
@@ -226,8 +230,8 @@ class VideoSPAView(View):
                     'chat_rooms': False,
                     'kiosks': False,
                     'direct_messaging': False,
-                    'announcements': False,
                     **(cfg.get('live_features') or {}),
+                    'announcements': is_announcements_enabled(event),
                 },
                 'externalAuthUrl': getattr(event, 'external_auth_url', None),
                 'locale': event.locale,
@@ -257,6 +261,10 @@ class VideoSPAView(View):
                 # Extra values expected by config.js/theme
                 'eventUrl': str(event.urls.base),
                 'dashboardUrl': safe_reverse('eventyay_common:dashboard') or '/common/',
+                'platformName': platform_branding['name'],
+                'platformNames': platform_branding['names'],
+                'platformDefaultLocale': (getattr(settings, 'LANGUAGE_CODE', 'en') or 'en').lower(),
+                'platformIconUrl': platform_branding['icon_url'],
                 'isAuthenticated': bool(request.user.is_authenticated),
                 'showPublicly': bool(request.user.is_authenticated and request.user.show_publicly),
                 'accountName': (request.user.fullname or '') if request.user.is_authenticated else '',
