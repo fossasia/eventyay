@@ -339,7 +339,23 @@ def build_speaker_cards(profiles, event):
     if schedule:
         user_ids = [profile.user_id for profile in profile_list]
         talks = list(
-            schedule.talks.select_related('submission', 'room', 'submission__track')
+            schedule.talks.select_related(
+                'room', 'submission__track', 'submission__event', 'submission__submission_type'
+            )
+            .only(
+                'schedule_id',  # The reverse manager uses this to attach the schedule to each slot.
+                'start',
+                'end',
+                'room__name',
+                'submission__code',
+                'submission__title',
+                'submission__content_locale',
+                'submission__track__name',
+                'submission__track__color',
+                'submission__event__timezone',
+                'submission__duration',
+                'submission__submission_type__default_duration',
+            )
             .prefetch_related('submission__speakers')
             .filter(
                 room__isnull=False,
