@@ -56,13 +56,31 @@ def test_home_uses_shared_dashboard_sections_and_navigation(organizer_client, ev
     assert soup.select_one('.home-range-filter button[aria-pressed=true]')['value'] == '30'
     nav_labels = {str(item['label']) for item in response.context['nav_items']}
     assert nav_labels.isdisjoint(
-        {'Tickets', 'Talks & Speakers', 'Schedule', 'Video', 'Ticket reports', 'Users & roles', 'Billing settings'}
+        {
+            'Dashboard',
+            'Tickets',
+            'Talks & Speakers',
+            'Schedule',
+            'Video',
+            'Ticket reports',
+            'Users & roles',
+            'Billing settings',
+        }
     )
-    assert {'Dashboard', 'Event settings', 'Event status'} <= nav_labels
+    assert {'Event settings', 'Event status'} <= nav_labels
     settings_nav = next(item for item in response.context['nav_items'] if str(item['label']) == 'Event settings')
     assert {'General', 'Plugins', 'API'} <= {str(item['label']) for item in settings_nav['children']}
     assert not soup.select('[data-lazy-id="attendees-ordered"]')
-    assert any(item.get('active') and str(item['label']) == 'Dashboard' for item in response.context['nav_items'])
+    # The component header/card is itself the navigation link, not a nested anchor.
+    for card in response.context['home_dashboard']['primary_components']:
+        element = soup.select_one(f'.home-component-grid .home-module-{card["icon"]}')
+        assert element is not None
+        if card['url']:
+            assert element.name == 'a' and element['href'] == card['url']
+            assert element.select_one('.td-kpi-label').get_text(strip=True) == str(card['label'])
+            assert not element.select('a')
+        else:
+            assert element.name == 'article'
 
 
 @override_settings(SITE_URL='https://testserver')
@@ -293,12 +311,12 @@ def test_home_chart_breaks_nonconsecutive_days():
     chart = chart_series(rows, 'value', start=date(2026, 12, 1), end=date(2026, 12, 10))
     assert chart['first'] == date(2026, 12, 1)
     assert chart['last'] == date(2026, 12, 10)
-    assert len(chart['segments']) == 2
-    assert not chart['segments'][0]['single']
-    assert chart['segments'][1]['single']
-    assert len(chart['segments'][0]['points'].split()) == 2
     assert chart['total'] == 15
     assert chart['values'] == [(row['day'], row['value']) for row in rows]
+    assert [(bar['day'], bar['value']) for bar in chart['bars']] == chart['values']
+    assert len(chart['bars']) == 3  # No fabricated bars for missing days.
+    assert float(chart['bars'][2]['x']) - float(chart['bars'][1]['x']) > 4 * float(chart['bars'][1]['width'])
+    assert all(float(bar['height']) > 0 and float(bar['width']) > 0 for bar in chart['bars'])
 
 
 @override_settings(SITE_URL='https://testserver')
@@ -315,13 +333,24 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
     team.can_change_submissions = True
     team.save(update_fields=['can_change_submissions'])
     event.settings.set('create_for', 'all')
-    with scope(event=event):
+    with scope(event=event, organizer=event.organizer):
         Submission.objects.create(
             event=event,
             submission_type=event.submission_types.first(),
             title='Awaiting speaker confirmation',
             state=SubmissionStates.ACCEPTED,
         )
+        product = Product.objects.create(event=event, name='Admission', default_price=Decimal('20'), admission=True)
+        for status in (Order.STATUS_PENDING, Order.STATUS_PAID):
+            order = Order.objects.create(
+                event=event,
+                email='preview@example.org',
+                total=Decimal('20'),
+                status=status,
+                require_approval=status == Order.STATUS_PENDING,
+                expires=now() + timedelta(days=1),
+            )
+            OrderPosition.objects.create(order=order, product=product, price=Decimal('20'), positionid=1)
     home_response = organizer_client.get(home_url(event))
     talks_response = organizer_client.get(
         reverse('orga:event.dashboard', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
@@ -366,10 +395,12 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
     harness.write_text(
         """<!doctype html><iframe id="home" src="home.html" width="390" height="667"></iframe>
         <iframe id="talks" src="talks.html" width="390" height="667"></iframe>
+        <iframe id="homeWide" src="home.html" width="1400" height="900"></iframe>
         <script>
         window.addEventListener('load', () => {
             const home = document.querySelector('#home').contentDocument;
             const talks = document.querySelector('#talks').contentDocument;
+            const wide = document.querySelector('#homeWide').contentDocument;
             const homeGrid = home.querySelector('.dashboard-timeline');
             const talksGrid = talks.querySelector('.dashboard-timeline');
             const labels = [...home.querySelectorAll('.timeline-step-label, .timeline-step-summary')];
@@ -416,7 +447,46 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
             const copyButton = home.querySelector('[data-clipboard-target="#home-public-url"]').getBoundingClientRect();
             const copyFits = publicUrl.width >= 180 && publicUrl.left >= 0 &&
                 publicUrl.right <= copyButton.left && copyButton.right <= home.documentElement.clientWidth;
+            const actions = [...wide.querySelectorAll('.home-action-grid > .td-action-card')];
+            const actionShape = actions.length >= 2 && actions.every(card => {
+                const bounds = card.getBoundingClientRect();
+                const header = card.querySelector('.td-action-header');
+                return bounds.width >= 200 && bounds.width <= 241 && bounds.height >= 160 &&
+                    wide.defaultView.getComputedStyle(header).flexDirection === 'column' &&
+                    card.querySelector('.td-action-count').parentElement === card;
+            });
+            const components = home.querySelector('.home-component-grid');
+            const cards = [...components.querySelectorAll('.td-kpi-card')];
+            const firstCard = cards[0].getBoundingClientRect();
+            const equalCards = cards.length > 1 && cards.every(card => {
+                const bounds = card.getBoundingClientRect();
+                return Math.abs(bounds.width - firstCard.width) <= 1 &&
+                    Math.abs(bounds.height - firstCard.height) <= 1;
+            });
+            const scrollable = components.scrollWidth > components.clientWidth &&
+                homeColor(components).overflowX === 'auto' &&
+                cards.some(card => card.tagName === 'A' && card.matches('.home-component-card-link'));
+            const wideCards = [...wide.querySelectorAll('.home-component-grid .td-kpi-card')];
+            const wideFirst = wideCards[0].getBoundingClientRect();
+            const wideEqual = wideCards.every(card => {
+                const rect = card.getBoundingClientRect();
+                return Math.abs(rect.width - wideFirst.width) <= 1 && Math.abs(rect.height - wideFirst.height) <= 1;
+            });
+            const chartWraps = [...home.querySelectorAll('.td-analytics-chart-wrap')];
+            const chartsReadable = chartWraps.length === 2 && chartWraps.every(wrap => {
+                const dates = wrap.querySelector('.home-chart-dates');
+                const details = wrap.querySelector('details');
+                const bounds = wrap.getBoundingClientRect();
+                return dates && details && wrap.querySelector('.home-daily-chart rect') &&
+                    details.getBoundingClientRect().bottom <= bounds.bottom &&
+                    dates.getBoundingClientRect().bottom <= bounds.bottom &&
+                    homeColor(wrap).overflow === 'visible';
+            });
+            const statusPills = [...home.querySelectorAll('.home-status-pill')];
+            const readableStatus = statusPills.length === 2 &&
+                statusPills.every(pill => parseFloat(homeColor(pill).fontSize) >= 13);
             document.body.textContent = readable && severityMatches && paletteVisible && boxed && sharedHeader &&
+                actionShape && equalCards && wideEqual && scrollable && readableStatus && chartsReadable &&
                 copyFits &&
                 homeStyle.display === 'grid' &&
                 homeStyle.gridTemplateColumns.split(' ').length === 3 && talksCompact

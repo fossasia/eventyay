@@ -3979,13 +3979,17 @@ body:has(.home-event-dashboard) #page-content {
   font-size: 13px;
   background: var(--td-blue-soft);
 }
+/* Use the Talks attention layout and four stacked card tracks. Cap the
+   desktop width rather than stretching a sparse row across the section. */
 .home-event-dashboard .home-action-grid {
-  grid-template-columns: repeat(auto-fit,minmax(min(100%, 220px),1fr));
-}
-/* Retain the shared Talks severity palette while keeping the Home cards compact. */
-.home-event-dashboard .td-action-card {
-  gap: 6px;
-  box-shadow: var(--td-shadow);
+  --td-action-min-height: 168px;
+  --td-card-padding: 14px;
+  flex: 1 1 auto;
+  width: 100%;
+  grid-auto-flow: row;
+  grid-auto-columns: unset;
+  grid-template-columns: repeat(auto-fill,minmax(min(100%,220px),240px));
+  justify-content: start;
 }
 .home-event-dashboard .td-action-card.td-action-danger {
   background: linear-gradient(135deg,var(--td-red-soft) 55%,#fff 100%);
@@ -3999,32 +4003,14 @@ body:has(.home-event-dashboard) #page-content {
 .home-event-dashboard .td-action-card.td-action-info {
   background: linear-gradient(135deg,var(--td-blue-soft) 55%,#fff 100%);
 }
-.home-event-dashboard .td-action-header,
 .home-event-dashboard .td-kpi-top {
   flex-direction: row;
   align-items: center;
   gap: 6px;
 }
-.home-event-dashboard .td-action-count {
-  margin: 0;
-  font-size: 20px;
-  flex-shrink: 0;
-}
-.home-event-dashboard .td-action-title,
 .home-event-dashboard .td-kpi-label {
   font-size: 14px;
   color: var(--td-text);
-}
-.home-event-dashboard .td-action-desc {
-  font-size: 12px;
-  display: block;
-  overflow: visible;
-  margin: 0;
-}
-/* Use the actual filled severity buttons from Talks, without its taller cards. */
-.home-event-dashboard .td-action-card .td-action-btn {
-  padding: 4px 9px;
-  font-size: 12px;
 }
 .home-event-dashboard .td-kpi-card {
   gap: 6px;
@@ -4056,7 +4042,38 @@ body:has(.home-event-dashboard) #page-content {
   font-weight: 500;
 }
 .home-event-dashboard .home-component-grid {
-  grid-template-columns: repeat(6,minmax(0,1fr));
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(210px,calc((100% - 50px) / 6),270px);
+  align-items: stretch;
+  overflow-x: auto;
+  min-width: 0;
+  padding: 2px 2px 6px;
+  scrollbar-width: thin;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 2px;
+}
+.home-event-dashboard .td-section[aria-labelledby="home-components"] {
+  container-type: inline-size;
+}
+.home-event-dashboard .home-component-scroll-hint {
+  display: none;
+  font-size: 12px;
+}
+.home-event-dashboard .home-component-grid:focus-visible,
+.home-event-dashboard .home-component-card-link:focus-visible {
+  outline: 2px solid var(--td-blue);
+  outline-offset: -2px;
+}
+.home-event-dashboard .home-component-card-link:hover,
+.home-event-dashboard .home-component-card-link:focus {
+  transform: none;
+  text-decoration: none;
+  box-shadow: var(--td-shadow-hover);
+}
+.home-event-dashboard .home-component-card-link:hover .td-kpi-label,
+.home-event-dashboard .home-component-card-link:focus-visible .td-kpi-label {
+  text-decoration: underline;
 }
 /* A module identity color is separate from the current operational status.
    Disabled/needs-attention text and dots still use the real tone data. */
@@ -4069,8 +4086,29 @@ body:has(.home-event-dashboard) #page-content {
   border-color: color-mix(in srgb,var(--home-module-accent) 65%,var(--td-border));
 }
 .home-event-dashboard .home-component-grid .td-kpi-card {
-  min-height: 135px;
+  display: flex;
+  flex-direction: column;
+  min-height: 215px;
+  height: 100%;
+  gap: 8px;
   border-top: 3px solid var(--home-module-accent);
+  scroll-snap-align: start;
+}
+.home-event-dashboard .home-component-grid .td-kpi-top {
+  min-height: 38px;
+}
+.home-event-dashboard .home-component-grid .td-kpi-label {
+  font-size: 15px;
+}
+.home-event-dashboard .home-component-grid .td-status-card-value {
+  min-height: 18px;
+}
+.home-event-dashboard .home-component-metrics {
+  flex: 1 1 auto;
+  min-height: 96px;
+}
+.home-event-dashboard .home-component-grid .td-kpi-link {
+  margin-top: auto;
 }
 .home-event-dashboard .home-component-grid .home-module-comments,
 .home-event-dashboard .home-component-tools .home-module-id-card-o {
@@ -4124,7 +4162,7 @@ body:has(.home-event-dashboard) #page-content {
   color: #a44400;
 }
 .home-event-dashboard .home-component-grid .td-kpi-link {
-  font-size: 11px;
+  font-size: 12px;
   border: 1px solid color-mix(in srgb,var(--home-module-accent) 60%,var(--td-border));
   border-radius: 3px;
   text-align: center;
@@ -4180,7 +4218,7 @@ body:has(.home-event-dashboard) #page-content {
   margin: 0 2px 5px 0;
 }
 .home-event-dashboard .home-analytics-grid {
-  grid-template-columns: repeat(4,minmax(0,1fr));
+  grid-template-columns: repeat(2,minmax(0,1fr));
 }
 .home-event-dashboard .td-analytics-card {
   --home-analytics-accent: var(--td-blue);
@@ -4241,9 +4279,11 @@ body:has(.home-event-dashboard) #page-content {
   padding: 7px 9px;
   font-size: 12px;
 }
-@media (max-width: 1450px) {
-  .home-event-dashboard .home-component-grid {
-    grid-template-columns: repeat(3,minmax(0,1fr));
+@container (max-width: 1315px) {
+  .home-event-dashboard .home-component-scroll-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
 }
 @media (max-width: 1100px) {
@@ -4260,11 +4300,12 @@ body:has(.home-event-dashboard) #page-content {
     justify-content: flex-start;
   }
   .home-event-dashboard .home-action-grid,
-  .home-event-dashboard .td-split-layout {
+  .home-event-dashboard .td-split-layout,
+  .home-event-dashboard .home-analytics-grid {
     grid-template-columns: 1fr;
   }
   .home-event-dashboard .home-component-grid {
-    grid-template-columns: repeat(2,minmax(0,1fr));
+    grid-auto-columns: min(84%,270px);
   }
   .home-event-dashboard .home-dashboard-workflow .dashboard-timeline {
     grid-template-columns: repeat(3,minmax(0,1fr));
@@ -4287,11 +4328,38 @@ body:has(.home-event-dashboard) #page-content {
 .home-event-dashboard #home-analytics + .home-range-filter .btn {
   padding-inline: 7px;
 }
+.home-event-dashboard .home-daily-chart {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 12px;
+}
 .home-event-dashboard .home-chart-axis {
   display: flex;
+  flex-direction: column;
   justify-content: space-between;
-  font-size: 10px;
+  align-items: flex-end;
+  padding-block: 12px;
+  font-size: 12px;
   color: var(--td-muted);
+  flex-shrink: 0;
+}
+.home-event-dashboard .home-daily-chart svg {
+  flex: 1;
+  min-width: 0;
+  height: 140px;
+}
+.home-event-dashboard .home-chart-dates {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+.home-event-dashboard .home-chart-caption {
+  font-size: 13px;
+  color: var(--td-muted);
+  margin: 4px 0 8px;
 }
 .home-event-dashboard .home-mix-chart {
   display: flex;
@@ -4300,16 +4368,16 @@ body:has(.home-event-dashboard) #page-content {
   gap: 8px;
 }
 .home-event-dashboard .home-mix-chart > svg {
-  width: 88px;
-  flex: 0 0 88px;
+  width: 130px;
+  flex: 0 0 130px;
 }
 .home-event-dashboard .home-chart-legend {
-  flex: 1 1 100px;
+  flex: 1 1 160px;
   min-width: 0;
   padding: 0;
   margin: 0;
   list-style: none;
-  font-size: 11px;
+  font-size: 13px;
 }
 .home-event-dashboard .home-chart-legend li {
   display: grid;
@@ -4342,8 +4410,9 @@ body:has(.home-event-dashboard) #page-content {
 }
 .home-event-dashboard .home-component-grid .td-stats-table th,
 .home-event-dashboard .home-component-grid .td-stats-table td {
-  padding: 3px 2px;
+  padding: 4px 2px;
   line-height: 1.3;
+  font-size: 13px;
 }
 @media (max-width: 767px) {
   .home-event-dashboard .home-dashboard-header.td-quick-section {
@@ -4407,5 +4476,70 @@ body:has(.home-event-dashboard) #page-content {
 }
 .home-event-dashboard .td-activity-table thead th {
   background: var(--td-blue-soft);
+  color: #175e99;
+}
+
+.home-event-dashboard .home-dashboard-header {
+  font-size: 14px;
+}
+.home-event-dashboard .home-dashboard-header .td-quick-actions {
+  gap: 10px;
+}
+.home-event-dashboard .home-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--td-radius);
+  border: 1px solid var(--td-border);
+  background: #f8fafc;
+  padding: 6px 9px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--td-text);
+}
+.home-event-dashboard .home-status-green {
+  background: var(--td-green-soft);
+  border-color: var(--td-green);
+  color: #126d36;
+}
+.home-event-dashboard .home-status-orange {
+  background: var(--td-orange-soft);
+  border-color: var(--td-orange);
+  color: #a44400;
+}
+.home-event-dashboard .home-status-muted {
+  color: #4b5563;
+}
+.home-event-dashboard .home-status-pill .td-status-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+}
+.home-event-dashboard .home-public-url input,
+.home-event-dashboard .home-public-url button {
+  height: 32px;
+  font-size: 13px;
+}
+.home-event-dashboard .home-dashboard-header .td-view-all-link {
+  font-size: 13px;
+}
+.home-event-dashboard .td-analytics-chart-wrap,
+.home-event-dashboard .td-analytics-table-wrap {
+  padding: 12px 14px;
+}
+
+/* The shared analytics chart wrapper reserves a fixed viewport for the Talks
+   JS charts. Home's labeled SVGs and daily data details must grow naturally. */
+.home-event-dashboard .td-analytics-chart-wrap {
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+}
+.home-event-dashboard .td-analytics-chart-wrap details {
+  margin-top: 6px;
+}
+.home-event-dashboard .td-analytics-chart-wrap details summary {
+  cursor: pointer;
   color: #175e99;
 }

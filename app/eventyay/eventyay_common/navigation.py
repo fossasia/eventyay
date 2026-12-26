@@ -289,15 +289,7 @@ def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
     if not url:
         return []
 
-    event_kwargs = {'organizer': event.organizer.slug, 'event': event.slug}
-    nav = [
-        {
-            'label': _('Dashboard'),
-            'url': reverse('eventyay_common:event.index', kwargs=event_kwargs),
-            'active': url.url_name == 'event.index',
-            'icon': 'tachometer',
-        }
-    ]
+    nav = []
     has_settings_perm = request.user.has_event_permission(
         event.organizer,
         event,

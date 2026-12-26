@@ -47,6 +47,7 @@ def chart_distribution(rows):
                 'arc': f'{percent:.5f} {100 - percent:.5f}',
                 'offset': f'{-offset:.5f}',
                 'bar_width': f'{percent:.5f}',
+                'share': f'{percent:.0f}%',
             }
         )
         offset += percent
@@ -110,38 +111,41 @@ def shop_status(event, selected, current):
 
 
 def chart_series(rows, key, event=None, start=None, end=None):
-    """Plot only observed days, breaking lines across unobserved calendar dates."""
+    """Build a date-scaled bar chart using only recorded days, never filling gaps."""
     values = [(row['day'], row[key]) for row in rows if row['day'] and row[key] is not None]
     if not values:
-        return {'segments': [], 'values': [], 'total': currency(Decimal('0'), event) if event else 0}
+        return {'bars': [], 'values': [], 'total': currency(Decimal('0'), event) if event else 0}
     first = min(start, values[0][0]) if start else values[0][0]
     last = max(end, values[-1][0]) if end else values[-1][0]
     span = max((last - first).days, 1)
     lo = min(0, *(v for _, v in values))
     hi = max(1, *(v for _, v in values))
-    groups = []
-    previous = None
+    bars = []
+    bar_width = min(14, 0.72 * 280 / span)
+    zero_y = 90 - 80 * float((0 - lo) / (hi - lo))
     for day, value in values:
-        if previous is None or (day - previous).days > 1:
-            groups.append([])
-        x = f'{10 + 280 * (day - first).days / span:.1f}'
-        y = f'{90 - 80 * float((value - lo) / (hi - lo)):.1f}'
-        groups[-1].append((x, y))
-        previous = day
-    segments = [
-        {
-            'points': ' '.join(f'{x},{y}' for x, y in group),
-            'single': len(group) == 1,
-            'x': group[0][0],
-            'y': group[0][1],
-        }
-        for group in groups
-    ]
+        x = 10 + 280 * (day - first).days / span
+        y = 90 - 80 * float((value - lo) / (hi - lo))
+        bars.append(
+            {
+                'x': f'{x - bar_width / 2:.3f}',
+                'y': f'{min(y, zero_y):.3f}',
+                'height': f'{abs(y - zero_y):.3f}',
+                'width': f'{bar_width:.3f}',
+                'day': day,
+                'value': currency(value, event) if event else value,
+                'zero': value == 0,
+                'point_x': f'{x:.3f}',
+                'point_y': f'{zero_y:.3f}',
+            }
+        )
     return {
-        'segments': segments,
+        'bars': bars,
+        'zero_y': f'{zero_y:.3f}',
         'axis_low': currency(lo, event) if event else lo,
         'axis_high': currency(hi, event) if event else hi,
         'first': first,
+        'middle': first + timedelta(days=span // 2),
         'last': last,
         'total': currency(sum(v for _, v in values), event) if event else sum(v for _, v in values),
         'values': [(day, currency(value, event) if event else value) for day, value in values[-10:]],
