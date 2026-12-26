@@ -43,6 +43,12 @@ from eventyay.base.models import (
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.reldate import RelativeDateField, RelativeDateWrapper
 from eventyay.base.services.cart import get_fees
+from eventyay.base.services.voucher_ratelimit import (
+    VOUCHER_RATE_LIMIT_MESSAGE,
+    record_voucher_failure,
+    voucher_attempts_blocked,
+    voucher_failure_key,
+)
 from eventyay.base.settings import SettingsSandbox
 from eventyay.base.signals import register_payment_providers
 from eventyay.base.templatetags.money import money_filter
@@ -1264,6 +1270,11 @@ class GiftCardPayment(BasePaymentProvider):
         if not gift_card_code:
             messages.error(request, _('Please enter a gift card code.'))
             return
+
+        # Shared with the voucher fields, which look up gift cards too.
+        if voucher_attempts_blocked(request):
+            messages.error(request, VOUCHER_RATE_LIMIT_MESSAGE)
+            return
         
         try:
             gc = self.event.organizer.accepted_gift_cards.get(secret=gift_card_code)
@@ -1322,6 +1333,7 @@ class GiftCardPayment(BasePaymentProvider):
                 kwargs['cart_namespace'] = request.resolver_match.kwargs['cart_namespace']
             return eventreverse(self.event, 'presale:event.checkout', kwargs=kwargs)
         except GiftCard.DoesNotExist:
+            record_voucher_failure(voucher_failure_key(request))
             if self.event.vouchers.filter(code__iexact=gift_card_code).exists():
                 messages.warning(
                     request,
@@ -1355,6 +1367,11 @@ class GiftCardPayment(BasePaymentProvider):
             messages.error(request, _('Please enter a gift card code.'))
             return
 
+        # Shared with the voucher fields, which look up gift cards too.
+        if voucher_attempts_blocked(request):
+            messages.error(request, VOUCHER_RATE_LIMIT_MESSAGE)
+            return
+
         try:
             gc = self.event.organizer.accepted_gift_cards.get(secret=gift_card_code)
             if gc.currency != self.event.currency:
@@ -1378,6 +1395,7 @@ class GiftCardPayment(BasePaymentProvider):
 
             return True
         except GiftCard.DoesNotExist:
+            record_voucher_failure(voucher_failure_key(request))
             if self.event.vouchers.filter(code__iexact=gift_card_code).exists():
                 messages.warning(
                     request,
