@@ -1,0 +1,85 @@
+{% load i18n %}
+{% load static %}
+{% load presale_locale %}
+
+{% if venue_map_location %}
+    <div class="venue-map-main">
+        <div class="public-geodata-group geo-map-frame{% if meetup %} meetup-location-map{% endif %}"
+             data-lat="{{ venue_map_location.lat }}"
+             data-lon="{{ venue_map_location.lon }}"
+             data-zoom="{{ venue_map_zoom }}"
+             data-address="{{ venue_map_address|default:'' }}"
+             data-larger-map="{{ venue_map_links.larger_map }}"
+             data-marker-title="{% trans 'Open venue location in OpenStreetMap' %}"
+             data-popup-link-label="{% trans 'View location in OpenStreetMap' %}"
+             data-tiles="{{ global_settings.leaflet_tiles }}"
+             data-attrib="{{ global_settings.leaflet_tiles_attribution }}"
+             data-icon="{% static 'leaflet/images/marker-icon.png' %}"
+             data-shadow="{% static 'leaflet/images/marker-shadow.png' %}">
+            <div class="public-geodata-map{% if meetup %} meetup-map-container{% endif %}"
+                 role="region"
+                 aria-label="{% trans 'Map of the event location' %}"></div>
+        </div>
+    </div>
+{% endif %}
+{% if ev.location or venue_map_location %}
+    <aside class="venue-map-details{% if not venue_map_location %} venue-map-details-only{% endif %}"
+           aria-labelledby="venue-address-heading">
+        <h3 id="venue-address-heading" class="venue-map-heading">{% trans "Venue" %}</h3>
+        {% if ev.location %}
+            {% if venue_map_links.larger_map %}
+                <a class="venue-map-address"
+                   href="{{ venue_map_links.larger_map }}"
+                   target="_blank"
+                   rel="noopener noreferrer"
+                   aria-label="{% trans 'Open venue address in OpenStreetMap in a new tab' %}">
+                    {{ ev.location|event_localize|linebreaksbr }}
+                </a>
+            {% else %}
+                <p class="venue-map-address">{{ ev.location|event_localize|linebreaksbr }}</p>
+            {% endif %}
+        {% endif %}
+        {% if not venue_map_location %}
+            <p class="venue-map-unavailable">
+                {% if ev.location %}
+                    {% trans "Map location is currently unavailable for this address." %}
+                {% else %}
+                    {% trans "Map location is unavailable." %}
+                {% endif %}
+            </p>
+        {% endif %}
+        {% if venue_map_address or venue_map_location %}
+            <div class="venue-map-actions">
+                {% if venue_map_links.directions %}
+                    <a class="btn btn-default venue-map-action"
+                       href="{{ venue_map_links.directions }}"
+                       target="_blank"
+                       rel="noopener noreferrer">
+                        <i class="fa fa-location-arrow" aria-hidden="true"></i>
+                        {% trans "Get Directions" %}
+                    </a>
+                {% endif %}
+                {% if venue_map_address %}
+                    <button class="btn btn-default venue-map-action venue-map-copy"
+                            type="button"
+                            data-address="{{ venue_map_address }}"
+                            data-copied-label="{% trans 'Address copied' %}"
+                            data-copy-failed-label="{% trans 'Copy failed' %}">
+                        <i class="fa fa-copy" aria-hidden="true"></i>
+                        <span class="venue-map-copy-label">{% trans "Copy Address" %}</span>
+                    </button>
+                {% endif %}
+                {% if venue_map_links.larger_map %}
+                    <a class="btn btn-link venue-map-action venue-map-larger"
+                       href="{{ venue_map_links.larger_map }}"
+                       target="_blank"
+                       rel="noopener noreferrer">
+                        <i class="fa fa-external-link" aria-hidden="true"></i>
+                        {% trans "View Larger Map" %}
+                    </a>
+                {% endif %}
+            </div>
+            <p class="venue-map-copy-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        {% endif %}
+    </aside>
+{% endif %}

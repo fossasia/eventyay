@@ -65,7 +65,11 @@ from eventyay.base.models.product import (
     SubEventProduct,
     SubEventProductVariation,
 )
-from eventyay.base.services.geo import resolve_venue_map_coordinates
+from eventyay.base.services.geo import (
+    build_venue_map_links,
+    get_localized_location,
+    resolve_venue_map_coordinates,
+)
 from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.common.views.helpers import login_redirect_with_next, redirect_or_json_redirect
 from eventyay.consts import GEO_ZOOM_DEFAULT
@@ -919,6 +923,12 @@ class EventIndex(EventViewMixin, EventListMixin, CartMixin, TemplateView):
         # The organizer's saved zoom applies to the event and all its dates.
         saved_zoom = self.request.event.geo_zoom
         context['venue_map_zoom'] = GEO_ZOOM_DEFAULT if saved_zoom is None else saved_zoom
+        context['venue_map_address'] = get_localized_location(context['ev'].location)
+        context['venue_map_links'] = build_venue_map_links(
+            context['venue_map_address'],
+            context['venue_map_location'],
+            context['venue_map_zoom'],
+        )
         context['subevent'] = self.subevent
         context['cart'] = self.get_cart()
         context['has_addon_choices'] = any(cp.has_addon_choices for cp in get_cart(self.request))
