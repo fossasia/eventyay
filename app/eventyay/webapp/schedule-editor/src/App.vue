@@ -1113,7 +1113,7 @@ async function fetchAdditionalScheduleData(): Promise<void> {
 }
 
 function changeDay(day: Moment): void {
-  const targetDay = day.clone().tz(eventTimezone.value ?? 'UTC').startOf('day')
+  const targetDay = day.clone().tz(currentTimezone.value || eventTimezone.value || 'UTC').startOf('day')
   if (currentDay.value && targetDay.isSame(currentDay.value, 'day')) return
   currentDay.value = targetDay
   window.location.hash = day.format('YYYY-MM-DD')
