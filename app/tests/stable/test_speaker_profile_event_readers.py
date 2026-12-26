@@ -16,8 +16,8 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.template.loader import render_to_string
-from django.test import RequestFactory
-from django.utils import timezone
+from django.test import RequestFactory, override_settings
+from django.utils import timezone, translation
 from django_scopes import scope, scopes_disabled
 from kombu.exceptions import OperationalError
 from PIL import Image
@@ -43,9 +43,9 @@ from eventyay.person.tasks import ensure_speaker_photo_thumbnails, process_speak
 from eventyay.schedule.exporters import FrabJsonExporter, FrabXmlExporter
 
 
-def _png_bytes(color='red'):
+def _png_bytes(color='red', side=600):
     buffer = io.BytesIO()
-    Image.new('RGB', (8, 8), color=color).save(buffer, format='PNG')
+    Image.new('RGB', (side, side), color=color).save(buffer, format='PNG')
     return buffer.getvalue()
 
 
@@ -112,7 +112,9 @@ def released_schedule(event, speaker):
             'room': room,
         }
         TalkSlot.objects.update_or_create(submission=submission, schedule=event.wip_schedule, defaults=slot)
-        event.release_schedule('v1')
+        # This English-only fixture can skip warming schedule caches for other locales.
+        with override_settings(LANGUAGES=[('en', 'English')]), translation.override('en'):
+            event.release_schedule('v1')
         TalkSlot.objects.update_or_create(submission=submission, schedule=event.current_schedule, defaults=slot)
         return event.current_schedule
 
@@ -129,7 +131,7 @@ def test_profile_form_saves_name_and_photo_to_this_event_only(
     with scope(event=event), django_capture_on_commit_callbacks(execute=True):
         form = SpeakerProfileForm(
             data={'fullname': 'Dr. Test', 'biography': 'Bio'},
-            files={'avatar': SimpleUploadedFile('new.png', _png_bytes('blue'), content_type='image/png')},
+            files={'avatar': SimpleUploadedFile('new.png', _png_bytes('blue', side=600), content_type='image/png')},
             event=event,
             user=speaker,
             with_email=False,
@@ -327,7 +329,7 @@ def test_api_reads_and_writes_event_name_and_photo(speaker, event, profile_for):
             type='image/png',
             session_key=f'api-upload-{type(speaker)}-{speaker.pk}',
         )
-        upload.file.save('api.png', ContentFile(_png_bytes('green')))
+        upload.file.save('api.png', ContentFile(_png_bytes('green', side=600)))
         serializer = SpeakerUpdateSerializer(
             profile,
             data={'fullname': 'API Name', 'avatar': f'file:{upload.pk}'},
@@ -392,13 +394,13 @@ def test_removed_profile_shows_placeholder_and_no_photo(speaker, event, released
         data = released_schedule.build_data()
 
     assert profile.get_display_name() == 'Removed speaker'
-    assert profile.public_name is None
+    assert profile.public_name == 'Removed speaker'
     assert profile.get_photo_url() == ''
     assert not profile.has_photo
     assert submission.display_speaker_names == 'Removed speaker'
     assert 'Test User' not in submission.display_speaker_names
     schedule_speaker = next(item for item in data['speakers'] if item['code'] == speaker.code)
-    assert schedule_speaker['name'] is None
+    assert schedule_speaker['name'] == 'Removed speaker'
     assert schedule_speaker['avatar'] is None
 
 
@@ -634,6 +636,10 @@ def test_new_photo_is_compressed_before_its_thumbnails_are_made(speaker, event, 
 @pytest.mark.django_db
 def test_photo_compression_keeps_a_photo_edited_meanwhile(speaker, event, profile_for, media_root, monkeypatch):
     profile = profile_for(speaker, event)
+    uncompressed = default_storage.save('speaker_photos/uncompressed.png', ContentFile(_png_bytes()))
+    with scope(event=event):
+        SpeakerProfile.objects.filter(pk=profile.pk).update(photo=uncompressed)
+    profile.refresh_from_db()
     compressed_stem = Path(profile.photo.name).stem
     newer = default_storage.save('speaker_photos/newer.png', ContentFile(_png_bytes('blue')))
 
@@ -824,6 +830,9 @@ def test_photo_rename_bumps_schedule_cache_even_if_thumbnail_creation_fails(
     speaker, event, profile_for, monkeypatch
 ):
     profile = profile_for(speaker, event)
+    uncompressed = default_storage.save('speaker_photos/uncompressed.png', ContentFile(_png_bytes()))
+    with scope(event=event):
+        SpeakerProfile.objects.filter(pk=profile.pk).update(photo=uncompressed)
     bumped = []
 
     def fail_thumbnail(*args, **kwargs):
@@ -938,7 +947,7 @@ def _import_with_photo_url(event, acting_user, email, name, **requests_get):
 @pytest.mark.django_db
 def test_import_keeps_account_name_and_photo_of_existing_speaker(speaker, event, user):
     response = MagicMock(is_redirect=False)
-    response.iter_content.return_value = iter([_png_bytes('green')])
+    response.iter_content.return_value = iter([_png_bytes('green', side=600)])
     account_photo = speaker.avatar.name
     with scopes_disabled():
         newcomer = User.objects.create_user(email='newcomer@example.com', password='x', fullname='Account Name')
@@ -971,9 +980,9 @@ def test_speaker_import_uses_csv_photo_only_without_an_account_default(
     else:
         account.default_photo_cleared = True
         account.avatar.save('legacy.png', ContentFile(_png_bytes('red')), save=True)
-    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
+    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self, **kwargs: None)
     response = MagicMock(is_redirect=False)
-    response.iter_content.return_value = iter([_png_bytes('green')])
+    response.iter_content.return_value = iter([_png_bytes('green', side=600)])
     record = {
         'email': account.email,
         'full_name': 'Event Name',
@@ -992,6 +1001,70 @@ def test_speaker_import_uses_csv_photo_only_without_an_account_default(
     with profile.photo.open('rb') as photo:
         with Image.open(photo) as image:
             assert image.getpixel((0, 0)) == ((0, 0, 255) if default_photo == 'account-picture' else (0, 128, 0))
+
+
+@pytest.mark.django_db
+def test_import_keeps_photo_added_during_download(event, user, profile_for):
+    profile = profile_for(user, event)
+
+    def finish_download(**kwargs):
+        with scope(event=event):
+            SpeakerProfile.objects.filter(pk=profile.pk).update(photo='speaker_photos/newer.webp')
+        yield _png_bytes('green', side=600)
+
+    response = MagicMock(is_redirect=False)
+    response.iter_content.side_effect = finish_download
+    result = _import_with_photo_url(event, user, user.email, user.fullname, return_value=response)
+    assert result['errors'] == []
+    response.iter_content.assert_called_once()
+    profile.refresh_from_db()
+    assert profile.photo.name == 'speaker_photos/newer.webp'
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'chunks',
+    (
+        [_png_bytes('green', side=120)],
+        [b'GIF89a not a supported photo'],
+        [b'x' * (10 * 1024 * 1024 + 1)],
+    ),
+    ids=('too-small', 'unsupported-format', 'too-large'),
+)
+def test_import_keeps_speaker_row_when_photo_url_is_unusable(event, user, chunks):
+    account = User.objects.create_user(email='no-photo@example.com', password='x', fullname='Account Name')
+    with scope(event=event):
+        profile = SpeakerProfile.objects.create(event=event, user=account, display_name='Old Name')
+    response = MagicMock(is_redirect=False)
+    response.iter_content.return_value = iter(chunks)
+
+    result = _import_with_photo_url(event, user, account.email, 'Imported Name', return_value=response)
+
+    assert result['errors'] == []
+    assert result['skipped'] == 0
+    profile.refresh_from_db()
+    assert profile.display_name == 'Imported Name'
+    assert not profile.has_own_photo
+
+
+@pytest.mark.django_db
+def test_import_invalidates_stale_thumbnails(event, user, profile_for, django_capture_on_commit_callbacks):
+    profile = profile_for(user, event)
+    with scope(event=event):
+        SpeakerProfile.objects.filter(pk=profile.pk).update(
+            photo_thumbnail='speaker_photos/old.webp', photo_thumbnail_tiny='speaker_photos/old_tiny.webp'
+        )
+    response = MagicMock(is_redirect=False)
+    response.iter_content.return_value = iter([_png_bytes('green', side=600)])
+    with django_capture_on_commit_callbacks(execute=True):
+        result = _import_with_photo_url(event, user, user.email, user.fullname, return_value=response)
+        assert result['errors'] == []
+        profile.refresh_from_db()
+        assert profile.photo and not profile.photo_thumbnail and not profile.photo_thumbnail_tiny
+    profile.refresh_from_db()
+    for thumb in (profile.photo_thumbnail, profile.photo_thumbnail_tiny):
+        assert Path(thumb.name).stem.startswith(Path(profile.photo.name).stem)
+        assert thumb.storage.exists(thumb.name)
 
 
 @pytest.mark.django_db
