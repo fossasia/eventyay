@@ -23,8 +23,10 @@ MALFORMED_WEBAUTHN_INPUTS = [
     '{not json}',
     '{"id": ',
     '{"id": ' + '1' * 5000 + '}',
-    '{"a":' * 2000 + '1' + '}' * 2000,
+    pytest.param('{"id":' * 100000, id='deeply nested'),
     '{"id": "\\u0000"}',
+    '{"id": "\\ud800"}',
+    '{"id": "prefix\\udfff"}',
 ]
 
 
@@ -67,7 +69,7 @@ def test_login_2fa_preserves_safe_next_on_malformed_json(client, user):
     assert response.url == f'{url}?next=/common/organizers/'
 
 
-@pytest.mark.parametrize('raw_token', ['{}', '{"id": 123}', '{"id": ["bad"]}'])
+@pytest.mark.parametrize('raw_token', ['{}', '{"id": ""}', '{"id": 123}', '{"id": ["bad"]}'])
 def test_login_2fa_rejects_non_string_credential_id_without_500(client, user, raw_token):
     WebAuthnDevice.objects.create(user=user, name='Key 1', confirmed=False)
     WebAuthnDevice.objects.create(user=user, name='Key 2', confirmed=False)
@@ -79,6 +81,20 @@ def test_login_2fa_rejects_non_string_credential_id_without_500(client, user, ra
     assert response.url == url
     page = client.get(response.url)
     assert 'Invalid code, please try again.' in page.content.decode()
+
+
+@pytest.mark.parametrize('raw_webauthn', ['{}', '{"id": ""}', '{"id": 123}', '{"id": ["bad"]}'])
+def test_reauth_rejects_non_string_credential_id_without_500(authenticated_client, user, raw_webauthn):
+    WebAuthnDevice.objects.create(user=user, name='Key 1', confirmed=False)
+    WebAuthnDevice.objects.create(user=user, name='Key 2', confirmed=False)
+    url = reverse('control:user.reauth')
+    assert authenticated_client.get(url).status_code == 200
+
+    response = authenticated_client.post(url, {'webauthn': raw_webauthn, 'password': 'testpass123'})
+
+    assert response.status_code == 200
+    assert 'This combination of credentials is not known to our system.' in response.content.decode()
+    assert 'eventyay_auth_login_time' not in authenticated_client.session
 
 
 def test_login_2fa_allows_valid_totp_after_malformed_json_attempt(client, user):
@@ -140,16 +156,19 @@ def test_reauth_rejects_malformed_webauthn_without_500(authenticated_client, raw
     response = authenticated_client.post(url, {'webauthn': raw_webauthn})
 
     assert response.status_code == 200
+    assert 'This field is required.' in response.content.decode()
     assert 'eventyay_auth_login_time' not in authenticated_client.session
 
 
-def test_reauth_rejects_malformed_webauthn_even_with_valid_password(authenticated_client):
+@pytest.mark.parametrize('raw_webauthn', [*MALFORMED_WEBAUTHN_INPUTS, '{"id": "unknown"}'])
+def test_reauth_rejects_malformed_webauthn_even_with_valid_password(authenticated_client, raw_webauthn):
     url = reverse('control:user.reauth')
     assert authenticated_client.get(url).status_code == 200
 
-    response = authenticated_client.post(url, {'webauthn': '{', 'password': 'testpass123'})
+    response = authenticated_client.post(url, {'webauthn': raw_webauthn, 'password': 'testpass123'})
 
     assert response.status_code == 200
+    assert 'This combination of credentials is not known to our system.' in response.content.decode()
     assert 'eventyay_auth_login_time' not in authenticated_client.session
 
 

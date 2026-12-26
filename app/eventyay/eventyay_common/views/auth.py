@@ -457,6 +457,17 @@ def get_webauthn_rp_id(request):
     return urlparse(settings.SITE_URL).hostname
 
 
+def _is_valid_credential_id(cred_id: object) -> bool:
+    """Return whether *cred_id* is a non-empty, NUL-free, UTF-8-encodable string."""
+    if not isinstance(cred_id, str) or not cred_id or '\x00' in cred_id:
+        return False
+    try:
+        cred_id.encode('utf-8')
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def verify_webauthn_login(request: HttpRequest, user: User, raw_response: str) -> bool:
     """Verify a JSON-encoded WebAuthn or legacy U2F assertion response."""
     if 'webauthn_challenge' not in request.session:
@@ -472,11 +483,9 @@ def verify_webauthn_login(request: HttpRequest, user: User, raw_response: str) -
 
     challenge = request.session['webauthn_challenge']
     cred_id = resp.get('id')
-    device = (
-        WebAuthnDevice.objects.filter(user=user, credential_id=cred_id).first()
-        if isinstance(cred_id, str) and cred_id and '\x00' not in cred_id
-        else None
-    )
+    if cred_id is not None and not _is_valid_credential_id(cred_id):
+        return False
+    device = WebAuthnDevice.objects.filter(user=user, credential_id=cred_id).first() if cred_id is not None else None
     devices = [device] if device is not None else U2FDevice.objects.filter(user=user)
 
     for d in devices:
