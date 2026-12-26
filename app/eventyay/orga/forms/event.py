@@ -70,6 +70,14 @@ class EventForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18nModelForm):
         help_text=SHOW_FEATURED_SPEAKERS_HELP,
         required=True,
     )
+    show_speakers_before_release = forms.BooleanField(
+        label=_('Publish speakers page before schedule release'),
+        help_text=_(
+            'Opens the Speakers page before the schedule is released and lists speakers with a confirmed session. '
+            'Once the schedule is released and published, only speakers on the schedule are shown.'
+        ),
+        required=False,
+    )
     session_popularity_enabled = forms.BooleanField(
         label=_('Activate most popular session feature'),
         help_text=_('Enables session popularity (favourites) counts and sorting options in the schedule webapp.'),
@@ -193,6 +201,7 @@ class EventForm(ReadOnlyFlag, I18nHelpText, JsonSubfieldMixin, I18nModelForm):
         json_fields = {
             'show_featured': 'feature_flags',
             'show_featured_speakers': 'feature_flags',
+            'show_speakers_before_release': 'feature_flags',
             'session_popularity_enabled': 'feature_flags',
             'session_popularity_show_on_schedule': 'feature_flags',
             'header_pattern': 'display_settings',

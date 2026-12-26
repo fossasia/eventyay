@@ -11,7 +11,7 @@ from django.core.validators import MinValueValidator
 from django.db import models, transaction
 from django.db.models import JSONField, Q
 from django.db.models.fields.files import FieldFile
-from django.db.models.signals import post_save
+from django.db.models.signals import m2m_changed, post_save
 from django.dispatch import receiver
 from django.shortcuts import get_object_or_404
 from django.utils.crypto import get_random_string
@@ -36,6 +36,7 @@ from eventyay.submission.constants import AUTO_DRAFT_TITLE
 from eventyay.submission.signals import submission_state_change
 from eventyay.talk_rules.agenda import (
     event_uses_feedback,
+    is_agenda_slot_visible,
     is_agenda_submission_visible,
     is_agenda_visible,
 )
@@ -366,9 +367,11 @@ class Submission(GenerateCode, PretalxModel):
             'confirm': can_be_confirmed & (is_speaker | orga_can_change_submissions),
             'cancel': can_be_canceled & orga_can_change_submissions,
             'remove': can_be_removed & orga_can_change_submissions,
-            'view_feedback_page': event_uses_feedback & is_agenda_submission_visible,
+            # Feedback follows the public schedule only; sessions shown early on the
+            # speakers page stay closed for feedback until the schedule is public.
+            'view_feedback_page': event_uses_feedback & is_agenda_slot_visible,
             'view_feedback': is_speaker | has_reviewer_access | orga_can_change_submissions,
-            'give_feedback': is_agenda_submission_visible & is_feedback_ready,
+            'give_feedback': is_agenda_slot_visible & is_feedback_ready,
             'is_speaker': is_speaker,
             'add_speaker': can_be_edited & can_request_speakers,
         }
@@ -1444,11 +1447,32 @@ def invalidate_schedule_cache_on_submission_change(sender, instance, **kwargs):
         ).exists()
         if on_released_schedule:
             should_bump = True
-        elif instance.event.get_feature_flag('show_accepted_publicly'):
-            # Public coming-soon pages read unscheduled accepted sessions.
+        elif instance.event.get_feature_flag('show_accepted_publicly') or instance.event.get_feature_flag(
+            'show_speakers_before_release'
+        ):
+            # Public coming-soon pages and the early speakers page read unscheduled sessions.
             # A state change also drops a session that just left an accepted state.
             update_fields = kwargs.get('update_fields')
             state_changed = update_fields is None or 'state' in update_fields
             should_bump = instance.state in SubmissionStates.accepted_states or state_changed
     if should_bump:
         bump_schedule_cache_version_on_commit(event_id)
+
+
+def bump_schedule_cache_for_early_speakers(submission):
+    from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
+
+    if submission.event.get_feature_flag('show_speakers_before_release'):
+        bump_schedule_cache_version_on_commit(submission.event_id)
+
+
+@receiver(post_save, sender=SpeakerRole)
+def refresh_early_speakers_on_role_save(sender, instance, **kwargs):
+    bump_schedule_cache_for_early_speakers(instance.submission)
+
+
+@receiver(m2m_changed, sender=SpeakerRole)
+def refresh_early_speakers_on_speakers_change(sender, instance, action, **kwargs):
+    # ``submission.speakers.add()`` inserts roles in bulk, which sends no post_save.
+    if action in ('post_add', 'post_remove', 'post_clear') and isinstance(instance, Submission):
+        bump_schedule_cache_for_early_speakers(instance)

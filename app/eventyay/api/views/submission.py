@@ -34,6 +34,7 @@ from eventyay.api.auth.permission import EventPermission
 from eventyay.api.documentation import build_expand_docs, build_search_docs
 from eventyay.api.mixins import (
     CachedCatalogListMixin,
+    EarlySpeakersReadMixin,
     PretalxViewSetMixin,
     WriteRulesMixin,
     prefetch_submission_relations,
@@ -68,6 +69,7 @@ from eventyay.common import exceptions
 from eventyay.common.auth import TokenAuthentication
 from eventyay.common.exceptions import SubmissionError
 from eventyay.common.text.rich_text import is_empty_rich_text
+from eventyay.talk_rules.agenda import early_public_submissions
 from eventyay.talk_rules.submission import (
     can_list_submissions,
     get_request_team,
@@ -266,7 +268,7 @@ with scopes_disabled():
         responses={200: SubmissionOrgaSerializer},
     ),
 )
-class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelViewSet):
+class SubmissionViewSet(WriteRulesMixin, EarlySpeakersReadMixin, PretalxViewSetMixin, viewsets.ModelViewSet):
     serializer_class = SubmissionSerializer
     queryset = Submission.objects.none()
     lookup_field = 'code__iexact'
@@ -387,7 +389,8 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             return context
         context["questions"] = questions_for_user(self.request, self.event, self.request.user)
         context["speakers"] = self.speaker_profiles_for_user
-        context["schedule"] = self.event.current_schedule
+        # Slots carry the date and room, which early session pages must not reveal.
+        context["schedule"] = None if self.is_early_public_read else self.event.current_schedule
         context["public_slots"] = not self.has_perm("delete")
         return context
 
@@ -406,7 +409,10 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
         if not self.event:
             # This is just during api doc creation
             return self.queryset
-        queryset = self._visible_submissions().order_by('code')
+        if self.is_early_public_read:
+            queryset = early_public_submissions(self.event).order_by('code')
+        else:
+            queryset = self._visible_submissions().order_by('code')
         if self.action == 'list' and self.is_orga:
             fields = self.organizer_list_fields()
             if fields.intersection({'reviews', 'median_score', 'mean_score'}):

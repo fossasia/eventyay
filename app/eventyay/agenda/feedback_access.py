@@ -5,7 +5,7 @@ from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import Event, Order, OrderPosition, User
-from eventyay.talk_rules.agenda import is_agenda_submission_visible
+from eventyay.talk_rules.agenda import is_agenda_slot_visible
 
 
 class TicketCheckResult(StrEnum):
@@ -68,7 +68,7 @@ def feedback_period_open(submission) -> bool:
 
     enable_time = event.get_feature_flag('feedback_enable_time') or 'finished'
     if enable_time == 'published':
-        if not is_agenda_submission_visible(None, submission):
+        if not is_agenda_slot_visible(None, submission):
             return False
     elif not _session_end(slot) or _session_end(slot) >= now():
         return False
@@ -87,6 +87,15 @@ def feedback_period_open(submission) -> bool:
     return True
 
 
+def can_act_on_feedback(user, submission) -> bool:
+    """Whether feedback writes are allowed beyond the talk page itself.
+
+    The early speakers page makes confirmed sessions readable before their slot is
+    public; that must not open feedback, so non-organizers also need a public slot.
+    """
+    return user.has_perm('base.orga_update_submission', submission) or is_agenda_slot_visible(user, submission)
+
+
 def user_can_give_feedback(user, submission) -> bool:
     """Return whether the given user may submit new feedback on this submission."""
     if not user or not user.is_authenticated:
@@ -98,6 +107,8 @@ def user_can_give_feedback(user, submission) -> bool:
     if event.banned_users.filter(id=user.id).exists():
         return False
 
+    if not can_act_on_feedback(user, submission):
+        return False
     if user.has_perm('base.orga_update_submission', submission):
         return True
 
