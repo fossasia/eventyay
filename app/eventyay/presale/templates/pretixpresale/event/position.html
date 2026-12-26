@@ -41,8 +41,8 @@
         </div>
         <div class="panel-body">
             <p>
-                {% blocktrans trimmed with email="<strong>"|add:order.email|add:"</strong>"|safe %}
-                    This order is managed for you by {{ email }}. Please contact them for any questions regarding
+                {% blocktrans trimmed with email=order.email %}
+                    This order is managed for you by <strong>{{ email }}</strong>. Please contact them for any questions regarding
                     payment, cancellation or changes to this order.
                 {% endblocktrans %}
             </p>
