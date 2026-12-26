@@ -31,8 +31,7 @@ case "${MIGRATE_ATTEMPTS:-}" in
   *) max_attempts=$MIGRATE_ATTEMPTS ;;
 esac
 attempt=1
-# The image build runs system checks. Background updatestyles still checks the live broker.
-until python manage.py migrate --skip-checks; do
+until python manage.py migrate; do
   status=$?
   if [ "$attempt" -ge "$max_attempts" ]; then
     echo "migrate failed after $attempt attempts, exiting"

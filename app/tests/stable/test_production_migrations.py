@@ -11,6 +11,7 @@ from django.db.migrations.exceptions import InconsistentMigrationHistory
 from eventyay import celery_app
 from eventyay.base import migration_wait
 
+
 ENTRYPOINT = Path(__file__).resolve().parents[2] / 'entrypoint.prod.sh'
 
 
@@ -150,6 +151,11 @@ def run_entrypoint(tmp_path, migrate_results, **extra_environment):
         'echo "$2"\n'
         'echo "python $*"\n'
         '[ "$2" = "migrate" ] || exit 0\n'
+        'if [ "$FATAL_SYSTEM_CHECK" = 1 ]; then\n'
+        '  case " $* " in *" --skip-checks "*) exit 0 ;; esac\n'
+        '  echo "SystemCheckError: 4_0.E001" >&2\n'
+        '  exit 1\n'
+        'fi\n'
         f'code=$(head -n 1 {quoted}); tail -n +2 {quoted} > {quoted_next}; mv {quoted_next} {quoted}\n'
         'exit "${code:-0}"\n'
     )
@@ -166,15 +172,18 @@ def run_entrypoint(tmp_path, migrate_results, **extra_environment):
     return result, commands
 
 
-def test_production_system_checks(tmp_path):
+def test_production_build_checks_django():
     dockerfile = ENTRYPOINT.with_name('Dockerfile.prod').read_text()
     assert 'RUN EVY_DOCS_BUILD=1 python manage.py check' in dockerfile.splitlines()
 
-    result, _ = run_entrypoint(tmp_path, [1, 0])
-    assert result.returncode == 0
-    lines = result.stdout.splitlines()
-    assert lines.count('python manage.py migrate --skip-checks') == 2
-    assert 'python manage.py updatestyles' in lines
+
+def test_fatal_runtime_check_blocks_web_startup(tmp_path):
+    result, commands = run_entrypoint(tmp_path, [], FATAL_SYSTEM_CHECK='1')
+
+    assert result.returncode == 1
+    assert 'SystemCheckError: 4_0.E001' in result.stderr
+    assert commands == ['migrate'] * 3
+    assert result.stdout.splitlines().count('python manage.py migrate') == 3
 
 
 def test_web_entrypoint_stops_after_repeated_migrate_failures(tmp_path):
