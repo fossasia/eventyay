@@ -3,7 +3,9 @@ import operator
 from collections import namedtuple
 from datetime import timedelta
 from functools import partial, reduce
+from threading import local
 from typing import Any, TypedDict
+from weakref import WeakKeyDictionary
 
 from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
@@ -22,7 +24,7 @@ from django_scopes import scopes_disabled
 from redis.exceptions import RedisError
 
 from eventyay.base.models import AuditLog
-from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
+from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, account_email_lookup, public_profile
 from eventyay.base.models.event import EventView
 from eventyay.base.models.orders import Order, OrderPosition
 from eventyay.base.models.room import AnonymousInvite, RoomView
@@ -150,6 +152,29 @@ class AccountHashPayload(TypedDict):
     wikimedia_username: str
 
 
+class PendingAccountHashUpdates(local):
+    def __init__(self) -> None:
+        # Weak keys disappear when Django discards callbacks on atomic() rollback.
+        # Manual savepoints can leave a callback queued until the outer transaction
+        # ends, so always re-read affected rows instead of storing their values.
+        self.entries: WeakKeyDictionary[partial, tuple[str, frozenset[str], frozenset[str]]] = WeakKeyDictionary()
+
+    def for_database(self, using: str, wanted: set[str]) -> tuple[set[str], set[str]]:
+        tokens: set[str] = set()
+        emails: set[str] = set()
+        for alias, entry_tokens, entry_emails in self.entries.values():
+            if alias != using:
+                continue
+            matched = wanted & entry_tokens
+            if matched:
+                tokens.update(matched)
+                emails.update(entry_emails)
+        return tokens, emails
+
+
+_pending_account_updates = PendingAccountHashUpdates()
+
+
 def _account_hash_payload(email: str, wikimedia_username: str | None) -> AccountHashPayload:
     return {
         'email': email,
@@ -213,6 +238,27 @@ def refresh_account_hash_cache_for_user(user_id: int, *, using: str, replaced_em
                 refresh_account_hash_cache(email, wikimedia_username)
             except (RedisError, OSError):
                 logger.exception('Failed to refresh account hash cache for user %s after commit', row_id)
+
+
+def schedule_account_hash_update(user_id: int, *, using: str, old_email: str, new_email: str) -> None:
+    update = partial(update_account_hash_after_commit, user_id, using=using, replaced_email=old_email)
+    tokens = frozenset(_account_email_token_ids(old_email) | _account_email_token_ids(new_email))
+    emails = frozenset(
+        candidate
+        for email in (old_email, new_email)
+        if email
+        for candidate in (email, email.lower())
+    )
+    pending = _pending_account_updates.entries
+    pending[update] = (using, tokens, emails)
+
+    def publish() -> None:
+        try:
+            update()
+        finally:
+            pending.pop(update, None)
+
+    on_commit(publish, using=using)
 
 
 def update_account_hash_after_commit(user_id: int, *, using: str, replaced_email: str) -> None:
@@ -412,39 +458,58 @@ def resolve_account_fields_by_token_ids(token_ids):
     if not hash_tokens:
         return {}
     wanted = {t.upper() for t in hash_tokens}
+    using = router.db_for_write(User)
     result = {}
-    uncached = set()
+    pending_tokens, pending_emails = _pending_account_updates.for_database(using, wanted)
+    cold = set()
+    # Ignore stale hits and misses for pending tokens, but still fill truly absent keys.
     for h in wanted:
         val = cache.get(_account_hash_cache_key(h))
         if val is None:
-            uncached.add(h)
-        elif val and val != _EMAIL_HASH_CACHE_MISS:
+            cold.add(h)
+        elif h not in pending_tokens and val and val != _EMAIL_HASH_CACHE_MISS:
             result[h] = val
 
-    if uncached:
-        matches = {}
-        using = router.db_for_write(User)
-        with scopes_disabled():
-            accounts = (
-                User.objects.using(using)
-                .filter(event__isnull=True)
-                .exclude(email__isnull=True)
-                .exclude(email__exact='')
-                .values_list('pk', 'email', 'wikimedia_username')
-            )
-            for pk, stored_email, wiki in accounts.iterator(chunk_size=2000):
+    if pending_tokens or cold:
+        matches: dict[int, set[str]] = {}
+
+        def resolve_rows(rows, targets: set[str]) -> None:
+            for pk, stored_email, wiki in rows:
                 email = stored_email.strip()
-                matched_hashes = uncached.intersection(_order_email_hash_keys(email))
+                matched_hashes = targets.intersection(_order_email_hash_keys(email))
                 if not matched_hashes:
                     continue
                 payload = _account_hash_payload(email, wiki)
                 for h in matched_hashes:
                     result[h] = payload
-                matches[pk] = matched_hashes
-                uncached.difference_update(matched_hashes)
-                if not uncached:
+                cold_matches = matched_hashes & cold
+                if cold_matches:
+                    matches.setdefault(pk, set()).update(cold_matches)
+                targets.difference_update(matched_hashes)
+                if not targets:
                     break
-        on_commit(partial(publish_account_hash_cache_fill, matches, uncached, using=using), using=using)
+
+        with scopes_disabled():
+            accounts = (
+                User.objects.using(using)
+                .filter(event__isnull=True, email__isnull=False)
+                .exclude(email__exact='')
+                .values_list('pk', 'email', 'wikimedia_username')
+            )
+            unrelated_cold = cold - pending_tokens
+            if pending_tokens:
+                # A different account may already have reclaimed the old address.
+                pending_rows = accounts.alias(normalized_email=account_email_lookup()).filter(
+                    normalized_email__in=[
+                        account_email_lookup(Value(email)) for email in pending_emails
+                    ]
+                )
+                resolve_rows(pending_rows, pending_tokens)
+            if unrelated_cold:
+                resolve_rows(accounts.iterator(chunk_size=2000), unrelated_cold)
+        if cold:
+            misses = cold.difference(result)
+            on_commit(partial(publish_account_hash_cache_fill, matches, misses, using=using), using=using)
 
     return {
         token: result[token.upper()]

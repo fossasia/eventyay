@@ -8,7 +8,6 @@ import time
 import uuid
 from contextlib import nullcontext
 from datetime import timedelta
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 from urllib.parse import urlencode, urljoin
@@ -24,8 +23,9 @@ from django.contrib.auth.tokens import default_token_generator
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import models, router, transaction
-from django.db.models import JSONField, Q, Value
-from django.db.models.functions import Cast, Coalesce, Concat, Lower, NullIf, Trim
+from django.db.models import Func, JSONField, Q, Value
+from django.db.models.expressions import BaseExpression
+from django.db.models.functions import Cast, Coalesce, Concat, Lower, NullIf, Trim, Upper
 from django.http import HttpRequest
 from django.urls import reverse
 from django.utils.crypto import get_random_string, salted_hmac
@@ -222,6 +222,30 @@ def display_name_sort_key(prefix: str = '') -> Lower:
             *(NullIf(Trim(f'{prefix}{field}'), Value('')) for field in ('fullname', 'email', 'nick', 'client_id')),
             Concat(Value('user:'), Cast(f'{prefix}pk', models.CharField())),
             output_field=models.CharField(),
+        )
+    )
+
+
+# Exact Unicode whitespace set removed by Python's str.strip() (for SQL BTRIM).
+ACCOUNT_EMAIL_WHITESPACE = (
+    '\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f '
+    '\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008'
+    '\u2009\u200a\u2028\u2029\u202f\u205f\u3000'
+)
+
+
+def account_email_lookup(expression: str | BaseExpression = 'email') -> Upper:
+    """Find candidate addresses. The resolver verifies each email token in Python."""
+    # Lower preserves the combining dot in İ. Upper then unifies final and medial sigma.
+    # Django's Collate wrapper can't appear inside Lower in an index definition.
+    return Upper(
+        Lower(
+            Func(
+                expression,
+                Value(ACCOUNT_EMAIL_WHITESPACE),
+                template='BTRIM(%(expressions)s) COLLATE "und-x-icu"',
+                output_field=models.TextField(),
+            )
         )
     )
 
@@ -489,6 +513,11 @@ class User(
         ordering = ('email',)
         indexes = [
             models.Index(Coalesce('last_login', 'date_joined'), name='user_last_accessed_idx'),
+            models.Index(
+                account_email_lookup(),
+                name='user_account_email_norm_idx',
+                condition=Q(event__isnull=True, email__isnull=False),
+            ),
         ]
         rules_permissions = {
             'administrator': is_administrator,
@@ -536,7 +565,7 @@ class User(
         using = kwargs.get('using') or router.db_for_write(type(self), instance=self)
         kwargs['using'] = using
         with transaction.atomic(using=using) if lock_identity else nullcontext():
-            previous = None
+            stored = None
             if lock_identity:
                 stored = (
                     type(self)
@@ -546,11 +575,9 @@ class User(
                     .values_list('event_id', 'email', 'wikimedia_username')
                     .first()
                 )
-                if stored is not None and stored[0] is None:
-                    previous = stored[1:]
             super().save(*args, **kwargs)
             if touches_identity:
-                self._schedule_account_cache_update(previous, update_fields)
+                self._schedule_account_cache_update(stored, update_fields)
 
         saved_fields = kwargs.get('update_fields')
         self._saved_account_photo.update(
@@ -570,32 +597,34 @@ class User(
             )
 
     def _schedule_account_cache_update(
-        self, previous: tuple[str | None, str | None] | None, fields: set[str] | None
+        self,
+        stored: tuple[int | None, str | None, str | None] | None,
+        fields: set[str] | None,
     ) -> None:
-        from eventyay.base.services.user import update_account_hash_after_commit
+        from eventyay.base.services.user import schedule_account_hash_update
 
-        # Only fields included in a partial save can change the stored identity.
+        # A partial save can carry unsaved values for fields that are not being written.
         writes_event = fields is None or not fields.isdisjoint({'event', 'event_id'})
         writes_email = fields is None or 'email' in fields
         writes_wiki = fields is None or 'wikimedia_username' in fields
-        is_account = self.event_id is None if writes_event else previous is not None
-        old_email, old_wiki = previous or ('', '')
-        old_email = (old_email or '').strip()
-        if previous is None:
-            changed = is_account and (not writes_email or bool(self.email))
-        elif not is_account:
-            changed = bool(old_email)
-        else:
-            changed = (writes_email and (self.email or '').strip() != old_email) or (
-                writes_wiki and (self.wikimedia_username or '').strip() != (old_wiki or '').strip()
+        event_id, stored_email, stored_wiki = stored or (None, None, None)
+        was_account = stored is not None and event_id is None
+        is_account = self.event_id is None if writes_event else was_account
+        old_email = (stored_email or '').strip() if was_account else ''
+        email = self.email if writes_email else stored_email
+        new_email = (email or '').strip() if is_account else ''
+        should_update = old_email != new_email
+        if not should_update and new_email and writes_wiki:
+            new_wiki = '' if self.wikimedia_username is None else str(self.wikimedia_username).strip()
+            old_wiki = '' if stored_wiki is None else str(stored_wiki).strip()
+            should_update = new_wiki != old_wiki
+        if should_update:
+            schedule_account_hash_update(
+                self.pk,
+                using=self._state.db,
+                old_email=old_email,
+                new_email=new_email,
             )
-        if not changed:
-            return
-        using = self._state.db
-        transaction.on_commit(
-            partial(update_account_hash_after_commit, self.pk, using=using, replaced_email=old_email),
-            using=using,
-        )
 
     def __str__(self):
         # Ensure __str__ always returns a string. In some flows (anon/kiosk/external),
