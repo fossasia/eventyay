@@ -6,6 +6,8 @@ that cannot be used, e.g. expired, redeemed or not applicable) are counted per c
 client has failed ``VOUCHER_FAILURE_LIMIT`` times within ``VOUCHER_FAILURE_WINDOW`` seconds, further
 attempts get a 429 response until the window ends.
 Successful redemptions are never counted.
+Unknown codes entered on the gift card payment pages count towards the same limit. A blocked client gets
+the message there on the normal page instead of a 429 response.
 
 The counter key is computed in the view, where the request is available, and passed to the cart tasks
 so that a failure is recorded when the task fails, even if nobody polls the task result.

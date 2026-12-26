@@ -10,7 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
 
-from eventyay.base.models import CartPosition, Voucher
+from eventyay.base.models import CartPosition, Order, OrderPosition, Voucher
 from eventyay.base.services.cart import CartError, VoucherRejected, add_products_to_cart, apply_voucher
 from eventyay.base.services.voucher_ratelimit import (
     VOUCHER_FAILURE_LIMIT,
@@ -267,3 +267,65 @@ class VoucherRateLimitTest(CartTestMixin, TestCase):
                     )
                 assert_no_voucher_lookup(ctx.captured_queries)
         assert cache.get(key) == VOUCHER_FAILURE_LIMIT
+
+    def gift_card_payment_pages(self):
+        """Functions that enter a gift card code in checkout and when changing the payment of an existing order."""
+        self.event.settings.set('payment_giftcard__enabled', True)
+        with scopes_disabled():
+            gift_card = self.orga.issued_gift_cards.create(secret='GIFTCARD1', currency='EUR')
+            gift_card.transactions.create(value=100)
+            order = Order.objects.create(
+                event=self.event,
+                email='buyer@example.org',
+                status=Order.STATUS_PENDING,
+                expires=now() + timedelta(days=3),
+                total=23,
+            )
+            OrderPosition.objects.create(order=order, product=self.ticket, price=23)
+        self.client.post(self.base + 'cart/add', {f'item_{self.ticket.id}': '1'})
+        self.client.post(self.base + 'checkout/questions/', {'email': 'buyer@example.org'})
+        checkout = self.base + 'checkout/payment/'
+        pay_change = f'{self.base}order/{order.code}/{order.secret}/pay/change'
+        return {
+            name: lambda code, url=url: self.client.post(url, {'payment': 'giftcard', 'giftcard': code})
+            for name, url in (('checkout', checkout), ('pay/change', pay_change))
+        }
+
+    def test_gift_card_payment_is_blocked_after_failed_redemptions(self):
+        with scopes_disabled():
+            voucher = Voucher.objects.create(event=self.event, product=self.ticket, code='VALIDCODE')
+        for name, pay in self.gift_card_payment_pages().items():
+            with self.subTest(name):
+                cache.clear()
+                self.fail_redeem(VOUCHER_FAILURE_LIMIT)
+                for code in ('GIFTCARD1', voucher.code, 'WRONG'):
+                    with CaptureQueriesContext(connection) as ctx:
+                        response = pay(code)
+                    self.assertContains(response, str(VOUCHER_RATE_LIMIT_MESSAGE))
+                    self.assertNotContains(response, 'You entered a voucher instead of a gift card')
+                    for query in ctx.captured_queries:
+                        assert f"'{code}'" not in query['sql'], query['sql']
+
+    def test_unknown_gift_card_payments_count_as_failures(self):
+        with scopes_disabled():
+            voucher = Voucher.objects.create(event=self.event, product=self.ticket, code='VALIDCODE')
+        for name, pay in self.gift_card_payment_pages().items():
+            for code, message in (
+                ('WRONG', 'This gift card is not known.'),
+                (voucher.code, 'You entered a voucher instead of a gift card'),
+            ):
+                with self.subTest(name, code=code):
+                    cache.clear()
+                    for _ in range(VOUCHER_FAILURE_LIMIT):
+                        self.assertContains(pay(code), message)
+                    self.assertContains(pay(code), str(VOUCHER_RATE_LIMIT_MESSAGE))
+                    assert_rate_limited(self.redeem('WRONG'))
+
+    def test_valid_gift_card_payment_works_below_the_limit_and_is_not_counted(self):
+        for name, pay in self.gift_card_payment_pages().items():
+            with self.subTest(name):
+                cache.clear()
+                self.fail_redeem(VOUCHER_FAILURE_LIMIT - 1)
+                assert pay('GIFTCARD1').status_code == 302
+                assert self.redeem('WRONG').status_code == 302
+                assert_rate_limited(self.redeem('WRONG'))
