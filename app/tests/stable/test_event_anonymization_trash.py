@@ -1,3 +1,4 @@
+import io
 import json
 import time
 from datetime import timedelta
@@ -12,6 +13,7 @@ from django.test import Client
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
+from PIL import Image
 
 from eventyay.base.anonymizer import (
     ANONYMIZATION_VERSION,
@@ -565,7 +567,9 @@ def test_restore_accepts_event_copy_made_before_speaker_profile_group(ended_even
 
 def make_video_speaker(event, django_capture_on_commit_callbacks):
     user = User.objects.create(event=event, token_id='speaker', fullname='Video Speaker')
-    user.avatar.save('video.png', ContentFile(b'account photo'))
+    photo = io.BytesIO()
+    Image.new('RGB', (600, 600), color='red').save(photo, format='PNG')
+    user.avatar.save('video.png', ContentFile(photo.getvalue()))
     with django_capture_on_commit_callbacks(execute=True):
         profile = SpeakerProfile.objects.create(user=user, event=event, photo_source='Me', photo_license='CC0')
     profile.refresh_from_db()

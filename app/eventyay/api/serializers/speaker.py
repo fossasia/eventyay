@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext_lazy as _
 from django.db import transaction
 from django_scopes import scope
 from drf_spectacular.utils import extend_schema_field
@@ -8,6 +10,7 @@ from rest_framework import exceptions
 from rest_framework.serializers import (
     CharField,
     EmailField,
+    JSONField,
     SerializerMethodField,
     URLField,
 )
@@ -22,9 +25,9 @@ from eventyay.api.versions import CURRENT_VERSIONS, register_serializer
 from eventyay.base.models.auth import User
 from eventyay.base.models.profile import SpeakerProfile, give_account_first_name
 from eventyay.base.models.question import TalkQuestionTarget
-from eventyay.common.image import ALLOWED_IMAGE_EXTENSIONS, validate_image
 from eventyay.common.social_links import serialize_social_link
 from eventyay.common.text.rich_text import is_empty_rich_text
+from eventyay.person.photos import PHOTO_HELP, prepare_speaker_photo
 from eventyay.talk_rules.orga import is_reviewer_only_for_event
 from eventyay.talk_rules.submission import get_request_team
 
@@ -265,6 +268,8 @@ class SpeakerOrgaSerializer(AvailabilitiesMixin, SpeakerSerializer):
                 if not getattr(self.event.cfp, f'request_{field}'):
                     self.fields.pop(field, None)
                 elif getattr(self.event.cfp, f'require_{field}'):
+                    if field == 'avatar' and isinstance(self.instance, SpeakerProfile) and self.instance.has_photo:
+                        continue
                     self.fields[field].required = True
 
     class Meta(SpeakerSerializer.Meta):
@@ -285,19 +290,24 @@ class SpeakerOrgaSerializer(AvailabilitiesMixin, SpeakerSerializer):
 
 @register_serializer(versions=CURRENT_VERSIONS)
 class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
-    avatar = UploadedFileField(required=False, source='photo')
+    avatar = UploadedFileField(required=False, source='photo', help_text=PHOTO_HELP)
+    avatar_crop = JSONField(
+        required=False,
+        write_only=True,
+        help_text=_('Square crop with x, y, width and height in oriented image pixels. Defaults to a centered square.'),
+    )
 
-    def validate_avatar(self, avatar):
-        if not avatar:
-            return avatar
-        extension = Path(avatar.name).suffix.lower()
-        if extension not in ALLOWED_IMAGE_EXTENSIONS:
-            allowed_formats = ', '.join(sorted(ALLOWED_IMAGE_EXTENSIONS))
-            raise exceptions.ValidationError(
-                f"The file type '{extension}' is not supported. Please upload one of: {allowed_formats}."
-            )
-        validate_image(avatar)
-        return avatar
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        crop = attrs.pop('avatar_crop', None)
+        if 'photo' in attrs:
+            try:
+                attrs['photo'] = prepare_speaker_photo(attrs['photo'], crop)
+            except ValidationError as exc:
+                raise exceptions.ValidationError({'avatar': exc.messages}) from exc
+        elif crop is not None:
+            raise exceptions.ValidationError({'avatar_crop': _('Please upload a photo with your crop selection.')})
+        return attrs
 
     def update(self, instance, validated_data):
         # The photo belongs to this event's profile; the account photo is left alone.
@@ -332,7 +342,7 @@ class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
                 instance.photo_thumbnail_tiny = None
                 instance.photo.save(Path(avatar.name).name, avatar, save=False)
                 instance.save(update_fields=['photo', 'photo_thumbnail', 'photo_thumbnail_tiny'])
-                instance.queue_photo_processing()
+                instance.queue_photo_processing(processed=True)
         return instance
 
     def validate_email(self, value):
@@ -344,4 +354,4 @@ class SpeakerUpdateSerializer(SpeakerOrgaSerializer):
         return value
 
     class Meta(SpeakerOrgaSerializer.Meta):
-        fields = SpeakerOrgaSerializer.Meta.fields + ('avatar',)
+        fields = SpeakerOrgaSerializer.Meta.fields + ('avatar', 'avatar_crop')
