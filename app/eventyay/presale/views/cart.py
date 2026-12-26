@@ -219,10 +219,8 @@ def generate_cart_id(request=None, prefix=''):
     """
     while True:
         new_id = prefix + get_random_string(length=48 - len(prefix))
-        if request:
-            if not request.session.session_key:
-                request.session.create()
-            new_id += '@' + request.session.session_key
+        if request and not request.session.session_key:
+            request.session.create()
         if not CartPosition.objects.filter(cart_id=new_id).exists():
             return new_id
 
