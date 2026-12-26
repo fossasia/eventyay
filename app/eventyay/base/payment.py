@@ -1211,9 +1211,22 @@ class GiftCardPayment(BasePaymentProvider):
     def checkout_confirm_render(self, request) -> str:
         return get_template('pretixcontrol/giftcards/checkout_confirm.html').render({})
 
+    def _get_gift_card(self, gc_pk):
+        if not gc_pk:
+            return None
+        try:
+            gc = GiftCard.objects.get(pk=gc_pk)
+        except (GiftCard.DoesNotExist, ValueError, TypeError):
+            return None
+        if not gc.accepted_by(self.event.organizer):
+            return None
+        return gc
+
     def refund_control_render(self, request, refund) -> str:
         if 'gift_card' in refund.info_data:
-            gc = GiftCard.objects.get(pk=refund.info_data.get('gift_card'))
+            gc = self._get_gift_card(refund.info_data.get('gift_card'))
+            if not gc:
+                return ''
             template = get_template('pretixcontrol/giftcards/payment.html')
 
             ctx = {
@@ -1225,7 +1238,9 @@ class GiftCardPayment(BasePaymentProvider):
 
     def payment_control_render(self, request, payment) -> str:
         if 'gift_card' in payment.info_data:
-            gc = GiftCard.objects.get(pk=payment.info_data.get('gift_card'))
+            gc = self._get_gift_card(payment.info_data.get('gift_card'))
+            if not gc:
+                return ''
             template = get_template('pretixcontrol/giftcards/payment.html')
 
             ctx = {
@@ -1236,9 +1251,8 @@ class GiftCardPayment(BasePaymentProvider):
             return template.render(ctx)
 
     def api_payment_details(self, payment: OrderPayment):
-        try:
-            gc = GiftCard.objects.get(pk=payment.info_data.get('gift_card'))
-        except GiftCard.DoesNotExist:
+        gc = self._get_gift_card(payment.info_data.get('gift_card'))
+        if not gc:
             return {}
         return {'gift_card': {'id': gc.pk, 'secret': gc.secret, 'organizer': gc.issuer.slug}}
 

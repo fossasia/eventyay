@@ -1327,7 +1327,8 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
 
             for i, pos_data in enumerate(positions_data):
                 if pos_data.get('voucher'):
-                    v = pos_data['voucher']
+                    v = Voucher.objects.select_for_update().get(pk=pos_data['voucher'].pk)
+                    pos_data['voucher'] = v
 
                     if pos_data.get('addon_to'):
                         errs[i]['voucher'] = ['Vouchers are currently not supported for add-on products.']
@@ -1777,6 +1778,26 @@ class OrderPaymentCreateSerializer(I18nAwareModelSerializer):
     class Meta:
         model = OrderPayment
         fields = ('state', 'amount', 'payment_date', 'provider', 'info')
+
+    def validate(self, attrs):
+        if attrs.get('provider') == 'giftcard':
+            info = attrs.get('info')
+            if isinstance(info, str):
+                try:
+                    info = json.loads(info)
+                except ValueError:
+                    raise ValidationError({'info': 'Invalid JSON payload.'})
+            if isinstance(info, dict) and 'gift_card' in info:
+                order = self.context['order']
+                from eventyay.base.models import GiftCard
+
+                try:
+                    gc = GiftCard.objects.get(pk=info['gift_card'])
+                except (GiftCard.DoesNotExist, ValueError, TypeError):
+                    raise ValidationError({'info': 'Gift card not found.'})
+                if not gc.accepted_by(order.event.organizer):
+                    raise ValidationError({'info': 'Gift card is not accepted by this organizer.'})
+        return attrs
 
     def create(self, validated_data):
         order = OrderPayment(order=self.context['order'], **validated_data)
