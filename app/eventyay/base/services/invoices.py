@@ -269,7 +269,7 @@ def generate_cancellation(invoice: Invoice, trigger_pdf=True):
     cancellation.prefix = None
     cancellation.refers = invoice
     cancellation.is_cancellation = True
-    cancellation.date = timezone.now().date()
+    cancellation.date = timezone.now().astimezone(invoice.event.timezone).date()
     cancellation.payment_provider_text = ''
     cancellation.file = None
     with language(invoice.locale, invoice.event.settings.region):
@@ -304,7 +304,7 @@ def generate_invoice(order: Order, trigger_pdf=True):
         order=order,
         event=order.event,
         organizer=order.event.organizer,
-        date=timezone.now().date(),
+        date=timezone.now().astimezone(order.event.timezone).date(),
     )
     invoice = build_invoice(invoice)
     if trigger_pdf:
@@ -381,7 +381,7 @@ def build_preview_invoice_pdf(event):
             order=order,
             event=event,
             invoice_no='PREVIEW',
-            date=timezone.now().date(),
+            date=timezone.now().astimezone(order.event.timezone).date(),
             locale=locale,
             organizer=event.organizer,
         )
