@@ -1624,3 +1624,73 @@ def test_overview_statuses_min_per_order_overlapping_quotas(organizer):
         q4.variations.remove(v3)
         q3.variations.add(v3)
         assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+
+
+@pytest.mark.django_db
+def test_overview_statuses_min_per_order_shared_and_independent_quotas(organizer, user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Shared And Independent Quotas Event',
+            slug='shared-and-independent-quotas-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+
+    with scope(organizer=organizer, event=event):
+        prod = Product.objects.create(
+            event=event,
+            name='Mixed Quotas Min3',
+            default_price=Decimal('15.00'),
+            min_per_order=3,
+        )
+        v_a = ProductVariation.objects.create(product=prod, value='A', active=True, position=1)
+        v_b = ProductVariation.objects.create(product=prod, value='B', active=True, position=2)
+        v_c = ProductVariation.objects.create(product=prod, value='C', active=True, position=3)
+        q_shared = Quota.objects.create(event=event, name='Shared AB', size=1)
+        q_shared.variations.add(v_a, v_b)
+        q_ind = Quota.objects.create(event=event, name='Independent C', size=1)
+        q_ind.variations.add(v_c)
+
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+
+
+@pytest.mark.django_db
+def test_overview_statuses_min_per_order_zero_count_bundle(organizer, user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Min Order Zero Bundle Event',
+            slug='min-order-zero-bundle-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+
+    with scope(organizer=organizer, event=event):
+        p_main = Product.objects.create(
+            event=event,
+            name='Main Min2',
+            default_price=Decimal('20.00'),
+            min_per_order=2,
+        )
+        p_addon = Product.objects.create(
+            event=event,
+            name='Zero Addon',
+            default_price=Decimal('5.00'),
+            require_bundling=True,
+        )
+        q_main = Quota.objects.create(event=event, name='QMain', size=2)
+        q_main.products.add(p_main)
+        q_addon = Quota.objects.create(event=event, name='QAddon', size=0)
+        q_addon.products.add(p_addon)
+        ProductBundle.objects.create(base_product=p_main, bundled_product=p_addon, count=0)
+
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == {'min-order-zero-bundle-event'}

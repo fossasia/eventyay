@@ -340,14 +340,14 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
         remaining = dict(initial_remaining)
         needed = min_required
         for qc in sorted(options, key=len):
-            limits = [remaining[q] // qty for q, qty in qc.items() if remaining[q] is not None and qty > 0]
+            limits = [remaining[q] // qty for q, qty in qc.items() if qty > 0 and remaining[q] is not None]
             if not limits:
                 return True
             take = min(*limits, needed)
             if take <= 0:
                 continue
             for q, qty in qc.items():
-                if remaining[q] is not None and qty > 0:
+                if qty > 0 and remaining[q] is not None:
                     remaining[q] -= take * qty
             needed -= take
             if needed <= 0:
@@ -374,9 +374,13 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
             shared_reqs = tuple(
                 (shared_index[q], qty) for q, qty in qc.items() if qty > 0 and q in shared_index
             )
-            opt_max = min(
-                ind_cap,
-                *(max(0, initial_remaining[shared_quotas[s_idx]]) // qty for s_idx, qty in shared_reqs),
+            opt_max = (
+                min(
+                    ind_cap,
+                    *(max(0, initial_remaining[shared_quotas[s_idx]]) // qty for s_idx, qty in shared_reqs),
+                )
+                if shared_reqs
+                else ind_cap
             )
             if opt_max <= 0:
                 continue
