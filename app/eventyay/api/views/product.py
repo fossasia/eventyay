@@ -3,7 +3,7 @@ from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils.functional import cached_property
 from django_filters.rest_framework import DjangoFilterBackend, FilterSet
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
@@ -512,7 +512,15 @@ class QuotaViewSet(ConditionalListView, viewsets.ModelViewSet):
     write_permission = 'can_change_items'
 
     def get_queryset(self):
-        return self.request.event.quotas.all()
+        queryset = self.request.event.quotas.all()
+        if self.action != 'list':
+            return queryset
+
+        with scope(event=self.request.event):
+            return queryset.prefetch_related(
+                Prefetch('products', queryset=Product.objects.only('pk')),
+                Prefetch('variations', queryset=ProductVariation.objects.only('pk')),
+            )
 
     def perform_create(self, serializer):
         serializer.save(event=self.request.event)
