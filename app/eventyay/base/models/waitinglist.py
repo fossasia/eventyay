@@ -181,7 +181,6 @@ class WaitingListEntry(LoggedModel):
                 quotas = quotas.filter(subevent_id=self.subevent_id)
             list(quotas.order_by('pk').select_for_update(nowait=True).values_list('pk', flat=True))
             if eligible is not None:
-                self.event.refresh_from_db()
                 if not eligible(self):
                     raise WaitingListUnavailable(_('This product is currently not available.'))
             remaining = target.check_quotas(count_waitinglist=False, subevent=self.subevent)[1]

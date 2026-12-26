@@ -191,7 +191,8 @@ def mail(
 
     with language(locale):
         if isinstance(context, dict) and event:
-            for k, v in event.meta_data.items():
+            meta_data = event.meta_data
+            for k, v in meta_data.items():
                 context['meta_' + k] = v
 
         if isinstance(context, dict) and order:
