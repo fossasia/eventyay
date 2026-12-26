@@ -1,0 +1,38 @@
+{% load i18n rich_text %}
+<div class="discovery-banner">
+  {% if startpage_header_image_url %}
+    <img class="discovery-banner-image" src="{{ startpage_header_image_url }}" alt="">
+  {% endif %}
+  <div class="discovery-banner-inner">
+    <div class="discovery-intro">
+      {% if custom_startpage_header %}
+        <div class="discovery-message">{{ startpage_header_text|rich_text }}</div>
+      {% endif %}
+      {% if global_settings.startpage_show_hero and not search_query %}
+        <h1>{% if global_settings.startpage_hero_title %}{{ global_settings.startpage_hero_title }}{% else %}{% trans 'Eventyay – Open Source Event Management Platform' %}{% endif %}</h1>
+        <p>{% if global_settings.startpage_hero_text %}{{ global_settings.startpage_hero_text }}{% else %}{% trans 'The comprehensive platform for all your event needs. Ticketing, Call for Speakers, Scheduling, Check-in, and more.' %}{% endif %}</p>
+      {% else %}
+        <h1>{% trans 'Find your next event' %}</h1>
+      {% endif %}
+      <form class="startpage-search" action="{% url 'presale:index' %}" method="get" role="search">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/>
+        </svg>
+        <input id="startpage-search-input" name="q" type="search" autocomplete="off"
+               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="startpage-search-results"
+               placeholder="{% trans 'Search events' %}" aria-label="{% trans 'Search events' %}" value="{{ search_query }}">
+        <button type="submit" aria-label="{% trans 'Search' %}">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M3 12h17M13 4l8 8-8 8"/>
+          </svg>
+        </button>
+        <div class="startpage-search-results" id="startpage-search-results" role="listbox"
+             aria-label="{% trans 'Search results' %}" data-empty-text="{% trans 'No matching events' %}"
+             data-search-url="{% url 'presale:index' %}"></div>
+      </form>
+    </div>
+    {% if header_ticket_event %}
+      {% include 'pretixpresale/includes/discovery_ticket.html' with event=header_ticket_event %}
+    {% endif %}
+  </div>
+</div>
