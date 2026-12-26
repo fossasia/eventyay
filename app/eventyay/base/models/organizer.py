@@ -860,7 +860,9 @@ class TeamAPIToken(models.Model):
         :param organizer: The organizer of the event
         :return: set of permissions
         """
-        return self.team.permission_set() if self.team.organizer == organizer else set()
+        if not self.team.all_events or self.team.organizer != organizer:
+            return set()
+        return self.team.permission_set()
 
     def has_event_permission(self, organizer, event, perm_name=None, request=None) -> bool:
         """
@@ -890,9 +892,11 @@ class TeamAPIToken(models.Model):
         :param request: This parameter is ignored and only defined for compatibility reasons.
         :return: bool
         """
+        if not self.team.all_events or organizer != self.team.organizer:
+            return False
         if isinstance(perm_name, (tuple, list)):
-            return organizer == self.team.organizer and any(self.team.has_permission(p) for p in perm_name)
-        return organizer == self.team.organizer and (not perm_name or self.team.has_permission(perm_name))
+            return any(self.team.has_permission(p) for p in perm_name)
+        return not perm_name or self.team.has_permission(perm_name)
 
     def get_events_with_any_permission(self):
         """

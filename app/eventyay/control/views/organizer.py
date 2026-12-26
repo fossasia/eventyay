@@ -47,10 +47,15 @@ class ExportMixin:
         )
         responses = register_multievent_data_exporters.send(self.request.organizer)
         id = self.request.GET.get('identifier') or self.request.POST.get('exporter')
+        can_manage_gift_cards = self.request.user.has_organizer_permission(
+            self.request.organizer, 'can_manage_gift_cards', request=self.request
+        )
         for ex in sorted(
             [response(events) for r, response in responses if response],
             key=lambda ex: str(ex.verbose_name),
         ):
+            if ex.identifier in ('giftcardlist', 'giftcardredemptionlist') and not can_manage_gift_cards:
+                continue
             if id and ex.identifier != id:
                 continue
 
