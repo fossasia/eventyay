@@ -1,5 +1,7 @@
+import ipaddress
 import random
 import socket
+from urllib.parse import urlparse
 
 from django.conf import settings
 from django.core.cache import cache
@@ -26,8 +28,34 @@ def get_client_ip(request):
     if settings.TRUST_X_FORWARDED_FOR:
         x_forwarded_for = request.headers.get('x-forwarded-for')
         if x_forwarded_for:
-            ip = x_forwarded_for.split(',')[0]
+            ip = x_forwarded_for.split(',')[-1].strip()
     return ip
+
+
+def is_public_host(host: str | None) -> bool:
+    if not host:
+        return False
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for info in infos:
+        try:
+            addr = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved or addr.is_multicast:
+            return False
+    return bool(infos)
+
+
+def is_public_url(url: str | None) -> bool:
+    if not url:
+        return False
+    parsed = urlparse(url)
+    if parsed.scheme not in ('http', 'https'):
+        return False
+    return is_public_host(parsed.hostname)
 
 
 def redirect_to_url(to, permanent=False):
@@ -61,6 +89,11 @@ def smtp_reachable(host: str | None, port: int | None, timeout: int | float | No
         return cached_value
 
     try:
+        infos = socket.getaddrinfo(host, port)
+        for info in infos:
+            addr = ipaddress.ip_address(info[4][0])
+            if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved or addr.is_multicast:
+                return False
         with socket.create_connection((host, port), connect_timeout):
             reachable = True
     except (OSError, TypeError, ValueError):
