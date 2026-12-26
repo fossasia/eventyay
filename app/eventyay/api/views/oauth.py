@@ -40,6 +40,19 @@ class AuthorizationView(BaseAuthorizationView):
     template_name = 'pretixcontrol/auth/oauth_authorization.html'
     form_class = OAuthAllowForm
 
+    def dispatch(self, request, *args, **kwargs):
+        from eventyay.helpers.security import SessionInvalid, SessionReauthRequired, assert_session_valid
+
+        if request.user.is_authenticated:
+            try:
+                assert_session_valid(request)
+            except (SessionInvalid, SessionReauthRequired):
+                from django.contrib.auth import logout
+
+                logout(request)
+                return self.handle_no_permission()
+        return super().dispatch(request, *args, **kwargs)
+
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['user'] = self.request.user
