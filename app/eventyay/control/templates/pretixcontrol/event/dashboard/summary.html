@@ -1,0 +1,101 @@
+{% load i18n money l10n %}
+<section class="td-section" aria-labelledby="ticket-glance-title">
+    <div class="td-section-heading">
+        <h2 id="ticket-glance-title" class="td-section-title"><span class="fa fa-tachometer" aria-hidden="true"></span>{% trans "At a glance" %}</h2>
+    </div>
+    <div class="td-kpi-grid">
+        {% if can_change_event_settings %}
+            <a href="{% url 'control:event.live' organizer=request.organizer.slug event=request.event.slug %}" class="td-kpi-card td-status-card td-status-card-{{ ticket_dashboard.shop_status.class }}">
+        {% else %}
+            <div class="td-kpi-card td-status-card td-status-card-{{ ticket_dashboard.shop_status.class }}">
+        {% endif %}
+            <div class="td-kpi-top">
+                <span class="td-kpi-icon" aria-hidden="true"><span class="fa fa-shopping-cart"></span></span>
+                <span class="td-kpi-label">{% trans "Ticket shop status" %}</span>
+            </div>
+            <div class="td-status-card-value"><span class="td-status-dot" aria-hidden="true"></span>{{ ticket_dashboard.shop_status.text }}</div>
+        {% if can_change_event_settings %}
+            <div class="td-kpi-link">{% trans "Click to change" %} <span aria-hidden="true">&gt;</span></div></a>
+        {% else %}</div>{% endif %}
+        {% trans 'Attendees (ordered)' as label %}
+        {% include 'pretixcontrol/event/dashboard/kpi.html' with color='blue' icon='fa-users' label=label value=ticket_dashboard.attendees.ordered url=ticket_dashboard.orders_link only %}
+        {% trans 'Attendees (paid)' as label %}
+        {% include 'pretixcontrol/event/dashboard/kpi.html' with color='green' icon='fa-check-circle' label=label value=ticket_dashboard.attendees.paid url=ticket_dashboard.paid_link only %}
+        {% trans 'Total revenue' as label %}
+        {% include 'pretixcontrol/event/dashboard/kpi.html' with color='green' icon='fa-money' label=label value=ticket_dashboard.revenue currency=request.event.currency url=ticket_dashboard.revenue_link only %}
+        {% trans 'Waiting list' as label %}
+        {% include 'pretixcontrol/event/dashboard/kpi.html' with color='orange' icon='fa-clock-o' label=label value=ticket_dashboard.waiting_list url=ticket_dashboard.waiting_link only %}
+        <a href="{{ ticket_dashboard.checkin_link }}" class="td-kpi-card td-kpi-blue">
+            <div class="td-kpi-top">
+                <span class="td-kpi-icon" aria-hidden="true"><span class="fa fa-sign-in"></span></span>
+                <span class="td-kpi-label">{% trans "Currently checked in" %}</span>
+            </div>
+            <div class="td-kpi-value">{{ ticket_dashboard.checkin_total.checked_in }} / {{ ticket_dashboard.checkin_total.total }}</div>
+            <div class="td-kpi-hint">{% trans "Unique positions across lists" %}</div>
+            <div class="td-kpi-link">{% trans "View details" %} <span aria-hidden="true">&gt;</span></div>
+        </a>
+    </div>
+</section>
+<section class="td-section" aria-labelledby="ticket-capacity-title">
+    <div class="td-section-heading">
+        <h2 id="ticket-capacity-title" class="td-section-title"><span class="fa fa-ticket" aria-hidden="true"></span>{% trans "Sales and capacity" %}</h2>
+    </div>
+    <p>{% trans "Active products" %}: {% if can_change_items %}<a href="{% url 'control:event.products' organizer=request.organizer.slug event=request.event.slug %}">{{ ticket_dashboard.active_products }}</a>{% else %}{{ ticket_dashboard.active_products }}{% endif %}</p>
+    {% if ticket_dashboard.sales_rows %}
+        <div class="td-activity-table-wrap" tabindex="0" role="region" aria-label="{% trans 'Sales and capacity' %}">
+            <table class="td-activity-table">
+                <thead><tr>
+                    <th scope="col">{% trans "Quota / products" %}</th>
+                    <th scope="col">{% trans "Ordered" %}</th>
+                    <th scope="col">{% trans "Paid" %}</th>
+                    <th scope="col">{% trans "Pending" %}</th>
+                    <th scope="col">{% trans "Remaining" %}</th>
+                    <th scope="col">{% trans "Capacity" %}</th>
+                    <th scope="col">{% trans "Status" %}</th>
+                </tr></thead>
+                <tbody>
+                    {% for row in ticket_dashboard.sales_rows %}
+                        <tr>
+                            <th scope="row">
+                                {% if can_change_items %}<a href="{{ row.url }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}
+                                {% if row.subevent and not subevent %}<div class="text-muted">{{ row.subevent.name }} · {{ row.subevent.get_date_range_display }}</div>{% endif %}
+                                {% if row.products %}<div class="text-muted">{{ row.products|join:', ' }}</div>{% endif %}
+                            </th>
+                            <td>{{ row.ordered }}</td><td>{{ row.paid }}</td><td>{{ row.pending }}</td>
+                            <td>{{ row.remaining|default_if_none:'∞' }}</td><td>{{ row.capacity|default_if_none:'∞' }}</td>
+                            <td><span class="label label-{{ row.severity }}">{{ row.status }}</span></td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot><tr>
+                    <th scope="row">{% trans "Quota totals" %}</th>
+                    <td>{{ ticket_dashboard.sales_total.ordered }}</td><td>{{ ticket_dashboard.sales_total.paid }}</td>
+                    <td>{{ ticket_dashboard.sales_total.pending }}</td><td>{{ ticket_dashboard.sales_total.remaining|default_if_none:'∞' }}</td>
+                    <td>{{ ticket_dashboard.sales_total.capacity|default_if_none:'∞' }}</td><td></td>
+                </tr></tfoot>
+            </table>
+        </div>
+        <p class="help-block">{% trans "Quotas can overlap. These totals sum quota assignments, not distinct tickets or total event capacity." %}</p>
+    {% else %}<p class="text-muted">{% trans "No quotas have been configured for this selection." %}</p>{% endif %}
+</section>
+<section class="td-section" aria-labelledby="ticket-checkin-title">
+    <div class="td-section-heading">
+        <h2 id="ticket-checkin-title" class="td-section-title"><span class="fa fa-check-square-o" aria-hidden="true"></span>{% trans "Check-in overview" %}</h2>
+    </div>
+    {% if ticket_dashboard.checkin_rows %}
+        <div class="td-activity-table-wrap" tabindex="0" role="region" aria-label="{% trans 'Check-in overview' %}">
+            <table class="td-activity-table">
+                <thead><tr><th scope="col">{% trans "Check-in list" %}</th><th scope="col">{% trans "Currently checked in" %}</th><th scope="col">{% trans "Total" %}</th><th scope="col">{% trans "Percentage" %}</th></tr></thead>
+                <tbody>
+                    {% for row in ticket_dashboard.checkin_rows %}
+                        <tr><th scope="row"><a href="{{ row.url }}">{{ row.name }}</a>{% if row.subevent and not subevent %}<div class="text-muted">{{ row.subevent.name }} · {{ row.subevent.get_date_range_display }}</div>{% endif %}</th>
+                            <td>{{ row.checked_in }}</td><td>{{ row.total }}</td><td><progress max="100" value="{{ row.percent|unlocalize }}" aria-label="{% trans 'Check-in percentage' %}"></progress> {{ row.percent|floatformat:1 }}%</td></tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot><tr><th scope="row">{% trans "Total (unique positions)" %}</th><td>{{ ticket_dashboard.checkin_total.checked_in }}</td><td>{{ ticket_dashboard.checkin_total.total }}</td><td>{{ ticket_dashboard.checkin_total.percent|floatformat:1 }}%</td></tr></tfoot>
+            </table>
+        </div>
+        <p class="help-block">{% trans "Present counts account for exit scans. The total counts each position only once, even if the position belongs to multiple check-in lists." %}</p>
+    {% else %}<p class="text-muted">{% trans "No check-in lists have been configured for this selection." %}</p>{% endif %}
+    <a href="{{ ticket_dashboard.checkin_link }}" class="td-analytics-view-all td-analytics-view-all-visible">{% trans "View check-in lists" %} &gt;</a>
+</section>

@@ -1,0 +1,18 @@
+{% load i18n %}
+<form method="get" class="form-inline" aria-label="{% trans 'Analytics date range' %}">
+    {% if subevent %}<input type="hidden" name="subevent" value="{{ subevent.pk }}">{% endif %}
+    <div class="form-group">
+        <label for="ticket-chart-range">{% trans "Date range" %}</label>
+        <select id="ticket-chart-range" name="chart_range" class="form-control">
+            <option value="all" {% if chart_range == 'all' %}selected{% endif %}>{% trans "Full event" %}</option>
+            <option value="7" {% if chart_range == '7' %}selected{% endif %}>{% trans "Last 7 days" %}</option>
+            <option value="30" {% if chart_range == '30' %}selected{% endif %}>{% trans "Last 30 days" %}</option>
+            <option value="custom" {% if chart_range == 'custom' %}selected{% endif %}>{% trans "Custom range" %}</option>
+        </select>
+    </div>
+    <div class="form-group"><label for="ticket-chart-from">{% trans "From" %}</label> <input id="ticket-chart-from" name="chart_from" type="date" class="form-control" value="{{ chart_from|date:'Y-m-d' }}"></div>
+    <div class="form-group"><label for="ticket-chart-to">{% trans "To" %}</label> <input id="ticket-chart-to" name="chart_to" type="date" class="form-control" value="{{ chart_to|date:'Y-m-d' }}"></div>
+    <button type="submit" class="btn btn-default">{% trans "Apply" %}</button>
+</form>
+{% if chart_range_error %}<p class="text-danger" role="alert">{{ chart_range_error }}</p>{% endif %}
+<p class="help-block">{% trans "Orders by product are filtered by order placement date; revenue is shown by payment date." %}</p>
