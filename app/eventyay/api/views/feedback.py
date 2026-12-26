@@ -64,7 +64,7 @@ class FeedbackViewSet(
         
         # We only want top-level comments when listing (replies are nested)
         if self.action == 'list':
-            qs = qs.filter(parent__isnull=True)
+            qs = qs.filter(parent__isnull=True).select_related('author')
         
         talk_code = self.request.query_params.get('talk')
         if talk_code:
