@@ -26,7 +26,8 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.12"
-  SPLITS: 4
+  # Match the pytest-integration matrix in video-backend-ci.yml.
+  SPLITS: 12
   # Seconds the slowest shard must get faster before a pull request is opened.
   MIN_GAIN_SECONDS: 15
 
@@ -37,6 +38,16 @@ jobs:
     # Manual runs work anywhere.
     if: github.event_name != 'schedule' || github.repository == 'fossasia/eventyay'
     runs-on: ubuntu-latest
+    env:
+      EVY_POSTGRES_USER: eventyay
+      EVY_POSTGRES_PASSWORD: eventyay
+      EVY_POSTGRES_DB: eventyay-db
+      EVY_POSTGRES_HOST: localhost
+      EVY_POSTGRES_PORT: "5432"
+      EVY_REDIS_URL: redis://localhost:6379/0
+      EVY_SECRET_KEY: ci-test-secret-key
+      EVY_DEBUG: "true"
+      EVY_RUNNING_ENVIRONMENT: testing
     outputs:
       refresh: ${{ steps.drift.outputs.refresh }}
       baseline: ${{ steps.baseline.outputs.sha256 }}
@@ -93,29 +104,23 @@ jobs:
           cp app/tests/stable/.test_durations "$RUNNER_TEMP/committed_durations.json"
           echo "sha256=$(sha256sum app/tests/stable/.test_durations | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
+      # Keep database creation and migrations out of the first test's duration.
+      - name: Prepare migrated test database
+        uses: ./.github/actions/migrated-test-db
+        with:
+          postgres-container: ${{ job.services.postgres.id }}
+
       - name: Run pytest and store durations
         env:
-          EVY_POSTGRES_USER: eventyay
-          EVY_POSTGRES_PASSWORD: eventyay
-          EVY_POSTGRES_DB: eventyay-db
-          EVY_POSTGRES_HOST: localhost
-          EVY_POSTGRES_PORT: "5432"
-          EVY_REDIS_URL: redis://localhost:6379/0
-          EVY_SECRET_KEY: ci-test-secret-key
-          EVY_DEBUG: "true"
-          EVY_RUNNING_ENVIRONMENT: testing
           DJANGO_SETTINGS_MODULE: eventyay.config.settings
         working-directory: app
         run: >-
-          uv run pytest tests/stable --tb=short
+          uv run pytest tests/stable --tb=short --reuse-db
           --store-durations --clean-durations --durations-path tests/stable/.test_durations
 
       - name: Compare shard times
         id: drift
         env:
-          EVY_SECRET_KEY: ci-test-secret-key
-          EVY_DEBUG: "true"
-          EVY_RUNNING_ENVIRONMENT: testing
           DJANGO_SETTINGS_MODULE: eventyay.config.settings
           FORCE: ${{ inputs.force && '--force' || '' }}
           OUT: ${{ runner.temp }}/durations
@@ -128,7 +133,7 @@ jobs:
           uv run python ../.github/scripts/test_durations_drift.py \
             "$RUNNER_TEMP/committed_durations.json" "$OUT/test_durations.json" "$RUNNER_TEMP/nodeids.txt" \
             --splits "$SPLITS" --min-gain "$MIN_GAIN_SECONDS" \
-            --summary "$OUT/summary.md" $FORCE | tee "$RUNNER_TEMP/drift.txt"
+            --summary "$OUT/summary.md" ${FORCE:+"$FORCE"} | tee "$RUNNER_TEMP/drift.txt"
           cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
           grep '^refresh=' "$RUNNER_TEMP/drift.txt" >> "$GITHUB_OUTPUT"
 

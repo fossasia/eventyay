@@ -2,7 +2,9 @@ import datetime as dt
 from urllib.parse import unquote_plus
 
 import pytest
+from django.test import override_settings
 from django.urls import reverse
+from django.utils import translation
 from django_scopes import scope
 
 from eventyay.base.models import Room, Submission, SubmissionType, TalkSlot
@@ -53,7 +55,9 @@ def speaker_with_sessions(event, user):
         }
         TalkSlot.objects.update_or_create(submission=sub1, schedule=event.wip_schedule, defaults=slot1)
         TalkSlot.objects.update_or_create(submission=sub2, schedule=event.wip_schedule, defaults=slot2)
-        event.release_schedule('v1')
+        # This English-only fixture can skip warming schedule caches for other locales.
+        with override_settings(LANGUAGES=[('en', 'English')]), translation.override('en'):
+            event.release_schedule('v1')
         TalkSlot.objects.update_or_create(submission=sub1, schedule=event.current_schedule, defaults=slot1)
         TalkSlot.objects.update_or_create(submission=sub2, schedule=event.current_schedule, defaults=slot2)
         profile = user.event_profile(event)
@@ -147,7 +151,9 @@ def test_speaker_google_calendar_redirect_single_session(event, user, client):
             'room': room,
         }
         TalkSlot.objects.update_or_create(submission=sub, schedule=event.wip_schedule, defaults=slot)
-        event.release_schedule('v1')
+        # This English-only fixture can skip warming schedule caches for other locales.
+        with override_settings(LANGUAGES=[('en', 'English')]), translation.override('en'):
+            event.release_schedule('v1')
         TalkSlot.objects.update_or_create(submission=sub, schedule=event.current_schedule, defaults=slot)
         profile = user.event_profile(event)
 
