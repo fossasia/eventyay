@@ -2,11 +2,16 @@
 .c-poll(:class="[poll.state, {'has-voted': poll.answers, pinned: poll.is_pinned, managing: isManaging}]", :style="{'--total-votes': totalVotes}")
 	.question {{ poll.content }}
 	template(v-if="!isManaging && !poll.answers && poll.state === 'open'")
-		bunt-button.btn-option(v-for="option of poll.options", @click="$store.dispatch('poll/vote', {poll, option})") {{ option.content }}
+		bunt-button.btn-option(v-for="option of poll.options", :key="option.id", :disabled="Boolean(votingOptionId)", :loading="votingOptionId === option.id", @click="vote(option)") {{ option.content }}
 	template(v-else)
-		.option(v-for="option of poll.options", :class="{'most-votes': optionsWithMostVotes.includes(option.id)}")
-			.content {{ option.content }}
-			.votes(:style="{'--votes': poll.results[option.id]}") {{ totalVotes ? (poll.results[option.id] / totalVotes * 100).toFixed() : 0 }}%
+		.option(v-for="option of poll.options", :key="option.id", :class="{'most-votes': optionsWithMostVotes.includes(option.id), 'own-vote': isOwnVote(option)}")
+			.content
+				span.option-text {{ option.content }}
+				span.own-vote-indicator(v-if="isOwnVote(option)")
+					span.mdi.mdi-check-circle(aria-hidden="true")
+					span.own-vote-label {{ $t('Your vote') }}
+			.votes(:style="{'--votes': poll.results?.[option.id] || 0}") {{ totalVotes ? ((poll.results?.[option.id] || 0) / totalVotes * 100).toFixed() : 0 }}%
+	.error-message(v-if="errorMessage", role="alert") {{ errorMessage }}
 	.actions(v-if="isManaging && hasPermission('room:poll.manage')")
 		bunt-icon-button(@click="$emit('edit')") pencil
 		menu-dropdown(v-model="showModerationMenu", strategy="fixed")
@@ -32,7 +37,6 @@
 	)
 </template>
 <script>
-// TODO show own vote
 import { mapGetters } from 'vuex'
 import ConfirmPrompt from 'components/ConfirmPrompt'
 import MenuDropdown from 'components/MenuDropdown'
@@ -51,7 +55,10 @@ export default {
 	data() {
 		return {
 			showModerationMenu: false,
-			showDeletePrompt: false
+			showDeletePrompt: false,
+			votingOptionId: null,
+			actionInProgress: false,
+			errorMessage: null
 		}
 	},
 	computed: {
@@ -61,7 +68,9 @@ export default {
 			return Object.values(this.poll.results).reduce((acc, result) => acc + result, 0)
 		},
 		optionsWithMostVotes() {
+			if (!this.poll.results) return []
 			const sortedResults = Object.entries(this.poll.results).slice().sort((a, b) => b[1] - a[1])
+			if (!sortedResults.length || sortedResults[0][1] === 0) return []
 			const mostVotes = sortedResults[0][1]
 			const optionsWithMostVotes = []
 			for (const result of sortedResults) {
@@ -72,8 +81,40 @@ export default {
 		}
 	},
 	methods: {
-		async vote() {
-			this.$store.dispatch('question/vote', this.question)
+		isOwnVote(option) {
+			return Array.isArray(this.poll.answers) && this.poll.answers.includes(option.id)
+		},
+		getErrorMessage(error, action) {
+			const code = error?.apiError?.code
+			if (code === 'poll.inactive') {
+				return this.$t('Polls are currently disabled.')
+			}
+			if (code === 'poll.not_found') {
+				return this.$t('This poll is no longer available.')
+			}
+			if (code === 'poll.vote') {
+				return this.$t('Could not submit your vote. This poll may have closed.')
+			}
+			if (code === 'protocol.denied') {
+				return this.$t('You do not have permission to perform this action.')
+			}
+			if (action === 'vote') {
+				return this.$t('Could not submit your vote. Please try again.')
+			}
+			return this.$t('Could not update this poll. Please try again.')
+		},
+		async vote(option) {
+			if (this.votingOptionId || this.isManaging) return
+			this.votingOptionId = option.id
+			this.errorMessage = null
+			try {
+				await this.$store.dispatch('poll/vote', { poll: this.poll, option })
+			} catch (error) {
+				console.error('Failed to vote on poll', error)
+				this.errorMessage = this.getErrorMessage(error, 'vote')
+			} finally {
+				this.votingOptionId = null
+			}
 		},
 		requestDelete() {
 			this.showModerationMenu = false
@@ -84,8 +125,18 @@ export default {
 			await this.doAction('delete')
 		},
 		async doAction(action) {
-			await this.$store.dispatch(`poll/${action}Poll`, this.poll)
-			this.showModerationMenu = false
+			if (this.actionInProgress) return
+			this.actionInProgress = true
+			this.errorMessage = null
+			try {
+				await this.$store.dispatch(`poll/${action}Poll`, this.poll)
+			} catch (error) {
+				console.error(`Failed to ${action} poll`, error)
+				this.errorMessage = this.getErrorMessage(error, action)
+			} finally {
+				this.actionInProgress = false
+				this.showModerationMenu = false
+			}
 		}
 	}
 }
@@ -139,6 +190,20 @@ export default {
 			white-space: normal
 			line-height: 2
 	.option
+		padding: 4px 0
+		.content
+			display: flex
+			align-items: center
+			justify-content: space-between
+			gap: 8px
+		.own-vote-indicator
+			display: inline-flex
+			align-items: center
+			gap: 4px
+			color: var(--clr-primary)
+			font-size: 12px
+			font-weight: 600
+			flex-shrink: 0
 		.votes
 			display: flex
 			padding: 8px 0
@@ -154,6 +219,16 @@ export default {
 		&.most-votes
 			.votes::before
 				background-color: var(--clr-primary)
+		&.own-vote
+			border-left: 3px solid var(--clr-primary)
+			padding-left: 8px
+			margin-left: -11px
+			.option-text
+				font-weight: 600
+	.error-message
+		color: $clr-danger
+		font-size: 12px
+		margin-top: 8px
 	.actions
 		position: absolute
 		top: 4px
