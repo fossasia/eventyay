@@ -1694,7 +1694,7 @@ class OrderChangeManager:
 
     def change_price(self, position: OrderPosition, price: Decimal):
         tax_rule = self._current_tax_rules().get(position.pk, position.tax_rule) or TaxRule.zero()
-        price = tax_rule.tax(price, base_price_is='gross')
+        price = tax_rule.tax(price, base_price_is='gross', invoice_address=self._invoice_address)
 
         if position.issued_gift_cards.exists():
             raise OrderError(self.error_messages['gift_card_change'])
@@ -1756,7 +1756,34 @@ class OrderChangeManager:
                         override_tax_rate=new_rate,
                     )
                 self._totaldiff += new_tax.gross - pos.price
+                self._invoice_dirty = True
                 self._operations.append(self.PriceOperation(pos, new_tax))
+
+        for fee in self.order.fees.select_related('tax_rule'):
+            tax_rule = fee.tax_rule
+            if not tax_rule or not fee.value:
+                continue
+            try:
+                new_rate = tax_rule.tax_rate_for(ia)
+            except TaxRule.SaleNotAllowed:
+                raise OrderError(error_messages['tax_rule_country_blocked'])
+            if new_rate != fee.tax_rate:
+                if keep == 'net':
+                    new_tax = tax_rule.tax(
+                        fee.value - fee.tax_value,
+                        base_price_is='net',
+                        currency=self.event.currency,
+                        override_tax_rate=new_rate,
+                    )
+                else:
+                    new_tax = tax_rule.tax(
+                        fee.value,
+                        base_price_is='gross',
+                        currency=self.event.currency,
+                        override_tax_rate=new_rate,
+                    )
+                self._totaldiff += new_tax.gross - fee.value
+                self._operations.append(self.FeeValueOperation(fee, new_tax))
 
     def cancel_fee(self, fee: OrderFee):
         self._totaldiff -= fee.value
@@ -1769,7 +1796,7 @@ class OrderChangeManager:
         self._operations.append(self.AddFeeOperation(fee))
 
     def change_fee(self, fee: OrderFee, value: Decimal):
-        value = (fee.tax_rule or TaxRule.zero()).tax(value, base_price_is='gross')
+        value = (fee.tax_rule or TaxRule.zero()).tax(value, base_price_is='gross', invoice_address=self._invoice_address)
         self._totaldiff += value.gross - fee.value
         self._invoice_dirty = True
         self._operations.append(self.FeeValueOperation(fee, value))

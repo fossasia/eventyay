@@ -267,9 +267,10 @@ class TaxRule(LoggedModel):
                 rate = adjust_rate
 
         if rate == Decimal('0.00'):
+            val = max(Decimal('0.00'), base_price - subtract_from_gross) if base_price >= Decimal('0.00') else base_price - subtract_from_gross
             return TaxedPrice(
-                net=base_price - subtract_from_gross,
-                gross=base_price - subtract_from_gross,
+                net=val,
+                gross=val,
                 tax=Decimal('0.00'),
                 rate=rate,
                 name=self.name,
@@ -293,7 +294,10 @@ class TaxRule(LoggedModel):
             net = base_price
             gross = round_decimal((net * (1 + rate / 100)), currency)
             if subtract_from_gross:
-                gross -= subtract_from_gross
+                if base_price >= Decimal('0.00'):
+                    gross = max(Decimal('0.00'), gross - subtract_from_gross)
+                else:
+                    gross -= subtract_from_gross
                 net = round_decimal(gross - (gross * (1 - 100 / (100 + rate))), currency)
         else:
             raise ValueError('Unknown base price type: {}'.format(base_price_is))

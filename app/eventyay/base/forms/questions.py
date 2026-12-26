@@ -1026,7 +1026,8 @@ class BaseInvoiceAddressForm(forms.ModelForm):
             if not data.get('is_business') and not data.get('name_parts'):
                 raise ValidationError(_('You need to provide your name.'))
 
-        if 'vat_id' in self.changed_data or not data.get('vat_id'):
+        vat_fields_changed = any(f in self.changed_data for f in ('vat_id', 'country', 'is_business'))
+        if vat_fields_changed or not data.get('vat_id'):
             self.instance.vat_id_validated = False
 
         if data.get('city') and data.get('country') and str(data['country']) in COUNTRIES_WITH_STATE_IN_ADDRESS:
@@ -1049,7 +1050,7 @@ class BaseInvoiceAddressForm(forms.ModelForm):
         ):
             raise ValidationError(_('Your VAT ID does not match the selected country.'))
 
-        if self.validate_vat_id and self.instance.vat_id_validated and 'vat_id' not in self.changed_data:
+        if self.validate_vat_id and self.instance.vat_id_validated and not vat_fields_changed:
             pass
         elif (
             self.validate_vat_id
