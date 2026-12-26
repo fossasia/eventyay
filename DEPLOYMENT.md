@@ -162,6 +162,8 @@ cp /home/$USER/$DEPLOYMENT_NAME/eventyay/deployment/nginx/enext-direct /etc/ngin
 
 - change `SERVER_NAME`
 - change `<PATH_TO>` to the **full** path to `$DATA_DIR`
+- if another proxy than Cloudflare runs in front of nginx, change `set_real_ip_from` and `real_ip_header` to match it.
+  Otherwise all visitors share that proxy's IP address in rate limits and logs
 
 
 ### ssl update
