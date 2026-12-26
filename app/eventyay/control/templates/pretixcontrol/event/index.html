@@ -135,6 +135,10 @@
                 </div>
                 <div class="panel-body">
                     <div id="obd_chart" class="chart"></div>
+                    <p aria-label="{% trans 'Chart legend' %}">
+                        <span class="td-activity-badge type-session">{% trans "Placed orders" %}</span>
+                        <span class="td-activity-badge type-accepted">{% trans "Paid orders" %}</span>
+                    </p>
                     <p class="help-block">
                         <small>
                             {% blocktrans trimmed %}
@@ -150,6 +154,7 @@
                 </div>
                 <div class="panel-body">
                     <div id="rev_chart" class="chart"></div>
+                    <p aria-label="{% trans 'Chart legend' %}"><span class="td-activity-badge type-session">{% trans "Total revenue" %}</span></p>
                     {% if request.GET.subevent %}
                         <div class="alert alert-info">
                             {% blocktrans trimmed context "subevent" %}
@@ -175,6 +180,10 @@
                 </div>
                 <div class="panel-body">
                     <div id="obp_chart" class="chart"></div>
+                    <p aria-label="{% trans 'Chart legend' %}">
+                        <span class="td-activity-badge type-session">{% trans "Placed orders" %}</span>
+                        <span class="td-activity-badge type-accepted">{% trans "Paid orders" %}</span>
+                    </p>
                 </div>
             </div>
             {% if stats_seats and stats_seats.products %}
