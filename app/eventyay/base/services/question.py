@@ -44,11 +44,15 @@ def get_questions(room, add_by_user=None, for_user=None, **kwargs):
     ]
 
 
+ALLOWED_QUESTION_UPDATE_FIELDS = frozenset({"content", "state", "is_pinned"})
+
+
 @database_sync_to_async
 def update_question(**kwargs):
     question = RoomQuestion.objects.get(pk=kwargs["id"], room=kwargs["room"])
     for key, value in kwargs.items():
-        setattr(question, key, value)
+        if key in ALLOWED_QUESTION_UPDATE_FIELDS:
+            setattr(question, key, value)
     question.save()
     return question.serialize_public()
 
