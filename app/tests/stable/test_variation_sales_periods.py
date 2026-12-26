@@ -1062,6 +1062,23 @@ def test_voucher_page_variant_display_matches_ticket_page(
     assert late_row.select_one('.price small') is None
     assert late_row.select('input') == []
 
+    # Check the sale period while both the voucher and the shared quota are still available.
+    bad_resp = client.post(
+        f'/{event.organizer.slug}/{event.slug}/cart/add',
+        {
+            '_voucher_code': voucher.code,
+            f'variation_{shirt.pk}_{late_var.pk}': '1',
+        },
+        follow=True,
+        secure=True,
+    )
+    assert bad_resp.status_code == 200
+    cart_id = client.session[f'current_cart_event_{event.pk}']
+    with scope(organizer=event.organizer, event=event):
+        assert not CartPosition.objects.filter(
+            cart_id=cart_id, event=event, variation_id=late_var.pk
+        ).exists()
+
     if max_usages == 1:
         radio = regular_row.select_one('input[type="radio"][name="_voucher_product"]')
         assert radio is not None
@@ -1088,7 +1105,6 @@ def test_voucher_page_variant_display_matches_ticket_page(
         secure=True,
     )
     assert add_resp.status_code == 200
-    cart_id = client.session.get(f'current_cart_event_{event.pk}')
     with scope(organizer=event.organizer, event=event):
         positions = list(CartPosition.objects.filter(cart_id=cart_id, event=event))
         expected_count = 1 if max_usages == 1 else 2
@@ -1096,22 +1112,6 @@ def test_voucher_page_variant_display_matches_ticket_page(
         assert all(p.variation_id == regular_var.pk for p in positions)
         assert all(p.voucher_id == voucher.pk for p in positions)
         assert all(p.price == Decimal('98.00') for p in positions)
-
-    # Attempting to add the upcoming variant directly via POST with the voucher must fail
-    bad_resp = client.post(
-        f'/{event.organizer.slug}/{event.slug}/cart/add',
-        {
-            '_voucher_code': voucher.code,
-            f'variation_{shirt.pk}_{late_var.pk}': '1',
-        },
-        follow=True,
-        secure=True,
-    )
-    assert bad_resp.status_code == 200
-    with scope(organizer=event.organizer, event=event):
-        assert not CartPosition.objects.filter(
-            cart_id=cart_id, event=event, variation_id=late_var.pk
-        ).exists()
 
 
 @pytest.mark.django_db
