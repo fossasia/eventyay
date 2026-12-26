@@ -19,3 +19,6 @@ def test_organizer_tabs_have_a_hidden_more_menu(client, event, style):
     assert 'nav-overflow-trigger' in menu[1]
     assert 'nav-overflow-items' in menu[1]
     assert tab_bar.index('header-tab') < menu.start()
+    # The moved tabs stay plain links in a disclosure, so the menu ARIA pattern would promise keys it lacks.
+    assert 'aria-haspopup' not in menu[1]
+    assert "role='menu'" not in menu[1]

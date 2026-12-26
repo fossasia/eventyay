@@ -135,11 +135,11 @@
     </a>
     {% include 'pretixpresale/organizers/fragment_toggle_past.html' with link_class='header-tab' %}
     <details class='dropdown nav-overflow-menu' hidden>
-        <summary class='header-tab nav-overflow-trigger' aria-haspopup='menu'>
+        <summary class='header-tab nav-overflow-trigger'>
             <span>{% trans 'More' %}</span>
             <span class='fa fa-caret-down' aria-hidden='true'></span>
         </summary>
-        <div class='nav-overflow-items' role='menu'></div>
+        <div class='nav-overflow-items'></div>
     </details>
 {% endblock %}
 
