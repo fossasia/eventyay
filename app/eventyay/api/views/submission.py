@@ -345,7 +345,7 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             return SubmissionOrgaSerializer
         return SubmissionSerializer
 
-    def organizer_list_fields(self) -> set[str]:
+    def list_fields(self) -> set[str]:
         # Match flex-fields' repeated and bracketed parameters as well as comma-separated lists.
         def values(name: str) -> list[str]:
             params = self.request.query_params
@@ -355,7 +355,7 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
         fields, _ = split_levels(values(FIELDS_PARAM))
         omitted, nested_omits = split_levels(values(OMIT_PARAM))
         if not fields or set(fields).intersection(WILDCARD_VALUES or ()):
-            fields = SubmissionOrgaSerializer.Meta.fields
+            fields = self.get_unversioned_serializer_class().Meta.fields
         return set(fields) - (set(omitted) - nested_omits.keys())
 
     @cached_property
@@ -407,14 +407,15 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             # This is just during api doc creation
             return self.queryset
         queryset = self._visible_submissions().order_by('code')
-        if self.action == 'list' and self.is_orga:
-            fields = self.organizer_list_fields()
-            if fields.intersection({'reviews', 'median_score', 'mean_score'}):
+        if self.action == 'list':
+            fields = self.list_fields()
+            queryset = queryset.prefetch_related(*(name for name in ('tags', 'resources') if name in fields))
+            if self.is_orga and fields.intersection({'reviews', 'median_score', 'mean_score'}):
                 with scope(event=self.event):
                     queryset = queryset.prefetch_related(
                         Prefetch('reviews', queryset=Review.objects.only('submission_id', 'score'))
                     )
-            if 'assigned_reviewers' in fields:
+            if self.is_orga and 'assigned_reviewers' in fields:
                 queryset = queryset.prefetch_related(Prefetch('assigned_reviewers', queryset=User.objects.only('code')))
         expanded_fields = list(
             self.check_expanded_fields(
@@ -425,9 +426,10 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
                 'answers.question.submission_types',
                 'slots.room',
                 'answers',
-                'resources',
             )
         )
+        if self.action != 'list':
+            expanded_fields.extend(self.check_expanded_fields('resources'))
         return prefetch_submission_relations(
             queryset,
             self.event,
