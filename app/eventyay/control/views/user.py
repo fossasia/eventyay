@@ -5,7 +5,6 @@ import time
 from urllib.parse import quote
 
 import webauthn
-from django.conf import settings
 from django.contrib import messages
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect
@@ -35,7 +34,7 @@ from eventyay.control.permissions import (
     AdministratorPermissionRequiredMixin,
     StaffMemberRequiredMixin,
 )
-from eventyay.eventyay_common.views.auth import get_u2f_appid, get_webauthn_rp_id
+from eventyay.eventyay_common.views.auth import get_u2f_appid, get_webauthn_rp_id, verify_webauthn_login
 
 logger = logging.getLogger(__name__)
 
@@ -58,54 +57,7 @@ class ReauthView(TemplateView):
         valid = False
 
         if 'webauthn_challenge' in self.request.session and r.startswith('{'):
-            challenge = self.request.session['webauthn_challenge']
-
-            resp = json.loads(r)
-            try:
-                devices = [WebAuthnDevice.objects.get(user=self.request.user, credential_id=resp.get('id'))]
-            except WebAuthnDevice.DoesNotExist:
-                devices = U2FDevice.objects.filter(user=self.request.user)
-
-            for d in devices:
-                credential_current_sign_count = d.sign_count if isinstance(d, WebAuthnDevice) else 0
-                try:
-                    webauthn_assertion_response = webauthn.verify_authentication_response(
-                        credential=resp,
-                        expected_challenge=base64.b64decode(challenge),
-                        expected_rp_id=get_webauthn_rp_id(self.request),
-                        expected_origin=settings.SITE_URL,
-                        credential_public_key=d.webauthnpubkey,
-                        credential_current_sign_count=credential_current_sign_count,
-                    )
-                    sign_count = webauthn_assertion_response.new_sign_count
-                    if sign_count < credential_current_sign_count:
-                        raise Exception('Possible replay attack, sign count not higher')
-                except Exception:
-                    if isinstance(d, U2FDevice):
-                        try:
-                            webauthn_assertion_response = webauthn.verify_authentication_response(
-                                credential=resp,
-                                expected_challenge=base64.b64decode(challenge),
-                                expected_rp_id=get_u2f_appid(self.request),
-                                expected_origin=settings.SITE_URL,
-                                credential_public_key=d.webauthnpubkey,
-                                credential_current_sign_count=credential_current_sign_count,
-                            )
-                            if webauthn_assertion_response.new_sign_count < 1:
-                                raise Exception('Possible replay attack, sign count set')
-                        except Exception:
-                            logger.exception('U2F login failed')
-                        else:
-                            valid = True
-                            break
-                    else:
-                        logger.exception('Webauthn login failed')
-                else:
-                    if isinstance(d, WebAuthnDevice):
-                        d.sign_count = sign_count
-                        d.save()
-                    valid = True
-                    break
+            valid = verify_webauthn_login(self.request, self.request.user, r)
 
         valid = valid or self.form.is_valid()
 
