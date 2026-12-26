@@ -5541,10 +5541,25 @@ components:
           items:
             $ref: '#/components/schemas/AvailabilityRequest'
         avatar:
-          type: str
-          description: When reading data, a URL pointing to a downloadable file. When
-            writing adata, a reference to a file uploaded via the <a href="https://docs.Eventyay.org/api/fundamentals/#file-uploads">file
-            uploads endpoint</a>.
+          type: string
+          description: >-
+            File ID from the upload endpoint for a still JPEG, PNG or WebP photo.
+            Maximum 10 MB and 40 megapixels, with at least 600 pixels on each side.
+            Defaults to the largest centered square. Crops above 1200 pixels are
+            scaled down to 1200 pixels. Smaller crops are never upscaled.
+        avatar_crop:
+          type: object
+          writeOnly: true
+          additionalProperties: false
+          description: >-
+            Optional square within the uploaded photo. Use whole pixels from the
+            top left after EXIF orientation correction. Width and height must match.
+          required: [x, y, width, height]
+          properties:
+            x: {type: integer, minimum: 0}
+            y: {type: integer, minimum: 0}
+            width: {type: integer, minimum: 600}
+            height: {type: integer, minimum: 600}
       required:
       - email
       - name
