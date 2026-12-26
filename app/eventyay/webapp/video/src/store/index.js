@@ -324,7 +324,6 @@ export default new Vuex.Store({
 		connect({state, dispatch, commit}) {
 			initApi({token: state.token, clientId: state.clientId, inviteToken: state.inviteToken, store: this})
 			api.on('joined', async(serverState) => {
-				setInitialLoginNextUrl(null)
 				markSocketConnected(state)
 				state.socketCloseCode = null
 				state.fatalConnectionError = null
