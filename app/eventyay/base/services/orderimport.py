@@ -104,11 +104,15 @@ def import_orders(self, event: Event, fileid: str, settings: dict, locale: str, 
 
         # Run validation
         for i, record in enumerate(parsed):
+            if not record or all(not (str(v).strip() if v is not None else '') for v in record.values()):
+                continue
             if total > 0 and i % max(1, total // 10) == 0:
                 self.update_state(state='PROGRESS', meta={'value': round(i / total * 25)})
             values = {}
             for c in cols:
                 val = c.resolve(settings, record)
+                if isinstance(val, str):
+                    val = val.strip()
                 try:
                     values[c.identifier] = c.clean(val, values)
                 except ValidationError as e:
