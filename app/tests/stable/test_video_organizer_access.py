@@ -1,7 +1,11 @@
+import json
+import re
+from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
+
+import pytest
 from django.core.exceptions import PermissionDenied
 from django.test import RequestFactory
-import pytest
 
 from eventyay.base.services.announcement import is_announcements_enabled
 from eventyay.multidomain.views import VideoAdminRedirectView, VideoSPAView
@@ -606,10 +610,6 @@ def test_live_features_existing_saved_settings_preserved():
 
 @pytest.mark.django_db
 def test_video_spa_view_attendee_injects_login_url_without_server_redirect(monkeypatch):
-    import json
-    import re
-    from contextlib import nullcontext
-
     factory = RequestFactory()
     request = factory.get('/demo-org/demo-event/video/rooms/42')
     request.user = MagicMock()

@@ -26,25 +26,28 @@ import {
 	usesHttpStreamFallback,
 } from './streamPolling'
 
-let initialLoginNextUrl = null
+import {
+	buildLoginRedirectUrl,
+	sanitizeLoginNextHash,
+	shouldRedirectToLogin,
+} from './loginRedirect'
 
-export function sanitizeLoginNextHash(hash) {
-	if (!hash) return ''
-	const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash)
-	return (params.has('token') || params.has('invite')) ? '' : hash
-}
+export { sanitizeLoginNextHash }
+
+let initialLoginNextUrl = null
 
 export function setInitialLoginNextUrl(nextUrl) {
 	initialLoginNextUrl = nextUrl || null
 }
 
 export function getLoginRedirectUrl() {
-	const loginUrl = window.eventyay?.loginUrl
-	if (!loginUrl) return null
-	const liveHash = sanitizeLoginNextHash(window.location.hash)
-	const nextUrl = initialLoginNextUrl || `${window.location.pathname}${window.location.search}${liveHash}`
-	const separator = loginUrl.includes('?') ? '&' : '?'
-	return `${loginUrl}${separator}next=${encodeURIComponent(nextUrl)}`
+	return buildLoginRedirectUrl({
+		loginUrl: window.eventyay?.loginUrl,
+		initialNextUrl: initialLoginNextUrl,
+		pathname: window.location.pathname,
+		search: window.location.search,
+		hash: window.location.hash,
+	})
 }
 
 const CAPTION_SIZE_MIN = 12
@@ -362,31 +365,22 @@ export default new Vuex.Store({
 					api.close()
 					break
 				case 'auth.missing_token':
+				case 'auth.missing_id_or_token': {
 					api.close()
-					if (
-						!window.eventyay?.isAuthenticated &&
-						!state.inviteToken &&
-						!state.clientId
-					) {
-						const loginRedirectUrl = getLoginRedirectUrl()
-						if (loginRedirectUrl) {
-							window.location.replace(loginRedirectUrl)
-							break
-						}
+					const loginRedirectUrl = getLoginRedirectUrl()
+					if (shouldRedirectToLogin({
+						errorCode: error.code,
+						isAuthenticated: Boolean(window.eventyay?.isAuthenticated),
+						inviteToken: state.inviteToken,
+						clientId: state.clientId,
+						loginRedirectUrl,
+					})) {
+						window.location.replace(loginRedirectUrl)
+						break
 					}
 					state.fatalConnectionError = error
 					break
-				case 'auth.missing_id_or_token':
-					api.close()
-					if (!state.inviteToken && !state.clientId) {
-						const loginRedirectUrl = getLoginRedirectUrl()
-						if (loginRedirectUrl) {
-							window.location.replace(loginRedirectUrl)
-							break
-						}
-					}
-					state.fatalConnectionError = error
-					break
+				}
 				case 'server.fatal': {
 					const roomId = state.activeRoom?.id ?? null
 					const errorWithContext = {...error, roomId}

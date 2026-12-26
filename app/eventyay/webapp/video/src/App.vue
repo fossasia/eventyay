@@ -41,6 +41,7 @@
 <script>
 import { mapState } from 'vuex'
 import { getLoginRedirectUrl } from 'store'
+import { getFatalAuthDisplayCode, shouldRedirectToLogin } from 'store/loginRedirect'
 import { computed, reactive } from 'vue'
 import moment from 'lib/timetravelMoment'
 import { inferRoomType, inferType } from 'lib/room-types'
@@ -161,16 +162,17 @@ export default {
 			return Boolean(window.eventyay?.isAuthenticated)
 		},
 		canRedirectToLogin() {
-			const code = this.fatalConnectionError?.code
-			if (!getLoginRedirectUrl()) return false
-			if (code === 'auth.missing_id_or_token') return true
-			return code === 'auth.missing_token' && !this.isPlatformAuthenticated
+			return shouldRedirectToLogin({
+				errorCode: this.fatalConnectionError?.code,
+				isAuthenticated: this.isPlatformAuthenticated,
+				loginRedirectUrl: getLoginRedirectUrl(),
+			})
 		},
 		fatalAuthHeadline() {
-			const code = this.fatalConnectionError?.code
-			if (code === 'auth.missing_token' && this.isPlatformAuthenticated) {
-				return this.$t('Access denied')
-			}
+			const code = getFatalAuthDisplayCode({
+				errorCode: this.fatalConnectionError?.code,
+				isAuthenticated: this.isPlatformAuthenticated,
+			})
 			return {
 				'auth.denied': this.$t('Access denied'),
 				'auth.invalid_token': this.$t('Your login is invalid'),
@@ -180,10 +182,10 @@ export default {
 			}[code] || this.$t('Authentication failed')
 		},
 		fatalAuthText() {
-			const code = this.fatalConnectionError?.code
-			if (code === 'auth.missing_token' && this.isPlatformAuthenticated) {
-				return this.$t('You do not have permission to join this event.')
-			}
+			const code = getFatalAuthDisplayCode({
+				errorCode: this.fatalConnectionError?.code,
+				isAuthenticated: this.isPlatformAuthenticated,
+			})
 			return {
 				'auth.denied': this.$t('You do not have permission to join this event.'),
 				'auth.invalid_token': this.$t('Please log in again to continue.'),
