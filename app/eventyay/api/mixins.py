@@ -290,9 +290,12 @@ def prefetch_submission_speakers(queryset, event):
     )
 
 
-def prefetch_submission_relations(queryset, event, expanded_fields=()):
+def prefetch_submission_relations(queryset, event, expanded_fields=(), *, speaker_codes_only: bool = False):
     queryset = queryset.select_related('event', 'track', 'submission_type')
-    queryset = queryset.prefetch_related('speakers', 'slots')
+    speakers = 'speakers'
+    if speaker_codes_only:
+        speakers = Prefetch('speakers', queryset=User.objects.only('code'), to_attr='api_speakers')
+    queryset = queryset.prefetch_related(speakers, 'slots')
     expand = set(expanded_fields)
     if 'speakers.user' in expand:
         queryset = prefetch_submission_speakers(queryset, event)

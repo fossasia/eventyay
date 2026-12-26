@@ -200,8 +200,9 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        meta = get_or_build_speakers_list_meta(self.request.event)
-        context['speakers_meta_json'] = escape_json_for_script(json.dumps(meta, cls=I18nJSONEncoder))
+        if self.request.GET.get('format') != 'json':
+            meta = get_or_build_speakers_list_meta(self.request.event)
+            context['speakers_meta_json'] = escape_json_for_script(json.dumps(meta, cls=I18nJSONEncoder))
         return context
 
 

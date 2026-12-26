@@ -210,6 +210,9 @@ class SubmissionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             profiles = SpeakerProfile.objects.filter(event=self.event, user__in=obj.speakers.all()).distinct()
         if serializer := self.get_extra_flex_field('speakers', profiles):
             return serializer.data
+        speakers = getattr(obj, 'api_speakers', None)
+        if speakers is not None:
+            return [speaker.code for speaker in speakers]
         return obj.speakers.values_list('code', flat=True)
 
     @extend_schema_field(list[int])
