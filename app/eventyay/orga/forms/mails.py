@@ -1,6 +1,7 @@
 from collections import defaultdict
 from contextlib import suppress
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from bs4 import BeautifulSoup
 from django import forms
@@ -81,11 +82,18 @@ class MailTemplateForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
         self.fields['subject'].required = True
         text_field = self.fields['text']
         placeholder_names = sorted(self.valid_placeholders.keys())
+        preview_url = ''
+        if self.instance.role:
+            preview_url = reverse(
+                'orga:mails.compose.preview',
+                kwargs={'organizer': self.event.organizer.slug, 'event': self.event.slug},
+            ) + '?' + urlencode({'role': self.instance.role})
         self.fields['text'] = I18nEmailBodyFormField(
             label=text_field.label,
             help_text=text_field.help_text,
             widget=I18nEmailEditorWidget,
             widget_kwargs={'placeholders': placeholder_names},
+            preview_url=preview_url,
             required=True,
             locales=self.event.locales,
         )

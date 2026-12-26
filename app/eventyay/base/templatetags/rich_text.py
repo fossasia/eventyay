@@ -3,6 +3,7 @@ import re
 import urllib.parse
 from copy import copy
 from functools import partial
+from string import Formatter
 
 # TODO: Remove bleach import
 import bleach
@@ -15,7 +16,7 @@ from bs4 import BeautifulSoup
 from django import template
 from django.conf import settings
 from django.template.defaultfilters import linebreaksbr
-from django.utils.html import format_html
+from django.utils.html import escape, format_html
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.safestring import SafeString, mark_safe
 from markdownify import markdownify as html_to_markdown
@@ -193,7 +194,7 @@ def is_tiptap_email_html(source: str) -> bool:
 # Placeholders whose values are Markdown (``{orders}`` is a bullet list of order
 # links). Legacy bodies compile them as part of the body; editor (Tiptap) HTML
 # bodies must compile the value itself before inserting it.
-MARKDOWN_PLACEHOLDERS = frozenset({'orders'})
+MARKDOWN_PLACEHOLDERS = frozenset({'orders', 'full_submission_content'})
 
 _PREVIEW_PLACEHOLDER_CONTEXT: tuple[str, ...] = (
     'event',
@@ -255,6 +256,7 @@ def expand_email_preview_placeholders(
     locale: str | None = None,
     preview_context: str | None = None,
     base_parameters: list[str] | None = None,
+    role: str | None = None,
 ) -> str:
     """Replace ``{placeholder}`` tokens / Tiptap chips with sample values for editor preview.
 
@@ -263,7 +265,6 @@ def expand_email_preview_placeholders(
     is derived from ``html_body`` and ``preview_context``.
     """
     from eventyay.base.i18n import language
-    from eventyay.base.services.mail import expand_email_variable_chips
 
     resolved_locale = locale or event.settings.locale
     if resolved_locale not in event.settings.locales:
@@ -272,9 +273,8 @@ def expand_email_preview_placeholders(
     if base_parameters is None:
         base_parameters = _preview_parameters(html_body, preview_context)
     with language(resolved_locale, event.settings.region):
-        context_dict = build_email_preview_context(event, list(base_parameters))
-        expanded = escape_stray_braces(html_body).format_map(context_dict)
-        return expand_email_variable_chips(expanded, dict(context_dict))
+        context_dict = build_email_preview_context(event, list(base_parameters), role=role)
+        return format_email_preview(html_body, context_dict)
 
 
 def compile_email_body(source: str, *, preserve_legacy_structure: bool = False) -> str:
@@ -358,7 +358,64 @@ def is_placeholder_html_sample(sample) -> bool:
     return isinstance(sample, SafeString)
 
 
-def build_email_preview_context(event, base_parameters: list[str]):
+class _RawMarkdownPreviewSample(str):
+    """Retain raw Markdown for callers which still use str.format_map directly."""
+
+    def __format__(self, format_spec: str) -> str:
+        return markdown_compile_email(format(str.__str__(self), format_spec))
+
+
+class _MarkdownPreviewSample(str):
+    """A compiled sample which still retains the raw Markdown for formatting."""
+
+    def __new__(cls, raw: str):
+        sample = super().__new__(cls, markdown_compile_email(raw))
+        sample.raw = raw
+        return sample
+
+    def __str__(self) -> str:
+        return _RawMarkdownPreviewSample(self.raw)
+
+    def __format__(self, format_spec: str) -> str:
+        return markdown_compile_email(format(self.raw, format_spec))
+
+
+class _EscapedPreviewSample(str):
+    """A representation of trusted HTML is ordinary text, not trusted markup."""
+
+    def __format__(self, format_spec: str) -> str:
+        return linebreaksbr(escape(format(str(self), format_spec)))
+
+
+class _EmailPreviewFormatter(Formatter):
+    """Keep preview styling but convert and format Markdown before compiling it."""
+
+    def convert_field(self, value, conversion):
+        if isinstance(value, _MarkdownPreviewSample):
+            if conversion is None:
+                return value
+            return _MarkdownPreviewSample(super().convert_field(value.raw, conversion))
+        if is_placeholder_html_sample(value):
+            if conversion in (None, 's'):
+                return value
+            return _EscapedPreviewSample(super().convert_field(value, conversion))
+        return super().convert_field(value, conversion)
+
+    def format_field(self, value, format_spec):
+        if is_placeholder_html_sample(value):
+            return str(value)
+        return super().format_field(value, format_spec)
+
+
+def format_email_preview(html_body, context_dict):
+    """Expand preview placeholders and chips without losing preview-specific spans."""
+    from eventyay.base.services.mail import expand_email_variable_chips
+
+    expanded = _EmailPreviewFormatter().vformat(escape_stray_braces(html_body), (), context_dict)
+    return expand_email_variable_chips(expanded, dict(context_dict))
+
+
+def build_email_preview_context(event, base_parameters: list[str], *, role: str | None = None):
     """Build sendmail preview context, keeping HTML placeholder samples intact."""
     from django.utils.translation import gettext
 
@@ -376,13 +433,17 @@ def build_email_preview_context(event, base_parameters: list[str]):
     talk_placeholders = get_talk_placeholders(event, list(base_parameters))
         
     all_placeholders = {**base_placeholders, **talk_placeholders}
+    if role:
+        from eventyay.base.models.mail import get_role_placeholders
+
+        all_placeholders.update(get_role_placeholders(role))
 
     for key, placeholder in all_placeholders.items():
         sample = placeholder.render_sample(event)
         if is_placeholder_html_sample(sample):
-            context_dict[key] = str(sample)
+            context_dict[key] = sample
         elif key in MARKDOWN_PLACEHOLDERS:
-            context_dict[key] = markdown_compile_email(str(sample))
+            context_dict[key] = _MarkdownPreviewSample(str(sample))
         else:
             context_dict[key] = f'<span class="placeholder" title="{title}">{html.escape(str(sample))}</span>'
     return context_dict

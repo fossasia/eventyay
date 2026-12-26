@@ -1,12 +1,27 @@
+import json
 from types import SimpleNamespace
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
+from bs4 import BeautifulSoup
+from django.utils.safestring import mark_safe
+from django.utils.translation import gettext_lazy
 from django_scopes import scope, scopes_disabled
 from i18nfield.strings import LazyI18nString
 
 from eventyay.api.serializers.mail import MailTemplateSerializer
-from eventyay.base.models import MailTemplate, SpeakerProfile, Submission, SubmissionType, Team
+from eventyay.base.models import (
+    MailTemplate,
+    MailTemplateRoles,
+    QueuedMail,
+    SpeakerProfile,
+    Submission,
+    SubmissionType,
+    Team,
+)
+from eventyay.base.services.mail import format_html_email_body
+from eventyay.base.templatetags.rich_text import build_email_preview_context, format_email_preview
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholder_names
 from eventyay.mail.context import (
     get_mail_context,
@@ -263,3 +278,320 @@ def test_mail_template_api_accepts_braces_but_not_mistyped_placeholders(event, v
         assert not is_valid
         assert set(serializer.errors) == {'subject', 'text'}
         assert error in str(serializer.errors['subject'][0])
+
+
+@pytest.mark.django_db
+def test_new_submission_template_allows_full_submission_content_placeholder(orga_client, event):
+    with scope(event=event):
+        template = event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
+        assert 'full_submission_content' in template.valid_placeholders
+        placeholder = template.valid_placeholders['full_submission_content']
+        assert placeholder.explanation
+        assert placeholder.render_sample(event)
+
+        other_template = event.get_mail_template(MailTemplateRoles.SUBMISSION_ACCEPT)
+        assert 'full_submission_content' not in other_template.valid_placeholders
+
+        serializer = MailTemplateSerializer(
+            template,
+            data={'text': 'Thanks!\n\n{full_submission_content}'},
+            partial=True,
+            context={'request': SimpleNamespace(event=event)},
+        )
+        assert serializer.is_valid(), serializer.errors
+
+        other_serializer = MailTemplateSerializer(
+            other_template,
+            data={'text': 'Invalid {full_submission_content}'},
+            partial=True,
+            context={'request': SimpleNamespace(event=event)},
+        )
+        assert not other_serializer.is_valid()
+        assert 'Unknown placeholder' in str(other_serializer.errors['text'][0])
+
+    response = orga_client.post(
+        template.urls.edit,
+        {
+            'subject_0': 'Thanks for submitting',
+            'text_0': 'Here is your submission:\n\n{full_submission_content}',
+        },
+        follow=True,
+        secure=True,
+    )
+    assert response.status_code == 200
+    assert 'Unknown placeholder!' not in response.content.decode()
+    with scope(event=event):
+        template.refresh_from_db()
+        assert '{full_submission_content}' in str(template.text)
+
+
+@pytest.mark.django_db
+def test_send_initial_mails_renders_explicit_and_fallback_full_submission_content(event, user):
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(
+            event=event,
+            submission_type=submission_type,
+            title='My Great Talk',
+            abstract='A detailed abstract.',
+        )
+        submission.speakers.add(user)
+
+        template = event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
+        for placeholder_spelling in (
+            '{full_submission_content}',
+            '{full_submission_content:>5}',
+            '{full\\_submission\\_content}',
+        ):
+            template.text = LazyI18nString({'en': f'Custom header\n\n{placeholder_spelling}\n\nCustom footer'})
+            template.save()
+
+            submission.send_initial_mails(person=user)
+            explicit_mail = QueuedMail.objects.filter(template=template).order_by('-pk').first()
+            assert explicit_mail is not None
+            assert 'Custom header' in explicit_mail.text
+            assert 'My Great Talk' in explicit_mail.text
+            assert explicit_mail.text.count('My Great Talk') == 1
+            assert 'Custom footer' in explicit_mail.text
+            assert 'Full proposal content:' not in explicit_mail.text
+
+        fallback_body = 'Default acknowledgment without content placeholder.'
+        template.text = LazyI18nString({'en': fallback_body})
+        template.save()
+
+        submission.send_initial_mails(person=user)
+        fallback_mail = QueuedMail.objects.filter(template=template).order_by('-pk').first()
+        assert fallback_mail is not None
+        assert fallback_body in fallback_mail.text
+        assert 'Full proposal content:' in fallback_mail.text
+        assert 'My Great Talk' in fallback_mail.text
+        template.refresh_from_db()
+        assert str(template.text) == fallback_body
+
+        tiptap_explicit = '<p>Custom header</p><p>Content: {full_submission_content}</p>'
+        template.text = LazyI18nString({'en': tiptap_explicit})
+        template.save()
+
+        submission.send_initial_mails(person=user)
+        tiptap_mail = QueuedMail.objects.filter(template=template).order_by('-pk').first()
+        assert tiptap_mail is not None
+        tiptap_html = tiptap_mail.make_html()
+        assert '<strong>' in tiptap_html
+        assert '**' not in tiptap_html
+        assert 'My Great Talk' in tiptap_html
+        assert 'Full proposal content:' not in tiptap_html
+
+        tiptap_fallback = '<p>Tiptap acknowledgment without placeholder.</p>'
+        template.text = LazyI18nString({'en': tiptap_fallback})
+        template.save()
+
+        submission.send_initial_mails(person=user)
+        tiptap_fallback_mail = QueuedMail.objects.filter(template=template).order_by('-pk').first()
+        assert tiptap_fallback_mail is not None
+        tiptap_fallback_html = tiptap_fallback_mail.make_html()
+        assert 'Full proposal content:' in tiptap_fallback_html
+        assert '<strong>' in tiptap_fallback_html
+        assert '**' not in tiptap_fallback_html
+        assert 'My Great Talk' in tiptap_fallback_html
+
+
+@pytest.mark.django_db
+def test_tiptap_mail_applies_format_spec_before_html_escaping(event, user):
+    """Format specs like ``{submission_title:.3}`` operate on unescaped text before escaping."""
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(
+            event=event,
+            submission_type=submission_type,
+            title='A&B',
+            abstract='Abstract',
+        )
+        submission.speakers.add(user)
+        template = event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
+        template.text = LazyI18nString(
+            {
+                'en': (
+                    '<p>Short: {submission_title:.3} | Two: {submission_title:.2}</p><p>{full_submission_content}</p>'
+                ),
+            }
+        )
+        template.save()
+
+        mail = template.to_mail(
+            user=user,
+            event=event,
+            context_kwargs={'user': user, 'submission': submission},
+            context={'full_submission_content': submission.get_content_for_mail(locale='en')},
+            commit=False,
+        )
+
+    assert 'Short: A&amp;B | Two: A&amp;' in mail.text
+    assert 'A&amp;a' not in mail.text
+    assert '<strong>' in mail.text
+    assert '**' not in mail.text
+
+
+def test_tiptap_mail_keeps_numeric_values_for_format_specs():
+    assert format_html_email_body('<p>{session_duration_minutes:03}</p>', {'session_duration_minutes': 30}) == (
+        '<p>030</p>'
+    )
+
+
+def test_tiptap_mail_keeps_trusted_html_across_str_conversion():
+    link = mark_safe('<a href="https://example.com/t.pdf">Download</a>')
+    context = {'download_tickets_pdf': link, 'name': '<b>Ana</b>'}
+
+    assert format_html_email_body('<p>{download_tickets_pdf!s}</p>', context) == f'<p>{link}</p>'
+    assert format_html_email_body('<p>{download_tickets_pdf!r}</p>', context).count('&lt;a') == 1
+    assert format_html_email_body('<p>{name!s}</p>', context) == '<p>&lt;b&gt;Ana&lt;/b&gt;</p>'
+
+
+@pytest.mark.parametrize(
+    'field', ['{download_tickets_pdf:.10}', '{download_tickets_pdf:>100}', '{download_tickets_pdf!s:.10}']
+)
+def test_html_mail_and_preview_do_not_slice_trusted_markup(field):
+    link = mark_safe('<a href="https://example.com/t.pdf">Download</a>')
+    context = {'download_tickets_pdf': link}
+    body = f'<p>{field}</p>'
+    assert format_html_email_body(body, context) == f'<p>{link}</p>'
+    assert format_email_preview(body, context) == f'<p>{link}</p>'
+
+
+@pytest.mark.parametrize('conversion', ['!r', '!a'])
+def test_trusted_html_repr_is_escaped_as_text_in_mail_and_preview(conversion):
+    link = mark_safe('<a href="https://example.com/t.pdf">Café</a>')
+    context = {'download_tickets_pdf': link}
+    body = '<p>{download_tickets_pdf' + conversion + ':.12}</p>'
+    rendered = format_html_email_body(body, context)
+    assert '&lt;a' in rendered
+    assert format_email_preview(body, context) == rendered
+
+
+@pytest.mark.django_db
+def test_new_submission_preview_context_resolves_full_submission_content_only_for_role(orga_client, event):
+    """Preview resolves ``{full_submission_content}`` only when scoped to ``NEW_SUBMISSION``."""
+    default_ctx = build_email_preview_context(event, ['event', 'submission', 'user', 'slot'])
+    assert 'full_submission_content' not in default_ctx
+
+    accept_ctx = build_email_preview_context(
+        event,
+        ['event', 'submission', 'user', 'slot'],
+        role=MailTemplateRoles.SUBMISSION_ACCEPT,
+    )
+    assert 'full_submission_content' not in accept_ctx
+
+    new_sub_ctx = build_email_preview_context(
+        event,
+        ['event', 'submission', 'user', 'slot'],
+        role=MailTemplateRoles.NEW_SUBMISSION,
+    )
+    assert 'full_submission_content' in new_sub_ctx
+    assert '<strong>' in new_sub_ctx['full_submission_content']
+    assert '**' not in new_sub_ctx['full_submission_content']
+
+    def editor_preview_url(role):
+        with scope(event=event):
+            template = event.get_mail_template(role)
+        editor_page = orga_client.get(template.urls.edit, secure=True)
+        assert editor_page.status_code == 200
+        textareas = BeautifulSoup(editor_page.content, 'html.parser').select('textarea[data-tiptap-profile="email"]')
+        assert textareas
+        urls = {textarea['data-tiptap-preview-url'] for textarea in textareas}
+        assert len(urls) == 1
+        url = urls.pop()
+        assert parse_qs(urlparse(url).query) == {'role': [role]}
+        return url
+
+    chip_html = (
+        '<p>{full_submission_content}</p>'
+        '<p><span class="tiptap-placeholder-chip" data-variable="full_submission_content">'
+        '{full_submission_content}</span></p>'
+    )
+    scoped_resp = orga_client.post(
+        editor_preview_url(MailTemplateRoles.NEW_SUBMISSION),
+        data=json.dumps({'html': chip_html}),
+        content_type='application/json',
+        secure=True,
+    )
+    assert scoped_resp.status_code == 200
+    scoped_html = scoped_resp.json()['html']
+    assert '{full_submission_content}' not in scoped_html
+    assert scoped_html.count('<strong>') >= 2
+
+    unrelated_resp = orga_client.post(
+        editor_preview_url(MailTemplateRoles.SUBMISSION_ACCEPT),
+        data=json.dumps({'html': '<p>{full_submission_content}</p>'}),
+        content_type='application/json',
+        secure=True,
+    )
+    assert unrelated_resp.status_code == 200
+    assert '{full_submission_content}' in unrelated_resp.json()['html']
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('conversion', ['', '!s', '!r', '!a'])
+@pytest.mark.parametrize('spec', ['', ':.9', ':^100'])
+def test_new_submission_preview_applies_conversion_and_spec_before_compiling_markdown(
+    orga_client, event, conversion, spec
+):
+    """Preview uses exactly the same raw sample formatting as delivered HTML."""
+    preview_url = f'/orga/event/{event.organizer.slug}/{event.slug}/mails/compose/preview'
+    with scope(event=event):
+        template = event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
+        sample = str(template.valid_placeholders['full_submission_content'].render_sample(event))
+    body = '<p>{full_submission_content' + conversion + spec + '}</p>'
+    resp = orga_client.post(
+        f'{preview_url}?role={MailTemplateRoles.NEW_SUBMISSION}',
+        data=json.dumps({'html': body}),
+        content_type='application/json',
+        secure=True,
+    )
+    assert resp.status_code == 200
+    expected = format_html_email_body(body, {'full_submission_content': sample})
+    assert resp.json()['html'] == expected
+    if spec == ':.9' and conversion in ('', '!s'):
+        assert '<strong>Title</strong>' in expected
+        assert 'Proposal' not in expected
+
+
+@pytest.mark.django_db
+def test_new_submission_preview_ascii_conversion_matches_unicode_markdown(orga_client, event):
+    raw_sample = '**Café**: Étude'
+    body = '<p>{full_submission_content!a:.15}</p>'
+    preview_url = f'/orga/event/{event.organizer.slug}/{event.slug}/mails/compose/preview'
+    with mock.patch(
+        'eventyay.base.models.mail.get_role_placeholders',
+        return_value={'full_submission_content': SimpleNamespace(render_sample=lambda event: raw_sample)},
+    ):
+        resp = orga_client.post(
+            f'{preview_url}?role={MailTemplateRoles.NEW_SUBMISSION}',
+            data=json.dumps({'html': body}),
+            content_type='application/json',
+            secure=True,
+        )
+    assert resp.status_code == 200
+    assert resp.json()['html'] == format_html_email_body(body, {'full_submission_content': raw_sample})
+
+
+@pytest.mark.django_db
+def test_new_submission_fallback_escapes_translated_heading(event, user):
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(
+            event=event, submission_type=submission_type, title='My Talk', abstract='Abstract'
+        )
+        submission.speakers.add(user)
+        template = event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
+        template.text = LazyI18nString({'en': '<p>Acknowledgment</p>'})
+        template.save()
+        translated_heading = 'Full <em>proposal</em> & content:'
+        with mock.patch(
+            'eventyay.base.models.submission._',
+            side_effect=lambda msg: translated_heading if msg == 'Full proposal content:' else gettext_lazy(msg),
+        ):
+            submission.send_initial_mails(person=user)
+        mail = QueuedMail.objects.filter(template=template).latest('pk')
+        assert '&lt;em&gt;proposal&lt;/em&gt; &amp; content:' in mail.text
+        html = BeautifulSoup(mail.make_html(), 'html.parser')
+        assert translated_heading in html.get_text()
+        assert not html.find('em', string='proposal')
