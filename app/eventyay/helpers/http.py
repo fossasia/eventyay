@@ -1,3 +1,4 @@
+import ipaddress
 import random
 import socket
 
@@ -61,6 +62,11 @@ def smtp_reachable(host: str | None, port: int | None, timeout: int | float | No
         return cached_value
 
     try:
+        infos = socket.getaddrinfo(host, port)
+        for info in infos:
+            addr = ipaddress.ip_address(info[4][0])
+            if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved or addr.is_multicast:
+                return False
         with socket.create_connection((host, port), connect_timeout):
             reachable = True
     except (OSError, TypeError, ValueError):
