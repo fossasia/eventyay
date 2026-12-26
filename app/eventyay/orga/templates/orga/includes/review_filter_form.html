@@ -10,6 +10,12 @@
             <label for="review-count" class="pt-0">{% translate "Number of reviews" %}</label>
         </div>
     {% endif %}
+    {% if request.GET.missing_reviews == '1' %}
+        <input type="hidden" name="missing_reviews" value="1">
+    {% endif %}
+    {% if request.GET.pending_reviews == '1' %}
+        <input type="hidden" name="pending_reviews" value="1">
+    {% endif %}
 {% endblock extra_filter_fields %}
 
 {% block before_form %}

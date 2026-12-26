@@ -52,6 +52,7 @@ from eventyay.talk_rules.submission import (
     has_reviewer_access,
     reviews_are_open,
 )
+from eventyay.talk_rules.tracks import apply_track_limit
 
 
 class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
@@ -98,6 +99,24 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
                 )
             )
             queryset = self.filter_range(queryset)
+            pending_reviews = self.request.GET.get('pending_reviews') == '1'
+            missing_reviews = self.request.GET.get('missing_reviews') == '1'
+            if pending_reviews or missing_reviews:
+                admin_mode = is_admin_mode_active(self.request)
+                phase = event.active_review_phase
+                pending_ids = set()
+                if missing_reviews or (
+                    phase
+                    and phase.can_review
+                    and (admin_mode or 'is_reviewer' in user.get_permissions_for_event(event))
+                ):
+                    pending_ids.update(get_missing_reviews(event, user).values_list('pk', flat=True))
+                if pending_reviews and (admin_mode or user.has_perm('base.orga_update_submission', event)):
+                    manager_unreviewed = queryset.filter(state=SubmissionStates.SUBMITTED, review_count=0)
+                    if not admin_mode:
+                        manager_unreviewed = apply_track_limit(manager_unreviewed, event, user, managers_only=True)
+                    pending_ids.update(manager_unreviewed.values_list('pk', flat=True))
+                queryset = queryset.filter(pk__in=pending_ids)
             user_reviews = Review.objects.filter(user=user, submission_id=OuterRef('pk')).values('score')
             queryset = (
                 annotate_reviewer_access(queryset, event, user)

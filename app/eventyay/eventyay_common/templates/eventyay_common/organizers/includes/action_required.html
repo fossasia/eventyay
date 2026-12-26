@@ -1,25 +1,68 @@
 {% load i18n %}
 {% if action_required %}
-<section class="od-section" aria-labelledby="od-action-required-title">
-  <div class="od-section-heading">
-    <h2 id="od-action-required-title" class="od-section-title">
-      <span class="fa fa-info-circle od-title-icon--orange" aria-hidden="true"></span>
+<section class='od-section' aria-labelledby='od-action-required-title'>
+  <div class='od-section-heading'>
+    <h2 id='od-action-required-title' class='od-section-title'>
+      <span class='fa fa-info-circle od-title-icon--orange' aria-hidden='true'></span>
       {% trans "Action required" %}
     </h2>
   </div>
-  <div class="od-action-grid">
+  <div class='od-action-grid'>
     {% for card in action_required %}
-      <article class="od-action-card od-action-{{ card.tone }}">
-        <div class="od-action-header">
-          <span class="od-action-icon" aria-hidden="true"><span class="fa fa-{{ card.icon }}"></span></span>
-          <span class="od-action-title">{{ card.title }}</span>
+      <article class='od-action-card od-action-{{ card.tone }}'>
+        <div class='od-action-header'>
+          <span class='od-action-icon' aria-hidden='true'><span class='fa fa-{{ card.icon }}'></span></span>
+          <span class='od-action-title'>{{ card.title }}</span>
         </div>
-        <div class="od-action-count">{{ card.count }}</div>
-        <p class="od-action-desc">{{ card.description }}</p>
-        <a class="od-action-btn" href="{{ card.url }}">
-          {{ card.cta }}
-          <span aria-hidden="true">&gt;</span>
-        </a>
+        <div class='od-action-count'>{{ card.count }}</div>
+        <div class='od-action-desc'>
+          <p class='od-action-summary'>{{ card.description }}</p>
+          {% if card.visible_events %}
+            <ul class='od-action-events'>
+              {% for item in card.visible_events %}
+                <li class='od-action-event-item'>
+                  <a class='od-action-event-link' href='{{ item.url }}'>{{ item.name }}</a>
+                  <span class='od-action-event-meta'>{{ item.count_label }}</span>
+                </li>
+              {% endfor %}
+            </ul>
+            {% if card.overflow_events_count %}
+              <details class='od-action-more'>
+                <summary>
+                  {% blocktrans count count=card.overflow_events_count %}
+                    +{{ count }} more event
+                  {% plural %}
+                    +{{ count }} more events
+                  {% endblocktrans %}
+                </summary>
+                <ul class='od-action-events'>
+                  {% for item in card.overflow_events %}
+                    <li class='od-action-event-item'>
+                      <a class='od-action-event-link' href='{{ item.url }}'>{{ item.name }}</a>
+                      <span class='od-action-event-meta'>{{ item.count_label }}</span>
+                    </li>
+                  {% endfor %}
+                </ul>
+              </details>
+            {% endif %}
+          {% elif card.action_links %}
+            <ul class='od-action-events'>
+              {% for link in card.action_links %}
+                <li class='od-action-event-item'>
+                  <a class='od-action-event-link' href='{{ link.url }}'>{{ link.label }}</a>
+                </li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+        </div>
+        {% if card.show_event_hint %}
+          <p class='od-action-hint' aria-hidden='true'></p>
+        {% else %}
+          <a class='od-action-btn' href='{{ card.url }}'>
+            {{ card.cta }}
+            <span aria-hidden='true'>&gt;</span>
+          </a>
+        {% endif %}
       </article>
     {% endfor %}
   </div>
