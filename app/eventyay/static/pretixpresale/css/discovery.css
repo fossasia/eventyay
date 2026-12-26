@@ -456,15 +456,15 @@ html.rtl .discovery-page .startpage-event-ongoing {
   grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
   align-items: center;
   gap: 24px;
-  background: var(--ink);
+  background: var(--blue);
   font-size: 15px;
   padding: 40px var(--gutter);
   max-width: none;
   text-align: start;
-  color: #c3d3ed;
+  color: var(--color-text);
 }
-.discovery-page footer .discovery-brand { width: fit-content; max-width: 100%; }
-.discovery-page footer a { color: white; text-decoration: none; }
+.discovery-page footer .discovery-brand { width: fit-content; max-width: 100%; color: white; }
+.discovery-page footer a { color: inherit; text-decoration: none; }
 .discovery-page footer a:hover,
 .discovery-page .footer-attribution a { text-decoration: underline; }
 .discovery-page footer :focus-visible { outline-color: white; }
@@ -483,7 +483,7 @@ html.rtl .discovery-page .startpage-event-ongoing {
 .discovery-page .footer-attribution {
   grid-column: 1/-1;
   padding-top: 24px;
-  border-top: 1px solid #394962;
+  border-top: 1px solid #ffffff59;
   font-size: 14px;
 }
 
