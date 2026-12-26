@@ -19,6 +19,7 @@ from django.utils.translation import gettext as _
 from eventyay.base.auth import SPAM_ACCOUNT_ERROR
 from eventyay.base.models import User
 from eventyay.base.models.page import Page
+from eventyay.base.services.email_claims import is_email_claimed_by_other_user
 from eventyay.base.services.turnstile import (
     TURNSTILE_ERROR_MESSAGE,
     TURNSTILE_FAILED_MESSAGE,
@@ -121,9 +122,19 @@ class ConfirmEmailView(_ConfirmEmailView):
                 _('Please confirm that %(email)s is an email address for user %(user)s.')
                 % {'email': email_link, 'user': conditional_escape(user_display)}
             )
-            context['already_confirmed_message'] = _(
-                'Unable to confirm %(email)s because it is already confirmed by a different account.'
-            ) % {'email': email}
+            if (
+                confirmation.email_address.can_set_verified()
+                and confirmation.email_address.user_id is not None
+                and is_email_claimed_by_other_user(email, confirmation.email_address.user_id)
+            ):
+                context['can_confirm'] = False
+                context['already_confirmed_message'] = _(
+                    'Unable to confirm %(email)s because it is already associated with a different account.'
+                ) % {'email': email}
+            else:
+                context['already_confirmed_message'] = _(
+                    'Unable to confirm %(email)s because it is already confirmed by a different account.'
+                ) % {'email': email}
 
         email_url = reverse('eventyay_common:account.email')
         context['email_url'] = email_url
@@ -190,7 +201,11 @@ class SignupView(_SignupView):
             self.request.session[KEY_SIGNUP_KEEP_LOGGED_IN] = True
         else:
             self.request.session.pop(KEY_SIGNUP_KEEP_LOGGED_IN, None)
-        return super().form_valid(form)
+        try:
+            return super().form_valid(form)
+        except forms.ValidationError as exc:
+            form.add_error('email', exc)
+            return self.form_invalid(form)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)

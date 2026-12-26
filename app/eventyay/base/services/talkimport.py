@@ -46,6 +46,12 @@ from eventyay.base.models.resource import create_slide_resource, delete_slide_re
 from eventyay.base.models.submission import SpeakerRole, SubmissionStates
 from eventyay.base.models.type import SubmissionType
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.base.services.email_claims import (
+    acquire_email_claim_lock,
+    find_email_claim_owner,
+    is_email_claimed_by_other_user,
+    lock_user_nowait,
+)
 from eventyay.base.services.orderimport import parse_csv
 from eventyay.base.services.tasks import ProfiledEventTask
 from eventyay.celery_app import app
@@ -845,52 +851,74 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
         user = _find_user_for_speaker(event, normalized_name)
 
     normalized_email = _normalize_email_address(normalized_ref) if normalized_ref else ''
+    if not user and normalized_email:
+        user = find_email_claim_owner(normalized_email)
     normalized_identifier = ''
     if normalized_ref and not normalized_email:
         normalized_identifier = _normalize_speaker_identifier(normalized_ref)
 
-    if user:
-        update_fields = []
-        if (
-            normalized_email
-            and not user.email
-            and not User.objects.filter(email__iexact=normalized_email).exclude(pk=user.pk).exists()
-        ):
-            user.email = normalized_email
-            update_fields.append('email')
-        if (
-            normalized_identifier
-            and not user.code
-            and not User.objects.filter(code__iexact=normalized_identifier).exclude(pk=user.pk).exists()
-        ):
-            user.code = normalized_identifier
-            update_fields.append('code')
-        if update_fields:
-            user.save(update_fields=update_fields)
-        give_account_first_name(user, normalized_name)
-    else:
-        fallback_name = normalized_name
-        if not fallback_name:
-            fallback_name = normalized_identifier or (normalized_email.split('@', 1)[0] if normalized_email else '')
-        if not fallback_name:
-            return None
-        # Pre-check explicit email/code values to avoid unique constraint violations during user creation.
-        create_email = normalized_email or None
-        existing_user = User.objects.filter(email__iexact=create_email).first() if create_email else None
-        if existing_user:
-            user = existing_user
+    with transaction.atomic():
+        locked_user_id = None
+        if user:
+            locked_user = User.objects.select_for_update().only('pk').filter(pk=user.pk).first()
+            if locked_user is not None:
+                locked_user_id = locked_user.pk
+            else:
+                user = None
+        if normalized_email:
+            acquire_email_claim_lock(normalized_email)
+        if not user and normalized_email:
+            user = find_email_claim_owner(normalized_email)
+            if user is not None and user.pk != locked_user_id:
+                try:
+                    locked_user = lock_user_nowait(user.pk)
+                except OperationalError as exc:
+                    raise ImportExecutionError(
+                        _('The account for this email address is currently being updated. Please try again.')
+                    ) from exc
+                if locked_user is None:
+                    user = None
+        if user:
+            update_fields = []
+            if (
+                normalized_email
+                and not user.email
+                and not is_email_claimed_by_other_user(normalized_email, user.pk)
+            ):
+                user.email = normalized_email
+                update_fields.append('email')
+            if (
+                normalized_identifier
+                and not user.code
+                and not User.objects.filter(code__iexact=normalized_identifier).exclude(pk=user.pk).exists()
+            ):
+                user.code = normalized_identifier
+                update_fields.append('code')
+            if update_fields:
+                user.save(update_fields=update_fields)
+            give_account_first_name(user, normalized_name)
         else:
-            create_code = normalized_identifier or None
-            if create_code and User.objects.filter(code__iexact=create_code).exists():
-                create_code = None
-            user = User.objects.create_user(
-                password=get_random_string(32),
-                email=create_email,
-                fullname=fallback_name[:USER_FULLNAME_MAX_LENGTH],
-                code=create_code,
-                pw_reset_token=get_random_string(32),
-                pw_reset_time=now() + dt.timedelta(days=60),
-            )
+            fallback_name = normalized_name
+            if not fallback_name:
+                fallback_name = normalized_identifier or (normalized_email.split('@', 1)[0] if normalized_email else '')
+            if not fallback_name:
+                return None
+            create_email = normalized_email or None
+            existing_user = find_email_claim_owner(create_email) if create_email else None
+            if existing_user:
+                user = existing_user
+            else:
+                create_code = normalized_identifier or None
+                if create_code and User.objects.filter(code__iexact=create_code).exists():
+                    create_code = None
+                user = User.objects.create_user(
+                    password=get_random_string(32),
+                    email=create_email,
+                    fullname=fallback_name[:USER_FULLNAME_MAX_LENGTH],
+                    code=create_code,
+                    pw_reset_token=get_random_string(32),
+                    pw_reset_time=now() + dt.timedelta(days=60),
+                )
 
     profile, _created = SpeakerProfile.objects.get_or_create(user=user, event=event)
     if normalized_name and not profile.removed_at and profile.display_name != normalized_name:
@@ -1298,6 +1326,9 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
         if len(profiles) == 1:
             user = profiles[0].user
 
+    if not user and normalized_email:
+        user = find_email_claim_owner(normalized_email)
+
     existing_profile = None
     if user:
         existing_profile = SpeakerProfile.objects.filter(user=user, event=event).first()
@@ -1312,6 +1343,26 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
     finalized = False
     try:
         with transaction.atomic():
+            locked_user_id = None
+            if user:
+                locked_user = User.objects.select_for_update().only('pk').filter(pk=user.pk).first()
+                if locked_user is not None:
+                    locked_user_id = locked_user.pk
+                else:
+                    user = None
+            if normalized_email:
+                acquire_email_claim_lock(normalized_email)
+            if not user and normalized_email:
+                user = find_email_claim_owner(normalized_email)
+                if user is not None and user.pk != locked_user_id:
+                    try:
+                        locked_user = lock_user_nowait(user.pk)
+                    except OperationalError as exc:
+                        raise ImportExecutionError(
+                            _('The account for this email address is currently being updated. Please try again.')
+                        ) from exc
+                    if locked_user is None:
+                        user = None
             if user:
                 # The imported name belongs to this event. An account only takes its first one.
                 give_account_first_name(user, name)
@@ -1319,7 +1370,7 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
                 if (
                     normalized_email
                     and not user.email
-                    and not User.objects.filter(email__iexact=normalized_email).exclude(pk=user.pk).exists()
+                    and not is_email_claimed_by_other_user(normalized_email, user.pk)
                 ):
                     user.email = normalized_email
                     update_fields.append('email')
@@ -1727,6 +1778,32 @@ def _import_submission_row(event, settings, record, acting_user, speaker_cache=N
             if speaker_cache is None:
                 speaker_cache = {}
             speaker_pairs = _zip_speaker_refs_and_names(linked_speakers, speakers_val)
+            speaker_emails = sorted(
+                {
+                    normalized
+                    for speaker_ref, _speaker_name in speaker_pairs
+                    if (normalized := _normalize_email_address(speaker_ref.strip()) if speaker_ref else '')
+                }
+            )
+            speaker_user_ids = set()
+            for speaker_ref, speaker_name in speaker_pairs:
+                normalized_ref = speaker_ref.strip()
+                normalized_name = speaker_name.strip()[:USER_FULLNAME_MAX_LENGTH] if speaker_name else ''
+                existing_user = None
+                if normalized_ref:
+                    existing_user = _find_user_for_speaker(event, normalized_ref)
+                if not existing_user and normalized_name:
+                    existing_user = _find_user_for_speaker(event, normalized_name)
+                if not existing_user and normalized_ref:
+                    normalized_email = _normalize_email_address(normalized_ref)
+                    if normalized_email:
+                        existing_user = find_email_claim_owner(normalized_email)
+                if existing_user is not None:
+                    speaker_user_ids.add(existing_user.pk)
+            for user_id in sorted(speaker_user_ids):
+                User.objects.select_for_update().only('pk').filter(pk=user_id).first()
+            for speaker_email in speaker_emails:
+                acquire_email_claim_lock(speaker_email)
             for speaker_ref, speaker_name in speaker_pairs:
                 cache_key = _speaker_cache_key(speaker_ref, speaker_name)
                 if not cache_key:
