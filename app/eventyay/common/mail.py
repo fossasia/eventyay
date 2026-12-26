@@ -129,7 +129,7 @@ def send_mail_now(
     if html is not None:
         import css_inline
 
-        inliner = css_inline.CSSInliner(keep_style_tags=False)
+        inliner = css_inline.CSSInliner(style_tags='inline', keep_uninlined_css='none')
         body_html = inliner.inline(html)
 
         email.attach_alternative(body_html, 'text/html')
