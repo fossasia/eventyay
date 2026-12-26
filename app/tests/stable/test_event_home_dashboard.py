@@ -55,7 +55,12 @@ def test_home_uses_shared_dashboard_sections_and_navigation(organizer_client, ev
     assert soup.select_one('.home-component-grid')
     assert soup.select_one('.home-range-filter button[aria-pressed=true]')['value'] == '30'
     nav_labels = {str(item['label']) for item in response.context['nav_items']}
-    assert {'Ticket reports', 'Users & roles', 'Billing settings'} <= nav_labels
+    assert nav_labels.isdisjoint(
+        {'Tickets', 'Talks & Speakers', 'Schedule', 'Video', 'Ticket reports', 'Users & roles', 'Billing settings'}
+    )
+    assert {'Dashboard', 'Event settings', 'Event status'} <= nav_labels
+    settings_nav = next(item for item in response.context['nav_items'] if str(item['label']) == 'Event settings')
+    assert {'General', 'Plugins', 'API'} <= {str(item['label']) for item in settings_nav['children']}
     assert not soup.select('[data-lazy-id="attendees-ordered"]')
     assert any(item.get('active') and str(item['label']) == 'Dashboard' for item in response.context['nav_items'])
 
@@ -332,13 +337,29 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
     stylesheet = Path(__file__).resolve().parents[2] / 'eventyay/static/eventyay-common/css/common_dashboard.css'
     for name, timeline, soup in [('home', home_timeline, home_soup), ('talks', talks_timeline, talks_soup)]:
         wrapper = 'home-event-dashboard' if name == 'home' else 'modern-dashboard'
-        cards = ''.join(
-            str(soup.select_one(selector) or '')
-            for selector in ('.home-action-grid, .td-action-grid', '.td-kpi-grid', '.home-component-grid')
-        )
+        meta = str(soup.select_one('.home-dashboard-header')) if name == 'home' else ''
+        if name == 'home':
+            section_ids = (
+                'home-actions',
+                'home-kpis',
+                'home-components',
+                'home-milestones',
+                'home-teams',
+                'home-analytics',
+                'home-activity',
+            )
+            cards = ''.join(str(soup.select_one(f'.td-section[aria-labelledby="{key}"]')) for key in section_ids)
+        else:
+            cards = ''.join(
+                str(soup.select_one(selector) or '')
+                for selector in (
+                    '.td-section[aria-labelledby="td-attention-title"]',
+                    '.td-section[aria-labelledby="td-overview-title"]',
+                )
+            )
         (tmp_path / f'{name}.html').write_text(
             f'<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="{stylesheet.as_uri()}">'
-            f'<div class="{wrapper}">{timeline}<div class="td-dashboard">{cards}</div></div>',
+            f'<div class="{wrapper}"><div class="td-dashboard">{meta}{timeline}{cards}</div></div>',
             encoding='utf-8',
         )
     harness = tmp_path / 'index.html'
@@ -377,7 +398,27 @@ def test_home_mobile_workflow_keeps_labels_visible_without_changing_talks(
             const paletteVisible = purple && ticket && talk &&
                 [purple, ticket, talk].every(card => homeColor(card).backgroundImage !== 'none') &&
                 homeColor(ticket).borderTopColor !== homeColor(talk).borderTopColor;
-            document.body.textContent = readable && severityMatches && paletteVisible && homeStyle.display === 'grid' &&
+            const homeSections = [...home.querySelectorAll('.td-section[aria-labelledby]')];
+            const boxed = homeSections.length === 8 && homeSections.every(section => {
+                const header = section.querySelector('.td-section-heading');
+                const bounds = section.getBoundingClientRect();
+                return header && homeColor(section).borderTopWidth === '1px' &&
+                    homeColor(section).borderTopStyle === 'solid' &&
+                    homeColor(header).borderBottomWidth === '1px' &&
+                    homeColor(header).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+                    bounds.left >= 0 && bounds.right <= home.documentElement.clientWidth;
+            });
+            const homeHeader = home.querySelector('[aria-labelledby="home-kpis"] .td-section-heading');
+            const talksHeader = talks.querySelector('[aria-labelledby="td-overview-title"] .td-section-heading');
+            const sharedHeader = homeHeader && talksHeader &&
+                homeColor(homeHeader).backgroundColor === talksColor(talksHeader).backgroundColor;
+            const publicUrl = home.querySelector('#home-public-url').getBoundingClientRect();
+            const copyButton = home.querySelector('[data-clipboard-target="#home-public-url"]').getBoundingClientRect();
+            const copyFits = publicUrl.width >= 180 && publicUrl.left >= 0 &&
+                publicUrl.right <= copyButton.left && copyButton.right <= home.documentElement.clientWidth;
+            document.body.textContent = readable && severityMatches && paletteVisible && boxed && sharedHeader &&
+                copyFits &&
+                homeStyle.display === 'grid' &&
                 homeStyle.gridTemplateColumns.split(' ').length === 3 && talksCompact
                 ? 'Home mobile readable, Talks compact' : 'Responsive workflow failure';
         });

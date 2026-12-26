@@ -19,7 +19,7 @@
       </form>
     {% endif %}
     <div class="td-dashboard home-dashboard-meta">
-    <section class="home-dashboard-header" aria-label="{% trans 'Event information' %}">
+    <section class="td-section td-quick-section home-dashboard-header" aria-label="{% trans 'Event information' %}">
       <div class="td-quick-actions">
         <span class="label label-{% if home_dashboard.status_tone == 'green' %}success{% elif home_dashboard.status_tone == 'orange' %}warning{% else %}default{% endif %}">{% trans "Event status" %}: {{ home_dashboard.status }}</span>
         <span class="shopstate"><span class="label label-{% if home_dashboard.shop_tone == 'green' %}success{% elif home_dashboard.shop_tone == 'orange' %}warning{% else %}default{% endif %}">{% trans "Ticket shop" %}: {{ home_dashboard.shop }}</span></span>
@@ -38,9 +38,10 @@
         </span>
       </div>
     </section>
-    </div>
-    <div class="dashboard-timeline-container home-dashboard-workflow" aria-labelledby="event-home-workflow">
-      <h2 class="sr-only" id="event-home-workflow">{% trans "Event workflow" %}</h2>
+    <section class="td-section dashboard-timeline-container home-dashboard-workflow" aria-labelledby="event-home-workflow">
+      <div class="td-section-heading">
+        <h2 class="td-section-title" id="event-home-workflow"><i class="fa fa-tasks" aria-hidden="true"></i> {% trans "Event workflow" %}</h2>
+      </div>
       <div class="dashboard-timeline">
         {% for step in home_dashboard.workflow %}
           <div class="timeline-step {{ step.phase }}">
@@ -52,6 +53,7 @@
           </div>
         {% endfor %}
       </div>
+    </section>
     </div>
   </div>
   <div class="td-dashboard pt-0">
