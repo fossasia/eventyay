@@ -50,6 +50,7 @@ from eventyay.common.text.path import path_with_hash
 from eventyay.common.urls import EventUrls
 from eventyay.helpers.json import CustomJSONEncoder
 from eventyay.helpers.urls import build_absolute_uri
+from eventyay.person.photos import PROCESSED_PHOTO_HEADER
 from eventyay.talk_rules.person import is_administrator
 
 from ...helpers.u2f import pub_key_from_der, websafe_decode
@@ -1292,14 +1293,16 @@ the eventyay team"""
             return ''
         return self.avatar_url
 
-    def queue_profile_picture_processing(self):
+    def queue_profile_picture_processing(self, *, processed_name: str | None = None):
         """Compress a newly saved profile picture and build its thumbnails on commit."""
         # Celery task module; imported here because it imports this module.
         from eventyay.person.tasks import process_user_profile_picture
 
+        # Keep the one-argument task contract for workers from the previous release.
         user_id = self.pk
+        headers = {PROCESSED_PHOTO_HEADER: processed_name} if processed_name else {}
         transaction.on_commit(
-            lambda: process_user_profile_picture.apply_async(args=[user_id]),
+            lambda: process_user_profile_picture.apply_async(args=[user_id], headers=headers),
             robust=True,
         )
 
