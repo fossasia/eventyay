@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 from typing import Optional
@@ -83,6 +84,19 @@ def get_subevent(request: HttpRequest) -> Optional[SubEvent]:
             logger.error('Error parsing subevent ID: %s', e)
 
     return None
+
+def suggest_team_api_token_name(team):
+    base = re.sub(r'\s+', '_', (team.name or '').strip()) or 'team'
+    existing_names = {name for name in team.active_tokens.values_list('name', flat=True) if name}
+    index = 1
+    while True:
+        suffix = f'_token{index}'
+        room = 190 - len(suffix)
+        candidate = f'{base[:room]}{suffix}' if room > 0 else suffix[-190:]
+        if candidate not in existing_names:
+            return candidate
+        index += 1
+
 
 def api_token_created_message(token):
     """Success message for a new API token, with a copy button."""
