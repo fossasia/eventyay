@@ -1,21 +1,27 @@
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.files.storage import default_storage
-from django.db.models import Q
+from django.db.models import Case, Q, When
 from django.http import JsonResponse
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.generic import ListView, TemplateView
-from django_scopes import scopes_disabled
-from eventyay.common.views.mixins import PaginationMixin
+from django_scopes import scope, scopes_disabled
 from i18nfield.strings import LazyI18nString
 
-from eventyay.base.models import Event, Organizer, OrganizerFollower
+from eventyay.base.models import Event, Organizer, OrganizerFollower, SubmissionStates, User
 from eventyay.base.models.page import Page
+from eventyay.base.services.startpage import header_ticket_events
 from eventyay.base.settings import GlobalSettingsObject
+from eventyay.common.branding import get_platform_branding_for_request
 from eventyay.common.permissions import is_admin_mode_active
+from eventyay.common.text.rich_text import is_empty_rich_text
+from eventyay.common.views.mixins import PaginationMixin
 from eventyay.eventyay_common.navigation import get_global_navigation
 from eventyay.multidomain.urlreverse import eventreverse
+from eventyay.talk_rules.agenda import agenda_speaker_talks, can_list_released_schedule_speakers
+
 
 _SEARCH_PAGE_LIMIT = 200
 
@@ -51,6 +57,35 @@ def _search_events(query, limit=10):
     return results
 
 
+class PublicSpeakerView(TemplateView):
+    template_name = 'pretixpresale/public_speaker.html'
+
+    def get_context_data(self, **kwargs):
+        speaker = get_object_or_404(User, code=kwargs['code'], public_speaker_page=True, is_active=True, deleted=False)
+        events = (
+            Event.objects.filter(is_public=True, talks_published=True, submissions__speakers=speaker)
+            .select_related('organizer')
+            .order_by('-date_from', 'pk')
+            .distinct()
+        )
+        appearances = []
+        for event in events:
+            with scope(event=event):
+                if not can_list_released_schedule_speakers(self.request.user, event):
+                    continue
+                if not speaker.profiles.filter(event=event, removed_at__isnull=True).exists():
+                    continue
+                slots = agenda_speaker_talks(event, self.request.user, speaker=speaker).filter(
+                    start__isnull=False, room__deleted=False, room__is_unscheduled=False
+                )
+                sessions = event.submissions.filter(
+                    pk__in=slots.values('submission_id'), state__in=SubmissionStates.accepted_states
+                ).order_by('title', 'pk')
+                if sessions:
+                    appearances.append((event, sessions))
+        return {**_common_base_context(self.request), 'speaker': speaker, 'appearances': appearances}
+
+
 class StartPageView(TemplateView):
     template_name = 'pretixpresale/startpage.html'
 
@@ -65,6 +100,7 @@ class StartPageView(TemplateView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx.update(_common_base_context(self.request))
+        ctx['discovery_homepage'] = ctx['global_settings'].get('startpage_discovery')
         search_query = self.request.GET.get('q', '').strip()
         ctx['search_query'] = search_query
         with scopes_disabled():
@@ -98,6 +134,15 @@ class StartPageView(TemplateView):
             ctx['upcoming_events'] = list(upcoming_qs)
             ctx['upcoming_has_ongoing'] = any(event.is_ongoing for event in ctx['upcoming_events'])
             ctx['past_events'] = list(past_qs)
+            if ctx['discovery_homepage']:
+                selected = ctx['global_settings'].get('startpage_ticket_event')
+                tickets = header_ticket_events().prefetch_related('_settings_objects')
+                if selected:
+                    # Rank within the eligible set so stale selections fall back safely.
+                    tickets = tickets.order_by(
+                        Case(When(pk=selected, then=0), default=1), '-startpage_featured', 'date_from', 'pk'
+                    )
+                ctx['header_ticket_event'] = tickets.first()
 
             followed_upcoming_events = []
             if self.request.user.is_authenticated:
@@ -120,8 +165,10 @@ class StartPageView(TemplateView):
 
 def _common_base_context(request):
     """Return shared context variables for the three dedicated event-list views."""
+    settings_obj = GlobalSettingsObject().settings
+    platform_name = get_platform_branding_for_request(request)['name']
     ctx = {
-        'site_name': settings.INSTANCE_NAME,
+        'site_name': platform_name,
         'staff_session': is_admin_mode_active(request),
     }
     ctx['nav_items'] = get_global_navigation(request) if request.user.is_authenticated else []
@@ -134,7 +181,6 @@ def _common_base_context(request):
         link_in_footer=True,
     )
 
-    settings_obj = GlobalSettingsObject().settings
     ctx['global_settings'] = settings_obj
     header_image = settings_obj.get('startpage_header_image', as_type=str, default='')
     if header_image.startswith('file://'):
@@ -147,7 +193,8 @@ def _common_base_context(request):
         as_type=LazyI18nString,
         default='',
     )
-    ctx['startpage_header_text'] = header_text or settings.INSTANCE_NAME
+    ctx['custom_startpage_header'] = not is_empty_rich_text(header_text)
+    ctx['startpage_header_text'] = header_text or platform_name
     return ctx
 
 
