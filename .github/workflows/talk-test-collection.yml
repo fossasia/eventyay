@@ -25,20 +25,6 @@ permissions:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: eventyay
-          POSTGRES_PASSWORD: eventyay
-          POSTGRES_DB: eventyay-db
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U eventyay -d eventyay-db"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
     steps:
       - uses: actions/checkout@v7
 
@@ -52,18 +38,16 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        run: pip install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: app/uv.lock
 
       - name: Sync dependencies (test group)
         run: uv sync --directory app --group test
 
       - name: Run test collection
         env:
-          EVY_POSTGRES_USER: eventyay
-          EVY_POSTGRES_PASSWORD: eventyay
-          EVY_POSTGRES_DB: eventyay-db
-          EVY_POSTGRES_HOST: localhost
-          EVY_POSTGRES_PORT: "5432"
           GITHUB_WORKFLOW: "true"
         working-directory: app
         run: uv run pytest --collect-only tests/talk/ -q
