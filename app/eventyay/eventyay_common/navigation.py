@@ -11,6 +11,8 @@ from eventyay.base.models import Event
 from eventyay.base.services.announcement import MANAGE_ANNOUNCEMENTS_PERMISSIONS, is_announcements_enabled
 from eventyay.control.navigation import global_nav_label_key, merge_in
 from eventyay.control.signals import nav_event_common, nav_global, nav_organizer
+from eventyay.eventyay_common.permissions import get_cached_event_dashboard_access
+from eventyay.eventyay_common.utils import EventCreatedFor
 
 
 logger = logging.getLogger(__name__)
@@ -289,7 +291,36 @@ def get_event_navigation(request: HttpRequest, event: Event) -> list[MenuItem]:
     if not url:
         return []
 
-    nav = []
+    event_kwargs = {'organizer': event.organizer.slug, 'event': event.slug}
+    nav = [{
+        'label': _('Dashboard'),
+        'url': reverse('eventyay_common:event.index', kwargs=event_kwargs),
+        'active': url.url_name == 'event.index',
+        'icon': 'tachometer',
+    }]
+    access = get_cached_event_dashboard_access(request, request.user, event.organizer, event)
+    if access['has_ticket_access']:
+        nav.append({
+            'label': _('Tickets'), 'url': reverse('control:event.index', kwargs=event_kwargs),
+            'active': False, 'icon': 'ticket',
+        })
+    if access['has_talk_access'] and (
+        event.settings.create_for == EventCreatedFor.BOTH.value or event.settings.talk_schedule_public is not None
+    ):
+        nav.append({
+            'label': _('Talks & Speakers'), 'url': reverse('orga:event.dashboard', kwargs=event_kwargs),
+            'active': False, 'icon': 'comments',
+        })
+        if request.user.has_perm('base.orga_view_schedule', event):
+            nav.append({
+                'label': _('Schedule'), 'url': event.orga_urls.schedule,
+                'active': False, 'icon': 'calendar',
+            })
+    if access['has_video_access']:
+        nav.append({
+            'label': _('Video'), 'url': reverse('eventyay_common:event.create_access_to_video', kwargs=event_kwargs),
+            'active': False, 'icon': 'video-camera',
+        })
     has_settings_perm = request.user.has_event_permission(
         event.organizer,
         event,
