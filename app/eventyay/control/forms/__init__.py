@@ -187,7 +187,10 @@ class CachedFileInput(forms.ClearableFileInput):
 
         v = super().value_from_datadict(data, files, name)
         if v is None and data.get(name + '-cachedfile'):  # An explicit "[x] clear" would be False, not None
-            return CachedFile.objects.filter(id=data[name + '-cachedfile']).first()
+            session_key = getattr(self, 'session_key', None)
+            if not session_key:
+                return None
+            return CachedFile.objects.filter(id=data[name + '-cachedfile'], session_key=session_key).first()
         return v
 
     def get_context(self, name, value, attrs):

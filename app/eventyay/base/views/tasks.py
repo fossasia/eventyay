@@ -1,10 +1,11 @@
 import logging
+import re
 
 import celery.exceptions
 from celery.result import AsyncResult
 from django.conf import settings
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.test import RequestFactory
@@ -17,6 +18,25 @@ from eventyay.celery_app import app
 
 
 logger = logging.getLogger('pretix.base.tasks')
+RE_ASYNC_ID = re.compile(r'^[0-9a-fA-F-]{1,64}$')
+ASYNC_SESSION_KEY = '_eventyay_async_task_ids'
+ASYNC_SESSION_LIMIT = 50
+
+
+def _register_session_task(request, task_id):
+    if not task_id or not hasattr(request, 'session'):
+        return
+    ids = list(request.session.get(ASYNC_SESSION_KEY, ()))
+    if task_id in ids:
+        ids.remove(task_id)
+    ids.append(task_id)
+    request.session[ASYNC_SESSION_KEY] = ids[-ASYNC_SESSION_LIMIT:]
+
+
+def _is_session_task(request, task_id):
+    if not task_id or not hasattr(request, 'session'):
+        return False
+    return task_id in request.session.get(ASYNC_SESSION_KEY, ())
 
 
 class AsyncMixin:
@@ -93,7 +113,10 @@ class AsyncMixin:
         return data
 
     def get_result(self, request):
-        res = AsyncResult(request.GET.get('async_id'))
+        async_id = request.GET.get('async_id', '')
+        if not RE_ASYNC_ID.match(async_id) or not _is_session_task(request, async_id):
+            raise PermissionDenied('Invalid or unauthorized async_id')
+        res = AsyncResult(async_id)
         if 'ajax' in self.request.GET:
             return JsonResponse(self._return_ajax_result(res, timeout=0.25))
         else:
@@ -161,6 +184,8 @@ class AsyncAction(AsyncMixin):
         except ConnectionError:
             # Task very likely not yet sent, due to redis restarting etc. Let's try once again
             res = self.task.apply_async(args=args, kwargs=kwargs, **options)
+
+        _register_session_task(self.request, res.id)
 
         if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
             data = self._return_ajax_result(res)
@@ -255,6 +280,8 @@ class AsyncFormView(AsyncMixin, FormView):
         except ConnectionError:
             # Task very likely not yet sent, due to redis restarting etc. Let's try once again
             res = type(self).async_execute.apply_async(kwargs=kwargs)
+
+        _register_session_task(self.request, res.id)
 
         if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
             data = self._return_ajax_result(res)
