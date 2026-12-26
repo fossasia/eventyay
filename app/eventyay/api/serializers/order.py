@@ -1778,6 +1778,26 @@ class OrderPaymentCreateSerializer(I18nAwareModelSerializer):
         model = OrderPayment
         fields = ('state', 'amount', 'payment_date', 'provider', 'info')
 
+    def validate(self, attrs):
+        if attrs.get('provider') == 'giftcard':
+            info = attrs.get('info')
+            if isinstance(info, str):
+                try:
+                    info = json.loads(info)
+                except ValueError:
+                    raise ValidationError({'info': 'Invalid JSON payload.'})
+            if isinstance(info, dict) and 'gift_card' in info:
+                order = self.context['order']
+                from eventyay.base.models import GiftCard
+
+                try:
+                    gc = GiftCard.objects.get(pk=info['gift_card'])
+                except (GiftCard.DoesNotExist, ValueError, TypeError):
+                    raise ValidationError({'info': 'Gift card not found.'})
+                if not gc.accepted_by(order.event.organizer):
+                    raise ValidationError({'info': 'Gift card is not accepted by this organizer.'})
+        return attrs
+
     def create(self, validated_data):
         order = OrderPayment(order=self.context['order'], **validated_data)
         order.save()
