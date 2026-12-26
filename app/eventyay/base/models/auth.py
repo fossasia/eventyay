@@ -50,6 +50,7 @@ from eventyay.common.text.path import path_with_hash
 from eventyay.common.urls import EventUrls
 from eventyay.helpers.json import CustomJSONEncoder
 from eventyay.helpers.urls import build_absolute_uri
+from eventyay.person.photos import PROCESSED_PHOTO_HEADER
 from eventyay.talk_rules.person import is_administrator
 
 from ...helpers.u2f import pub_key_from_der, websafe_decode
@@ -225,7 +226,15 @@ def display_name_sort_key(prefix: str = '') -> Lower:
 
 
 # Profile keys only visible to admins (exposed via admin fields, not the public profile).
-PRIVATE_PROFILE_KEYS = frozenset({'contact_email'})
+# video_show_publicly is the account-level copy of the video visibility flag.
+# video_profile_revision is an internal monotonic counter for ordering client updates.
+# video_display_name_override keeps an organizer's name for this event across account sync.
+PRIVATE_PROFILE_KEYS = frozenset({
+    'contact_email',
+    'video_show_publicly',
+    'video_profile_revision',
+    'video_display_name_override',
+})
 
 
 def public_profile(profile):
@@ -397,6 +406,14 @@ class User(
         help_text=_('Used as your starting organization when submitting to a new event.'),
     )
     default_photo_cleared = models.BooleanField(default=False)
+    public_speaker_page = models.BooleanField(
+        default=False,
+        verbose_name=_('Publish my speaker page'),
+        help_text=_(
+            'Anyone with the link can see your name, default speaker photo, biography, job title, '
+            'organization and sessions from public event schedules.'
+        ),
+    )
     default_organizer = models.ForeignKey(
         'Organizer',
         null=True,
@@ -659,6 +676,7 @@ class User(
             locale=self.locale,
             user=self,
             sync_send=sync_send,
+            html_template='eventyay/email/forgot.html.jinja',
         )
 
     @property
@@ -1275,14 +1293,16 @@ the eventyay team"""
             return ''
         return self.avatar_url
 
-    def queue_profile_picture_processing(self):
+    def queue_profile_picture_processing(self, *, processed_name: str | None = None):
         """Compress a newly saved profile picture and build its thumbnails on commit."""
         # Celery task module; imported here because it imports this module.
         from eventyay.person.tasks import process_user_profile_picture
 
+        # Keep the one-argument task contract for workers from the previous release.
         user_id = self.pk
+        headers = {PROCESSED_PHOTO_HEADER: processed_name} if processed_name else {}
         transaction.on_commit(
-            lambda: process_user_profile_picture.apply_async(args=[user_id]),
+            lambda: process_user_profile_picture.apply_async(args=[user_id], headers=headers),
             robust=True,
         )
 
@@ -1413,6 +1433,16 @@ the eventyay team"""
         if include_personal_data:
             d["wikimedia_username"] = self.wikimedia_username
             d["show_publicly"] = bool(self.show_publicly)
+            # Local import: services.user imports this module.
+            from eventyay.base.services.user import (
+                account_fullname_for_video_user,
+                account_profile_revision_for_video_user,
+            )
+
+            d["account_name"] = account_fullname_for_video_user(self)
+            revision = account_profile_revision_for_video_user(self)
+            if revision is not None:
+                d["profile_revision"] = revision
         return d
 
     @property
@@ -1536,6 +1566,16 @@ class ShortToken(models.Model):
         max_length=150,
     )
     long_token = models.TextField()
+    kiosk_token_id = models.CharField(max_length=200, null=True, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["event", "kiosk_token_id"],
+                name="shorttoken_event_kiosk_uid",
+            ),
+        ]
+
 
 # Staff session models (from ticketing)
 class StaffSession(models.Model):

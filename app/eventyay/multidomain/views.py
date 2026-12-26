@@ -25,18 +25,22 @@ from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 
 from eventyay.agenda.views.utils import build_public_schedule_exporters, escape_json_for_script
+from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
+from eventyay.common.templatetags.event_tags import short_user_label
 from eventyay.base.models import Event
 from eventyay.base.models.room import AnonymousInvite
+from eventyay.base.services.announcement import is_announcements_enabled
 from eventyay.base.services.event import get_event_timezone_name
 from eventyay.base.services.video_theme import build_video_theme_for_event, public_video_header_context
 from eventyay.base.settings import get_video_provider_visibility
+from eventyay.common.branding import get_platform_branding_for_request
 from eventyay.common.gzip import gzip_if_accepted
 from eventyay.common.language import get_ui_language_options
 from eventyay.common.templatetags.vite import fetch_vite_html, VIDEO_DIST_DIR, VIDEO_DEV_SERVER
 from eventyay.consts import SizeKey
 from eventyay.base.meetup import is_meetup_event
 from eventyay.eventyay_common.permissions import get_cached_event_dashboard_access
-from eventyay.eventyay_common.utils import EventCreatedFor
+from eventyay.eventyay_common.utils import EventCreatedFor, encode_email
 from eventyay.eventyay_common.video.traits_sync import check_has_active_staff_session
 
 logger = logging.getLogger(__name__)
@@ -189,6 +193,8 @@ class VideoSPAView(View):
             has_interpretation = any('interpretation' in p for p in plugins)
             interpretation_url = safe_reverse('plugins:interpretation:dashboard', organizer=event.organizer.slug, event=event.slug) if has_interpretation else None
 
+            platform_branding = get_platform_branding_for_request(request)
+
             injected = {
                 'isOrganizerArea': self.is_organizer,
                 'hasOrganiserPermissions': can_manage,
@@ -224,8 +230,8 @@ class VideoSPAView(View):
                     'chat_rooms': False,
                     'kiosks': False,
                     'direct_messaging': False,
-                    'announcements': False,
                     **(cfg.get('live_features') or {}),
+                    'announcements': is_announcements_enabled(event),
                 },
                 'externalAuthUrl': getattr(event, 'external_auth_url', None),
                 'locale': event.locale,
@@ -255,8 +261,16 @@ class VideoSPAView(View):
                 # Extra values expected by config.js/theme
                 'eventUrl': str(event.urls.base),
                 'dashboardUrl': safe_reverse('eventyay_common:dashboard') or '/common/',
+                'platformName': platform_branding['name'],
+                'platformNames': platform_branding['names'],
+                'platformDefaultLocale': (getattr(settings, 'LANGUAGE_CODE', 'en') or 'en').lower(),
+                'platformIconUrl': platform_branding['icon_url'],
                 'isAuthenticated': bool(request.user.is_authenticated),
                 'showPublicly': bool(request.user.is_authenticated and request.user.show_publicly),
+                'accountName': (request.user.fullname or '') if request.user.is_authenticated else '',
+                'accountLabel': short_user_label(request.user) if request.user.is_authenticated else '',
+                'accountToken': encode_email(request.user.email) if request.user.is_authenticated and request.user.email else '',
+                'profileMenuLinks': profile_dropdown_plugin_links(request),
                 'isStaff': bool(request.user.is_authenticated and (request.user.is_staff or request.user.is_superuser)),
                 'hasStaffSession': check_has_active_staff_session(request.user, request.session.session_key),
                 'eventSlug': event.slug,

@@ -73,13 +73,17 @@
   {% endif %}
   {% include "orga/includes/submission_answers.html" with answers=speaker.answers %}
   {% if speaker.other_submissions %}
+    {% translate 'Other proposals' as default_submissions_label %}
     <div class="submission-detail">
-      <strong class="submission-detail-label">{% translate 'Other proposals' %}</strong>
+      <strong class="submission-detail-label">{{ submissions_label|default:default_submissions_label }}</strong>
       <ul class="submission-detail-value speaker-other-submissions">
         {% for other in speaker.other_submissions %}
           <li>
             <a href="{{ other.viewer_url }}">{{ other.title }}</a>
             {% include "cfp/event/fragment_state.html" with state=other.state as_badge=True %}
+            {% if other.pending_state %}
+              <span class="text-muted">({% translate 'pending' %} {% include "cfp/event/fragment_state.html" with state=other.pending_state as_badge=True %})</span>
+            {% endif %}
           </li>
         {% endfor %}
       </ul>

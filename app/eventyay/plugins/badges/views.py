@@ -499,12 +499,11 @@ class OrderPrintDo(BadgePluginEnabledMixin, EventPermissionRequiredMixin, AsyncA
             qs = order.positions.filter(pk=request.GET.get('position'))
             positions = [p.pk for p in qs]
             if len(positions) < 5:
-                cf.filename = (
-                    f'badges_{self.request.event.slug}_{order.code}_{"_".join(str(p.positionid) for p in qs)}.pdf'
-                )
+                suffix = '_'.join(str(p.positionid) for p in qs)
+                cf.filename = f'badges-v2-{self.request.event.pk}_{order.pk}_{order.code}_{suffix}.pdf'
         else:
             positions = [p.pk for p in order.positions.all()]
-            cf.filename = f'badges_{self.request.event.slug}_{order.code}.pdf'
+            cf.filename = f'badges-v2-{self.request.event.pk}_{order.pk}_{order.code}.pdf'
         cf.save()
         return self.do(
             self.request.event.pk,

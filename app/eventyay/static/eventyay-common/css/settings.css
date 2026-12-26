@@ -614,3 +614,55 @@ body.cropper-open .modal-backdrop {
 #talks-api-base {
     overflow-wrap: anywhere;
 }
+
+.team-token-dialog {
+    width: 540px;
+    max-width: 92vw;
+}
+
+.team-token-dialog .pretix-confirm-dialog__content {
+    min-width: 0;
+}
+
+.team-token-dialog__field {
+    margin-bottom: 12px;
+}
+
+.team-token-dialog__name {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.team-token-dialog__secret-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.team-token-dialog__secret {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: block;
+    padding: 6px 8px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-all;
+    user-select: all;
+}
+
+.team-token-dialog__copy {
+    flex: 0 0 auto;
+}
+
+.team-permissions-panel .team-heading-main {
+    min-width: 0;
+    flex: 1 1 260px;
+}
+
+.team-permissions-panel .team-heading-main .panel-title,
+.team-members-form td:first-child,
+.team-token-form td:first-child {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
