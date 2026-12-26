@@ -379,6 +379,10 @@
 .meetup-location-address p {
     margin-bottom: 0;
 }
+/* Compound selector so this wins over .venue-map-actions (venue-map.css loads later). */
+.venue-map-actions.meetup-location-actions {
+    margin-top: 0.75rem;
+}
 /* Size comes from the shared .geo-map-frame box (common/css/_geo_map.css). */
 .meetup-location-map {
     margin-top: 0.75rem;

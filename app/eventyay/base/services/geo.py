@@ -1,6 +1,8 @@
 import hashlib
 import logging
 import math
+from collections.abc import Mapping
+from urllib.parse import quote, urlencode
 
 import requests
 from django.conf import settings as django_settings
@@ -14,6 +16,12 @@ from eventyay.common.utils.language import localize_event_text
 logger = logging.getLogger(__name__)
 
 NULL_ISLAND_EPSILON = 1e-6
+
+# Cross-platform Google Maps URLs (https://developers.google.com/maps/documentation/urls/get-started).
+# They need no API key, accept either "lat,lon" or free text, and open the
+# native maps app on mobile devices.
+EXTERNAL_MAP_SEARCH_URL = 'https://www.google.com/maps/search/'
+EXTERNAL_MAP_DIRECTIONS_URL = 'https://www.google.com/maps/dir/'
 
 
 def clean_address_query(address: str) -> str:
@@ -253,6 +261,76 @@ def resolve_venue_map_coordinates(venue, *, allow_remote_geocoding: bool = True)
         return None
 
     return _coordinates_from_geocode_results(results)
+
+
+def _format_coordinate(value: float) -> str:
+    # 6 decimals is ~0.1 m precision; strip trailing zeros for tidy URLs.
+    formatted = f'{value:.6f}'.rstrip('0').rstrip('.')
+    return '0' if formatted in ('', '-0') else formatted
+
+
+def _external_map_query(coordinates: Mapping | None = None, location=None) -> str | None:
+    """Return the query for external map URLs.
+
+    Valid *coordinates* (a mapping with ``lat``/``lon``, e.g. ``venue_map_location``)
+    are preferred. Otherwise the localized, cleaned *location* text is used.
+    Returns None when neither is usable.
+    """
+    if coordinates:
+        lat = coordinates.get('lat')
+        lon = coordinates.get('lon')
+        if is_valid_geo_coordinates(lat, lon):
+            lat_value, lon_value = clip_geo_coordinates(normalize_coordinate(lat), normalize_coordinate(lon))
+            return f'{_format_coordinate(lat_value)},{_format_coordinate(lon_value)}'
+    return get_localized_location(location)
+
+
+def _build_external_map_url(base_url: str, params: dict[str, str]) -> str:
+    # quote_via=quote encodes spaces as %20 (not '+'), which all map apps handle;
+    # ',' is kept literal so coordinates stay readable.
+    return f'{base_url}?{urlencode(params, quote_via=quote, safe=",")}'
+
+
+def build_open_in_map_url(coordinates: Mapping | None = None, location=None) -> str | None:
+    """Build an external "Open in map" URL for a venue.
+
+    Uses ``lat``/``lon`` from *coordinates* when valid, falling back to the
+    URL-encoded localized *location* string. Returns None if neither is usable.
+    """
+    query = _external_map_query(coordinates, location)
+    if not query:
+        return None
+    return _build_external_map_url(EXTERNAL_MAP_SEARCH_URL, {'api': '1', 'query': query})
+
+
+def build_directions_url(coordinates: Mapping | None = None, location=None) -> str | None:
+    """Build an external "Get directions" URL with the venue as destination.
+
+    The origin is left out so the map provider uses the visitor's current
+    location. Same coordinate/location fallback as :func:`build_open_in_map_url`.
+    """
+    destination = _external_map_query(coordinates, location)
+    if not destination:
+        return None
+    return _build_external_map_url(EXTERNAL_MAP_DIRECTIONS_URL, {'api': '1', 'destination': destination})
+
+
+def get_venue_external_map_urls(venue, coordinates: Mapping | None = None) -> dict[str, str] | None:
+    """Return ``{'open_in_map_url': ..., 'directions_url': ...}`` for an Event or SubEvent.
+
+    Pass already-resolved *coordinates* (e.g. ``venue_map_location`` from
+    :func:`resolve_venue_map_coordinates`) to avoid resolving them twice; the
+    venue's localized ``location`` is used as fallback. Returns None when the
+    venue has neither usable coordinates nor an address.
+    """
+    location = getattr(venue, 'location', None)
+    open_in_map_url = build_open_in_map_url(coordinates, location)
+    if not open_in_map_url:
+        return None
+    return {
+        'open_in_map_url': open_in_map_url,
+        'directions_url': build_directions_url(coordinates, location),
+    }
 
 
 def _geocode_with_opencage(query: str, api_key: str) -> list[dict]:

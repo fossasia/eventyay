@@ -26,6 +26,8 @@
         {% compress css %}
             <link rel="stylesheet" type="text/css" href="{% static 'pretixpresale/css/venue-map.css' %}" />
         {% endcompress %}
+        {# Not tied to venue_map_location: "Copy address" must work without coordinates. #}
+        <script type="module" src="{% static 'pretixpresale/js/ui/venue_copy_address.js' %}"></script>
     {% endif %}
     {% if venue_map_location %}
         {% compress css %}
@@ -428,12 +430,44 @@
                         </div>
                     </div>
                 {% endif %}
-                {% if ev.location %}
+                {% if ev.location or venue_map_links %}
                     <div class="venue-map-details{% if not venue_map_location %} venue-map-details-only{% endif %}">
-                        <h3 class="venue-map-heading">{% trans "Address" %}</h3>
-                        <p>{{ ev.location|event_localize|linebreaksbr }}</p>
-                        {% if not venue_map_location %}
-                            <p class="venue-map-unavailable">{% trans "Map location is currently unavailable for this address." %}</p>
+                        {% if ev.location %}
+                            <h3 class="venue-map-heading">{% trans "Address" %}</h3>
+                            <p>{{ ev.location|event_localize|linebreaksbr }}</p>
+                            {% if not venue_map_location %}
+                                <p class="venue-map-unavailable">{% trans "Map location is currently unavailable for this address." %}</p>
+                            {% endif %}
+                        {% endif %}
+                        {% if venue_map_links or venue_address_text %}
+                            <div class="venue-map-actions">
+                                {% if venue_map_links %}
+                                    <a class="btn btn-default venue-map-action" href="{{ venue_map_links.open_in_map_url }}"
+                                       target="_blank" rel="noopener noreferrer"
+                                       {% if venue_address_text %}title="{{ venue_address_text }}"{% endif %}>
+                                        <i class="fa fa-map-marker" aria-hidden="true"></i>
+                                        {% trans 'Open in map' %}
+                                        <span class="sr-only">({% trans 'opens in a new tab' %})</span>
+                                    </a>
+                                    <a class="btn btn-primary venue-map-action" href="{{ venue_map_links.directions_url }}"
+                                       target="_blank" rel="noopener noreferrer">
+                                        <i class="fa fa-location-arrow" aria-hidden="true"></i>
+                                        {% trans 'Get directions' %}
+                                        <span class="sr-only">({% trans 'opens in a new tab' %})</span>
+                                    </a>
+                                {% endif %}
+                                {% if venue_address_text %}
+                                    <button type="button" class="btn btn-default venue-map-action venue-copy-address"
+                                            aria-controls="venue-copy-address-status"
+                                            data-address="{{ venue_address_text }}"
+                                            data-copied-text="{% trans 'Address copied' %}"
+                                            data-failed-text="{% trans 'Could not copy the address' %}">
+                                        <i class="fa fa-clipboard" aria-hidden="true"></i>
+                                        <span class="venue-copy-address-label">{% trans 'Copy address' %}</span>
+                                    </button>
+                                    <span id="venue-copy-address-status" class="venue-copy-address-status sr-only" role="status" aria-live="polite"></span>
+                                {% endif %}
+                            </div>
                         {% endif %}
                     </div>
                 {% endif %}

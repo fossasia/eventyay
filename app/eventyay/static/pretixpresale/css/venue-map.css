@@ -43,6 +43,54 @@
     color: #666;
 }
 
+/* Venue action buttons (Open in map / Get directions / Copy address).
+   Only the buttons are styled here; the map box size stays with .geo-map-frame. */
+.venue-map-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 10px;
+    margin-top: 16px;
+}
+
+.venue-map-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 40px;
+    /* Bootstrap's .btn uses nowrap; allow long translations to wrap instead of overflowing. */
+    white-space: normal;
+    text-align: center;
+    line-height: 1.3;
+}
+
+.venue-map-action .fa {
+    flex-shrink: 0;
+}
+
+.venue-copy-address.is-copied {
+    border-color: #3c763d;
+    color: #3c763d;
+}
+
+.venue-copy-address.is-copy-failed {
+    border-color: #a94442;
+    color: #a94442;
+}
+
+/* Same breakpoint as .geo-map-frame in common/css/_geo_map.css. */
+@media (max-width: 767px) {
+    .venue-map-actions {
+        flex-direction: column;
+    }
+
+    .venue-map-action {
+        width: 100%;
+        min-height: 44px; /* Comfortable touch target. */
+    }
+}
+
 .venue-map #venue {
     margin-top: 0;
     padding-bottom: 10px;

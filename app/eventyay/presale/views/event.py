@@ -65,7 +65,11 @@ from eventyay.base.models.product import (
     SubEventProduct,
     SubEventProductVariation,
 )
-from eventyay.base.services.geo import resolve_venue_map_coordinates
+from eventyay.base.services.geo import (
+    get_localized_location,
+    get_venue_external_map_urls,
+    resolve_venue_map_coordinates,
+)
 from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.common.views.helpers import login_redirect_with_next, redirect_or_json_redirect
 from eventyay.consts import GEO_ZOOM_DEFAULT
@@ -915,6 +919,13 @@ class EventIndex(EventViewMixin, EventListMixin, CartMixin, TemplateView):
         context['venue_map_location'] = resolve_venue_map_coordinates(
             context['ev'],
             allow_remote_geocoding=False,
+        )
+        # Single-line, localized address (e.g. for copy-to-clipboard / aria labels)
+        # and external "Open in map" / "Get directions" links (None if unavailable).
+        context['venue_address_text'] = get_localized_location(context['ev'].location)
+        context['venue_map_links'] = get_venue_external_map_urls(
+            context['ev'],
+            context['venue_map_location'],
         )
         # The organizer's saved zoom applies to the event and all its dates.
         saved_zoom = self.request.event.geo_zoom
