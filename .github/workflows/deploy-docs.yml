@@ -19,8 +19,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: "pages"
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('docs-pr-{0}', github.event.pull_request.number) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -33,7 +33,7 @@ jobs:
         ports:
           - 6379:6379
         options: >-
-          --health-cmd "redis-cli ping" --health-timeout "5s" --health-retries 5
+          --health-cmd "redis-cli ping" --health-interval 1s --health-timeout "5s" --health-retries 150
     steps:
       - name: Checkout
         uses: actions/checkout@v7
