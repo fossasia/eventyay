@@ -195,9 +195,12 @@ def test_read_only_token_reads_ticket_types(read_only_client, event):
         'checkinlists/',
         'revokedsecrets/',
         'cartpositions/',
+        'mail-templates/',
+        'access-codes/',
+        'speaker-information/',
     ],
 )
-def test_read_only_token_has_no_private_ticket_data(read_only_client, event, path):
+def test_read_only_token_has_no_private_event_data(read_only_client, event, path):
     response = read_only_client.get(event_url(event, path))
     assert response.status_code == 403
 
@@ -279,12 +282,6 @@ def test_read_only_token_cannot_change_program(read_only_client, event, program)
     assert str(room.name) == 'Room A'
 
 
-@pytest.mark.parametrize('path', ['mail-templates/', 'access-codes/', 'speaker-information/'])
-def test_read_only_token_has_no_private_talk_data(read_only_client, event, path):
-    response = read_only_client.get(event_url(event, path))
-    assert response.status_code == 403
-
-
 @override_settings(SITE_URL='http://testserver')
 def test_read_only_token_has_no_reviews_or_unpublished_answers(read_only_client, event, program):
     for path in ('reviews/', 'answers/'):
@@ -359,6 +356,19 @@ def user_client(client, user, event):
 
 
 @override_settings(SITE_URL='http://testserver')
+@pytest.mark.parametrize('expand', ['', 'speakers'])
+def test_blind_review_hides_submission_speakers(client, event, reviewers, proposal, review_phase, expand):
+    with scope(event=event):
+        review_phase.can_see_speaker_names = False
+        review_phase.save(update_fields=['can_see_speaker_names'])
+    client = user_client(client, reviewers[0], event)
+
+    response = client.get(event_url(event, 'submissions/'), {'fields': 'code,speakers', 'expand': expand})
+    assert response.status_code == 200, response.content
+    assert response.json()['results'] == [{'code': proposal.code, 'speakers': []}]
+
+
+@override_settings(SITE_URL='http://testserver')
 def test_reviewer_cannot_change_another_reviewers_review(client, event, reviewers, proposal, review_phase):
     alice, bob = reviewers
     with scope(event=event):
@@ -427,11 +437,14 @@ def test_reviewer_state_changes_follow_review_phase(client, event, reviewers, pr
 
 
 @override_settings(SITE_URL='http://testserver')
-@pytest.mark.parametrize(('tag_phase', 'can_create', 'can_change'), [
-    ('none', False, False),
-    ('use_tags', False, True),
-    ('create_tags', True, False),
-])
+@pytest.mark.parametrize(
+    ('tag_phase', 'can_create', 'can_change'),
+    [
+        ('none', False, False),
+        ('use_tags', False, True),
+        ('create_tags', True, False),
+    ],
+)
 def test_reviewer_tag_changes_follow_review_phase(
     client, event, reviewers, review_phase, tag_phase, can_create, can_change
 ):
