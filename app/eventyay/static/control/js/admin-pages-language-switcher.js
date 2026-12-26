@@ -31,6 +31,31 @@
         return field ? String(field.value || '').trim().length > 0 : false;
     }
 
+    function requestSubmitNoValidate(targetForm, onStay) {
+        if (typeof targetForm.requestSubmit !== 'function') {
+            targetForm.submit();
+            return;
+        }
+        const submitter = document.createElement('button');
+        submitter.type = 'submit';
+        submitter.hidden = true;
+        submitter.setAttribute('formnovalidate', '');
+        submitter.formNoValidate = true;
+        targetForm.appendChild(submitter);
+        const cleanup = () => {
+            submitter.remove();
+            if (typeof onStay === 'function') onStay();
+        };
+        targetForm.addEventListener('unsavedchanges:stay', cleanup, { once: true });
+        try {
+            targetForm.requestSubmit(submitter);
+        } catch (err) {
+            targetForm.removeEventListener('unsavedchanges:stay', cleanup);
+            cleanup();
+            throw err;
+        }
+    }
+
     function initSwitcher(switcher) {
         const form = switcher.closest('form');
         if (!form) return;
@@ -120,30 +145,34 @@
                 next.type = 'hidden'; next.name = 'next'; next.value = window.location.href;
                 form2.appendChild(next);
                 document.body.appendChild(form2);
-                if (typeof form2.requestSubmit === 'function') {
-                    form2.requestSubmit();
-                } else {
-                    form2.submit();
-                }
+                requestSubmitNoValidate(form2, () => {
+                    form2.remove();
+                });
             });
             pill.appendChild(removeBtn);
         });
 
+        let stagedInput = null;
         const addSelect = switcher.querySelector('.page-language-add');
         if (addSelect) {
             addSelect.addEventListener('change', () => {
                 const locale = String(addSelect.value || '').trim();
                 if (!locale) return;
+                if (stagedInput) {
+                    stagedInput.remove();
+                    stagedInput = null;
+                }
                 const input = document.createElement('input');
                 input.type = 'hidden';
                 input.name = localesFieldName;
                 input.value = locale;
                 switcher.appendChild(input);
-                if (typeof form.requestSubmit === 'function') {
-                    form.requestSubmit();
-                } else {
-                    form.submit();
-                }
+                stagedInput = input;
+                requestSubmitNoValidate(form, () => {
+                    if (stagedInput === input) stagedInput = null;
+                    input.remove();
+                    addSelect.value = '';
+                });
             });
         }
 

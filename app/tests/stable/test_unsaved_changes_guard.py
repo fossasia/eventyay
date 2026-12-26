@@ -1900,3 +1900,351 @@ assert.equal(mod.isDirty(previewForm), false, 'restoring the first preview snaps
         text=True,
     )
     assert result.returncode == 0, f'{result.stdout}\n{result.stderr}'
+
+
+def test_admin_pages_language_switcher_handlers_in_node():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to verify admin-pages-language-switcher.js behavior.'
+
+    node_script = r"""
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+
+const [unsavedPath, switcherPath] = process.argv.slice(1);
+
+const docListeners = {};
+const modalCalls = [];
+const confirmPrompts = [];
+const submitted = [];
+let nextModalResult = false;
+let nextWindowConfirm = true;
+
+class FakeEl {
+    constructor(tag, attrs = {}) {
+        this.tagName = tag.toUpperCase();
+        this.attrs = { ...attrs };
+        this.name = attrs.name || '';
+        this.id = attrs.id || '';
+        this.type = attrs.type || '';
+        this.value = attrs.value ?? '';
+        this.defaultValue = attrs.defaultValue ?? this.value;
+        this.style = {};
+        this.children = [];
+        this.parentElement = null;
+        this.form = null;
+        this.dataset = {};
+        this.hidden = false;
+        this.noValidate = false;
+        this.formNoValidate = Object.prototype.hasOwnProperty.call(attrs, 'formnovalidate');
+        this.valid = attrs.valid !== false;
+        this._listeners = {};
+        this._classes = new Set(attrs.class ? String(attrs.class).split(/\s+/).filter(Boolean) : []);
+        this.classList = {
+            toggle: (cls, force) => {
+                const add = force === undefined ? !this._classes.has(cls) : Boolean(force);
+                if (add) this._classes.add(cls);
+                else this._classes.delete(cls);
+            },
+            contains: (cls) => this._classes.has(cls),
+        };
+    }
+    get className() {
+        return Array.from(this._classes).join(' ');
+    }
+    set className(val) {
+        this._classes = new Set(String(val || '').split(/\s+/).filter(Boolean));
+    }
+    get elements() {
+        const out = [];
+        const walk = (node) => {
+            node.children.forEach((child) => {
+                if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(child.tagName)) out.push(child);
+                walk(child);
+            });
+        };
+        walk(this);
+        return out;
+    }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    getAttribute(k) { return this.hasAttribute(k) ? String(this.attrs[k]) : null; }
+    setAttribute(k, v) {
+        this.attrs[k] = String(v);
+        if (k === 'name') this.name = String(v);
+        if (k === 'type') this.type = String(v);
+        if (k === 'formnovalidate') this.formNoValidate = true;
+    }
+    removeAttribute(k) {
+        delete this.attrs[k];
+        if (k === 'hidden') this.hidden = false;
+    }
+    appendChild(child) {
+        child.parentElement = this;
+        const ownerForm = this.tagName === 'FORM' ? this : this.closest('form');
+        if (ownerForm) {
+            const setForm = (n) => {
+                n.form = ownerForm;
+                n.children.forEach(setForm);
+            };
+            setForm(child);
+        }
+        this.children.push(child);
+        return child;
+    }
+    remove() {
+        if (!this.parentElement) return;
+        this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
+        this.parentElement = null;
+        this.form = null;
+    }
+    cloneNode() {
+        return new FakeEl(this.tagName.toLowerCase(), { ...this.attrs, value: this.value });
+    }
+    addEventListener(t, fn) {
+        (this._listeners[t] = this._listeners[t] || []).push(fn);
+    }
+    removeEventListener(t, fn) {
+        this._listeners[t] = (this._listeners[t] || []).filter((f) => f !== fn);
+    }
+    dispatchEvent(evt) {
+        (this._listeners[evt.type] || []).slice().forEach((fn) => fn(evt));
+        return true;
+    }
+    closest(sel) {
+        let cur = this;
+        while (cur) {
+            if (sel === 'form' && cur.tagName === 'FORM') return cur;
+            if (sel.startsWith('.') && cur.classList.contains(sel.slice(1))) return cur;
+            if (sel.startsWith('[') && sel.endsWith(']') && cur.hasAttribute(sel.slice(1, -1))) return cur;
+            cur = cur.parentElement;
+        }
+        return null;
+    }
+    querySelectorAll(sel) {
+        const matches = [];
+        const match = (el) => {
+            if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
+            if (sel.startsWith('[') && sel.endsWith(']')) return el.hasAttribute(sel.slice(1, -1));
+            return false;
+        };
+        const walk = (node) => {
+            node.children.forEach((child) => {
+                if (match(child)) matches.push(child);
+                walk(child);
+            });
+        };
+        walk(this);
+        return matches;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    checkValidity() {
+        return this.elements.every((el) => el.valid !== false);
+    }
+}
+
+const bodyEl = new FakeEl('body');
+
+const dispatch = (type, payload) => {
+    const evt = {
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() {},
+        ...payload,
+    };
+    const handlers = (docListeners[type] || []).slice().sort((a, b) => Number(b.cap) - Number(a.cap));
+    handlers.forEach((entry) => entry.fn(evt));
+    return evt;
+};
+
+const attachFormSubmit = (form) => {
+    form.requestSubmit = (submitter = null) => {
+        const bypassValidation = Boolean(
+            form.noValidate || (submitter && (submitter.formNoValidate || submitter.hasAttribute('formnovalidate')))
+        );
+        if (!bypassValidation && !form.checkValidity()) {
+            return;
+        }
+        const evt = dispatch('submit', { target: form, submitter });
+        if (!evt.defaultPrevented) {
+            submitted.push({
+                action: form.action || form.getAttribute('action') || '',
+                submitterNoValidate: bypassValidation,
+                fields: form.elements
+                    .filter((el) => el.name)
+                    .map((el) => [el.name, el.value]),
+            });
+        }
+    };
+    form.submit = () => {
+        submitted.push({
+            action: form.action || form.getAttribute('action') || '',
+            submitterNoValidate: true,
+            fields: form.elements.filter((el) => el.name).map((el) => [el.name, el.value]),
+        });
+    };
+};
+
+const settingsForm = new FakeEl('form', { method: 'post', id: 'pages-form', action: '/control/admin/pages/' });
+settingsForm.action = '/control/admin/pages/';
+attachFormSubmit(settingsForm);
+
+const csrfInput = new FakeEl('input', { type: 'hidden', name: 'csrfmiddlewaretoken', value: 'tok123' });
+const invalidField = new FakeEl('input', { type: 'text', name: 'required_title', value: '', valid: false });
+const saveBtn = new FakeEl('button', { type: 'submit', id: 'save-btn' });
+const switcher = new FakeEl('div', {
+    class: 'page-language-switcher',
+    'data-page-language-switcher': '',
+    'data-remove-url': '/control/admin/pages/locale/remove/',
+});
+
+const makePill = (locale, labelText) => {
+    const pill = new FakeEl('button', { type: 'button', class: 'page-language-pill', 'data-locale': locale });
+    const label = new FakeEl('span', { class: 'page-language-pill-name' });
+    label.textContent = labelText;
+    pill.appendChild(label);
+    return pill;
+};
+const pillsWrap = new FakeEl('div', { class: 'page-language-pills' });
+const pillEn = makePill('en', 'English');
+const pillFr = makePill('fr', 'French');
+pillsWrap.appendChild(pillEn);
+pillsWrap.appendChild(pillFr);
+
+const addSelect = new FakeEl('select', { class: 'page-language-add' });
+switcher.appendChild(pillsWrap);
+switcher.appendChild(addSelect);
+settingsForm.appendChild(csrfInput);
+settingsForm.appendChild(switcher);
+settingsForm.appendChild(invalidField);
+settingsForm.appendChild(saveBtn);
+
+const otherForm = new FakeEl('form', { method: 'post', id: 'other-form' });
+attachFormSubmit(otherForm);
+const otherInput = new FakeEl('input', { type: 'text', name: 'other_name', defaultValue: 'A', value: 'A' });
+otherForm.appendChild(otherInput);
+
+bodyEl.appendChild(settingsForm);
+bodyEl.appendChild(otherForm);
+
+globalThis.window = {
+    location: new URL('http://testserver/control/admin/pages/'),
+    addEventListener() {},
+    confirm(msg) {
+        confirmPrompts.push(msg);
+        return nextWindowConfirm;
+    },
+    setTimeout,
+    clearTimeout,
+    showConfirmDialog(opts) {
+        modalCalls.push(opts);
+        return Promise.resolve(nextModalResult);
+    },
+};
+globalThis.document = {
+    readyState: 'complete',
+    body: bodyEl,
+    createElement(tag) {
+        const el = new FakeEl(tag);
+        if (el.tagName === 'FORM') attachFormSubmit(el);
+        return el;
+    },
+    addEventListener(t, fn, cap) {
+        docListeners[t] = docListeners[t] || [];
+        docListeners[t].push({ fn, cap: Boolean(cap) });
+    },
+    querySelector(sel) {
+        if (sel === '[name=csrfmiddlewaretoken]') return csrfInput;
+        return null;
+    },
+    querySelectorAll(sel) {
+        if (sel === 'form') return bodyEl.children.filter((c) => c.tagName === 'FORM');
+        if (sel === '[data-page-language-switcher]') return [switcher];
+        return [];
+    },
+    getElementById: () => null,
+};
+globalThis.CustomEvent = class {
+    constructor(type) { this.type = type; }
+};
+
+const mod = await import(pathToFileURL(unsavedPath).href);
+await new Promise((resolve) => setTimeout(resolve, 0));
+vm.runInThisContext(fs.readFileSync(switcherPath, 'utf8'), { filename: switcherPath });
+
+// Ordinary save stays blocked by invalidField constraint validation.
+settingsForm.requestSubmit(saveBtn);
+assert.equal(submitted.length, 0, 'ordinary save must still respect browser validation');
+
+// (a) Adding a language while invalidField is invalid bypasses validation and submits page_locales.
+addSelect.value = 'de';
+addSelect.dispatchEvent({ type: 'change', target: addSelect });
+assert.equal(submitted.length, 1, 'adding language submits even when another field is invalid');
+assert.equal(submitted[0].submitterNoValidate, true);
+assert.deepEqual(submitted[0].fields.find(([k]) => k === 'page_locales'), ['page_locales', 'de']);
+assert.equal(settingsForm.noValidate, false, 'form.noValidate must remain false for ordinary saves');
+
+// Ordinary save is still blocked after adding a language.
+settingsForm.requestSubmit(saveBtn);
+assert.equal(submitted.length, 1, 'ordinary save still fails validation after language add action');
+
+// (a2) Adding a language while another form is dirty prompts and cancelling removes staged input.
+otherInput.value = 'B';
+dispatch('input', { target: otherInput, isTrusted: true });
+assert.equal(mod.isDirty(otherForm), true);
+nextModalResult = false;
+addSelect.value = 'es';
+addSelect.dispatchEvent({ type: 'change', target: addSelect });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(modalCalls.length, 1, 'guard prompts when adding language with another dirty form');
+assert.equal(submitted.length, 1, 'cancelling confirmation blocks language add submission');
+assert.equal(
+    settingsForm.elements.some((el) => el.name === 'page_locales'),
+    false,
+    'cancelling confirmation removes staged hidden page_locales input',
+);
+assert.equal(
+    settingsForm.elements.some((el) => el.hasAttribute('formnovalidate')),
+    false,
+    'cancelling confirmation removes temporary formnovalidate submitter',
+);
+assert.equal(addSelect.value, '', 'cancelling confirmation resets add-language select');
+
+// (b) Removing a language while another form is dirty prompts and cancelling leaves no hidden input.
+const frRemoveBtn = pillFr.querySelector('.page-language-pill-remove');
+assert.ok(frRemoveBtn, 'remove button rendered on language pill');
+frRemoveBtn.dispatchEvent({ type: 'click', target: frRemoveBtn, stopPropagation() {} });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(confirmPrompts.length, 1, 'language removal asks window.confirm first');
+assert.equal(modalCalls.length, 2, 'language removal triggers unsaved-changes guard when other form is dirty');
+assert.equal(submitted.length, 1, 'cancelling guard blocks remove POST');
+assert.equal(
+    bodyEl.children.some((el) => el.tagName === 'FORM' && el !== settingsForm && el !== otherForm),
+    false,
+    'cancelling remove leaves no dynamic remove form or hidden locale input in document.body',
+);
+
+// Confirming removal proceeds with locale=fr and validation bypassed.
+nextModalResult = true;
+frRemoveBtn.dispatchEvent({ type: 'click', target: frRemoveBtn, stopPropagation() {} });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(modalCalls.length, 3);
+assert.equal(submitted.length, 2);
+assert.equal(submitted[1].action, 'http://testserver/control/admin/pages/locale/remove/');
+assert.equal(submitted[1].submitterNoValidate, true);
+assert.deepEqual(submitted[1].fields.find(([k]) => k === 'locale'), ['locale', 'fr']);
+"""
+    result = subprocess.run(
+        [
+            node,
+            '--input-type=module',
+            '-e',
+            node_script,
+            str(REPO_APP_DIR / 'eventyay/static/common/js/unsavedChanges.js'),
+            str(REPO_APP_DIR / 'eventyay/static/control/js/admin-pages-language-switcher.js'),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, f'{result.stdout}\n{result.stderr}'
