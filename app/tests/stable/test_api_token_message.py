@@ -2,36 +2,17 @@ from types import SimpleNamespace
 
 import pytest
 from bs4 import BeautifulSoup
-from django.contrib.messages.storage.base import Message
-from django.contrib.messages.storage.cookie import MessageDecoder, MessageEncoder
 from django.test import override_settings
 from django.urls import reverse
-from django.utils.safestring import SafeData
 from django_scopes import scopes_disabled
 
 from eventyay.eventyay_common.utils import api_token_created_message
-
-
-def test_message_has_copy_button_with_full_secret():
-    msg = api_token_created_message(SimpleNamespace(token='abc123SECRET'))
-    assert isinstance(msg, SafeData)
-    assert '<code>abc123SECRET</code>' in msg
-    assert 'data-clipboard-text="abc123SECRET"' in msg
-    assert 'btn-copy-confirm' in msg
 
 
 def test_message_escapes_token():
     msg = api_token_created_message(SimpleNamespace(token='<b>x</b>'))
     assert '<b>x</b>' not in msg
     assert '&lt;b&gt;x&lt;/b&gt;' in msg
-
-
-def test_message_stays_safe_after_session_serialization():
-    msg = api_token_created_message(SimpleNamespace(token='abc123SECRET'))
-    encoded = MessageEncoder().encode(Message(25, msg))
-    decoded = MessageDecoder().decode(encoded)
-    assert isinstance(decoded.message, SafeData)
-    assert '<code>abc123SECRET</code>' in decoded.message
 
 
 @pytest.mark.django_db
@@ -62,3 +43,5 @@ def test_created_token_alert_shows_copy_button_after_redirect(organizer_client, 
     assert button is not None
     assert code.get_text() == token.token
     assert button['data-clipboard-text'] == code.get_text()
+    assert button['aria-label']
+    assert token.token not in organizer_client.get(url).content.decode()

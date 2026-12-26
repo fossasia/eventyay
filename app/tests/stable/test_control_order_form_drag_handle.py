@@ -67,16 +67,23 @@ def test_order_form_rows_use_rooms_and_stages_handle(organizer_client, event, qu
 @override_settings(SITE_URL='https://testserver')
 def test_both_sections_keep_their_order_after_reload(organizer_client, event, questions):
     customer, attendee = sortable_lists(organizer_client, event)
+    previous = row_ids(customer) + row_ids(attendee)
     customer_ids = row_ids(customer)[::-1]
     attendee_ids = row_ids(attendee)[::-1]
 
     response = organizer_client.post(
         control_url(event, 'control:event.products.questions.reorder'),
-        data={'ids': customer_ids + attendee_ids},
+        data={'previous': previous, 'ids': customer_ids + attendee_ids},
         content_type='application/json',
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 204
+    stale = organizer_client.post(
+        control_url(event, 'control:event.products.questions.reorder'),
+        data={'previous': previous, 'ids': previous},
+        content_type='application/json',
+    )
+    assert stale.status_code == 409
     customer, attendee = sortable_lists(organizer_client, event)
     assert row_ids(customer) == customer_ids
     assert row_ids(attendee) == attendee_ids

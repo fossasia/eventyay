@@ -1,11 +1,13 @@
 import logging
 import urllib
+from dataclasses import dataclass
 
 from allauth.account.models import EmailAddress
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import models, transaction
+from django.db.models import prefetch_related_objects
 from django.forms.models import BaseModelFormSet, inlineformset_factory
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
@@ -28,10 +30,14 @@ from eventyay.base.models import (
     SpeakerInvitation,
     SpeakerInvitationMailStates,
     SpeakerInvitationStates,
+    SpeakerProfile,
     Submission,
     SubmissionStates,
+    TalkQuestionVariant,
+    User,
 )
 from eventyay.base.models.mail import MailTemplateRoles
+from eventyay.cfp.flow import get_flow_field_texts
 from eventyay.cfp.forms.submissions import SubmissionInvitationForm
 from eventyay.cfp.views.event import LoggedInEventPageMixin
 from eventyay.cfp.views.wizard import proposal_limit_message
@@ -50,6 +56,85 @@ from eventyay.talk_rules.person import can_view_information
 
 logger = logging.getLogger(__name__)
 
+CHOICE_VARIANTS = (TalkQuestionVariant.CHOICES, TalkQuestionVariant.MULTIPLE, TalkQuestionVariant.SELECT)
+
+
+@dataclass(frozen=True)
+class ProfileOverviewField:
+    """One configured speaker field as shown on the read-only overview."""
+
+    name: str
+    label: str
+    value: object
+    is_public: bool
+    is_answer: bool = False
+
+
+def follow_up_applies(question, fields: dict) -> bool:
+    """Check the saved parent answers before showing an empty follow-up."""
+    parent = fields.get(f'question_{question.dependency_question_id}')
+    if not parent or not parent.answer:
+        return False
+    if parent.question.dependency_question_id and not follow_up_applies(parent.question, fields):
+        return False
+    values = question.dependency_values
+    if parent.question.variant == TalkQuestionVariant.BOOLEAN:
+        return str(parent.answer.boolean_answer) in values
+    if parent.question.variant in CHOICE_VARIANTS:
+        return any(str(option.pk) in values for option in parent.answer.options.all())
+    return parent.answer.answer in values
+
+
+def get_profile_overview_fields(form: SpeakerProfileForm, locale: str) -> list[ProfileOverviewField]:
+    """Collect the saved values behind the profile form.
+
+    Going through the form keeps the organiser's field selection, order and
+    labels identical on the overview and the edit page.
+    """
+    profile = form.instance
+    cfp = form.event.cfp
+    values = {
+        'avatar': profile.preview_photo_url('default'),
+        'availabilities': profile.availabilities.order_by('start'),
+        'social_links': profile.social_links.all(),
+    }
+    question_fields = [field for name, field in form.fields.items() if name.startswith('question_')]
+    prefetch_related_objects([field.answer for field in question_fields if field.answer], 'options')
+    overview_fields = []
+    for name, field in form.fields.items():
+        label = field.label
+        is_answer = name.startswith('question_')
+        if is_answer:
+            # Reuse the loaded event, date and time answers read its timezone.
+            field.question.event = form.event
+            value = field.answer
+            if value:
+                # Reuse the loaded question instead of querying it again for every answer.
+                value.question = field.question
+                value = value if value.is_answered else None
+            if (
+                not value
+                and field.question.dependency_question_id
+                and not follow_up_applies(field.question, form.fields)
+            ):
+                # The edit page hides follow-up questions that do not apply to the speaker.
+                continue
+            if value and field.question.variant in CHOICE_VARIANTS:
+                # The answer text is a copy from when it was saved, the options carry the current labels.
+                value = value.answer_string
+                is_answer = False
+            is_public = field.question.is_public
+        else:
+            if name == 'social_links':
+                label = get_flow_field_texts(form.event, name, locale).label
+            value = values[name] if name in values else form.get_initial_for_field(field, name)
+            is_public = cfp.is_field_public(name)
+            if name in ('avatar_source', 'avatar_license'):
+                # The attribution is only published next to a public photo.
+                is_public = is_public and cfp.public_avatar
+        overview_fields.append(ProfileOverviewField(name, label, value, is_public, is_answer))
+    return overview_fields
+
 
 class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView):
     template_name = 'cfp/event/user_profile.html'
@@ -59,6 +144,10 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
 
     def social_links_should_bind_post(self):
         return is_form_bound(self.request, 'profile')
+
+    @cached_property
+    def editing(self) -> bool:
+        return self.request.method == 'POST' or self.request.GET.get('edit') == '1'
 
     @context
     @cached_property
@@ -74,16 +163,14 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
         return SpeakerProfileForm(
             user=self.request.user,
             event=self.request.event,
-            read_only=False,
+            read_only=not self.editing,
             with_email=False,
-            allow_save_as_default=True,
+            allow_save_as_default=self.editing,
             field_configuration=field_configuration,
             data=self.request.POST if bind else None,
             files=self.request.FILES if bind else None,
         )
 
-    @context
-    @context
     @cached_property
     def questions_form(self):
         bind = is_form_bound(self.request, 'questions')
@@ -101,8 +188,19 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context.update(self.get_social_links_context())
+        profile = self.profile_form.instance
+        context['editing'] = self.editing and not profile.removed_at
+        context['profile_title'] = _('Edit your speaker profile') if context['editing'] else _('Your Speaker Profile')
+        if context['editing']:
+            context.update(self.get_social_links_context())
+        elif not profile.removed_at:
+            context['profile_fields'] = get_profile_overview_fields(self.profile_form, self.request.LANGUAGE_CODE)
         return context
+
+    def get(self, request, *args, **kwargs):
+        if self.editing and self.profile_form.instance.removed_at:
+            return redirect(request.event.urls.user)
+        return super().get(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
         if is_form_bound(request, 'profile'):
@@ -133,8 +231,26 @@ class ProfileView(SpeakerSocialLinksMixin, LoggedInEventPageMixin, TemplateView)
                     organizer=self.request.event.organizer.slug,
                     event=self.request.event.slug,
                 )
-        elif self.questions_form.is_bound and self.questions_form.is_valid():
-            self.questions_form.save()
+        elif self.questions_form.is_bound:
+            with scope(event=self.request.event), transaction.atomic():
+                # Lock User before SpeakerProfile (same order as delete_event_profile and add_speaker).
+                User.objects.select_for_update().filter(pk=request.user.pk).first()
+                profile = (
+                    SpeakerProfile.objects.select_for_update()
+                    .filter(event=self.request.event, user=request.user)
+                    .order_by('-pk')
+                    .first()
+                )
+                if profile and profile.removed_at:
+                    messages.error(self.request, _('Your speaker profile was removed and can no longer be edited.'))
+                    return redirect(
+                        'cfp:event.user.view',
+                        organizer=self.request.event.organizer.slug,
+                        event=self.request.event.slug,
+                    )
+                if not self.questions_form.is_valid():
+                    return super().get(request, *args, **kwargs)
+                self.questions_form.save()
             if self.questions_form.has_changed():
                 self.request.event.cache.set('rebuild_schedule_export', True, None)
         else:
@@ -785,6 +901,8 @@ class SubmissionInviteAcceptView(LoggedInEventPageMixin, DetailView):
             return redirect(self.request.event.urls.user)
 
         with scope(event=self.request.event), transaction.atomic():
+            # Lock User before Submission (same order as delete_event_profile and add_speaker).
+            User.objects.select_for_update().filter(pk=self.request.user.pk).first()
             locked_submission = type(submission).all_objects.select_for_update().get(pk=submission.pk)
             token = kwargs.get('invitation') or self.kwargs.get('invitation')
             if token and not self.link_is_valid(locked_submission, token):
