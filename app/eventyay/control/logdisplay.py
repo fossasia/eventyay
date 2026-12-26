@@ -48,13 +48,31 @@ def _display_order_changed(event: Event, logentry: LogEntry, action_type: str):
     data = json.loads(logentry.data)
 
     text = _('The order has been changed:')
+    def _cached_product(pk):
+        cache = getattr(event, '_logdisplay_products', None)
+        if cache is None:
+            cache = {}
+            event._logdisplay_products = cache
+        if pk not in cache:
+            cache[pk] = str(event.products.get(pk=pk))
+        return cache[pk]
+
+    def _cached_variation(pk):
+        cache = getattr(event, '_logdisplay_variations', None)
+        if cache is None:
+            cache = {}
+            event._logdisplay_variations = cache
+        if pk not in cache:
+            cache[pk] = str(ProductVariation.objects.get(product__event=event, pk=pk))
+        return cache[pk]
+
     if action_type == 'eventyay.event.order.changed.product':
-        old_product = str(event.products.get(pk=data['old_product']))
+        old_product = _cached_product(data['old_product'])
         if data['old_variation']:
-            old_product += ' - ' + str(ProductVariation.objects.get(product__event=event, pk=data['old_variation']))
-        new_product = str(event.products.get(pk=data['new_product']))
+            old_product += ' - ' + _cached_variation(data['old_variation'])
+        new_product = _cached_product(data['new_product'])
         if data['new_variation']:
-            new_product += ' - ' + str(ProductVariation.objects.get(product__event=event, pk=data['new_variation']))
+            new_product += ' - ' + _cached_variation(data['new_variation'])
         return (
             text
             + ' '

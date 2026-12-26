@@ -1421,23 +1421,26 @@ def send_download_reminders(sender, **kwargs):
             datetime__lte=now() - timedelta(hours=2),
             first_date__gte=today,
         )
-        .only('pk', 'event_id', 'sales_channel')
+        .select_related('event')
+        .only('pk', 'event_id', 'sales_channel', 'datetime', 'event')
         .order_by('event_id')
     )
     event_id = None
     days = None
     event = None
+    channels = ()
 
     for o in qs:
         if o.event_id != event_id:
-            days = o.event.settings.get('mail_days_download_reminder', as_type=int)
             event = o.event
+            days = event.settings.get('mail_days_download_reminder', as_type=int)
+            channels = event.settings.mail_sales_channel_download_reminder
             event_id = o.event_id
 
         if days is None:
             continue
 
-        if o.sales_channel not in event.settings.mail_sales_channel_download_reminder:
+        if o.sales_channel not in channels:
             continue
 
         reminder_date = (o.first_date - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
