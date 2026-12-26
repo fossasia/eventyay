@@ -62,13 +62,19 @@ def get_polls(room, moderator=False, early_results=False, for_user=None, **kwarg
     ]
 
 
+ALLOWED_POLL_UPDATE_FIELDS = frozenset(
+    {"content", "poll_type", "state", "is_pinned", "visible", "options"}
+)
+
+
 @database_sync_to_async
 def update_poll(**kwargs):
     # TODO: do we want to block updates after close/archive?
     poll = Poll.objects.get(pk=kwargs["id"], room=kwargs["room"])
     options = kwargs.pop("options", None)
     for key, value in kwargs.items():
-        setattr(poll, key, value)
+        if key in ALLOWED_POLL_UPDATE_FIELDS:
+            setattr(poll, key, value)
     poll.save()
     if options:
         old_options = {
