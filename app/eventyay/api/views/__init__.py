@@ -22,6 +22,8 @@ class RichOrderingFilter(OrderingFilter):
                     else:
                         newo.append(ordering_part)
                 ordering = newo
+            if 'pk' not in ordering and '-pk' not in ordering and 'id' not in ordering and '-id' not in ordering:
+                ordering = list(ordering) + ['pk']
             return queryset.order_by(*ordering)
 
         return queryset
