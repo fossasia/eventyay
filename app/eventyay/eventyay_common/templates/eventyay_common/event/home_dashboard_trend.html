@@ -1,0 +1,40 @@
+{% load i18n %}
+<article class="td-analytics-card home-analytics-{{ chart_theme }}">
+  <div class="td-analytics-card-header"><h3 class="td-analytics-card-title">{{ title }}</h3></div>
+  <div class="td-analytics-chart-wrap">
+    <p class="td-ts-value">{{ chart.total }}</p>
+    <p class="home-chart-caption">{{ caption }}</p>
+    {% if chart.bars %}
+      <div class="home-daily-chart" aria-label="{{ unit }}">
+        <div class="home-chart-axis" aria-hidden="true"><span>{{ chart.axis_high }}</span><span>{{ chart.axis_low }}</span></div>
+        <svg viewBox="0 0 300 100" width="100%" height="120" preserveAspectRatio="none" role="img" aria-label="{{ title }}" class="home-chart-line">
+          <line x1="10" x2="290" y1="10" y2="10" stroke="#e5e7eb"/>
+          <line x1="10" x2="290" y1="50" y2="50" stroke="#e5e7eb"/>
+          <line x1="10" x2="290" y1="90" y2="90" stroke="#e5e7eb"/>
+          <line x1="10" x2="290" y1="{{ chart.zero_y }}" y2="{{ chart.zero_y }}" stroke="currentColor" stroke-opacity=".3"/>
+          {% for bar in chart.bars %}
+            {% if bar.zero %}
+              <circle cx="{{ bar.point_x }}" cy="{{ bar.point_y }}" r="1.5" fill="currentColor"><title>{{ bar.day|date:"SHORT_DATE_FORMAT" }}: {{ bar.value }}</title></circle>
+            {% else %}
+              <rect x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="{{ bar.height }}" fill="currentColor" rx="0.5"><title>{{ bar.day|date:"SHORT_DATE_FORMAT" }}: {{ bar.value }}</title></rect>
+            {% endif %}
+          {% endfor %}
+        </svg>
+      </div>
+      <div class="home-chart-dates text-muted"><span>{{ chart.first|date:"SHORT_DATE_FORMAT" }}</span>{% if chart.middle != chart.first and chart.middle != chart.last %}<span>{{ chart.middle|date:"SHORT_DATE_FORMAT" }}</span>{% endif %}<span>{{ chart.last|date:"SHORT_DATE_FORMAT" }}</span></div>
+      <p class="home-chart-caption">{% trans "Bars represent recorded values. Empty dates have no recorded values." %}</p>
+      <details>
+        <summary>{% trans "View recent daily values" %}</summary>
+        <table class="td-stats-table">
+          <thead><tr><th>{% trans "Date" %}</th><th class="td-st-count">{{ unit }}</th></tr></thead>
+          <tbody>
+            {% for day, value in chart.values %}<tr><th scope="row">{{ day|date:"SHORT_DATE_FORMAT" }}</th><td class="td-st-count">{{ value }}</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </details>
+    {% else %}
+      <p class="td-analytics-empty">{% trans "No recorded values in this period." %}</p>
+    {% endif %}
+  </div>
+  <a class="td-analytics-view-all" href="{{ detail_url }}">{% trans "View ticket analytics" %}</a>
+</article>

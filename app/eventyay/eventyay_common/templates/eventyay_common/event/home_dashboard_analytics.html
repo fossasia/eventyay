@@ -1,0 +1,78 @@
+{% load i18n %}
+<section class="td-section" aria-labelledby="home-analytics">
+  <div class="td-section-heading">
+    <h2 class="td-section-title" id="home-analytics"><i class="fa fa-bar-chart" aria-hidden="true"></i> {% trans "Analytics overview" %}</h2>
+    {% if home_dashboard.analytics %}
+    <form method="get" class="form-inline home-range-filter">
+      {% if subevent %}<input type="hidden" name="subevent" value="{{ subevent.pk }}">{% endif %}
+      <div class="btn-group" role="group" aria-label="{% trans 'Analytics date range' %}">
+        {% for value, label in home_dashboard.ranges %}
+          <button type="submit" name="range" value="{{ value }}" class="btn btn-default btn-xs{% if value == home_dashboard.period %} active{% endif %}" aria-pressed="{% if value == home_dashboard.period %}true{% else %}false{% endif %}">{{ label }}</button>
+        {% endfor %}
+      </div>
+    </form>
+    {% endif %}
+  </div>
+  {% if home_dashboard.analytics %}
+    <p class="text-muted">{% trans "Choose a date range to see recorded orders, paid order value and proposals. The overview cards are not affected by this date range." %}</p>
+    <div class="td-analytics-bottom-row home-analytics-grid">
+      {% if home_dashboard.orders_url %}
+        {% trans "Orders by day" as chart_title %}
+        {% trans "Total orders in selected range" as chart_caption %}
+        {% trans "Orders" as chart_unit %}
+        {% include 'eventyay_common/event/home_dashboard_trend.html' with chart=home_dashboard.analytics.orders_trend title=chart_title detail_url=home_dashboard.orders_url chart_theme="blue" caption=chart_caption unit=chart_unit %}
+        {% trans "Paid order value by day" as chart_title %}
+        {% trans "Total paid order value in selected range" as chart_caption %}
+        {% trans "Value" as chart_unit %}
+        {% include 'eventyay_common/event/home_dashboard_trend.html' with chart=home_dashboard.analytics.revenue_trend title=chart_title detail_url=home_dashboard.orders_url chart_theme="green" caption=chart_caption unit=chart_unit %}
+        <article class="td-analytics-card home-analytics-purple">
+          <div class="td-analytics-card-header"><h3 class="td-analytics-card-title">{% trans "Most ordered products" %}</h3></div>
+          <div class="td-analytics-table-wrap">
+            {% if home_dashboard.analytics.product_mix %}
+              <p class="home-chart-caption">{% trans "Ordered positions for up to five most ordered products." %}</p>
+              <div class="home-mix-chart">
+                <svg viewBox="0 0 100 100" role="img" aria-label="{% trans 'Ticket product distribution' %}">
+                  <circle cx="50" cy="50" r="36" stroke="#e5e7eb" stroke-width="16" fill="none"/>
+                  {% for item in home_dashboard.analytics.product_mix %}
+                    <circle cx="50" cy="50" r="36" pathLength="100" stroke="{{ item.color }}" stroke-width="16" fill="none" stroke-dasharray="{{ item.arc }}" stroke-dashoffset="{{ item.offset }}" transform="rotate(-90 50 50)"/>
+                  {% endfor %}
+                  <text x="50" y="54" text-anchor="middle" font-size="18" font-weight="600" fill="currentColor">{{ home_dashboard.analytics.product_mix_total }}</text>
+                  <text x="50" y="66" text-anchor="middle" font-size="8" fill="currentColor">{% trans "positions" %}</text>
+                </svg>
+                <ul class="home-chart-legend">
+                  {% for item in home_dashboard.analytics.product_mix %}
+                    <li><svg viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2" fill="{{ item.color }}"/></svg><span>{{ item.label }}</span><strong>{{ item.value }} <span class="text-muted">({{ item.share }})</span></strong></li>
+                  {% endfor %}
+                </ul>
+              </div>
+            {% else %}<p class="td-analytics-empty">{% trans "No products ordered in this period." %}</p>{% endif %}
+          </div>
+          <a class="td-analytics-view-all" href="{{ home_dashboard.orders_url }}">{% trans "View ticket analytics" %}</a>
+        </article>
+      {% endif %}
+      {% if home_dashboard.talk_analytics_url and home_dashboard.analytics.distribution_total != None %}
+        <article class="td-analytics-card home-analytics-orange">
+          <div class="td-analytics-card-header"><h3 class="td-analytics-card-title">{% trans "Session proposal status" %}</h3></div>
+          <div class="td-analytics-table-wrap">
+            {% if home_dashboard.analytics.distribution %}
+              <p class="td-ts-value">{{ home_dashboard.analytics.distribution_total }} <small>{% trans "proposals" %}</small></p>
+              <p class="home-chart-caption">{% trans "Current status of proposals submitted in this date range." %}</p>
+              <ul class="home-chart-legend home-proposal-chart">
+                {% for item in home_dashboard.analytics.distribution %}
+                  <li>
+                    <svg viewBox="0 0 10 10" aria-hidden="true"><rect width="10" height="10" rx="2" fill="{{ item.color }}"/></svg>
+                    <span>{{ item.label|capfirst }}</span><strong>{{ item.value }} <span class="text-muted">({{ item.share }})</span></strong>
+                    <svg class="home-proposal-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="100" height="6" rx="1" fill="#e5e7eb"/><rect width="{{ item.bar_width }}" height="6" rx="1" fill="{{ item.color }}"/></svg>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% else %}<p class="td-analytics-empty">{% trans "No proposals in this period." %}</p>{% endif %}
+          </div>
+          <a class="td-analytics-view-all" href="{{ home_dashboard.talk_analytics_url }}">{% trans "View talk analytics" %}</a>
+        </article>
+      {% endif %}
+    </div>
+  {% else %}
+    <p class="text-muted">{% trans "No analytics available for your permissions." %}</p>
+  {% endif %}
+</section>

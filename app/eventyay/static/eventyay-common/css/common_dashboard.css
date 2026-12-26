@@ -977,6 +977,37 @@ body:has(.td-dashboard) #page-content {
     overflow-wrap: anywhere;
   }
 
+  /* The Home lifecycle needs readable status text even on touch screens.
+     The Talks timeline keeps its existing compact icon-only mobile layout. */
+  .home-dashboard-workflow .dashboard-timeline {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: 16px
+  }
+  .home-dashboard-workflow .timeline-step::after {
+    display: none
+  }
+  .home-dashboard-workflow .timeline-step-label,
+  .home-dashboard-workflow .timeline-step-summary {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center
+  }
+  .home-dashboard-workflow .timeline-step-icon {
+    margin-bottom: 8px
+  }
+  .home-dashboard-header .label {
+    display: inline-block;
+    white-space: normal;
+    line-height: 1.4
+  }
+
 }
 .td-kpi-grid .td-kpi-link {
   font-weight: 700;
@@ -3853,4 +3884,662 @@ h4.od-subchart {
   .od-activity-when {
     margin-left: 44px
   }
+}
+
+/* Event Home is a compact overview rather than a module-specific dashboard.
+   Reuse the shared cards, typography, colors and controls with Home-only density. */
+body:has(.home-event-dashboard) #page-content {
+  padding-inline: 24px;
+}
+.home-event-dashboard .modern-dashboard {
+  gap: 8px;
+  padding-bottom: 8px;
+}
+.home-event-dashboard .td-dashboard {
+  --td-card-padding: 12px;
+  --td-card-gap: 10px;
+  --td-card-header-height: 34px;
+  --td-kpi-min-height: 96px;
+  --td-action-min-height: 100px;
+  padding: 0 0 12px;
+}
+.home-event-dashboard .home-dashboard-meta {
+  padding: 0;
+}
+.home-event-dashboard .home-dashboard-header,
+.home-event-dashboard .home-public-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.home-event-dashboard .home-dashboard-header {
+  justify-content: space-between;
+  font-size: 12px;
+}
+.home-event-dashboard .home-public-url {
+  flex: 1 1 260px;
+  justify-content: flex-end;
+}
+.home-event-dashboard .home-public-url input {
+  flex: 1 1 180px;
+  min-width: 0;
+  max-width: 320px;
+  height: 28px;
+  padding: 3px 6px;
+  font-size: 12px;
+  background: #f8fafc;
+}
+.home-event-dashboard .home-public-url button {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.home-event-dashboard .home-dashboard-header.td-quick-section {
+  padding: 8px 12px;
+  margin-bottom: 10px;
+}
+.home-event-dashboard .home-dashboard-workflow.td-section {
+  margin-bottom: 0;
+}
+.home-event-dashboard .timeline-step-icon {
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+.home-event-dashboard .timeline-step::after {
+  top: 16px;
+}
+.home-event-dashboard .timeline-step-label {
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+.home-event-dashboard .timeline-step-summary {
+  font-size: 11px;
+}
+/* Restore the shared Talks outer section and header panel, with compact
+   inset spacing for the Home overview. The nested colored cards stay intact. */
+.home-event-dashboard .td-section {
+  padding: 12px;
+  margin-bottom: 12px;
+}
+.home-event-dashboard .td-section-heading {
+  margin: -12px -12px 10px;
+  padding: 8px 12px;
+  gap: 8px;
+}
+.home-event-dashboard .td-section-title {
+  font-size: 18px;
+  gap: 6px;
+}
+.home-event-dashboard .td-section-title .fa {
+  width: 26px;
+  height: 26px;
+  font-size: 13px;
+  background: var(--td-blue-soft);
+}
+/* Use the Talks attention layout and four stacked card tracks. Cap the
+   desktop width rather than stretching a sparse row across the section. */
+.home-event-dashboard .home-action-grid {
+  --td-action-min-height: 168px;
+  --td-card-padding: 14px;
+  flex: 1 1 auto;
+  width: 100%;
+  grid-auto-flow: row;
+  grid-auto-columns: unset;
+  grid-template-columns: repeat(auto-fill,minmax(min(100%,220px),240px));
+  justify-content: start;
+}
+.home-event-dashboard .td-action-card.td-action-danger {
+  background: linear-gradient(135deg,var(--td-red-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-action-card.td-action-warning {
+  background: linear-gradient(135deg,var(--td-orange-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-action-card.td-action-caution {
+  background: linear-gradient(135deg,var(--td-yellow-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-action-card.td-action-info {
+  background: linear-gradient(135deg,var(--td-blue-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-kpi-top {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.home-event-dashboard .td-kpi-label {
+  font-size: 14px;
+  color: var(--td-text);
+}
+.home-event-dashboard .td-kpi-card {
+  gap: 6px;
+  box-shadow: var(--td-shadow);
+}
+.home-event-dashboard .td-kpi-grid .td-kpi-card.td-kpi-blue {
+  background: linear-gradient(135deg,var(--td-blue-soft) 55%,#fff 100%);
+  border-color: var(--td-blue);
+}
+.home-event-dashboard .td-kpi-grid .td-kpi-card.td-kpi-green {
+  background: linear-gradient(135deg,var(--td-green-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-kpi-grid .td-kpi-card.td-kpi-purple {
+  background: linear-gradient(135deg,var(--td-purple-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-kpi-grid .td-kpi-card.td-kpi-orange {
+  background: linear-gradient(135deg,var(--td-orange-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-kpi-grid .td-kpi-card.td-kpi-red {
+  background: linear-gradient(135deg,var(--td-red-soft) 55%,#fff 100%);
+}
+.home-event-dashboard .td-kpi-value {
+  color: var(--td-text);
+  margin-top: 2px;
+  font-size: 22px;
+}
+.home-event-dashboard .td-kpi-link {
+  font-size: 12px;
+  font-weight: 500;
+}
+.home-event-dashboard .home-component-grid {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: clamp(210px,calc((100% - 50px) / 6),270px);
+  align-items: stretch;
+  overflow-x: auto;
+  min-width: 0;
+  padding: 2px 2px 6px;
+  scrollbar-width: thin;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 2px;
+}
+.home-event-dashboard .td-section[aria-labelledby="home-components"] {
+  container-type: inline-size;
+}
+.home-event-dashboard .home-component-scroll-hint {
+  display: none;
+  font-size: 12px;
+}
+.home-event-dashboard .home-component-grid:focus-visible,
+.home-event-dashboard .home-component-card-link:focus-visible {
+  outline: 2px solid var(--td-blue);
+  outline-offset: -2px;
+}
+.home-event-dashboard .home-component-card-link:hover,
+.home-event-dashboard .home-component-card-link:focus {
+  transform: none;
+  text-decoration: none;
+  box-shadow: var(--td-shadow-hover);
+}
+.home-event-dashboard .home-component-card-link:hover .td-kpi-label,
+.home-event-dashboard .home-component-card-link:focus-visible .td-kpi-label {
+  text-decoration: underline;
+}
+/* A module identity color is separate from the current operational status.
+   Disabled/needs-attention text and dots still use the real tone data. */
+.home-event-dashboard .home-component-grid .td-kpi-card,
+.home-event-dashboard .home-component-tools .td-kpi-card {
+  --home-module-accent: var(--td-blue);
+  --home-module-soft: var(--td-blue-soft);
+  --home-module-ink: #175e99;
+  background: linear-gradient(140deg,var(--home-module-soft) 0%,#fff 90%);
+  border-color: color-mix(in srgb,var(--home-module-accent) 65%,var(--td-border));
+}
+.home-event-dashboard .home-component-grid .td-kpi-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 215px;
+  height: 100%;
+  gap: 8px;
+  border-top: 3px solid var(--home-module-accent);
+  scroll-snap-align: start;
+}
+.home-event-dashboard .home-component-grid .td-kpi-top {
+  min-height: 38px;
+}
+.home-event-dashboard .home-component-grid .td-kpi-label {
+  font-size: 15px;
+}
+.home-event-dashboard .home-component-grid .td-status-card-value {
+  min-height: 18px;
+}
+.home-event-dashboard .home-component-metrics {
+  flex: 1 1 auto;
+  min-height: 96px;
+}
+.home-event-dashboard .home-component-grid .td-kpi-link {
+  margin-top: auto;
+}
+.home-event-dashboard .home-component-grid .home-module-comments,
+.home-event-dashboard .home-component-tools .home-module-id-card-o {
+  --home-module-accent: var(--td-purple);
+  --home-module-soft: var(--td-purple-soft);
+  --home-module-ink: #5b21b6;
+}
+.home-event-dashboard .home-component-grid .home-module-video-camera {
+  --home-module-accent: var(--td-yellow);
+  --home-module-soft: var(--td-yellow-soft);
+  --home-module-ink: #854d0e;
+}
+.home-event-dashboard .home-component-grid .home-module-building-o {
+  --home-module-accent: #0891b2;
+  --home-module-soft: #ecfeff;
+  --home-module-ink: #155e75;
+}
+.home-event-dashboard .home-component-grid .home-module-share-alt {
+  --home-module-accent: var(--td-orange);
+  --home-module-soft: var(--td-orange-soft);
+  --home-module-ink: #a44400;
+}
+.home-event-dashboard .home-component-grid .home-module-users,
+.home-event-dashboard .home-component-tools .home-module-check-square-o {
+  --home-module-accent: var(--td-green);
+  --home-module-soft: var(--td-green-soft);
+  --home-module-ink: #126d36;
+}
+.home-event-dashboard .home-component-grid .td-kpi-icon,
+.home-event-dashboard .home-component-tools .td-kpi-icon {
+  color: var(--home-module-ink);
+  background: var(--home-module-soft);
+  width: 28px;
+  height: 28px;
+}
+.home-event-dashboard .home-component-grid .td-kpi-label,
+.home-event-dashboard .home-component-tools .td-kpi-label {
+  color: var(--home-module-ink);
+}
+.home-event-dashboard .td-status-card-value {
+  font-size: 12px;
+  margin: 0;
+  line-height: 1.35;
+  min-height: 0;
+  color: var(--td-muted);
+}
+.home-event-dashboard .td-kpi-green .td-status-card-value {
+  color: #126d36;
+}
+.home-event-dashboard .td-kpi-orange .td-status-card-value {
+  color: #a44400;
+}
+.home-event-dashboard .home-component-grid .td-kpi-link {
+  font-size: 12px;
+  border: 1px solid color-mix(in srgb,var(--home-module-accent) 60%,var(--td-border));
+  border-radius: 3px;
+  text-align: center;
+  color: var(--home-module-ink);
+  background: color-mix(in srgb,var(--home-module-soft) 55%,#fff);
+  padding: 5px 3px;
+}
+.home-event-dashboard .td-stats-table th,
+.home-event-dashboard .td-stats-table td {
+  padding: 5px 2px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.home-event-dashboard .td-kpi-hint {
+  font-size: 12px;
+}
+.home-event-dashboard .td-split-layout {
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.home-event-dashboard .td-split-layout > .td-section {
+  border-color: var(--td-blue-mid);
+  background: #fff;
+}
+.home-event-dashboard .td-split-layout > .td-section .td-section-heading {
+  background: var(--td-blue-soft);
+}
+.home-event-dashboard .home-organizer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.home-event-dashboard .home-organizer-avatar {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: 50%;
+  background: var(--td-blue-soft);
+  color: var(--td-blue);
+  font-weight: 600;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+.home-event-dashboard .home-team-label {
+  font-weight: 600;
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+.home-event-dashboard .td-split-layout .label {
+  display: inline-block;
+  margin: 0 2px 5px 0;
+}
+.home-event-dashboard .home-analytics-grid {
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.home-event-dashboard .td-analytics-card {
+  --home-analytics-accent: var(--td-blue);
+  --home-analytics-soft: var(--td-blue-soft);
+  border-color: color-mix(in srgb,var(--home-analytics-accent) 45%,var(--td-border));
+  box-shadow: var(--td-shadow);
+}
+.home-event-dashboard .home-analytics-green {
+  --home-analytics-accent: var(--td-green);
+  --home-analytics-soft: var(--td-green-soft);
+}
+.home-event-dashboard .home-analytics-purple {
+  --home-analytics-accent: var(--td-purple);
+  --home-analytics-soft: var(--td-purple-soft);
+}
+.home-event-dashboard .home-analytics-orange {
+  --home-analytics-accent: var(--td-orange);
+  --home-analytics-soft: var(--td-orange-soft);
+}
+.home-event-dashboard .td-analytics-card .home-chart-line {
+  color: var(--home-analytics-accent);
+}
+.home-event-dashboard .td-analytics-card .td-analytics-card-header {
+  background: var(--home-analytics-soft);
+  border-top: 2px solid var(--home-analytics-accent);
+  border-radius: var(--td-radius) var(--td-radius) 0 0;
+}
+.home-event-dashboard .td-analytics-card-header {
+  padding: 8px 10px;
+}
+.home-event-dashboard .td-analytics-card-title {
+  min-height: 0;
+  margin: 0;
+}
+.home-event-dashboard .td-analytics-chart-wrap,
+.home-event-dashboard .td-analytics-table-wrap {
+  padding: 8px 10px;
+  flex: 1;
+}
+.home-event-dashboard .td-analytics-view-all {
+  height: auto;
+  min-height: 0;
+  padding: 6px;
+  margin-top: auto;
+}
+.home-event-dashboard .td-activity-table-wrap {
+  border: 1px solid var(--td-border);
+  border-radius: var(--td-radius);
+}
+.home-event-dashboard .td-split-layout .td-activity-table-wrap {
+  border: 0;
+}
+.home-event-dashboard .td-activity-table {
+  margin: 0;
+}
+.home-event-dashboard .td-activity-table td,
+.home-event-dashboard .td-activity-table th {
+  padding: 7px 9px;
+  font-size: 12px;
+}
+@container (max-width: 1315px) {
+  .home-event-dashboard .home-component-scroll-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+}
+@media (max-width: 1100px) {
+  .home-event-dashboard .td-kpi-grid,
+  .home-event-dashboard .home-analytics-grid {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+}
+@media (max-width: 767px) {
+  body:has(.home-event-dashboard) #page-content {
+    padding-inline: 12px;
+  }
+  .home-event-dashboard .home-public-url {
+    justify-content: flex-start;
+  }
+  .home-event-dashboard .home-action-grid,
+  .home-event-dashboard .td-split-layout,
+  .home-event-dashboard .home-analytics-grid {
+    grid-template-columns: 1fr;
+  }
+  .home-event-dashboard .home-component-grid {
+    grid-auto-columns: min(84%,270px);
+  }
+  .home-event-dashboard .home-dashboard-workflow .dashboard-timeline {
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 10px;
+  }
+}
+@media (max-width: 420px) {
+  .home-event-dashboard .home-analytics-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.home-event-dashboard .home-range-filter {
+  flex-shrink: 0;
+  margin: 0;
+}
+.home-event-dashboard .home-range-filter .active {
+  background: var(--td-blue);
+  color: #fff;
+}
+.home-event-dashboard #home-analytics + .home-range-filter .btn {
+  padding-inline: 7px;
+}
+.home-event-dashboard .home-daily-chart {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 12px;
+}
+.home-event-dashboard .home-chart-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding-block: 12px;
+  font-size: 12px;
+  color: var(--td-muted);
+  flex-shrink: 0;
+}
+.home-event-dashboard .home-daily-chart svg {
+  flex: 1;
+  min-width: 0;
+  height: 140px;
+}
+.home-event-dashboard .home-chart-dates {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+.home-event-dashboard .home-chart-caption {
+  font-size: 13px;
+  color: var(--td-muted);
+  margin: 4px 0 8px;
+}
+.home-event-dashboard .home-mix-chart {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.home-event-dashboard .home-mix-chart > svg {
+  width: 130px;
+  flex: 0 0 130px;
+}
+.home-event-dashboard .home-chart-legend {
+  flex: 1 1 160px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.home-event-dashboard .home-chart-legend li {
+  display: grid;
+  grid-template-columns: 9px minmax(0,1fr) auto;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.home-event-dashboard .home-chart-legend li span {
+  overflow-wrap: anywhere;
+}
+.home-event-dashboard .home-chart-legend li svg {
+  width: 9px;
+  height: 9px;
+}
+.home-event-dashboard .home-chart-legend li .home-proposal-bar {
+  grid-column: 2/-1;
+  width: 100%;
+  height: 7px;
+}
+
+.home-event-dashboard .home-dashboard-header .td-quick-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.home-event-dashboard .home-component-grid .td-stats-table th {
+  font-weight: 500;
+}
+.home-event-dashboard .home-component-grid .td-stats-table th,
+.home-event-dashboard .home-component-grid .td-stats-table td {
+  padding: 4px 2px;
+  line-height: 1.3;
+  font-size: 13px;
+}
+@media (max-width: 767px) {
+  .home-event-dashboard .home-dashboard-header.td-quick-section {
+    align-items: stretch;
+  }
+  .home-event-dashboard .home-dashboard-header .td-quick-actions {
+    flex: 0 1 auto;
+  }
+  .home-event-dashboard .home-public-url {
+    width: 100%;
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+  }
+  .home-event-dashboard .home-public-url input {
+    max-width: none;
+  }
+}
+
+.home-event-dashboard .home-component-tools {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: var(--td-card-gap);
+  margin-top: var(--td-card-gap);
+}
+.home-event-dashboard .home-component-tools .td-kpi-card {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  min-height: 0;
+  padding: 8px 12px;
+}
+.home-event-dashboard .home-tool-info {
+  flex: 1 1 100px;
+}
+.home-event-dashboard .home-tool-metric {
+  font-size: 12px;
+  color: var(--td-muted);
+}
+.home-event-dashboard .home-component-tools .td-kpi-link {
+  margin: 0 0 0 auto;
+}
+@media (max-width: 767px) {
+  .home-event-dashboard .home-component-tools {
+    grid-template-columns: 1fr;
+  }
+}
+
+.home-event-dashboard .td-split-layout > .td-section[aria-labelledby="home-teams"] {
+  border-color: color-mix(in srgb,var(--td-purple) 35%,var(--td-border));
+}
+.home-event-dashboard .td-split-layout > .td-section[aria-labelledby="home-teams"] .td-section-heading {
+  background: var(--td-purple-soft);
+}
+.home-event-dashboard .td-split-layout > .td-section[aria-labelledby="home-teams"] .td-section-title .fa {
+  color: var(--td-purple);
+  background: var(--td-purple-soft);
+}
+.home-event-dashboard .home-component-tools .td-kpi-link {
+  color: var(--home-module-ink);
+  font-weight: 600;
+}
+.home-event-dashboard .td-activity-table thead th {
+  background: var(--td-blue-soft);
+  color: #175e99;
+}
+
+.home-event-dashboard .home-dashboard-header {
+  font-size: 14px;
+}
+.home-event-dashboard .home-dashboard-header .td-quick-actions {
+  gap: 10px;
+}
+.home-event-dashboard .home-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--td-radius);
+  border: 1px solid var(--td-border);
+  background: #f8fafc;
+  padding: 6px 9px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--td-text);
+}
+.home-event-dashboard .home-status-green {
+  background: var(--td-green-soft);
+  border-color: var(--td-green);
+  color: #126d36;
+}
+.home-event-dashboard .home-status-orange {
+  background: var(--td-orange-soft);
+  border-color: var(--td-orange);
+  color: #a44400;
+}
+.home-event-dashboard .home-status-muted {
+  color: #4b5563;
+}
+.home-event-dashboard .home-status-pill .td-status-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+}
+.home-event-dashboard .home-public-url input,
+.home-event-dashboard .home-public-url button {
+  height: 32px;
+  font-size: 13px;
+}
+.home-event-dashboard .home-dashboard-header .td-view-all-link {
+  font-size: 13px;
+}
+.home-event-dashboard .td-analytics-chart-wrap,
+.home-event-dashboard .td-analytics-table-wrap {
+  padding: 12px 14px;
+}
+
+/* The shared analytics chart wrapper reserves a fixed viewport for the Talks
+   JS charts. Home's labeled SVGs and daily data details must grow naturally. */
+.home-event-dashboard .td-analytics-chart-wrap {
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+}
+.home-event-dashboard .td-analytics-chart-wrap details {
+  margin-top: 6px;
+}
+.home-event-dashboard .td-analytics-chart-wrap details summary {
+  cursor: pointer;
+  color: #175e99;
 }
