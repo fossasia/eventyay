@@ -415,15 +415,19 @@ class Recover(TemplateView):
 
     def post(self, request, *args, **kwargs):
         if self.form.is_valid():
-            try:
-                user = User.objects.get(id=self.request.GET.get('id'), auth_backend='native')
-            except User.DoesNotExist:
-                return self.invalid('unknownuser')
-            if not default_token_generator.check_token(user, self.request.GET.get('token')):
-                return self.invalid('invalid')
-            onboarding = get_organizer_onboarding(user)
-            user.set_password(self.form.cleaned_data['password'])
-            user.save()
+            with transaction.atomic():
+                try:
+                    user = User.objects.select_for_update().get(
+                        id=self.request.GET.get('id'),
+                        auth_backend='native',
+                    )
+                except User.DoesNotExist:
+                    return self.invalid('unknownuser')
+                if not default_token_generator.check_token(user, self.request.GET.get('token')):
+                    return self.invalid('invalid')
+                onboarding = get_organizer_onboarding(user)
+                user.set_password(self.form.cleaned_data['password'])
+                user.save()
             if onboarding:
                 user.log_action('eventyay.eventyay_common.auth.user.forgot_password.recovered')
                 return process_login(
