@@ -1,5 +1,5 @@
 from decimal import Decimal
-from unittest.mock import MagicMock
+from unittest.mock import sentinel
 
 import pytest
 from django.dispatch import Signal
@@ -19,17 +19,17 @@ def fee_signal(monkeypatch):
     return signal
 
 
-def test_platform_fee_defaults_to_zero_without_provider(fee_signal):
-    policy = resolve_platform_fee_policy(event=MagicMock(), order=MagicMock(), payment=MagicMock())
+@pytest.mark.parametrize('has_provider', [False, True])
+def test_platform_fee_defaults_to_zero_without_policy(fee_signal, has_provider):
+    if has_provider:
+        fee_signal.connect(lambda sender, **kwargs: None, weak=False)
+    policy = resolve_platform_fee_policy(event=sentinel.event, order=sentinel.order, payment=sentinel.payment)
 
     assert policy == PlatformFeePolicy()
     assert policy.percentage == Decimal('0.00')
 
 
 def test_platform_fee_returns_provider_policy(fee_signal):
-    event = MagicMock()
-    order = MagicMock()
-    payment = MagicMock()
     expected = PlatformFeePolicy(
         percentage=Decimal('5.00'),
         maximum_fee=Decimal('20.00'),
@@ -38,22 +38,14 @@ def test_platform_fee_returns_provider_policy(fee_signal):
     )
 
     def provider(sender, order, payment, **kwargs):
-        assert sender is event
-        assert order is not None
-        assert payment is not None
+        assert sender is sentinel.event
+        assert order is sentinel.order
+        assert payment is sentinel.payment
         return expected
 
     fee_signal.connect(provider)
 
-    assert resolve_platform_fee_policy(event=event, order=order, payment=payment) == expected
-
-
-def test_platform_fee_ignores_provider_without_policy(fee_signal):
-    fee_signal.connect(lambda sender, **kwargs: None, weak=False)
-
-    policy = resolve_platform_fee_policy(event=MagicMock(), order=MagicMock(), payment=MagicMock())
-
-    assert policy == PlatformFeePolicy()
+    assert resolve_platform_fee_policy(event=sentinel.event, order=sentinel.order, payment=sentinel.payment) == expected
 
 
 def test_platform_fee_rejects_invalid_provider_response(fee_signal):
@@ -63,7 +55,7 @@ def test_platform_fee_rejects_invalid_provider_response(fee_signal):
     )
 
     with pytest.raises(TypeError, match='expected PlatformFeePolicy or None'):
-        resolve_platform_fee_policy(event=MagicMock(), order=MagicMock(), payment=MagicMock())
+        resolve_platform_fee_policy(event=sentinel.event, order=sentinel.order, payment=sentinel.payment)
 
 
 def test_platform_fee_rejects_multiple_policies(fee_signal):
@@ -77,7 +69,7 @@ def test_platform_fee_rejects_multiple_policies(fee_signal):
     )
 
     with pytest.raises(MultiplePlatformFeePoliciesError):
-        resolve_platform_fee_policy(event=MagicMock(), order=MagicMock(), payment=MagicMock())
+        resolve_platform_fee_policy(event=sentinel.event, order=sentinel.order, payment=sentinel.payment)
 
 
 @pytest.mark.parametrize(
