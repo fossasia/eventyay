@@ -1,4 +1,5 @@
 import logging
+import re
 import traceback
 import zoneinfo
 from contextlib import suppress
@@ -18,6 +19,7 @@ from django_scopes import scope, scopes_disabled
 from eventyay.base.models import Event, Organizer
 from eventyay.base.models import User
 from eventyay.base.models import Schedule
+from eventyay.base.models.room import AnonymousInvite
 from eventyay.common.utils.language import (
     get_event_enforce_ui_language,
     get_event_language_cookie_name,
@@ -30,6 +32,22 @@ from eventyay.talk_rules.agenda import agenda_page_allowed_without_talks_publish
 
 
 logger = logging.getLogger(__name__)
+
+# Anonymous room invite links are /<token>/, the same path as an organizer page.
+ANONYMOUS_INVITE_TOKEN = re.compile(r'[a-km-np-zA-HJ-NP-Z1-9]{6}')
+
+
+def _anonymous_invite_redirect(token):
+    """Redirect a live anonymous room invite link to the standalone anonymous view of its room."""
+    invite = (
+        AnonymousInvite.objects.select_related('event__organizer')
+        .filter(short_token=token, expires__gte=timezone.now())
+        .first()
+    )
+    if invite is None:
+        return None
+    event = invite.event
+    return redirect(f'/{event.organizer.slug}/{event.slug}/video/standalone/{invite.room_id}/anonymous#invite={token}')
 
 
 def _request_is_wip_preview(url, request):
@@ -130,6 +148,13 @@ class EventPermissionMiddleware:
 
         organizer_slug = url.kwargs.get('organizer')
         if organizer_slug:
+            # A live invite link wins, so links that were already handed out keep opening their room.
+            # The lookup needs the database, which URL resolution must not use: under ASGI it runs
+            # inside the event loop.
+            if url.view_name == 'presale:organizer.index' and ANONYMOUS_INVITE_TOKEN.fullmatch(organizer_slug):
+                invite_redirect = _anonymous_invite_redirect(organizer_slug)
+                if invite_redirect is not None:
+                    return invite_redirect
             request.organizer = get_object_or_404(Organizer, slug__iexact=organizer_slug)
 
         event_slug = url.kwargs.get('event')
