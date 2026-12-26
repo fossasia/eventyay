@@ -1,13 +1,19 @@
+import json
+from datetime import timedelta
 from urllib.parse import urlparse
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
+from django.core.cache import cache
 from django.urls import reverse
+from django.utils import timezone
 from django_scopes import scope
 
-from eventyay.base.models import SpeakerProfile
+from eventyay.agenda.views import speaker
+from eventyay.base.models import Schedule, SpeakerProfile, Submission, SubmissionStates, SubmissionType, TalkSlot, Track
 from eventyay.talk_rules.agenda import is_pre_agenda_featured_public, is_speaker_viewable
+
 
 User = get_user_model()
 
@@ -169,6 +175,57 @@ def test_featured_speakers_json_without_released_schedule(client, event):
     )
     response = client.get(speakers_list_url, {'format': 'json'})
     assert response.status_code == 404
+
+
+@pytest.mark.django_db
+def test_speakers_list_only_builds_metadata_for_html(client, event, room, user, settings, mocker) -> None:
+    settings.CACHES = {
+        'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'speakers-list'}
+    }
+    with scope(event=event):
+        event.talks_published = True
+        event.feature_flags['show_schedule'] = True
+        event.save(update_fields=['talks_published', 'feature_flags'])
+        SpeakerProfile.objects.create(event=event, user=user, is_featured=True)
+        talk = Submission.objects.create(
+            event=event,
+            title='Keynote',
+            submission_type=SubmissionType.objects.create(event=event, name='Talk'),
+            track=Track.objects.create(event=event, name='Q&A', color='#123456'),
+            state=SubmissionStates.CONFIRMED,
+            content_locale='en',
+        )
+        talk.speakers.add(user)
+        TalkSlot.objects.create(
+            schedule=Schedule.objects.create(event=event, version='v1', published=timezone.now()),
+            submission=talk,
+            room=room,
+            start=event.date_from,
+            end=event.date_from + timedelta(hours=1),
+            is_visible=True,
+        )
+
+    cache.clear()
+    build_meta = mocker.spy(speaker, 'get_or_build_speakers_list_meta')
+    build_cards = mocker.spy(speaker, 'build_speaker_cards')
+    first = client.get(event.urls.speakers, {'format': 'json'})
+    assert first.status_code == 200
+    payload = first.json()
+    assert payload['count'] == payload['page'] == payload['num_pages'] == 1
+    assert payload['results'][0]['code'] == user.code
+    assert payload['results'][0]['sessions'][0]['id'] == talk.code
+    cached = client.get(event.urls.speakers, {'format': 'json'})
+    assert cached.content == first.content
+    build_cards.assert_called_once()
+    build_meta.assert_not_called()
+
+    html = client.get(event.urls.speakers)
+    assert html.status_code == 200
+    assert 'pretalx-speakers-meta' in html.text
+    metadata = html.context['speakers_meta_json']
+    assert metadata in html.text
+    assert r'Q\u0026A' in metadata
+    assert json.loads(metadata)['has_featured_speakers'] is True
 
 
 @pytest.mark.django_db
