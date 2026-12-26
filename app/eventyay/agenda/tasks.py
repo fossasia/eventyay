@@ -48,8 +48,9 @@ def export_schedule_html(*, event_id: int, make_zip=True):
 def warm_schedule_caches(*, schedule_pk: int):
     """Pre-build and cache schedule JSON payloads for the newly released schedule.
 
-    Warms non-enriched, enriched, meta, exporters, and per-talk/speaker inline
-    caches so the first real user request after a schedule publish hits warm data.
+    Warms enriched schedules, talk and speaker details, landing widgets,
+    metadata, and exporters. Schedule pages cache their request-specific
+    variants on demand.
 
     Note: Schedule and agenda.views.utils are imported locally to break the
     circular import chain: base.models.schedule → agenda.tasks → base.models.
@@ -83,20 +84,6 @@ def warm_schedule_caches(*, schedule_pk: int):
 
     with scope(event=schedule.event):
         for featured in (True, False):
-            try:
-                cache.set(
-                    f'eagenda:schedule:{schedule.pk}:{int(featured)}',
-                    _serialize_schedule_build_data(
-                        schedule,
-                        all_talks=False,
-                        enrich=False,
-                        include_featured_speaker_metadata=featured,
-                    ),
-                    CACHE_TTL,
-                )
-            except Exception:
-                LOGGER.exception('Failed to warm non-enriched cache for schedule %s (featured=%s)', schedule.pk, featured)
-
             try:
                 cache_version = get_schedule_cache_version(schedule.event_id)
                 cache.set(
