@@ -90,7 +90,7 @@ def periodic_event_services(sender, **kwargs):
     for event in events:
         with scope(event=event):
             task_periodic_event_services.apply_async(args=(event.slug,), ignore_result=True)
-            if event.current_schedule and event.get_feature_flag('export_html_on_release'):
+            if event.get_feature_flag('export_html_on_release') and event.current_schedule:
                 task_periodic_schedule_export.apply_async(args=(event.slug,), ignore_result=True)
             event.update_review_phase()
 
