@@ -93,7 +93,7 @@ class WaitingView(EventViewMixin, FormView):
             messages.error(request, _('We could not identify the product you selected.'))
             return redirect(self.get_index_url())
 
-        if not self.product_and_variation[0].allow_waitinglist:
+        if not self.product_and_variation[0].allow_waitinglist or self.product_and_variation[0].require_voucher:
             messages.error(request, _('The waiting list is disabled for this product.'))
             return redirect(self.get_index_url())
 
