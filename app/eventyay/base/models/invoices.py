@@ -226,6 +226,7 @@ class Invoice(models.Model):
                     )
                 else:
                     self.invoice_no = self._get_invoice_number_from_order()
+                self.full_invoice_no = self.prefix + self.invoice_no
                 try:
                     with transaction.atomic():
                         return super().save(*args, **kwargs)
