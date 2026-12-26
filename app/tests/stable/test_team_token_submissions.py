@@ -1,9 +1,13 @@
 """Team API tokens: listing, retrieving and creating submissions through the API."""
 
+import json
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django_scopes import scope, scopes_disabled
+from rest_framework.renderers import JSONRenderer
+from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
 from eventyay.api.views.submission import SubmissionViewSet
@@ -103,18 +107,25 @@ def test_team_token_respects_track_limits(client, event, speaker, tracks):
 
 
 @pytest.mark.django_db
-def test_team_token_honours_force_hide_speaker_names(client, event, submission):
+@pytest.mark.parametrize('detail, expand', [(True, True), (False, True), (False, False)])
+def test_team_token_honours_force_hide_speaker_names(client, event, submission, speaker, detail, expand):
     visible = _team_token(event, True, 'Shows speakers')
     hidden = _team_token(event, True, 'Hides speakers', force_hide_speaker_names=True)
-    url = event.api_urls.submissions + f'{submission.code}/?expand=speakers'
+    url = event.api_urls.submissions + (f'{submission.code}/' if detail else '')
+    params = {'expand': 'speakers'} if expand else {}
 
-    response = client.get(url, follow=True, headers=_headers(visible))
+    response = client.get(url, params, follow=True, headers=_headers(visible))
     assert response.status_code == 200, response.text
-    assert response.json()['speakers']
+    row = response.json() if detail else response.json()['results'][0]
+    if expand:
+        assert row['speakers'][0]['code'] == speaker.code
+    else:
+        assert row['speakers'] == [speaker.code]
 
-    response = client.get(url, follow=True, headers=_headers(hidden))
+    response = client.get(url, params, follow=True, headers=_headers(hidden))
     assert response.status_code == 200, response.text
-    assert response.json()['speakers'] == []
+    row = response.json() if detail else response.json()['results'][0]
+    assert row['speakers'] == []
 
 
 @pytest.mark.django_db
@@ -192,15 +203,33 @@ def test_apply_team_track_limit_works_without_an_active_scope(event, speaker, tr
     assert {s.code for s in apply_team_track_limit(queryset, event, limited)} == {allowed.code}
 
 
-def _team_token_view(event, token):
-    request = APIRequestFactory().get(event.api_urls.submissions)
+def _team_token_view(event, token, **params):
+    request = Request(APIRequestFactory().get(event.api_urls.submissions, params))
+    request.event = event
     request.user = AnonymousUser()
     request.auth = token
     request.eventpermset = {'can_change_submissions'}
-    view = SubmissionViewSet()
-    view.event = event
-    view.request = request
-    return view
+    return SubmissionViewSet(request=request, action='list', format_kwarg=None)
+
+
+@pytest.mark.django_db
+def test_submission_list_renders_prefetched_speaker_codes(event, submission, speaker, django_assert_num_queries):
+    view = _team_token_view(event, _team_token(event, True, 'List submissions'), fields='code,speakers')
+    other = User.objects.create_user(email='alice@example.com')
+    solo = _make_submission(event, 'Solo', speaker=speaker)
+    empty = _make_submission(event, 'No speakers')
+    with scope(event=event):
+        submission.speakers.add(other)
+        submissions = list(view.get_queryset())
+        serializer = view.get_serializer(submissions, many=True)
+        with django_assert_num_queries(0):
+            rows = json.loads(JSONRenderer().render(serializer.data))
+
+    assert {row['code']: row['speakers'] for row in rows} == {
+        submission.code: [other.code, speaker.code],
+        solo.code: [speaker.code],
+        empty.code: [],
+    }
 
 
 @pytest.mark.django_db
