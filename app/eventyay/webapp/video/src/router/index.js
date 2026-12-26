@@ -181,17 +181,6 @@ const routes = [
 				props: true
 			},
 			{
-				path: 'event/announcements',
-				name: 'admin:announcements',
-				component: () => import('views/admin/announcements'),
-				children: [{
-					path: ':announcementId',
-					name: 'admin:announcements:item',
-					component: () => import('views/admin/announcements/item'),
-					props: true
-				}]
-			},
-			{
 				path: 'event/interpretation',
 				name: 'admin:interpretation',
 				component: () => import('views/admin/interpretation')
@@ -255,10 +244,6 @@ export function checkRoutePermission(to) {
 		announcements: false
 	}, store.state.world?.live_features || window.eventyay?.liveFeatures || {})
 
-	if (name.startsWith('admin:announcements')) {
-		if (!liveFeatures.announcements) return false
-		return isAdmin || hasPerm('world:announce')
-	}
 	if (name.startsWith('admin:kiosks') || name === 'standalone:kiosk') {
 		if (!liveFeatures.kiosks) return false
 		return name === 'standalone:kiosk' || isAdmin || hasPerm('world:kiosks.manage')
