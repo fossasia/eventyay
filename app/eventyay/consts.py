@@ -21,6 +21,13 @@ DEFAULT_PLUGINS = (
 # Email configuration constants
 EVENTYAY_EMAIL_NONE_VALUE = 'info@eventyay.com'
 
+# Zoom levels for the event geolocation map (Leaflet / OpenStreetMap tiles).
+# Keep GEO_ZOOM_DEFAULT in sync with DEFAULT_ZOOM in pretixcontrol/js/ui/geo.js
+# and pretixpresale/js/ui/public_geo.js.
+GEO_ZOOM_MIN = 0
+GEO_ZOOM_MAX = 18
+GEO_ZOOM_DEFAULT = 15
+
 class SizeKey(StrEnum):
     UPLOAD_SIZE_CSV = "upload_size_csv"
     UPLOAD_SIZE_IMAGE = "upload_size_image"
