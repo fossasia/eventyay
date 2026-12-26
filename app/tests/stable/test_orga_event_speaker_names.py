@@ -538,7 +538,7 @@ def test_api_update_rejects_removed_speaker_profile(event):
             session_key=f'api-upload-{type(speaker)}-{speaker.pk}',
         )
         png_buffer = io.BytesIO()
-        Image.new('RGB', (8, 8), color='red').save(png_buffer, format='PNG')
+        Image.new('RGB', (600, 600), color='red').save(png_buffer, format='PNG')
         upload.file.save('avatar.png', ContentFile(png_buffer.getvalue()))
         serializer = SpeakerUpdateSerializer(
             instance=profile,
