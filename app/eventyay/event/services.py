@@ -25,12 +25,11 @@ def task_periodic_event_services(event_slug):
 
     _now = now()
     with scope(event=event):
-        last_log_entry = event.log_entries.last()
-        if not event.settings.sent_mail_event_created and last_log_entry and (
-            dt.timedelta(0) <= (_now - last_log_entry.timestamp) <= dt.timedelta(days=1)
-        ):
-            if event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED):
-                event.settings.sent_mail_event_created = True
+        if not event.settings.sent_mail_event_created:
+            earliest_log_time = event.log_entries.values_list('timestamp', flat=True).last()
+            if earliest_log_time is not None and dt.timedelta(0) <= _now - earliest_log_time <= dt.timedelta(days=1):
+                if event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED):
+                    event.settings.sent_mail_event_created = True
 
         if (
             not event.settings.sent_mail_cfp_closed
@@ -59,9 +58,7 @@ def task_periodic_schedule_export(event_slug):
     )
 
     with scopes_disabled():
-        event = (
-            Event.objects.filter(slug=event_slug).prefetch_related('_settings_objects', 'submissions__slots').first()
-        )
+        event = Event.objects.filter(slug=event_slug).prefetch_related('_settings_objects').first()
     with scope(event=event):
         if not event.get_feature_flag('export_html_on_release'):
             return
