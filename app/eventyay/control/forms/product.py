@@ -678,7 +678,7 @@ class ProductCreateForm(I18nModelForm):
     def clean(self):
         cleaned_data = super().clean()
 
-        if not self.event.has_subevents:
+        if not self.event.has_subevents and not cleaned_data.get('has_variations'):
             if cleaned_data.get('quota_option') == self.NEW:
                 if not self.cleaned_data.get('quota_add_new_name'):
                     raise forms.ValidationError({'quota_add_new_name': [_('Quota name is required.')]})
