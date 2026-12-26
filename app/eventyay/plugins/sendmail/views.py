@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 import nh3
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.postgres.expressions import ArraySubquery
 from django.db import transaction
 from django.db.models import CharField, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce, NullIf, Trim
@@ -1294,18 +1295,15 @@ class SentMailView(EventPermissionRequiredMixin, QueryFilterOrderingMixin, ListV
     paginate_by = 25
 
     def get_queryset(self):
-        first_recipient_email = EmailQueueToUser.objects.filter(
-            mail=OuterRef('pk')
-        ).order_by('pk').values('email')[:1]
-
-        base_qs = self.model.objects.filter(
-            event=self.request.event,
-            sent_at__isnull=False
-        ).select_related('event', 'user').prefetch_related('recipients').annotate(
-            first_recipient_email=Subquery(first_recipient_email)
-        )
-
-        return self.get_filtered_queryset(base_qs)
+        with scope(event=self.request.event):
+            recipient_emails = EmailQueueToUser.objects.filter(mail=OuterRef('pk')).order_by('pk').values('email')
+            base_qs = (
+                self.model.objects.filter(event=self.request.event, sent_at__isnull=False)
+                .select_related('event', 'user')
+                .alias(first_recipient_email=Subquery(recipient_emails[:1]))
+                .annotate(recipient_preview=ArraySubquery(recipient_emails[:3]))
+            )
+            return self.get_filtered_queryset(base_qs)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -1320,12 +1318,6 @@ class SentMailView(EventPermissionRequiredMixin, QueryFilterOrderingMixin, ListV
         ]
         ctx['current_ordering'] = ordering
         ctx['query'] = query
-
-        MAX_RECIPIENTS_TO_SHOW = 3
-        for mail in ctx['mails']:
-            users = EmailQueueToUser.objects.filter(mail=mail).order_by('pk')[:MAX_RECIPIENTS_TO_SHOW]
-            mail.recipient_preview = [u.email or u.user_display or u.order_code for u in users]
-            mail.recipient_total = EmailQueueToUser.objects.filter(mail=mail).count()
 
         return ctx
 
