@@ -621,11 +621,16 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
         )
         recipients = {}
 
+        checked_in_filter = self.cleaned_data.get('checkin_status')
         for order in orders:
             for pos in order.all_positions.all():
                 if pos.canceled:
                     continue
                 if individual_positions is not None and pos.pk not in individual_positions:
+                    continue
+                if checked_in_filter == 'checked_in' and not pos.checkins.exists():
+                    continue
+                if checked_in_filter == 'not_checked_in' and pos.checkins.exists():
                     continue
                 attendee_email = (pos.attendee_email or '').strip().lower()
                 if attendee_email:
