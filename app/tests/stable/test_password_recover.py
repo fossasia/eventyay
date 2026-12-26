@@ -4,7 +4,7 @@ Tests for the password recovery link handling.
 
 import logging
 from unittest import mock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from bs4 import BeautifulSoup
@@ -112,6 +112,17 @@ class TestPasswordRecoverInvalidLink:
         response = client.get(reverse('eventyay_common:auth.forgot.recover'), {'id': user.pk + 1000, 'token': token})
         assert response.status_code == 302
         assert response.url == reverse('eventyay_common:auth.forgot')
+
+    @pytest.mark.parametrize('method', ['get', 'post'])
+    @pytest.mark.parametrize('user_id', ['abc', '1e3', ' ', ''])
+    def test_non_numeric_id_redirects_to_forgot(self, client, method, user_id):
+        recover_url = '{}?{}'.format(
+            reverse('eventyay_common:auth.forgot.recover'), urlencode({'id': user_id, 'token': 'x'})
+        )
+        data = {'password': 'N3w-Passw0rd!X', 'password_repeat': 'N3w-Passw0rd!X'} if method == 'post' else None
+        response = getattr(client, method)(recover_url, data, follow=True)
+        assert response.redirect_chain == [(reverse('eventyay_common:auth.forgot'), 302)]
+        assert 'We were unable to find the user' in response.content.decode()
 
     def test_invalid_link_shows_message_on_forgot_page(self, client, user):
         response = client.get(
