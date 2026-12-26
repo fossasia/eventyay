@@ -280,7 +280,10 @@ class WaitingListView(EventPermissionRequiredMixin, PaginationMixin, ListView):
             ]
             if self.request.event.has_subevents:
                 row.append(str(w.subevent))
-            writer.writerow(row)
+            writer.writerow([
+                f"'{c}" if isinstance(c, str) and c and c[0] in ('=', '+', '-', '@', '\t', '\r') else c
+                for c in row
+            ])
 
         r = HttpResponse(output.getvalue().encode('utf-8'), content_type='text/csv')
         r['Content-Disposition'] = 'attachment; filename="waitinglist.csv"'

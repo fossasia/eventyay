@@ -115,10 +115,10 @@ def generate_attendee_list(event, input=None):
     for u in event.user_set.all():
         ws.append(
             [
-                str(u.pk),
-                str(u.token_id) if u.token_id else "",
-                u.profile.get("display_name") or "",
-                ",".join(t for t in u.traits),
+                _safe_xlsx_cell(str(u.pk)),
+                _safe_xlsx_cell(str(u.token_id) if u.token_id else ""),
+                _safe_xlsx_cell(u.profile.get("display_name") or ""),
+                _safe_xlsx_cell(",".join(t for t in u.traits)),
             ]
         )
 
@@ -136,6 +136,12 @@ def generate_attendee_list(event, input=None):
     )
     sf.file.save("report.xlsx", ContentFile(io.read()))
     return sf.file.url
+
+
+def _safe_xlsx_cell(val):
+    if isinstance(val, str) and val and val[0] in ('=', '+', '-', '@', '\t', '\r'):
+        return "'" + val
+    return val
 
 
 @app.task(base=EventTask)
@@ -172,8 +178,8 @@ def generate_chat_history(event, input=None):
             [
                 e.timestamp.astimezone(tz).date(),
                 e.timestamp.astimezone(tz).time(),
-                e.sender.profile.get("display_name", ""),
-                msg,
+                _safe_xlsx_cell(e.sender.profile.get("display_name", "")),
+                _safe_xlsx_cell(msg),
             ]
         )
 
@@ -214,9 +220,9 @@ def generate_question_history(event, input=None):
             [
                 e.timestamp.astimezone(tz).date(),
                 e.timestamp.astimezone(tz).time(),
-                e.content,
+                _safe_xlsx_cell(e.content),
                 e.score,
-                e.state,
+                _safe_xlsx_cell(e.state),
             ]
         )
 

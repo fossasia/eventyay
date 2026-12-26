@@ -454,7 +454,7 @@ class ClassicInvoiceRenderer(BaseReportlabInvoiceRenderer):
         else:
             p_str = shorten(self.invoice.event.name)
 
-        p = Paragraph(p_str.strip().replace('\n', '<br />\n'), style=self.stylesheet['Normal'])
+        p = Paragraph(nh3.clean(p_str, tags=set()).strip().replace('\n', '<br />\n'), style=self.stylesheet['Normal'])
         p.wrapOn(canvas, self.event_width, self.event_height)
         p_size = p.wrap(self.event_width, self.event_height)
         p.drawOn(canvas, self.event_left, self.pagesize[1] - self.event_top - p_size[1])
@@ -572,7 +572,7 @@ class ClassicInvoiceRenderer(BaseReportlabInvoiceRenderer):
             )
 
         if self.invoice.introductory_text:
-            story.append(Paragraph(self.invoice.introductory_text, self.stylesheet['Normal']))
+            story.append(Paragraph(nh3.clean(self.invoice.introductory_text, tags=set()), self.stylesheet['Normal']))
             story.append(Spacer(1, 10 * mm))
 
         return story
@@ -632,7 +632,7 @@ class ClassicInvoiceRenderer(BaseReportlabInvoiceRenderer):
             if has_taxes:
                 tdata.append(
                     (
-                        Paragraph(line.description, self.stylesheet['Normal']),
+                        Paragraph(nh3.clean(line.description, tags={'br', 'b', 'i', 'u'}), self.stylesheet['Normal']),
                         '1',
                         localize(line.tax_rate) + ' %',
                         money_filter(line.net_value, self.invoice.event.currency),
@@ -642,7 +642,7 @@ class ClassicInvoiceRenderer(BaseReportlabInvoiceRenderer):
             else:
                 tdata.append(
                     (
-                        Paragraph(line.description, self.stylesheet['Normal']),
+                        Paragraph(nh3.clean(line.description, tags={'br', 'b', 'i', 'u'}), self.stylesheet['Normal']),
                         '1',
                         money_filter(line.gross_value, self.invoice.event.currency),
                     )
@@ -705,10 +705,10 @@ class ClassicInvoiceRenderer(BaseReportlabInvoiceRenderer):
         story.append(Spacer(1, 15 * mm))
 
         if self.invoice.payment_provider_text:
-            story.append(Paragraph(self.invoice.payment_provider_text, self.stylesheet['Normal']))
+            story.append(Paragraph(nh3.clean(self.invoice.payment_provider_text, tags=set()), self.stylesheet['Normal']))
 
         if self.invoice.additional_text:
-            story.append(Paragraph(self.invoice.additional_text, self.stylesheet['Normal']))
+            story.append(Paragraph(nh3.clean(self.invoice.additional_text, tags=set()), self.stylesheet['Normal']))
             story.append(Spacer(1, 15 * mm))
 
         tstyledata = [
