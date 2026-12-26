@@ -6,10 +6,11 @@ from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from django.apps import apps
 from django.contrib import messages
 from django.core import mail
+from django.core.cache import caches
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, connection, connections, transaction
-from django.test import Client
+from django.test import Client, override_settings
 from django.urls import reverse
 from django_scopes import scope
 
@@ -852,14 +853,39 @@ def test_login_info_form_password_only_save_preserves_concurrent_primary_email()
     assert user.check_password('new-password-456!')
 
 
-def test_user_change_password_does_not_overwrite_unrelated_concurrent_fields():
+@override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}})
+def test_user_change_password_does_not_overwrite_unrelated_concurrent_fields(
+    mocker, django_capture_on_commit_callbacks
+):
     user = _create_user('orga@example.com', verified=True)
+    user.fullname = 'Initial Name'
+    user.pw_reset_token = 'stale-token'
+    user.save(update_fields=['fullname', 'pw_reset_token'])
     stale_user = User.objects.get(pk=user.pk)
 
-    User.objects.filter(pk=user.pk).update(email='orga-concurrent@example.com', fullname='Concurrent Name')
-    stale_user.change_password('new-password-789!')
+    concurrent_user = User.objects.get(pk=user.pk)
+    concurrent_user.email = 'orga-concurrent@example.com'
+    concurrent_user.fullname = 'Concurrent Name'
+    concurrent_user.save(update_fields=['email', 'fullname'])
+
+    mocker.patch('eventyay.base.models.cache.sredis')
+    with django_capture_on_commit_callbacks(execute=True):
+        stale_user.change_password('new-password-789!')
 
     user.refresh_from_db()
     assert user.email == 'orga-concurrent@example.com'
     assert user.fullname == 'Concurrent Name'
     assert user.check_password('new-password-789!')
+    assert user.pw_reset_token is None
+    assert user.pw_reset_time is None
+
+    assert stale_user.email == 'orga-concurrent@example.com'
+    assert stale_user.fullname == 'Concurrent Name'
+    assert stale_user.version == user.version
+
+    cache = caches['process'] if 'process' in caches.settings else caches['default']
+    cached_user = cache.get(stale_user._cachekey)
+    assert cached_user is not None
+    assert cached_user.email == 'orga-concurrent@example.com'
+    assert cached_user.fullname == 'Concurrent Name'
+    assert cached_user.version == user.version
