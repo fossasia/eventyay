@@ -867,7 +867,7 @@ class Modern1Renderer(ClassicInvoiceRenderer):
         return stylesheet
 
     def _draw_invoice_from(self, canvas):
-        if not self.invoice.invoice_from:
+        if not self.invoice.address_invoice_from.strip():
             return
         c = [
             nh3.clean(l, tags=set()).strip().replace('\n', '<br />\n')
