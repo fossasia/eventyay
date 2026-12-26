@@ -98,9 +98,11 @@ class CheckoutFieldRenderer(FieldRenderer):
         help_text_and_errors += self.field_errors
         if self.field_help:
             help_text_and_errors.append(self.field_help)
+        from django.utils.html import conditional_escape
+
         for idx, text in enumerate(help_text_and_errors):
             html += '<div class="help-block" id="help-for-{id}-{idx}">{text}</div>'.format(
-                id=self.field.id_for_label, text=text, idx=idx
+                id=self.field.id_for_label, text=conditional_escape(text), idx=idx
             )
         return html
 
