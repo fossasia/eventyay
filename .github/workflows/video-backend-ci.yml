@@ -88,14 +88,15 @@ jobs:
         run: npm run build
 
   pytest-integration:
-    name: Integration tests (pytest) (shard ${{ matrix.group }}/4)
+    name: Integration tests (pytest) (shard ${{ matrix.group }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     # Starts alongside the Django checks instead of after them; a broken
     # project fails here too, so waiting only delayed every shard.
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4]
+        # Keep SPLITS in refresh-test-durations.yml in sync with this list.
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
       EVY_POSTGRES_USER: eventyay
       EVY_POSTGRES_PASSWORD: eventyay
@@ -168,7 +169,8 @@ jobs:
         # migration missing from it.
         run: >-
           uv run pytest tests/stable -v --tb=short --durations=10 --reuse-db
-          --splits 4 --group ${{ matrix.group }} --durations-path tests/stable/.test_durations
+          --splits ${{ strategy.job-total }} --group ${{ matrix.group }}
+          --durations-path tests/stable/.test_durations
 
   pytest-integration-result:
     permissions: {}
