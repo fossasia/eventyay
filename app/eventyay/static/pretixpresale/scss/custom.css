@@ -555,7 +555,8 @@ article:last-child > .item-with-variations {
     font-size: 13px;
     font-weight: normal;
     color: var(--color-text-muted, #6c757d);
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .variation-sales-date--active {
@@ -607,8 +608,13 @@ article:last-child > .item-with-variations {
     }
 
     .product-row.variation-compact .price .variation-price-inline {
-        flex-wrap: wrap;
+        flex-direction: column;
+        align-items: flex-end;
         white-space: normal;
+    }
+
+    .product-row.variation-compact .price del {
+        margin-right: 0;
     }
 }
 

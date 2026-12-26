@@ -1223,6 +1223,34 @@ def test_voucher_page_omits_waiting_list(client, event, variation_cart_setup, ca
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize('use_quota', [False, True])
+def test_voucher_preselects_only_eligible_variant(client, event, variation_cart_setup, use_quota):
+    with scope(organizer=event.organizer, event=event):
+        shirt = variation_cart_setup.shirt
+        red = variation_cart_setup.shirt_red
+        if use_quota:
+            # A quota takes precedence over any leftover variation limits, just as in the cart.
+            quota = Quota.objects.create(event=event, name='Red only', size=5)
+            quota.products.add(shirt)
+            quota.variations.add(red)
+            voucher = Voucher.objects.create(event=event, quota=quota)
+            vip = ProductVariation.objects.create(product=variation_cart_setup.ticket, value='VIP')
+            voucher.limit_variations.add(vip)
+        else:
+            voucher = Voucher.objects.create(event=event)
+            voucher.limit_products.add(shirt)
+            voucher.limit_variations.add(red)
+
+    response = client.get(f'/{event.organizer.slug}/{event.slug}/redeem/?voucher={voucher.code}', secure=True)
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert _compact_row_by_name(soup, 'Blue') is None
+    red_row = _compact_row_by_name(soup, 'Red')
+    assert red_row is not None
+    assert red_row.select_one('input[type="radio"][checked]') is not None
+
+
+@pytest.mark.django_db
 def test_voucher_quota_excludes_only_active_variant(client, event, variation_cart_setup):
     with scope(organizer=event.organizer, event=event):
         blue = variation_cart_setup.shirt_blue
