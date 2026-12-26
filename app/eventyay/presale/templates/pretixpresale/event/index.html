@@ -433,18 +433,17 @@
                              data-marker-label="{% trans 'Venue location' %}">
                             <div class="public-geodata-map" role="region" aria-label="{% trans 'Map of the event location' %}"></div>
                         </div>
-                        <a class="venue-map-open" href="{{ venue_map_links.view }}" target="_blank" rel="noopener noreferrer">
-                            <span class="fa fa-external-link" aria-hidden="true"></span>
-                            {% trans 'View larger map' %}
-                            <span class="sr-only">{% trans '(opens OpenStreetMap in a new tab)' %}</span>
-                        </a>
                     </div>
                 {% endif %}
                 {% if venue_map_links %}
                     <div class="venue-map-details{% if not venue_map_location %} venue-map-details-only{% endif %}">
                         {% if ev.location %}
                             <h3 class="venue-map-heading">{% trans "Address" %}</h3>
-                            <p>{% include 'pretixpresale/event/fragment_venue_address.html' %}</p>
+                            {% if venue_map_location %}
+                                <p>{{ ev.location|event_localize|linebreaksbr }}</p>
+                            {% else %}
+                                <p>{% include 'pretixpresale/event/fragment_venue_address.html' %}</p>
+                            {% endif %}
                         {% endif %}
                         {% if not venue_map_location %}
                             <p class="venue-map-unavailable">{% trans "This address isn't pinned on a map yet. Open the address to search for it on OpenStreetMap." %}</p>

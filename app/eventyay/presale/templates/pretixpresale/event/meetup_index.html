@@ -148,11 +148,6 @@
                              data-marker-label="{% trans 'Venue location' %}">
                             <div class="public-geodata-map meetup-map-container" role="region" aria-label="{% trans 'Map of the event location' %}"></div>
                         </div>
-                        <a class="venue-map-open" href="{{ venue_map_links.view }}" target="_blank" rel="noopener noreferrer">
-                            <span class="fa fa-external-link" aria-hidden="true"></span>
-                            {% trans 'View larger map' %}
-                            <span class="sr-only">{% trans '(opens OpenStreetMap in a new tab)' %}</span>
-                        </a>
                     {% endif %}
                     {% include 'pretixpresale/event/fragment_venue_actions.html' %}
                 </div>

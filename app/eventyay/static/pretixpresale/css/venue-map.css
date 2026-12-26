@@ -2,21 +2,10 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    /* As wide as the map's .geo-map-frame (common/css/_geo_map.css), so the floating
-       address card stays on the map. Keep these widths in sync with that file. */
-    max-width: 650px;
     padding: 20px 0;
     gap: 20px;
 }
 
-@media (max-width: 1199px) {
-    .venue-map-layout {
-        max-width: 570px;
-    }
-}
-
-/* The map keeps its full .geo-map-frame width (same as in the organizer
-   settings) and only shrinks when the screen is narrower than that. */
 .venue-map-main {
     width: 100%;
 }
@@ -27,6 +16,20 @@
     border-radius: 4px;
     position: relative;
     overflow: hidden;
+}
+
+/* The public map fills the page width. It is about as tall as the organizer settings map
+   (common/css/_geo_map.css), so it shows at least the area the organizer chose. */
+.public-geodata-group.geo-map-frame {
+    max-width: none;
+    height: 400px;
+    aspect-ratio: auto;
+}
+
+@media (max-width: 767px) {
+    .public-geodata-group.geo-map-frame {
+        height: min(400px, 125vw - 112px);
+    }
 }
 
 .venue-map-details > p {
@@ -69,9 +72,9 @@
         width: 320px;
         max-width: 40%;
         /* Stay on the map and above the OpenStreetMap credit, which must stay visible:
-           36px from the top, plus the "View larger map" link (50px) and 26px for the credit
-           below the map. A very long address scrolls inside the card. */
-        max-height: calc(100% - 112px);
+           36px from the top, plus 46px for the credit and the space below the map.
+           A very long address scrolls inside the card. */
+        max-height: calc(100% - 82px);
         overflow-y: auto;
         padding: 16px 18px;
         background-color: #fff;
@@ -128,16 +131,6 @@
 
 .venue-copy-status-error {
     color: #a94442;
-}
-
-.venue-map-open {
-    display: inline-block;
-    margin-top: 8px;
-    font-size: 14px;
-}
-
-.venue-map-open .fa {
-    margin-right: 4px;
 }
 
 .venue-map-popup-address {

@@ -379,7 +379,7 @@
 .meetup-location-address p {
     margin-bottom: 0;
 }
-/* Size comes from the shared .geo-map-frame box (common/css/_geo_map.css). */
+/* Size comes from .public-geodata-group.geo-map-frame in venue-map.css. */
 .meetup-location-map {
     margin-top: 0.75rem;
     border: 1px solid var(--color-border, #c1c7d1);

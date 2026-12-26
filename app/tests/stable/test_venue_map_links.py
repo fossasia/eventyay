@@ -69,3 +69,17 @@ def test_meetup_page_explains_an_address_without_a_pin(client, organizer, event)
     assert 'meetup-location-address' in content
     assert 'venue-map-unavailable' in content
     assert 'https://www.openstreetmap.org/search?query=Main+Hall%2C+Berlin' in content
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(('coordinates', 'link_count'), [((13.6852, 100.6097), 1), ((None, None), 2)])
+def test_event_page_links_the_card_address_only_without_a_map(client, organizer, event, coordinates, link_count):
+    event.location = 'Main Hall\nBerlin'
+    event.geo_lat, event.geo_lon = coordinates
+    event.save()
+
+    response = client.get(f'/{organizer.slug}/{event.slug}/')
+
+    assert response.status_code == 200
+    # The address under the event title is always a link.
+    assert response.content.decode().count("class='venue-address-link'") == link_count
