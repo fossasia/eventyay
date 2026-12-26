@@ -8,18 +8,24 @@ from django_scopes import scope
 
 from eventyay.api.serializers.event import EventSerializer
 from eventyay.api.serializers.feedback import FeedbackSerializer
-from eventyay.base.models import Event, Feedback, Submission, SubmissionType, User
+from eventyay.base.models import Event, Feedback, Organizer, Submission, SubmissionType, User
 
 
 @pytest.mark.django_db
 class TestAPIEndpoints:
     """Test API v1 endpoints."""
 
-    def test_api_root_returns_401_without_auth(self, client):
-        """Test that API root requires authentication."""
-        response = client.get('/api/v1/')
-        # Should require authentication
-        assert response.status_code in [401, 403, 404]
+    @pytest.mark.parametrize('path', ['', 'organizers/', 'organizers/{slug}/webhooks/'])
+    def test_api_requires_authentication(self, client, organizer, path):
+        response = client.get('/api/v1/' + path.format(slug=organizer.slug))
+        assert response.status_code == 401
+        assert 'detail' in response.json()
+
+    def test_organizers_list_is_scoped_to_team_membership(self, organizer_client, organizer):
+        Organizer.objects.create(name='Other organizer', slug='other')
+        response = organizer_client.get('/api/v1/organizers/')
+        assert response.status_code == 200
+        assert [item['slug'] for item in response.json()['results']] == [organizer.slug]
 
     def test_api_docs_accessible(self, client):
         """Test that API documentation is accessible."""
@@ -34,17 +40,6 @@ class TestAPIEndpoints:
         assert swagger_script_response.status_code == 200
         assert swagger_script_response['Content-Type'].startswith('application/javascript')
         assert redoc_response.status_code == 200
-
-    def test_api_organizers_requires_auth(self, client):
-        """Test that organizers API requires authentication."""
-        response = client.get('/api/v1/organizers/')
-        assert response.status_code in [401, 403]
-
-    def test_api_organizers_with_auth(self, authenticated_client):
-        """Test that organizers API works with authentication."""
-        response = authenticated_client.get('/api/v1/organizers/')
-        # Should return list (might be empty) or forbidden based on permissions
-        assert response.status_code in [200, 403]
 
 
 @pytest.mark.django_db
@@ -65,19 +60,6 @@ def test_cached_event_timezone_skips_organizer_lookup(event, settings, django_as
         assert fresh_event.cache.get('timezone_name') == expected
         with django_assert_num_queries(0):
             assert field.get_attribute(fresh_event) == expected
-
-
-@pytest.mark.django_db
-class TestWebhooksAPI:
-    """Test webhook-related API endpoints."""
-
-    def test_webhook_endpoint_exists(self, client, organizer, event):
-        """Test webhook endpoint pattern exists."""
-        # Webhooks are typically POST endpoints
-        url = f'/api/v1/organizers/{organizer.slug}/events/{event.slug}/webhooks/'
-        response = client.get(url)
-        # Should require auth
-        assert response.status_code in [401, 403, 404]
 
 
 @pytest.fixture
