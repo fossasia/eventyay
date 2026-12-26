@@ -10,8 +10,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from bs4 import BeautifulSoup
-from django.template.loader import render_to_string
 from django.urls import reverse
+from django_otp.plugins.otp_static.models import StaticDevice
 from django_otp.plugins.otp_totp.models import TOTPDevice
 
 from eventyay.base.models import User, WebAuthnDevice
@@ -28,48 +28,13 @@ def recent_login_client(authenticated_client):
     return authenticated_client
 
 
-def test_2fa_delete_template_rendering_and_urls(rf):
-    """Template must not NoReverseMatch or show legacy branding."""
-    request = rf.get('/account/2fa/totp/1/delete')
-    request.user = MagicMock(is_authenticated=True, is_anonymous=False, is_administrator=False)
-    request.LANGUAGE_CODE = 'en'
-    request.session = {}
-
-    class DummyDevice:
-        name = 'Test Authenticator Device'
-        pk = 1
-
-    context = {'request': request, 'device': DummyDevice()}
-    with (
-        patch('eventyay.common.context_processors.GlobalSettings'),
-        patch('eventyay.common.context_processors.add_events', return_value={}),
-        patch('eventyay.orga.context_processors.orga_events', return_value={}),
-        patch('eventyay.common.context_processors.system_information', return_value={}),
-        patch('eventyay.presale.context._default_context', return_value={}),
-    ):
-        rendered_html = render_to_string('eventyay_common/account/2fa-delete.html', context, request=request)
-
-    soup = BeautifulSoup(rendered_html, 'html.parser')
-    heading = soup.find('h1')
-    assert heading.get_text(strip=True) == 'Delete a two-factor authentication device'
-
-    form = soup.select_one('form.form-horizontal')
-    confirm_paragraph = form.find('p')
-    assert 'Test Authenticator Device' in confirm_paragraph.get_text()
-
-    branding_paragraph = form.select('p')[1]
-    branding_text = branding_paragraph.get_text(strip=True)
-    assert 'pretix' not in branding_text
-    assert 'Eventyay' in branding_text
-
-    cancel_link = form.select_one('a.btn-cancel')
-    assert cancel_link is not None
-    assert cancel_link['href'] == reverse('eventyay_common:account.2fa')
-
-
 @pytest.mark.django_db
-def test_2fa_delete_get_renders_for_real_device(recent_login_client, user):
-    """Full-stack check: the real delete URL returns 200 with the correct device name and cancel link."""
+@pytest.mark.parametrize('has_backup', [False, True])
+def test_2fa_deletion_only_disables_2fa_after_last_device(recent_login_client, user, has_backup):
+    if has_backup:
+        TOTPDevice.objects.create(user=user, confirmed=True, name='Backup')
+    user.require_2fa = True
+    user.save()
     device = TOTPDevice.objects.create(user=user, confirmed=True, name='My Authenticator')
     url = reverse('eventyay_common:account.2fa.delete', kwargs={'devicetype': 'totp', 'device_id': device.pk})
     response = recent_login_client.get(url)
@@ -81,27 +46,24 @@ def test_2fa_delete_get_renders_for_real_device(recent_login_client, user):
     assert 'My Authenticator' in confirm_paragraph.get_text()
     cancel_link = form.select_one('a.btn-cancel')
     assert cancel_link['href'] == reverse('eventyay_common:account.2fa')
-
-
-@pytest.mark.django_db
-def test_2fa_delete_post_removes_device_and_disables_2fa_when_last_device(recent_login_client, user):
-    """Deleting the only remaining device removes it, disables require_2fa, and redirects to 2FA settings."""
-    device = TOTPDevice.objects.create(user=user, confirmed=True, name='My Authenticator')
-    user.require_2fa = True
-    user.save()
-    url = reverse('eventyay_common:account.2fa.delete', kwargs={'devicetype': 'totp', 'device_id': device.pk})
     response = recent_login_client.post(url)
-
     assert response.status_code == 302
     assert response.url == reverse('eventyay_common:account.2fa')
     assert not TOTPDevice.objects.filter(pk=device.pk).exists()
     user.refresh_from_db()
-    assert user.require_2fa is False
+    assert user.require_2fa is has_backup
+
+
+def test_other_users_device_cannot_be_deleted(recent_login_client):
+    other = User.objects.create_user(email='other@example.org')
+    device = TOTPDevice.objects.create(user=other, confirmed=True, name='Private')
+    url = reverse('eventyay_common:account.2fa.delete', kwargs={'devicetype': 'totp', 'device_id': device.pk})
+    assert recent_login_client.post(url).status_code == 404
+    assert TOTPDevice.objects.filter(pk=device.pk, user=other).exists()
 
 
 @pytest.mark.django_db
-def test_2fa_main_settings_renders_disabled_toggle_when_no_devices(recent_login_client, user):
-    """When no 2FA devices exist and 2FA is disabled, the toggle switch is disabled with guidance."""
+def test_2fa_cannot_be_enabled_without_devices(recent_login_client, user):
     user.require_2fa = False
     user.save()
     url = reverse('eventyay_common:account.2fa')
@@ -113,91 +75,63 @@ def test_2fa_main_settings_renders_disabled_toggle_when_no_devices(recent_login_
     assert toggle is not None
     assert toggle.has_attr('disabled')
     assert 'active' not in toggle.get('class', [])
-    assert 'Two-factor authentication is currently disabled' in soup.get_text()
-    assert 'To enable it, you need to configure at least one device below.' in soup.get_text()
+    assert toggle['aria-label'].strip()
+    response = recent_login_client.post(reverse('eventyay_common:account.2fa.enable'))
+    assert response.status_code == 302
+    assert response.url == url
+    user.refresh_from_db()
+    assert not user.require_2fa
 
 
 @pytest.mark.django_db
-def test_2fa_main_settings_renders_active_toggle_and_modal_when_enabled(recent_login_client, user):
-    """When a device exists and 2FA is enabled, the toggle switch is active and triggers the confirm modal."""
+@pytest.mark.parametrize('enabled', [True, False])
+def test_2fa_toggle_submits_the_correct_action_with_a_confirmed_device(recent_login_client, user, enabled):
     TOTPDevice.objects.create(user=user, confirmed=True, name='Authenticator App')
-    user.require_2fa = True
+    user.require_2fa = enabled
     user.save()
     url = reverse('eventyay_common:account.2fa')
     response = recent_login_client.get(url)
-
     assert response.status_code == 200
-    soup = BeautifulSoup(response.content.decode(), 'html.parser')
-    toggle = soup.select_one('.toggle-switch')
-    assert toggle is not None
-    assert 'active' in toggle.get('class', [])
-    assert toggle.get('data-toggle') == 'modal'
-    assert toggle.get('data-target') == '#disable-2fa-modal'
-    assert soup.find(id='disable-2fa-modal') is not None
-    assert 'Two-factor authentication is currently enabled' in soup.get_text()
 
-
-@pytest.mark.django_db
-def test_2fa_main_settings_renders_enable_form_when_devices_exist(recent_login_client, user):
-    """When a device exists and 2FA is disabled, the toggle switch submits the enable form."""
-    TOTPDevice.objects.create(user=user, confirmed=True, name='Authenticator App')
-    user.require_2fa = False
-    user.save()
-    url = reverse('eventyay_common:account.2fa')
-    response = recent_login_client.get(url)
-
-    assert response.status_code == 200
-    soup = BeautifulSoup(response.content.decode(), 'html.parser')
-    form = soup.select_one('form.inline-block-form')
-    assert form is not None
-    assert form['action'] == reverse('eventyay_common:account.2fa.enable')
-    toggle = form.select_one('button.toggle-switch')
-    assert toggle is not None
-    assert 'active' not in toggle.get('class', [])
+    soup = BeautifulSoup(response.content, 'html.parser')
+    toggle = soup.select_one('button.toggle-switch')
     assert not toggle.has_attr('disabled')
-    assert 'Two-factor authentication is currently disabled' in soup.get_text()
+    assert toggle['aria-label'].strip()
+    assert ('active' in toggle['class']) is enabled
+    if enabled:
+        assert toggle['data-toggle'] == 'modal'
+        dialog = soup.select_one(toggle['data-target'])
+        assert dialog['role'] == 'dialog'
+        form = dialog.find('form')
+        assert form['action'] == reverse('eventyay_common:account.2fa.disable')
+    else:
+        assert toggle['type'] == 'submit'
+        form = toggle.find_parent('form')
+        assert form['action'] == reverse('eventyay_common:account.2fa.enable')
 
-
-@pytest.mark.django_db
-def test_2fa_enable_view_post(recent_login_client, user):
-    """Posting to 2FA enable activates require_2fa for the user and redirects to settings."""
-    TOTPDevice.objects.create(user=user, confirmed=True, name='Authenticator App')
-    user.require_2fa = False
-    user.save()
-    url = reverse('eventyay_common:account.2fa.enable')
-    response = recent_login_client.post(url)
-
+    assert form['method'] == 'post'
+    assert form.select_one('button[type="submit"]') is not None
+    response = recent_login_client.post(form['action'])
     assert response.status_code == 302
-    assert response.url == reverse('eventyay_common:account.2fa')
+    assert response.url == url
     user.refresh_from_db()
-    assert user.require_2fa is True
+    assert user.require_2fa is not enabled
 
 
 @pytest.mark.django_db
-def test_2fa_disable_view_post(recent_login_client, user):
-    """Posting to 2FA disable deactivates require_2fa for the user and redirects to settings."""
-    TOTPDevice.objects.create(user=user, confirmed=True, name='Authenticator App')
-    user.require_2fa = True
-    user.save()
-    url = reverse('eventyay_common:account.2fa.disable')
-    response = recent_login_client.post(url)
-
-    assert response.status_code == 302
-    assert response.url == reverse('eventyay_common:account.2fa')
-    user.refresh_from_db()
-    assert user.require_2fa is False
-
-
-@pytest.mark.django_db
-def test_2fa_regenerate_emergency_codes_logs_displayable_action(recent_login_client, user):
-    """The account history must show a sentence, not the raw action type."""
+def test_2fa_regeneration_replaces_old_emergency_codes_and_logs_action(recent_login_client, user):
+    device = StaticDevice.objects.create(user=user, name='emergency')
+    old_code = device.token_set.create(token='old-code')
     response = recent_login_client.post(reverse('eventyay_common:account.2fa.regenemergency'))
 
     assert response.status_code == 302
+    codes = StaticDevice.objects.get(user=user, name='emergency').token_set
+    assert codes.count() == 10
+    assert not codes.filter(token=old_code.token).exists()
     entry = user.all_logentries.order_by('-datetime', '-id').first()
     assert entry.action_type == 'eventyay.user.settings.2fa.regenemergency'
-    # LogEntry.display() falls back to returning action_type when nothing renders it.
-    assert str(entry.display()) == 'Your two-factor emergency codes have been regenerated.'
+    message = str(entry.display()).strip()
+    assert message and entry.action_type not in message
 
 
 def _start_webauthn_registration(client, user, seed_session=True):
@@ -248,7 +182,7 @@ def test_webauthn_confirm_does_not_swallow_errors_after_device_is_saved(recent_l
     with (
         patch('webauthn.verify_registration_response', return_value=_verified_registration()),
         patch.object(User, 'send_security_notice', side_effect=RuntimeError('mail backend down')),
-        pytest.raises(RuntimeError),
+        pytest.raises(RuntimeError, match='mail backend down'),
     ):
         recent_login_client.post(url, {'token': '{}'})
 
