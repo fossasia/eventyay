@@ -307,7 +307,7 @@ import GridSchedule from '~/components/GridSchedule.vue'
 import TalkSession from '~/components/Session.vue'
 import ShiftSession from '~/teamshifts-adapter/Session.vue'
 import ConfirmDialog from '~/teamshifts-adapter/ConfirmDialog.vue'
-import api from '~/api'
+import api, { type TalkPayload } from '~/api'
 import { resolveMode, getCapabilities } from '~/teamshifts-adapter'
 import type { Capabilities } from '~/teamshifts-adapter/types'
 import { getLocalizedString } from '~/utils'
@@ -378,11 +378,15 @@ interface SessionData {
   uncreated?: boolean
   availabilities?: AvailabilityEntry[]
   do_not_record?: boolean
-  roles?: (RoleAssignment | EditorRoleEntry)[]
+  roles?: RoleAssignment[]
   role?: string | number
   capacity?: number
   session_type?: string | Record<string, string>
   submission_type?: string | Record<string, string>
+}
+
+interface EditorSession extends Omit<SessionData, 'roles'> {
+  roles?: EditorRoleEntry[]
 }
 
 interface SortMethod {
@@ -425,7 +429,7 @@ const availableMembersByRole = ref<Record<string, { id: number; name: string; em
 const warnings = reactive<Record<string, Warning[]>>({})
 const currentDay = ref<Moment | null>(null)
 const draggedSession = ref<SessionData | null>(null)
-const editorSession = ref<SessionData | null>(null)
+const editorSession = ref<EditorSession | null>(null)
 const editorSessionWaiting = ref<boolean>(false)
 const editorSessionError = ref<string>('')
 const assigningSession = ref<SessionData | null>(null)
@@ -730,7 +734,9 @@ async function exitFullscreen(): Promise<void> {
         await (document as any).webkitExitFullscreen()
       }
     }
-  } catch (e) {}
+  } catch (error) {
+    console.warn('Failed to exit schedule fullscreen mode', error)
+  }
   if (container) {
     container.classList.remove('is-fullscreen')
   }
@@ -812,7 +818,9 @@ function selectTimezone(tz: string): void {
   moment.tz.setDefault(tz)
   try {
     localStorage.setItem(`schedule_editor_${eventSlug.value || 'default'}_timezone`, tz)
-  } catch (e) {}
+  } catch (error) {
+    console.warn('Failed to save schedule timezone', error)
+  }
   showTimezoneMenu.value = false
   if (days.value && days.value.length > 0) {
     const prevDateStr = currentDay.value ? currentDay.value.format('YYYY-MM-DD') : ''
@@ -1119,8 +1127,10 @@ watch(currentDay, (newDay) => {
   })
 })
 
-async function saveTalk(session: Talk): Promise<void> {
-  const response: any = await api.saveTalk(session as any)
+type TalkUpdate = TalkPayload & { id: number }
+
+async function saveTalk(session: TalkUpdate): Promise<void> {
+  const response = await api.saveTalk(session)
   if (response && schedule.value) {
     if (session.code && Array.isArray(response.warnings)) {
       writeWarning(session.code, response.warnings)
@@ -1266,7 +1276,7 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
 
 function editorStart(session: SessionData | Talk): void {
   editorSessionError.value = ''
-  const newEditorSession = { ...session } as SessionData
+  const newEditorSession = { ...session } as EditorSession
   if (newEditorSession.title && typeof newEditorSession.title === 'object') {
     newEditorSession.title = { ...newEditorSession.title }
   }
@@ -1323,7 +1333,7 @@ async function editorSave(): Promise<void> {
     editorSession.value.end = startMoment.clone().add(editorSession.value.duration ?? 0, 'minutes')
   }
   
-  const talk: Talk = {
+  const talk: TalkUpdate = {
     id: editorSession.value.id,
     code: editorSession.value.code,
     title: typeof editorSession.value.title === 'string' 
@@ -1332,17 +1342,11 @@ async function editorSave(): Promise<void> {
     duration: editorSession.value.duration ?? 0,
     start: typeof editorSession.value.start === 'string' ? editorSession.value.start : editorSession.value.start?.toISOString(),
     end: typeof editorSession.value.end === 'string' ? editorSession.value.end : editorSession.value.end?.toISOString(),
-    room: typeof editorSession.value.room === 'object' && editorSession.value.room !== null ? (editorSession.value.room as any).id : editorSession.value.room,
-    speakers: editorSession.value.speakers?.map(s => 
-      typeof s === 'string' ? s : s.name
-    ) || [],
-    track: editorSession.value.track?.id,
-    abstract: editorSession.value.abstract,
-    state: editorSession.value.state
+    room: editorSession.value.room,
   }
 
   if (caps.canEditRoles) {
-    talk.roles = editorSession.value.roles?.filter((r) => r.id !== undefined)
+    talk.roles = editorSession.value.roles?.filter((role): role is Required<EditorRoleEntry> => role.id !== undefined)
   }
 
   try {
@@ -1735,7 +1739,7 @@ function onWindowResize() {
   isMobile.value = typeof window !== 'undefined' ? window.innerWidth < 768 : false
 }
 
-let pollTimeoutId: ReturnType<typeof setTimeout> | null = null
+let pollTimeoutId: number | null = null
 let isPolling = false
 let isUnmounted = false
 
@@ -1821,7 +1825,9 @@ onBeforeMount(async () => {
   let savedTz: string | null = null
   try {
     savedTz = localStorage.getItem(`schedule_editor_${eventSlug.value || 'default'}_timezone`)
-  } catch (e) {}
+  } catch (error) {
+    console.warn('Failed to read schedule timezone', error)
+  }
 
   currentTimezone.value = savedTz || schedule.value.timezone || 'UTC'
   moment.tz.setDefault(currentTimezone.value)

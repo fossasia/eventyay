@@ -19,7 +19,7 @@ import { logOperational } from './operationalLog'
 export { resolveMode as getAppMode } from './teamshifts-adapter'
 export { getClaimedShiftIds, getCsrfToken, getClaimBaseUrl } from './teamshifts-adapter'
 
-const calculateDuration = (start?: string, end?: string): number | undefined => {
+const calculateDuration = (start?: string | null, end?: string | null): number | undefined => {
   if (!start || !end) return undefined
   try {
     const startTime = new Date(start).getTime()
@@ -30,14 +30,14 @@ const calculateDuration = (start?: string, end?: string): number | undefined => 
   }
 }
 
-interface TalkPayload {
+export interface TalkPayload {
   id?: number
   code?: string
   title?: string | Record<string, string>
   description?: string | Record<string, string>
   room?: string | number | { id: string | number }
-  start?: string
-  end?: string
+  start?: string | null
+  end?: string | null
   duration?: number
   role?: string | number
   capacity?: number
@@ -158,7 +158,7 @@ const api = {
       const roomValue = resolveMode() !== 'talks' ? (roomId ?? null) : roomId
       const duration = talk.duration ?? calculateDuration(talk.start, talk.end)
 
-      const convertToUTC = (date: string | Moment | undefined): string | undefined => {
+      const convertToUTC = (date: string | Moment | null | undefined): string | undefined => {
         if (!date) return undefined
         return typeof date === 'string'
           ? moment(date).utc().format()
