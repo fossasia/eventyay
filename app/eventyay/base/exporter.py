@@ -23,6 +23,8 @@ NUMERIC_TEXT_RE = re.compile(r'^[+-]?[0-9,.]+$')
 
 
 def excel_safe(val):
+    if isinstance(val, bytes):
+        val = val.decode('utf-8', errors='replace')
     if not isinstance(val, KNOWN_TYPES):
         val = str(val)
 
