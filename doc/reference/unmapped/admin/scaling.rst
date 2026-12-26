@@ -119,18 +119,16 @@ For example, you could have three servers dedicated only to process order creati
 server dedicated only to sending emails. This allows you to set priorities and also protects
 you from e.g. a slow email server lowering your ticket throughput.
 
-You can do so by specifying one or more queues on the ``celery`` command line of this process, such as ``celery -A eventyay.celery_app worker -Q notifications,mail``. Currently,
+You can do so by specifying one or more queues on the ``celery`` command line of this process, such as ``celery -A eventyay worker -Q default,notifications``. Currently,
 the following queues exist:
 
-* ``checkout`` -- This queue handles everything related to carts and orders and thereby everything required to process a sale. This includes adding and deleting items from carts as well as creating and canceling orders.
+* ``default`` -- General background tasks that do not require a dedicated queue, including re-generating CSS files.
 
-* ``mail`` -- This queue handles sending of outgoing emails.
+* ``notifications`` -- Outgoing notifications and webhook deliveries.
 
-* ``notifications`` -- This queue handles the processing of any outgoing notifications, such as email notifications to admin users (except for the actual sending) or API notifications to registered webhooks.
+* ``longrunning`` -- Heavy tasks such as exports, imports, ticket generation, bulk refunds, and anonymization.
 
-* ``background`` -- This queue handles tasks that are expected to take long or have no human waiting for their result immediately, such as refreshing caches, re-generating CSS files, assigning tickets on the waiting list or parsing bank data files.
-
-* ``default`` -- This queue handles everything else with "medium" or unassigned priority, most prominently the generation of files for tickets, invoices, badges, admin exports, etc.
+* ``background`` -- Low-priority background maintenance tasks processed alongside ``longrunning``, such as refreshing caches, assigning tickets on the waiting list, or parsing bank data files.
 
 Media files
 """""""""""
