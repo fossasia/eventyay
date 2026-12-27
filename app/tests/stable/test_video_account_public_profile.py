@@ -1417,7 +1417,9 @@ def test_publish_video_public_profile_drops_missing_managed_avatar(event):
             publish_video_public_profile(persona)
 
         account.refresh_from_db()
+        persona.refresh_from_db()
         assert account.profile.get('avatar') is None
+        assert persona.profile.get('avatar') is None
 
 
 def test_set_publicly_visible_rejects_non_string_visibility():

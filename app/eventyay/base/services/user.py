@@ -1558,8 +1558,8 @@ def save_account_public_profile(platform_user, *, display_name, visibility, avat
             account_pk = platform_user.pk
 
             def _cleanup_unreferenced_avatars():
-                with scopes_disabled():
-                    fresh_account = User.objects.filter(pk=account_pk).first()
+                with scopes_disabled(), atomic():
+                    fresh_account = User.objects.select_for_update().filter(pk=account_pk).first()
                     if fresh_account is None:
                         return
                     referenced = {keep_url} if keep_url else set()
@@ -1667,6 +1667,11 @@ def publish_video_public_profile(video_user, include_visibility=False):
             managed_path = public_avatar_path_for_url(platform_user, avatar_url)
             if managed_path and not default_storage.exists(managed_path):
                 avatar = None
+                cleaned_profile = _profile_dict(video_user.profile)
+                if "avatar" in cleaned_profile:
+                    cleaned_profile.pop("avatar", None)
+                    video_user.profile = cleaned_profile
+                    video_user.save(update_fields=["profile"])
         identity = {
             "display_name": name,
             "avatar": avatar,
