@@ -3731,15 +3731,15 @@ wheels = [
 
 [[package]]
 name = "textile"
-version = "4.0.6"
+version = "4.0.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "nh3" },
     { name = "regex", marker = "implementation_name != 'pypy'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/14/a1/687d45dcfdae7cf18eaab48d0168703bea1d871a31af41bb47d873d8837e/textile-4.0.6.tar.gz", hash = "sha256:fcb8cfb2d4fab9bcb72af0ac20e56c65f39a2053849d8e0923ceed788787546a", size = 59643, upload-time = "2026-12-21T20:29:27.602Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/4c/e3db41e2e6a190a72bb396bdbdda404df775bfd408567cb51630fcc8e009/textile-4.0.7.tar.gz", hash = "sha256:5eeb5a2206433544b3158c3702c60be0e547d7f554b7820e204e4d8c27c4538a", size = 60301, upload-time = "2026-12-23T13:37:45.567Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/16/73/1b43c5cf801932dd7d3b52a41ab82ebe5c68d7d07f83f093ebb17f5afe23/textile-4.0.6-py3-none-any.whl", hash = "sha256:07acea31973dbd5a8d121c2e76d01de4e185a593c5149f17170f3abd3815a2da", size = 30851, upload-time = "2026-12-21T20:29:26.84Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/85/2b70d4254eba1230215ada80b409370d7466cd25151d20932ed09ac42faf/textile-4.0.7-py3-none-any.whl", hash = "sha256:f83bafb6cb826d0512a22bd0d29296e903f82a0def32c4cead70b4910e167af6", size = 31089, upload-time = "2026-12-23T13:37:44.698Z" },
 ]
 
 [[package]]
