@@ -136,42 +136,42 @@
                              data-address="{{ venue_address_text }}"
                              data-map-url="{{ venue_map_links.open_in_map_url }}">
                             <div class="public-geodata-map meetup-map-container" role="region" aria-label="{% trans 'Map of the event location' %}"></div>
-                            {% if ev.location or venue_map_links %}
-                                <div class="venue-map-details meetup-location-address-card">
-                                    {% if ev.location %}
-                                        <h3 class="venue-map-heading">{% trans "Address" %}</h3>
-                                        {% if venue_map_links %}
-                                            <p><a href="{{ venue_map_links.open_in_map_url }}" target="_blank" rel="noopener noreferrer">{{ ev.location|event_localize|linebreaksbr }}</a></p>
-                                        {% else %}
-                                            <p>{{ ev.location|event_localize|linebreaksbr }}</p>
-                                        {% endif %}
-                                    {% endif %}
-                                    {% if venue_map_links or venue_address_text %}
-                                        <div class="venue-map-actions meetup-location-actions">
-                                            {% if venue_map_links %}
-                                                <a class="btn btn-default venue-map-action" href="{{ venue_map_links.open_in_map_url }}" target="_blank" rel="noopener noreferrer">
-                                                    <i class="fa fa-map-marker" aria-hidden="true"></i>{% trans 'Open in map' %}
-                                                    <span class="sr-only">({% trans 'opens in a new tab' %})</span>
-                                                </a>
-                                                <a class="btn btn-primary venue-map-action" href="{{ venue_map_links.directions_url }}" target="_blank" rel="noopener noreferrer">
-                                                    <i class="fa fa-location-arrow" aria-hidden="true"></i>{% trans 'Get directions' %}
-                                                    <span class="sr-only">({% trans 'opens in a new tab' %})</span>
-                                                </a>
-                                            {% endif %}
-                                            {% if venue_address_text %}
-                                                <button type="button" class="btn btn-default venue-map-action venue-copy-address"
-                                                        aria-controls="venue-copy-address-status" data-address="{{ venue_address_text }}"
-                                                        data-copied-text="{% trans 'Address copied' %}" data-failed-text="{% trans 'Could not copy the address' %}">
-                                                    <i class="fa fa-clipboard" aria-hidden="true"></i>
-                                                    <span class="venue-copy-address-label">{% trans 'Copy address' %}</span>
-                                                </button>
-                                                <span id="venue-copy-address-status" class="venue-copy-address-status sr-only" role="status" aria-live="polite"></span>
-                                            {% endif %}
-                                        </div>
-                                    {% endif %}
-                                </div>
-                            {% endif %}
                         </div>
+                        {% if ev.location or venue_map_links or venue_address_text %}
+                            <div class="venue-map-details meetup-location-address-card">
+                                {% if ev.location %}
+                                    <h3 class="venue-map-heading">{% trans "Address" %}</h3>
+                                    {% if venue_map_links %}
+                                        <p><a href="{{ venue_map_links.open_in_map_url }}" target="_blank" rel="noopener noreferrer">{{ ev.location|event_localize|linebreaksbr }}</a></p>
+                                    {% else %}
+                                        <p>{{ ev.location|event_localize|linebreaksbr }}</p>
+                                    {% endif %}
+                                {% endif %}
+                                {% if venue_map_links or venue_address_text %}
+                                    <div class="venue-map-actions meetup-location-actions">
+                                        {% if venue_map_links %}
+                                            <a class="btn btn-default venue-map-action" href="{{ venue_map_links.open_in_map_url }}" target="_blank" rel="noopener noreferrer">
+                                                <i class="fa fa-map-marker" aria-hidden="true"></i>{% trans 'Open in map' %}
+                                                <span class="sr-only">({% trans 'opens in a new tab' %})</span>
+                                            </a>
+                                            <a class="btn btn-primary venue-map-action" href="{{ venue_map_links.directions_url }}" target="_blank" rel="noopener noreferrer">
+                                                <i class="fa fa-location-arrow" aria-hidden="true"></i>{% trans 'Get directions' %}
+                                                <span class="sr-only">({% trans 'opens in a new tab' %})</span>
+                                            </a>
+                                        {% endif %}
+                                        {% if venue_address_text %}
+                                            <button type="button" class="btn btn-default venue-map-action venue-copy-address"
+                                                    aria-controls="venue-copy-address-status" data-address="{{ venue_address_text }}"
+                                                    data-copied-text="{% trans 'Address copied' %}" data-failed-text="{% trans 'Could not copy the address' %}">
+                                                <i class="fa fa-clipboard" aria-hidden="true"></i>
+                                                <span class="venue-copy-address-label">{% trans 'Copy address' %}</span>
+                                            </button>
+                                            <span id="venue-copy-address-status" class="venue-copy-address-status sr-only" role="status" aria-live="polite"></span>
+                                        {% endif %}
+                                    </div>
+                                {% endif %}
+                            </div>
+                        {% endif %}
                         {% if venue_map_links %}
                             <p class="venue-map-view-larger">
                                 <a href="{{ venue_map_links.open_in_map_url }}" target="_blank" rel="noopener noreferrer">

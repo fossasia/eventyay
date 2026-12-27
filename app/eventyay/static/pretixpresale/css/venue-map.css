@@ -26,18 +26,15 @@
 }
 
 .venue-map-details {
-    position: absolute;
-    z-index: 500;
-    top: 16px;
-    right: 16px;
-    width: min(360px, calc(100% - 32px));
-    max-height: calc(100% - 32px);
-    overflow: auto;
+    position: static;
+    width: 100%;
+    max-height: none;
+    overflow: visible;
+    margin-top: 16px;
     padding: 16px;
     border: 1px solid #ddd;
     border-radius: 4px;
-    background: rgba(255, 255, 255, 0.96);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+    background: #fff;
     transition: opacity 120ms ease;
 }
 
@@ -112,17 +109,6 @@
 
 /* Same breakpoint as .geo-map-frame in common/css/_geo_map.css. */
 @media (max-width: 767px) {
-    .venue-map-details,
-    .meetup-location-address-card {
-        top: auto;
-        right: 8px;
-        bottom: 8px;
-        left: 8px;
-        width: auto;
-        max-height: 45%;
-        padding: 12px;
-    }
-
     .venue-map-actions {
         flex-direction: column;
     }

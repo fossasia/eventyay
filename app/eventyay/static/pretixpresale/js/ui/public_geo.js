@@ -98,7 +98,7 @@ function initMap(grp) {
     marker.bindPopup(popup);
   }
 
-  const addressCard = grp.querySelector(".venue-map-details");
+  const addressCard = grp.closest(".venue-map-main, .meetup-registered-section")?.querySelector(".venue-map-details");
   const setCardInteracting = (interacting) => {
     if (addressCard) addressCard.classList.toggle("is-interacting", interacting);
   };
