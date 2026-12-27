@@ -372,22 +372,30 @@
  */
 #cropperModal {
     z-index: 1300;
+    padding: 10px;
 }
 body.cropper-open .modal-backdrop {
     z-index: 1290;
 }
 /*
- * The dialog takes a fixed size bounded by the viewport. Header and footer keep
- * their natural height; the image area takes the remaining space and shrinks
- * first. image_cropper.js may then shrink the dialog to the image's aspect ratio.
+ * The dialog fills the modal's content box height so Flexbox centers
+ * .modal-content vertically without needing display: flex !important on the
+ * modal itself. Header and footer keep their natural height; the image area
+ * takes the remaining space and shrinks first. image_cropper.js may then
+ * shrink the dialog to the image's aspect ratio.
  */
 #cropperModal .modal-dialog {
-    margin: 10px auto;
-    max-width: calc(100vw - 20px);
+    display: flex;
+    align-items: center;
+    width: 100%;
+    max-width: 900px;
+    min-height: 100%;
+    margin: 0 auto;
 }
 #cropperModal .modal-content {
     display: flex;
     flex-direction: column;
+    width: 100%;
     height: calc(100vh - 20px);
     height: calc(100dvh - 20px);
     max-height: 680px;
@@ -419,12 +427,20 @@ body.cropper-open .modal-backdrop {
     visibility: hidden;
 }
 @media (min-width: 768px) {
+    #cropperModal {
+        padding: 20px;
+    }
     #cropperModal .modal-dialog {
-        margin: 20px auto;
+        max-width: 600px;
     }
     #cropperModal .modal-content {
         height: calc(100vh - 40px);
         height: calc(100dvh - 40px);
+    }
+}
+@media (min-width: 992px) {
+    #cropperModal .modal-dialog {
+        max-width: 900px;
     }
 }
 

@@ -132,7 +132,14 @@ function initImageCropper() {
         } else {
             bootstrapModal.one('shown.bs.modal', onShown);
             document.body.classList.add('cropper-open');
-            bootstrapModal.modal({ backdrop: 'static', keyboard: false }).modal('show');
+            bootstrapModal.modal({ backdrop: 'static', keyboard: false, show: false });
+            // Bootstrap 3's adjustDialog() writes asymmetric inline paddingLeft/paddingRight
+            // for scrollbars, which pushes the viewport-bounded cropper dialog off-center.
+            const modalInstance = bootstrapModal.data('bs.modal');
+            if (modalInstance && typeof modalInstance.adjustDialog === 'function') {
+                modalInstance.adjustDialog = function() {};
+            }
+            bootstrapModal.modal('show');
         }
     }
 
@@ -196,7 +203,7 @@ function initImageCropper() {
             const targetWidth = Math.max(Math.round(areaHeight * imageRatio), MIN_IMAGE_AREA_WIDTH);
             if (targetWidth < areaWidth) {
                 const dialogWidth = dialogEl.getBoundingClientRect().width - (areaWidth - targetWidth);
-                dialogEl.style.maxWidth = `min(${Math.round(dialogWidth)}px, calc(100vw - 20px))`;
+                dialogEl.style.maxWidth = `min(${Math.round(dialogWidth)}px, 100%)`;
             }
         } else {
             const targetHeight = Math.max(Math.round(areaWidth / imageRatio), MIN_IMAGE_AREA_HEIGHT);
