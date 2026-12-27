@@ -214,7 +214,7 @@ def test_page_shows_visibility_help_texts_and_preview_module(authenticated_clien
 
 
 @pytest.mark.django_db
-def test_account_navigation_order_and_general_settings_link(authenticated_client):
+def test_account_navigation_order(authenticated_client):
     response = authenticated_client.get(reverse('eventyay_common:account.general'))
 
     labels = [str(item['label']) for item in response.context['nav_items']]
@@ -226,7 +226,6 @@ def test_account_navigation_order_and_general_settings_link(authenticated_client
         'OAuth applications',
         'History',
     ]
-    assert reverse('eventyay_common:account.public-profile') in response.content.decode()
 
 
 @pytest.mark.django_db

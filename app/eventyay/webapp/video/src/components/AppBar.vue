@@ -61,7 +61,6 @@
 						:class="{active: option.code === currentLanguage}"
 						@click="selectLanguage(option.code)"
 					) {{ option.nativeLabel }}
-		notification-settings-menu(v-if="showUser")
 		.user-section(v-if="showUser")
 			.user-menu(ref="userMenuEl")
 				button.user-profile(
@@ -94,7 +93,6 @@ import config from 'config'
 import i18n from 'i18n'
 import { resolveLanguageOptions } from 'locales'
 import { platformBaseUrl } from 'lib/urls'
-import NotificationSettingsMenu from 'components/notifications/NotificationSettingsMenu'
 
 const props = defineProps({
 	showActions: {
