@@ -277,9 +277,9 @@ class PublicProfileSettingsForm(forms.Form):
             'Your speaker photo is managed separately.'
         ),
     )
-    use_default_avatar = forms.BooleanField(
+    use_generated_avatar = forms.BooleanField(
         required=False,
-        label=_('Use the default profile icon instead of a photo'),
+        label=_('Use a generated avatar instead of a photo'),
     )
     visibility = forms.ChoiceField(
         label=_('Profile visibility'),
@@ -332,8 +332,8 @@ class PublicProfileSettingsForm(forms.Form):
 
     def clean(self):
         cleaned_data = super().clean()
-        if cleaned_data.get('avatar') and cleaned_data.get('use_default_avatar'):
-            raise forms.ValidationError(_('Upload a photo or choose the default profile icon, not both.'))
+        if cleaned_data.get('avatar') and cleaned_data.get('use_generated_avatar'):
+            raise forms.ValidationError(_('Upload a photo or choose a generated avatar, not both.'))
         return cleaned_data
 
 

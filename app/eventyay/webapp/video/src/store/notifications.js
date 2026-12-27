@@ -1,4 +1,6 @@
 // TODO handle mobile stuff
+import theme from 'theme'
+import { renderUrl as renderIdenticonUrl } from 'lib/identicons'
 
 const loadSettings = function() {
 	try {
@@ -103,8 +105,24 @@ export default {
 		},
 		async createDesktopNotification({state, getters}, {title, body, tag, user, icon, onClose, onClick}) {
 			if (!getters.shouldNotify || document.hasFocus()) return // don't show desktop notification when we have focus
-			if (user?.profile?.avatar?.url) {
-				icon = user.profile.avatar.url
+			if (user) {
+				if (user.profile?.avatar?.url) {
+					icon = user.profile.avatar.url
+				} else {
+					const canvas = document.createElement('canvas')
+					canvas.height = 192
+					canvas.width = 192
+					const img = document.createElement('img')
+					img.src = renderIdenticonUrl(user, theme.identicons.style)
+					const ctx = canvas.getContext('2d')
+					await new Promise((resolve) => {
+						img.onload = () => {
+							ctx.drawImage(img, 0, 0, 192, 192)
+							resolve()
+						}
+					})
+					icon = canvas.toDataURL()
+				}
 			}
 			// TODO set tag to handle multiple tabs
 			const desktopNotification = new Notification(title ?? '', {body, icon, tag})

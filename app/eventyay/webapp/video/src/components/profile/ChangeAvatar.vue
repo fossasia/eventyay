@@ -1,22 +1,24 @@
 <template lang="pug">
 .c-change-avatar(v-if="modelValue")
 	.inputs
+		bunt-button.btn-randomize(@click="changeIdenticon") {{ $t('randomize') }}
+		span {{ $t('or') }}
 		upload-button.btn-upload(@change="fileSelected", accept="image/png, image/jpg, image/jpeg, image/webp, .png, .jpg, .jpeg, .webp") {{ $t('upload') }}
-		bunt-button.btn-reset-default(v-if="avatarImage", @click="selectDefaultAvatar") {{ $t('Use default avatar') }}
 	.upload-info {{ uploadInfoText }}
 	.image-wrapper
 		.file-error(v-if="fileError")
 			.mdi.mdi-alert-octagon
 			.message {{ fileError }}
 		Cropper(v-else-if="avatarImage", ref="cropperRef", class="cropper", :stencilComponent="CircleStencil", :src="avatarImage", :stencilProps="{aspectRatio: '1/1'}", :sizeRestrictionsAlgorithm="pixelsRestrictions")
-		.default-avatar-preview(v-else, aria-hidden="true")
-			i.fa.fa-user
+		identicon(v-else, :user="identiconUser", @click="changeIdenticon")
 </template>
 <script setup>
 import { ref, computed, onMounted, getCurrentInstance, nextTick } from 'vue'
+import { v4 as uuid } from 'uuid'
 import { Cropper, CircleStencil } from 'vue-advanced-cropper'
 import 'vue-advanced-cropper/dist/style.css'
 import api from 'lib/api'
+import Identicon from 'components/Identicon'
 import UploadButton from 'components/UploadButton'
 
 const MIN_AVATAR_SIZE = 128
@@ -36,6 +38,7 @@ const emit = defineEmits(['update:modelValue', 'blockSave'])
 const { proxy } = getCurrentInstance()
 
 // State
+const identiconValue = ref(null)
 const avatarImage = ref(null)
 const fileError = ref(null)
 const changedImage = ref(false)
@@ -44,6 +47,13 @@ const cropperRef = ref(null)
 const selectedFileSize = ref(null)
 
 // Derived
+const identiconUser = computed(() => ({
+	profile: {
+		...props.profile,
+		avatar: { identicon: identiconValue.value },
+	},
+}))
+
 const uploadInfoText = computed(() => {
 	proxy.$store?.state?.userLocale
 	return proxy.$t(
@@ -53,11 +63,12 @@ const uploadInfoText = computed(() => {
 })
 
 // Actions
-function selectDefaultAvatar() {
+function changeIdenticon() {
 	fileError.value = null
 	avatarImage.value = null
 	selectedFileSize.value = null
 	changedImage.value = false
+	identiconValue.value = uuid()
 	useDefaultAvatar.value = true
 	emit('blockSave', false)
 }
@@ -122,7 +133,8 @@ async function update() {
 	const { canvas } = cropperRef.value?.getResult() || {}
 	if (!canvas) {
 		if (useDefaultAvatar.value) {
-			emit('update:modelValue', { default: true })
+			identiconValue.value = identiconValue.value || uuid()
+			emit('update:modelValue', { identicon: identiconValue.value })
 			useDefaultAvatar.value = false
 		}
 		return
@@ -206,8 +218,11 @@ function createAvatarBlob(sourceCanvas) {
 onMounted(() => {
 	if (!props.modelValue) {
 		emit('update:modelValue', {})
+		identiconValue.value = uuid()
 	} else if (props.modelValue.url) {
 		avatarImage.value = props.modelValue.url
+	} else if (props.modelValue.identicon) {
+		identiconValue.value = props.modelValue.identicon
 	}
 })
 
@@ -231,23 +246,19 @@ defineExpose({ update })
 		border-left: 3px solid var(--clr-primary, #2185d0)
 		border-radius: 2px
 		line-height: 1.5
-	.default-avatar-preview
+	.c-identicon
+		cursor: pointer
 		height: 128px
 		width: 128px
-		border-radius: 50%
-		display: flex
-		align-items: center
-		justify-content: center
-		background-color: #e9ecef
-		color: #6c757d
-		font-size: 64px
 	.inputs
 		display: flex
 		justify-content: center
 		align-items: center
 		gap: 12px
 		margin-bottom: 16px
-	.btn-reset-default
+		> span
+			margin: 0 28px 0 16px
+	.btn-randomize
 		themed-button-secondary()
 	.btn-upload .bunt-button
 		themed-button-primary()

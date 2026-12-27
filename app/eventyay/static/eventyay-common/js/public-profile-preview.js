@@ -6,7 +6,7 @@ function setupPreview(form) {
 
   const nameInput = form.querySelector('input[name="display_name"]')
   const avatarInput = form.querySelector('input[name="avatar"]')
-  const defaultAvatarInput = form.querySelector('input[name="use_default_avatar"]')
+  const generatedInput = form.querySelector('input[name="use_generated_avatar"]')
   const avatar = preview.querySelector('[data-preview-avatar]')
   const placeholder = preview.querySelector('[data-preview-placeholder]')
   const name = preview.querySelector('[data-preview-name]')
@@ -34,8 +34,8 @@ function setupPreview(form) {
   function render() {
     const visibility = selectedVisibility()
     const anonymous = visibility === anonymousValue
-    const usesDefault = Boolean(defaultAvatarInput?.checked)
-    const url = usesDefault ? '' : avatarUrl
+    const usesGenerated = Boolean(generatedInput?.checked)
+    const url = usesGenerated ? '' : avatarUrl
     const showAvatar = Boolean(url) && !anonymous
 
     name.textContent = anonymous ? anonymousName : (nameInput?.value || '').trim()
@@ -57,7 +57,7 @@ function setupPreview(form) {
       render()
       return
     }
-    if (defaultAvatarInput) defaultAvatarInput.checked = false
+    if (generatedInput) generatedInput.checked = false
     if (!ALLOWED_TYPES.has(file.type)) {
       avatarUrl = ''
       render()
@@ -77,8 +77,8 @@ function setupPreview(form) {
     })
     reader.readAsDataURL(file)
   })
-  defaultAvatarInput?.addEventListener('change', () => {
-    if (defaultAvatarInput.checked) {
+  generatedInput?.addEventListener('change', () => {
+    if (generatedInput.checked) {
       readToken += 1
       if (avatarInput) {
         avatarInput.value = ''
