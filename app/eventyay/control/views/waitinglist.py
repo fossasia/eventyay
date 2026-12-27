@@ -276,7 +276,7 @@ class WaitingListView(EventPermissionRequiredMixin, PaginationMixin, ListView):
                 status,
                 w.voucher.code if w.voucher else '',
                 w.locale,
-                str(w.priority),
+                w.priority,
             ]
             if self.request.event.has_subevents:
                 row.append(str(w.subevent))

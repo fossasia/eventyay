@@ -572,7 +572,7 @@ class ClassicInvoiceRenderer(BaseReportlabInvoiceRenderer):
             )
 
         if self.invoice.introductory_text:
-            story.append(Paragraph(nh3.clean(self.invoice.introductory_text, tags=set()), self.stylesheet['Normal']))
+            story.append(Paragraph(nh3.clean(self.invoice.introductory_text, tags={'br'}).replace('<br>', '<br/>'), self.stylesheet['Normal']))
             story.append(Spacer(1, 10 * mm))
 
         return story
@@ -705,10 +705,10 @@ class ClassicInvoiceRenderer(BaseReportlabInvoiceRenderer):
         story.append(Spacer(1, 15 * mm))
 
         if self.invoice.payment_provider_text:
-            story.append(Paragraph(nh3.clean(self.invoice.payment_provider_text, tags=set()), self.stylesheet['Normal']))
+            story.append(Paragraph(nh3.clean(self.invoice.payment_provider_text, tags={'br'}).replace('<br>', '<br/>'), self.stylesheet['Normal']))
 
         if self.invoice.additional_text:
-            story.append(Paragraph(nh3.clean(self.invoice.additional_text, tags=set()), self.stylesheet['Normal']))
+            story.append(Paragraph(nh3.clean(self.invoice.additional_text, tags={'br'}).replace('<br>', '<br/>'), self.stylesheet['Normal']))
             story.append(Spacer(1, 15 * mm))
 
         tstyledata = [
