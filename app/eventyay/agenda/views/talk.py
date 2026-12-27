@@ -44,11 +44,15 @@ from eventyay.agenda.views.utils import (
 from eventyay.base.models.auth import needs_avatar_thumbnails
 from eventyay.base.public_profile import (
     VISIBILITY_ANONYMOUS,
+    VISIBILITY_PRIVATE,
+    VISIBILITY_PUBLIC,
     account_public_name,
     is_anonymous,
     public_avatar_url,
     public_avatar_urls,
     public_display_name,
+    public_listing_q,
+    stored_visibility,
 )
 from eventyay.person.tasks import enqueue_missing_avatar_thumbnails
 from eventyay.base.models import (
@@ -180,11 +184,8 @@ def talk_starrers(request, event, slug, **kwargs):
         qs = SubmissionFavourite.objects.filter(submission=submission)
         total = qs.count()
         public_total = (
-            qs.filter(user__show_publicly=True, user__deleted=False)
-            .filter(
-                Q(user__profile__video_public_visibility__isnull=True)
-                | ~Q(user__profile__video_public_visibility=VISIBILITY_ANONYMOUS)
-            )
+            qs.filter(user__deleted=False)
+            .filter(public_listing_q('user__', include_anonymous=False))
             .count()
         )
 
@@ -194,13 +195,15 @@ def talk_starrers(request, event, slug, **kwargs):
         for fav in qs.select_related('user').order_by('-id')[offset:offset + limit]:
             user = fav.user
             display_name = account_public_name(user) if user else ''
+            visibility = stored_visibility(user.profile) if user else None
+            is_listed = bool(user and (visibility == VISIBILITY_PUBLIC or (visibility is None and user.show_publicly)))
             is_public_user = bool(
-                user
-                and user.show_publicly
+                is_listed
                 and not user.deleted
                 and user.code
                 and display_name
                 and not is_anonymous(user.profile)
+                and visibility != VISIBILITY_PRIVATE
                 and not is_email_like(display_name)
             )
             if is_public_user:

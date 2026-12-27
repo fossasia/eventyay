@@ -17,12 +17,18 @@ function setupPreview(form) {
     anonymous: preview.dataset.noteAnonymous,
     private: preview.dataset.notePrivate,
   }
+  const ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
   let avatarUrl = preview.dataset.avatarUrl || ''
-  let objectUrl = null
+  let readToken = 0
 
   function selectedVisibility() {
     const checked = form.querySelector('input[name="visibility"]:checked')
     return checked ? checked.value : ''
+  }
+
+  function setHidden(element, hidden) {
+    element.hidden = hidden
+    element.classList.toggle('hidden', hidden)
   }
 
   function render() {
@@ -34,25 +40,54 @@ function setupPreview(form) {
 
     name.textContent = anonymous ? anonymousName : (nameInput?.value || '').trim()
     note.textContent = notes[visibility] || ''
-    if (showAvatar) avatar.src = url
-    avatar.hidden = !showAvatar
-    placeholder.hidden = showAvatar
+    if (showAvatar) {
+      avatar.src = url
+    } else {
+      avatar.removeAttribute('src')
+    }
+    setHidden(avatar, !showAvatar)
+    setHidden(placeholder, showAvatar)
   }
 
   avatarInput?.addEventListener('change', () => {
-    if (objectUrl) URL.revokeObjectURL(objectUrl)
-    objectUrl = null
+    const token = ++readToken
     const file = avatarInput.files?.[0]
-    if (file) {
-      objectUrl = URL.createObjectURL(file)
-      avatarUrl = objectUrl
-      if (generatedInput) generatedInput.checked = false
-    } else {
+    if (!file) {
+      avatarUrl = preview.dataset.avatarUrl || ''
+      render()
+      return
+    }
+    if (generatedInput) generatedInput.checked = false
+    if (!ALLOWED_TYPES.has(file.type)) {
+      avatarUrl = ''
+      render()
+      return
+    }
+    // Use data: URLs so live previews comply with img-src CSP without enabling blob:.
+    const reader = new FileReader()
+    reader.addEventListener('load', () => {
+      if (token !== readToken) return
+      avatarUrl = typeof reader.result === 'string' ? reader.result : ''
+      render()
+    })
+    reader.addEventListener('error', () => {
+      if (token !== readToken) return
+      avatarUrl = preview.dataset.avatarUrl || ''
+      render()
+    })
+    reader.readAsDataURL(file)
+  })
+  generatedInput?.addEventListener('change', () => {
+    if (generatedInput.checked) {
+      readToken += 1
+      if (avatarInput) {
+        avatarInput.value = ''
+        avatarInput.dispatchEvent(new Event('change', { bubbles: true }))
+      }
       avatarUrl = preview.dataset.avatarUrl || ''
     }
     render()
   })
-  generatedInput?.addEventListener('change', render)
   nameInput?.addEventListener('input', render)
   form.querySelectorAll('input[name="visibility"]').forEach((input) => {
     input.addEventListener('change', render)

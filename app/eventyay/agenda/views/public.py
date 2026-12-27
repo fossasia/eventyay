@@ -8,7 +8,7 @@ from django_scopes import scope
 
 from eventyay.agenda.views.utils import build_public_starred_schedule_json, is_email_like
 from eventyay.base.models import SubmissionFavourite, User
-from eventyay.base.public_profile import account_public_name, is_anonymous
+from eventyay.base.public_profile import account_public_name, is_anonymous, public_listing_q
 from eventyay.talk_rules.agenda import can_view_schedule
 
 
@@ -53,9 +53,9 @@ class PublicStarredScheduleView(TemplateView):
     def public_user(self) -> User:
         user = (
             User.objects.filter(
+                public_listing_q(include_anonymous=True),
                 code__iexact=self.kwargs['code'],
                 deleted=False,
-                show_publicly=True,
             )
             .only('id', 'code', 'fullname', 'nick', 'avatar', 'profile', 'show_publicly', 'deleted')
             .first()
@@ -97,9 +97,9 @@ class PublicStarredScheduleDataView(View):
     def public_user(self) -> User:
         user = (
             User.objects.filter(
+                public_listing_q(include_anonymous=True),
                 code__iexact=self.kwargs['code'],
                 deleted=False,
-                show_publicly=True,
             )
             .only('id', 'code', 'fullname', 'profile', 'show_publicly', 'deleted')
             .first()

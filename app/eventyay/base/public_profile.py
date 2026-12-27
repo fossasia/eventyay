@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models.auth import list_avatar_urls, public_profile, public_url_for_path
@@ -192,6 +193,25 @@ def public_display_name(user, *, reveal=False) -> str:
     return user.get_display_name() if reveal else str(ANONYMOUS_DISPLAY_NAME)
 
 
+def has_generated_avatar(profile) -> bool:
+    """Whether the user explicitly picked a generated avatar rather than leaving it unset."""
+    if not isinstance(profile, dict):
+        return False
+    avatar = profile.get('avatar')
+    return isinstance(avatar, dict) and bool(avatar.get('identicon')) and not profile_avatar_url(profile)
+
+
+def public_listing_q(prefix: str = '', *, include_anonymous: bool = True) -> Q:
+    """Match accounts allowed in public listings, honoring explicit visibility over legacy flag."""
+    visibility_field = f'{prefix}profile__video_public_visibility'
+    show_field = f'{prefix}show_publicly'
+    allowed = (VISIBILITY_PUBLIC, VISIBILITY_ANONYMOUS) if include_anonymous else (VISIBILITY_PUBLIC,)
+    fallback_filter = Q(**{show_field: True}) & Q(**{f'{visibility_field}__isnull': True})
+    if include_anonymous:
+        return Q(**{f'{visibility_field}__in': allowed}) | fallback_filter
+    return Q(**{visibility_field: VISIBILITY_PUBLIC}) | fallback_filter
+
+
 def public_avatar_urls(user, event=None, *, reveal=False) -> dict:
     """Avatar URLs for public talk lists, preferring the public profile photo."""
     if not reveal and is_anonymous(user.profile):
@@ -200,6 +220,8 @@ def public_avatar_urls(user, event=None, *, reveal=False) -> dict:
     if external:
         url = external if external.startswith(('http://', 'https://')) else public_url_for_path(external, event)
         return {'avatar': url, 'avatar_thumbnail_default': url, 'avatar_thumbnail_tiny': url}
+    if has_generated_avatar(user.profile):
+        return list_avatar_urls(user, event, include=False)
     return list_avatar_urls(user, event)
 
 
@@ -212,23 +234,47 @@ def _public_avatar_directory(user) -> str:
     return f'{PUBLIC_AVATAR_PREFIX}/{user.code or f"u{user.pk}"}'
 
 
+def public_avatar_path_for_url(user, url: str) -> str | None:
+    """Return the storage path if ``url`` is a direct file inside this user's public avatar folder."""
+    if not isinstance(url, str) or not url:
+        return None
+    directory = f'{_public_avatar_directory(user)}/'
+    marker = '__public_avatar_marker__'
+    marker_url = default_storage.url(f'{directory}{marker}').split('?', 1)[0].split('#', 1)[0]
+    if not marker_url.endswith(marker):
+        return None
+    prefix = marker_url.removesuffix(marker)
+    if not prefix.endswith('/'):
+        return None
+    clean_url = url.split('?', 1)[0].split('#', 1)[0]
+    if not clean_url.startswith(prefix):
+        return None
+    filename = clean_url[len(prefix):]
+    if not filename or '/' in filename or '\\' in filename or filename in ('.', '..'):
+        return None
+    path = f'{directory}{filename}'
+    if default_storage.url(path).split('?', 1)[0].split('#', 1)[0] != clean_url:
+        return None
+    return path
+
+
 def store_public_avatar(user, content: bytes, ext: str) -> dict:
     """Save an uploaded public profile photo, separate from the speaker photo."""
     path = default_storage.save(f'{_public_avatar_directory(user)}/{uuid.uuid4().hex}.{ext}', ContentFile(content))
     return {'url': default_storage.url(path)}
 
 
-def delete_public_avatars(user, keep_url='') -> None:
-    """Remove this account's earlier public profile photos, keeping ``keep_url``."""
-    directory = _public_avatar_directory(user)
-    try:
-        _, files = default_storage.listdir(directory)
-    except (FileNotFoundError, NotImplementedError):
+def delete_public_avatars(user, keep_url='', urls=None) -> None:
+    """Remove only the superseded public profile photos listed in ``urls``."""
+    if urls is None:
         return
-    for name in files:
-        path = f'{directory}/{name}'
-        if keep_url and default_storage.url(path) == keep_url:
+    keep_path = public_avatar_path_for_url(user, keep_url) if keep_url else None
+    seen = set()
+    for url in urls:
+        path = public_avatar_path_for_url(user, url)
+        if not path or path == keep_path or path in seen:
             continue
+        seen.add(path)
         try:
             default_storage.delete(path)
         except OSError:

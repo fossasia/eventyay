@@ -21,7 +21,7 @@ from django_scopes import scopes_disabled
 from redis.exceptions import RedisError
 
 from eventyay.base.models import AuditLog
-from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User
+from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
 from eventyay.base.models.event import EventView
 from eventyay.base.models.orders import Order, OrderPosition
 from eventyay.base.models.room import AnonymousInvite, RoomView
@@ -30,6 +30,8 @@ from eventyay.base.public_profile import (
     VISIBILITY_ANONYMOUS,
     VISIBILITY_PRIVATE,
     VISIBILITY_PUBLIC,
+    delete_public_avatars,
+    profile_avatar_url,
     public_identity_fields,
     resolve_visibility,
     show_publicly_for_visibility,
@@ -1034,11 +1036,18 @@ def _store_canonical_public_identity(platform_user, identity):
     if identity.get("avatar") is not None:
         profile["avatar"] = identity["avatar"]
     stored = _profile_dict(platform_user.profile)
-    if profile == stored:
+    update_fields = []
+    if profile != stored:
+        profile["video_profile_revision"] = int(stored.get("video_profile_revision") or 0) + 1
+        platform_user.profile = profile
+        update_fields.append("profile")
+    show_value = profile.get("video_show_publicly")
+    if isinstance(show_value, bool) and bool(platform_user.show_publicly) != show_value:
+        platform_user.show_publicly = show_value
+        update_fields.append("show_publicly")
+    if not update_fields:
         return
-    profile["video_profile_revision"] = int(stored.get("video_profile_revision") or 0) + 1
-    platform_user.profile = profile
-    platform_user.save(update_fields=["profile"])
+    platform_user.save(update_fields=update_fields)
 
 
 def _apply_public_identity(user, identity):
@@ -1317,11 +1326,13 @@ def publish_video_visibility(video_user, visibility=None):
             if locked is not None:
                 if _store_persona_visibility(locked, desired):
                     _schedule_public_profile_invalidation([locked])
+                    _schedule_persona_refresh(locked, "", revision=None)
                 video_user.profile = locked.profile
                 video_user.show_publicly = locked.show_publicly
             return video_user
         stored = _profile_dict(platform_user.profile)
         desired = visibility or visibility_for_show_flag(show, stored.get("video_public_visibility"))
+        account_fields = []
         if (
             stored.get("video_show_publicly") is not show
             or stored.get("video_public_visibility") != desired
@@ -1330,7 +1341,12 @@ def publish_video_visibility(video_user, visibility=None):
             stored["video_public_visibility"] = desired
             stored["video_profile_revision"] = int(stored.get("video_profile_revision") or 0) + 1
             platform_user.profile = stored
-            platform_user.save(update_fields=["profile"])
+            account_fields.append("profile")
+        if bool(platform_user.show_publicly) != show:
+            platform_user.show_publicly = show
+            account_fields.append("show_publicly")
+        if account_fields:
+            platform_user.save(update_fields=account_fields)
         account_name = (platform_user.fullname or "").strip()
         video_user._account_fullname = account_name
         revision = int(stored.get("video_profile_revision") or 0)
@@ -1385,13 +1401,15 @@ def video_visibility_room_messages(video_user, previous_show):
             if event is not None:
                 config = event.config or {}
         trait_badges_map = config.get("trait_badges_map") if isinstance(config, dict) else None
-        messages.append(
-            {
-                "user_id": str(persona.id),
-                "user": persona.serialize_public(trait_badges_map=trait_badges_map),
-                "room_ids": [str(room_id) for room_id in room_ids],
-            }
-        )
+        revision = account_profile_revision_for_video_user(persona)
+        msg = {
+            "user_id": str(persona.id),
+            "user": persona.serialize_public(trait_badges_map=trait_badges_map),
+            "room_ids": [str(room_id) for room_id in room_ids],
+        }
+        if revision is not None:
+            msg["profile_revision"] = revision
+        messages.append(msg)
     return messages
 
 
@@ -1424,6 +1442,49 @@ def account_public_profile_defaults(platform_user):
     return name, visibility
 
 
+def set_account_show_publicly(platform_user, show_publicly: bool):
+    """Toggle an account's legacy ``show_publicly`` flag while keeping visibility and personas in sync."""
+    show = bool(show_publicly)
+    with atomic():
+        platform_user = _lock_platform_account(platform_user)
+        if platform_user is None:
+            return platform_user
+        stored = _profile_dict(platform_user.profile)
+        desired = visibility_for_show_flag(show, stored_visibility(stored))
+        account_fields = []
+        if (
+            stored.get("video_show_publicly") is not show
+            or stored.get("video_public_visibility") != desired
+        ):
+            stored["video_show_publicly"] = show
+            stored["video_public_visibility"] = desired
+            stored["video_profile_revision"] = int(stored.get("video_profile_revision") or 0) + 1
+            platform_user.profile = stored
+            account_fields.append("profile")
+        if bool(platform_user.show_publicly) != show:
+            platform_user.show_publicly = show
+            account_fields.append("show_publicly")
+        if account_fields:
+            platform_user.save(update_fields=account_fields)
+        account_name = (platform_user.fullname or "").strip()
+        revision = int(stored.get("video_profile_revision") or 0)
+        personas = _account_personas(platform_user)
+        previous_show = {user.id: bool(user.show_publicly) for user in personas}
+        updated_personas = []
+        for user in personas:
+            locked = _locked_persona(user)
+            if locked is None:
+                continue
+            if _store_persona_visibility(locked, desired):
+                updated_personas.append(locked)
+            _schedule_persona_refresh(locked, account_name, revision=revision)
+        if updated_personas:
+            _schedule_public_profile_invalidation(updated_personas)
+            persona_ids = [user.pk for user in updated_personas]
+            on_commit(lambda: _notify_public_profile_rooms(persona_ids, previous_show))
+    return platform_user
+
+
 def save_account_public_profile(platform_user, *, display_name, visibility, avatar=None):
     """Store public profile settings on the account and sync linked video personas.
 
@@ -1436,6 +1497,7 @@ def save_account_public_profile(platform_user, *, display_name, visibility, avat
         "video_public_visibility": visibility,
         "show_publicly": show_publicly_for_visibility(visibility),
     }
+    superseded_avatar_urls = []
     with atomic():
         platform_user = _lock_platform_account(platform_user)
         if platform_user is None:
@@ -1449,6 +1511,15 @@ def save_account_public_profile(platform_user, *, display_name, visibility, avat
                 promoted = _promote_public_identity(platform_user, personas)
                 avatar = promoted.get("avatar") if isinstance(promoted.get("avatar"), dict) else None
             identity["avatar_fill_only"] = True
+        else:
+            # Capture only the URLs replaced under this lock so concurrent uploads survive.
+            old_account_url = profile_avatar_url(platform_user.profile)
+            if old_account_url:
+                superseded_avatar_urls.append(old_account_url)
+            for persona in personas:
+                old_persona_url = profile_avatar_url(persona.profile)
+                if old_persona_url:
+                    superseded_avatar_urls.append(old_persona_url)
         if avatar is not None:
             identity["avatar"] = avatar
         previous_show = {user.id: bool(user.show_publicly) for user in personas}
@@ -1461,6 +1532,10 @@ def save_account_public_profile(platform_user, *, display_name, visibility, avat
         )
         persona_ids = [user.pk for user in ordered]
         on_commit(lambda: _notify_public_profile_rooms(persona_ids, previous_show))
+        if superseded_avatar_urls:
+            keep_url = profile_avatar_url({"avatar": avatar})
+            cleanup_urls = list(dict.fromkeys(superseded_avatar_urls))
+            on_commit(lambda: delete_public_avatars(platform_user, keep_url=keep_url, urls=cleanup_urls))
     return platform_user
 
 
@@ -1488,31 +1563,32 @@ def _notify_public_profile_rooms(persona_ids, previous_show):
             continue
         currently_shown = bool(persona.show_publicly)
         was_shown = bool(previous_show.get(persona.id, currently_shown))
+        revision = account_profile_revision_for_video_user(persona)
         config = persona.event.config if persona.event_id and persona.event is not None else {}
         trait_badges_map = config.get("trait_badges_map") if isinstance(config, dict) else None
         for room_id in room_ids:
             try:
                 if currently_shown:
-                    async_to_sync(layer.group_send)(
-                        GROUP_ROOM_VIEWERS.format(id=room_id),
-                        {
-                            "type": "room.viewer.added",
-                            "user": persona.serialize_public(trait_badges_map=trait_badges_map),
-                            "_show_publicly": True,
-                            "_room": str(room_id),
-                        },
-                    )
+                    payload = {
+                        "type": "room.viewer.added",
+                        "user": persona.serialize_public(trait_badges_map=trait_badges_map),
+                        "_show_publicly": True,
+                        "_room": str(room_id),
+                    }
+                    if revision is not None:
+                        payload["profile_revision"] = revision
+                    async_to_sync(layer.group_send)(GROUP_ROOM_VIEWERS.format(id=room_id), payload)
                 elif was_shown:
-                    async_to_sync(layer.group_send)(
-                        GROUP_ROOM_VIEWERS.format(id=room_id),
-                        {
-                            "type": "room.viewer.removed",
-                            "user_id": str(persona.id),
-                            "_show_publicly": False,
-                            "_visibility_changed": True,
-                            "_room": str(room_id),
-                        },
-                    )
+                    payload = {
+                        "type": "room.viewer.removed",
+                        "user_id": str(persona.id),
+                        "_show_publicly": False,
+                        "_visibility_changed": True,
+                        "_room": str(room_id),
+                    }
+                    if revision is not None:
+                        payload["profile_revision"] = revision
+                    async_to_sync(layer.group_send)(GROUP_ROOM_VIEWERS.format(id=room_id), payload)
             except (RedisError, ChannelFull, OSError):
                 logger.warning("Could not notify room %s of a public profile change", room_id)
 

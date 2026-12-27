@@ -210,3 +210,64 @@ def test_video_join_seeds_the_public_name_and_photo(authenticated_client, event,
     claims = jwt.decode(token, VIDEO_SECRET, algorithms=['HS256'], audience='audience')
     assert claims['profile']['display_name'] == 'Stage Organizer'
     assert claims['profile']['profile_picture'] == 'https://example.invalid/organizer.png'
+
+
+@pytest.mark.django_db
+def test_private_visibility_syncs_account_show_publicly_and_hides_stars(client, event, published_talk):
+    from eventyay.base.public_profile import VISIBILITY_PRIVATE
+    from eventyay.base.services.user import save_account_public_profile
+
+    account = _account(
+        'stale-public@example.com',
+        'Stale Public',
+        display_name='Stale Public',
+        visibility=VISIBILITY_PUBLIC,
+        show_publicly=True,
+    )
+    with scope(event=event):
+        SubmissionFavourite.objects.create(user=account, submission=published_talk)
+
+    save_account_public_profile(account, display_name='Stale Public', visibility=VISIBILITY_PRIVATE)
+    account.refresh_from_db()
+    assert account.show_publicly is False
+
+    starrers_url = reverse(
+        'agenda:talk.starrers',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'slug': published_talk.code},
+    )
+    data = client.get(starrers_url).json()
+    assert data['total'] == 1
+    assert data['public_total'] == 0
+    assert 'Stale Public' not in str(data)
+
+    stars_url = reverse(
+        'agenda:public-stars-json',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug, 'code': account.code},
+    )
+    assert client.get(stars_url).status_code == 404
+
+    save_account_public_profile(account, display_name='Stale Public', visibility=VISIBILITY_PUBLIC)
+    account.refresh_from_db()
+    assert account.show_publicly is True
+    assert client.get(stars_url).status_code == 200
+    assert client.get(starrers_url).json()['public_total'] == 1
+
+
+@pytest.mark.django_db
+def test_generated_avatar_does_not_restore_legacy_avatar(event):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from eventyay.base.public_profile import public_avatar_url, public_avatar_urls
+
+    account = _account('gen-avatar@example.com', 'Gen Avatar', display_name='Gen Avatar', visibility=VISIBILITY_PUBLIC)
+    account.avatar.save('legacy.png', SimpleUploadedFile('legacy.png', b'fake'))
+    account.profile = {
+        'display_name': 'Gen Avatar',
+        'video_public_visibility': VISIBILITY_PUBLIC,
+        'avatar': {'identicon': 'abc123'},
+    }
+    account.save(update_fields=['profile'])
+    urls = public_avatar_urls(account, event)
+    assert not urls['avatar']
+    assert not urls['avatar_thumbnail_default']
+    assert not urls['avatar_thumbnail_tiny']
+    assert public_avatar_url(account, event) == ''

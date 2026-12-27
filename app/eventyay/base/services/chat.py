@@ -272,9 +272,18 @@ class ChatService:
             .order_by("-id")[: min(count, 1000)]
         )
         user_ids = set()
+        member_user_ids = set()
 
         for e in events:
             user_ids.add(str(e.sender.pk))
+            if (
+                e.event_type == "channel.member"
+                and isinstance(e.content, dict)
+                and isinstance(e.content.get("user"), dict)
+            ):
+                member_id = e.content["user"].get("id")
+                if member_id:
+                    member_user_ids.add(str(member_id))
 
             for r in e.reactions.all():
                 user_ids.add(str(r.sender.pk))
@@ -282,16 +291,38 @@ class ChatService:
             if e.content.get("type") == "text":
                 user_ids |= extract_mentioned_user_ids(e.content.get("body", ""))
 
+        fetch_ids = set(user_ids) | member_user_ids
         if users_known_to_client:
-            user_ids = user_ids - set(users_known_to_client)
-        users = {
+            unknown_ids = (user_ids - set(users_known_to_client)) | member_user_ids
+        else:
+            unknown_ids = fetch_ids
+        fresh_users = {
             str(u.pk): u.serialize_public(
                 include_admin_info=include_admin_info,
                 trait_badges_map=trait_badges_map,
             )
-            for u in User.objects.filter(event=self.event, id__in=user_ids)
+            for u in User.objects.filter(event=self.event, id__in=unknown_ids)
         }
-        return [e.serialize_public() for e in reversed(events)], users
+        users = {
+            uid: data
+            for uid, data in fresh_users.items()
+            if not users_known_to_client or uid not in users_known_to_client
+        }
+        serialized_events = []
+        for e in reversed(events):
+            data = e.serialize_public()
+            if (
+                e.event_type == "channel.member"
+                and isinstance(data.get("content"), dict)
+                and isinstance(data["content"].get("user"), dict)
+            ):
+                member_id = str(data["content"]["user"].get("id") or e.sender_id)
+                if member_id in fresh_users:
+                    content = dict(data["content"])
+                    content["user"] = fresh_users[member_id]
+                    data["content"] = content
+            serialized_events.append(data)
+        return serialized_events, users
 
     @database_sync_to_async
     def _store_event(self, channel, id, event_type, content, sender, replaces=None):

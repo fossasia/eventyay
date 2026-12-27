@@ -581,6 +581,8 @@ class AuthModule(BaseModule):
                             "_visibility_changed": True,
                             "_room": room_id,
                         }
+                    if notice.get("profile_revision") is not None:
+                        message["profile_revision"] = notice["profile_revision"]
                     try:
                         await self.consumer.channel_layer.group_send(
                             GROUP_ROOM_VIEWERS.format(id=room_id),

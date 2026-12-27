@@ -30,7 +30,6 @@ from eventyay.base.public_profile import (
     VISIBILITY_PRIVATE,
     VISIBILITY_PUBLIC,
     VISIBILITY_VALUES,
-    delete_public_avatars,
     profile_avatar_url,
     resolve_visibility,
     store_public_avatar,
@@ -273,10 +272,6 @@ class PublicProfileSettingsView(LoginRequiredMixin, AccountMenuMixIn, FormView):
             visibility=form.cleaned_data['visibility'],
             avatar=avatar,
         )
-        if avatar is not None:
-            # An explicit choice replaced every persona avatar, so earlier uploads are unused.
-            keep_url = avatar.get('url', '')
-            transaction.on_commit(lambda: delete_public_avatars(user, keep_url=keep_url))
         messages.success(self.request, _('Your public profile has been saved.'))
         return super().form_valid(form)
 

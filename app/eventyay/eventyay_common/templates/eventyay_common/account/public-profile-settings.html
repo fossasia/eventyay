@@ -57,14 +57,16 @@
           <div class='panel-heading'>
             <strong>{% translate 'Public display preview' %}</strong>
           </div>
-          <div class='panel-body media'>
-            <div class='media-left'>
-              <img class='img-circle' data-preview-avatar alt='' width='48' height='48' {% if preview.avatar_url %}src='{{ preview.avatar_url }}'{% endif %} {% if not preview.show_avatar %}hidden{% endif %}>
-              <span class='fa fa-user-circle fa-3x text-muted' data-preview-placeholder aria-hidden='true' {% if preview.show_avatar %}hidden{% endif %}></span>
-            </div>
-            <div class='media-body'>
-              <strong data-preview-name>{{ preview.name }}</strong>
-              <p class='text-muted' data-preview-note>{{ preview.note }}</p>
+          <div class='panel-body'>
+            <div class='media'>
+              <div class='media-left'>
+                <img class='img-circle{% if not preview.show_avatar %} hidden{% endif %}' data-preview-avatar alt='' width='48' height='48' {% if preview.avatar_url and preview.show_avatar %}src='{{ preview.avatar_url }}'{% endif %} {% if not preview.show_avatar %}hidden{% endif %}>
+                <span class='fa fa-user-circle fa-3x text-muted{% if preview.show_avatar %} hidden{% endif %}' data-preview-placeholder aria-hidden='true' {% if preview.show_avatar %}hidden{% endif %}></span>
+              </div>
+              <div class='media-body'>
+                <strong data-preview-name>{{ preview.name }}</strong>
+                <p class='text-muted' data-preview-note>{{ preview.note }}</p>
+              </div>
             </div>
           </div>
         </div>

@@ -1398,7 +1398,11 @@ the eventyay team"""
         # Important: If this is updated, eventyay.base.services.user.get_public_users also needs to be updated!
         # For performance reasons, it does not use this method directly.
         # Local import: public_profile imports this module.
-        from eventyay.base.public_profile import profile_for_public_display, public_identity_fields
+        from eventyay.base.public_profile import (
+            profile_for_public_display,
+            public_identity_fields,
+            resolve_visibility,
+        )
 
         d = {
             "id": str(self.id),
@@ -1442,6 +1446,7 @@ the eventyay team"""
         if include_personal_data:
             d["wikimedia_username"] = self.wikimedia_username
             d["show_publicly"] = bool(self.show_publicly)
+            d["visibility"] = resolve_visibility(self.profile)
             # Local import: services.user imports this module.
             from eventyay.base.services.user import (
                 account_fullname_for_video_user,

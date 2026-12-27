@@ -55,6 +55,7 @@ from eventyay.base.settings import (
     is_room_visible_for_attendee,
     is_video_provider_enabled_for_organizer,
 )
+from eventyay.base.services.user import account_profile_revision_for_video_user
 from eventyay.base.services.video_entitlements import check_video_entitlements
 from eventyay.base.public_profile import visible_display_name
 from eventyay.core.permissions import Permission
@@ -372,18 +373,24 @@ class RoomModule(BaseModule):
         )
         await self._update_view_count(self.room, actual_view_count)
 
+        viewer_revision = await database_sync_to_async(account_profile_revision_for_video_user)(
+            self.consumer.user
+        )
+        viewer_event = {
+            "type": "room.viewer.added",
+            "user": self.consumer.user.serialize_public(
+                trait_badges_map=event_config.get(
+                    "trait_badges_map"
+                )
+            ),
+            "_show_publicly": bool(self.consumer.user.show_publicly),
+            "_room": str(self.room.pk),
+        }
+        if viewer_revision is not None:
+            viewer_event["profile_revision"] = viewer_revision
         await get_channel_layer().group_send(
             GROUP_ROOM_VIEWERS.format(id=self.room.pk),
-            {
-                "type": "room.viewer.added",
-                "user": self.consumer.user.serialize_public(
-                    trait_badges_map=event_config.get(
-                        "trait_badges_map"
-                    )
-                ),
-                "_show_publicly": bool(self.consumer.user.show_publicly),
-                "_room": str(self.room.pk),
-            },
+            viewer_event,
         )
 
         data = {}

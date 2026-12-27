@@ -1193,3 +1193,112 @@ def test_anonymous_jitsi_token_carries_no_email_or_avatar(event):
     assert 'Hidden Caller' not in str(claims)
 
 
+@pytest.mark.django_db
+def test_personal_payload_includes_visibility_and_ticket_only_refreshes_self(
+    event, django_capture_on_commit_callbacks
+):
+    from eventyay.base.services.user import _notify_public_profile_rooms
+    from eventyay.base.models.room import Room, RoomView
+
+    layer = MagicMock()
+    layer.group_send = AsyncMock()
+    with scopes_disabled():
+        persona = _video_user(event, 'ticket-self', 'Ticket Self', 'ticket-self@example.com', show_publicly=True)
+        with patch('eventyay.base.services.user.get_channel_layer', return_value=layer):
+            with django_capture_on_commit_callbacks() as callbacks:
+                publish_video_visibility(persona, visibility=VISIBILITY_ANONYMOUS)
+            for callback in callbacks:
+                if callback.__qualname__.startswith(
+                    ('_schedule_public_profile_invalidation', '_schedule_persona_refresh')
+                ):
+                    callback()
+        persona.refresh_from_db()
+        personal = persona.serialize_public(include_personal_data=True)
+        assert personal['visibility'] == VISIBILITY_ANONYMOUS
+        assert 'video_public_visibility' not in personal['profile']
+
+    sent_types = [call.args[1]['type'] for call in layer.group_send.await_args_list]
+    assert 'user.public_profile.changed' in sent_types
+    assert 'user.broadcast' in sent_types
+
+    # Verify _notify_public_profile_rooms attaches profile_revision for ordering.
+    layer.group_send.reset_mock()
+    with scopes_disabled():
+        account = User.objects.create_user(email='rev-order@example.com', password='x', fullname='Rev Order')
+        linked = _video_user(event, encode_email(account.email), 'Rev Order', account.email, show_publicly=True)
+        save_account_public_profile(account, display_name='Rev Order', visibility=VISIBILITY_ANONYMOUS)
+        room = Room.objects.create(event=event, name='Rev Room')
+        RoomView.objects.create(room=room, user=linked)
+        with patch('eventyay.base.services.user.get_channel_layer', return_value=layer):
+            _notify_public_profile_rooms([linked.pk], {linked.pk: True})
+
+    account.refresh_from_db()
+    viewer_call = layer.group_send.await_args_list[0].args[1]
+    assert viewer_call['type'] == 'room.viewer.added'
+    assert viewer_call['profile_revision'] == account.profile['video_profile_revision']
+    assert viewer_call['user']['profile']['display_name'] == 'Anonymous attendee'
+
+
+@pytest.mark.django_db
+def test_chat_history_masks_historical_channel_member_events(event, monkeypatch):
+    from asgiref.sync import async_to_sync
+    from channels import db as channels_db
+    from eventyay.base.models.chat import Channel, ChatEvent
+    from eventyay.base.models.room import Room
+    from eventyay.base.services.chat import ChatService
+
+    monkeypatch.setattr(channels_db, 'close_old_connections', lambda: None)
+    with scopes_disabled():
+        room = Room.objects.create(event=event, name='History Room')
+        channel = Channel.objects.create(event=event, room=room)
+        persona = _video_user(event, 'chat-hist', 'Old Real Name', 'chat-hist@example.com', show_publicly=True)
+        ChatEvent.objects.create(
+            id=1,
+            channel=channel,
+            event_type='channel.member',
+            sender=persona,
+            content={'membership': 'join', 'user': persona.serialize_public()},
+        )
+        publish_video_visibility(persona, visibility=VISIBILITY_ANONYMOUS)
+        service = ChatService(event)
+        events, _ = async_to_sync(service.get_events)(
+            channel, before_id=10, users_known_to_client={str(persona.id)}
+        )
+        admin_events, _ = async_to_sync(service.get_events)(
+            channel, before_id=10, users_known_to_client={str(persona.id)}, include_admin_info=True
+        )
+
+    assert events[0]['content']['user']['profile']['display_name'] == 'Anonymous attendee'
+    assert 'Old Real Name' not in str(events[0])
+    assert admin_events[0]['content']['user']['profile']['display_name'] == 'Old Real Name'
+
+
+@pytest.mark.django_db
+def test_starred_sharing_toggle_syncs_account_visibility_and_personas(authenticated_client, user, event):
+    import json
+    from django.urls import reverse
+
+    with scopes_disabled():
+        event.talks_published = True
+        event.feature_flags.update({'show_schedule': True})
+        event.save(update_fields=['talks_published', 'feature_flags'])
+        event.release_schedule('v1')
+        user.profile = {'display_name': 'Star User', 'video_public_visibility': 'private', 'video_show_publicly': False}
+        user.show_publicly = False
+        user.save(update_fields=['profile', 'show_publicly'])
+        persona = _video_user(event, encode_email(user.email), 'Star User', user.email, show_publicly=False)
+
+    url = reverse(
+        'agenda:starred-sharing',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    response = authenticated_client.post(url, data=json.dumps({'show_publicly': True}), content_type='application/json')
+    assert response.status_code == 200
+    user.refresh_from_db()
+    persona.refresh_from_db()
+    assert user.show_publicly is True
+    assert user.profile['video_public_visibility'] == 'public'
+    assert persona.show_publicly is True
+    assert persona.profile['video_public_visibility'] == 'public'
+
+

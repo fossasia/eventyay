@@ -70,16 +70,53 @@ def test_new_upload_deletes_previous_public_photo(
     authenticated_client, user, media_root, django_capture_on_commit_callbacks
 ):
     url = reverse('eventyay_common:account.public-profile')
+    stored_urls = []
     for name in ('a.png', 'b.png'):
         with django_capture_on_commit_callbacks() as callbacks:
-            authenticated_client.post(url, {'display_name': 'Stage', 'visibility': 'public', 'avatar': _png(name)})
+            response = authenticated_client.post(
+                url, {'display_name': 'Stage', 'visibility': 'public', 'avatar': _png(name)}
+            )
+        assert response.status_code == 302
+        user.refresh_from_db()
+        stored_urls.append(user.profile['avatar']['url'])
         _run_avatar_cleanup(callbacks)
 
-    user.refresh_from_db()
+    assert stored_urls[1] != stored_urls[0]
     directory = f'public_profiles/{user.code or f"u{user.pk}"}'
     _, files = default_storage.listdir(directory)
     assert len(files) == 1
-    assert user.profile['avatar']['url'].endswith(files[0])
+    assert stored_urls[1].endswith(files[0])
+
+
+@pytest.mark.django_db
+def test_concurrent_staged_upload_is_not_deleted_by_earlier_save(
+    authenticated_client, user, media_root, django_capture_on_commit_callbacks
+):
+    from eventyay.base.public_profile import store_public_avatar
+
+    url = reverse('eventyay_common:account.public-profile')
+    first = authenticated_client.post(url, {'display_name': 'Stage', 'visibility': 'public', 'avatar': _png('a.png')})
+    assert first.status_code == 302
+    user.refresh_from_db()
+    first_url = user.profile['avatar']['url']
+
+    # Simulate another request that already staged its upload before acquiring the lock.
+    staged = store_public_avatar(user, _png('b.png').read(), 'png')
+    staged_filename = staged['url'].rsplit('/', 1)[1]
+
+    with django_capture_on_commit_callbacks() as callbacks:
+        second = authenticated_client.post(
+            url, {'display_name': 'Stage', 'visibility': 'public', 'avatar': _png('c.png')}
+        )
+    assert second.status_code == 302
+    _run_avatar_cleanup(callbacks)
+
+    directory = f'public_profiles/{user.code or f"u{user.pk}"}'
+    _, files = default_storage.listdir(directory)
+    user.refresh_from_db()
+    assert staged_filename in files
+    assert user.profile['avatar']['url'].rsplit('/', 1)[1] in files
+    assert first_url.rsplit('/', 1)[1] not in files
 
 
 @pytest.mark.django_db

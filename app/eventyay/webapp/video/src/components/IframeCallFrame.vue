@@ -2,7 +2,7 @@
 .c-iframe-call-frame(:class="[`size-${size}`, `provider-${providerName}`]")
 	call-connection-state(v-if="error", mode="error", :detail="errorMsg || ''", :size="size", @retry="connect")
 	call-connection-state(v-else-if="!embedReady", mode="connecting", :size="size")
-	profile-rejoin-notice(v-if="embedReady && !error", @rejoin="connect")
+	profile-rejoin-notice(v-if="!error", v-show="embedReady", :key="joinKey", @rejoin="connect")
 	.iframe-viewport(v-if="joinUrl && !error", :class="{ 'is-connecting': !embedReady }")
 		iframe.call-iframe(
 			ref="iframeEl",

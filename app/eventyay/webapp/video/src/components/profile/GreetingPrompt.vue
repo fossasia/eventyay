@@ -13,7 +13,7 @@ prompt.c-profile-greeting-prompt(:allowCancel="true", @close="$emit('close')")
 			h1 {{ $t('Hi there!') }}
 			p {{ $t('Other attendees see the public profile from your account:') }}
 			.account-profile-summary
-				avatar(:user="user", :size="48")
+				avatar(:user="previewUser", :size="48")
 				strong {{ user.public_preview?.display_name || profile.display_name }}
 			a.account-profile-link(:href="publicProfileUrl") {{ $t('Edit your public profile in account settings') }}
 		.step-avatar(v-else-if="activeStep === 'avatar'")
@@ -109,7 +109,13 @@ export default {
 		publicProfileUrl() {
 			return platformUrl(ACCOUNT_PUBLIC_PROFILE_PATH, config.basePath)
 		},
+		previewUser() {
+			if (!this.user?.public_preview) return this.user
+			return Object.assign({}, this.user, {profile: this.user.public_preview})
+		},
 		currentVisibility() {
+			const explicit = this.user?.visibility
+			if (VISIBILITY_VALUES.includes(explicit)) return explicit
 			const stored = this.user?.profile?.video_public_visibility
 			if (VISIBILITY_VALUES.includes(stored)) return stored
 			return this.user?.show_publicly ? 'public' : 'private'
@@ -172,6 +178,7 @@ export default {
 				this.processingStep = true
 				await this.$refs.step.update()
 				this.processingStep = false
+				if (this.blockSave) return
 			}
 			this.activeStep = this.nextStep
 		},
@@ -253,7 +260,8 @@ export default {
 			cursor: pointer
 			input
 				grid-row: span 2
-				margin-top: 4px
+				align-self: start
+				margin-top: 3px
 			.visibility-label
 				font-weight: 500
 			.visibility-help
