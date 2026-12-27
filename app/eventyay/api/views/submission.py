@@ -755,7 +755,7 @@ class SubmissionFavouriteDeprecatedView(View):
 
     @staticmethod
     def get_user_video_token(user_code, video_settings):
-        iat = dt.datetime.now(dt.timezone.utc)
+        iat = dt.datetime.now(dt.UTC)
         exp = iat + dt.timedelta(days=30)
         payload = {
             'iss': video_settings.issuer,
