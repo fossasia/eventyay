@@ -154,6 +154,25 @@ def validate_loungemesh_server_url(
     return _res(True, "ok", first_ip or (addr_info[0][4][0] if addr_info else None))
 
 
+def _build_host_header(base_url: str) -> str:
+    parsed = urlparse(base_url)
+    hostname = parsed.hostname or ""
+    if not hostname:
+        return parsed.netloc
+    if ":" in hostname:
+        ascii_host = f"[{hostname}]"
+    else:
+        try:
+            ascii_host = hostname.encode("idna").decode("ascii")
+        except UnicodeError:
+            ascii_host = hostname
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    return f"{ascii_host}:{port}" if port is not None else ascii_host
+
+
 def test_loungemesh_server_connection(url: str, api_secret: str, timeout: float = 5.0) -> tuple[bool, str]:
     """
     Test connectivity and shared secret authentication against a LoungeMesh server.
@@ -168,10 +187,9 @@ def test_loungemesh_server_connection(url: str, api_secret: str, timeout: float 
         return False, _("Service secret is required.")
 
     base_url = normalize_server_url(url)
-    parsed_base = urlparse(base_url)
     verify_url = f"{base_url}/api/integration/verify"
     headers = {
-        "Host": parsed_base.netloc,
+        "Host": _build_host_header(base_url),
         "x-service-secret": api_secret.strip(),
         "User-Agent": "Eventyay-LoungeMesh-Verifier/1.0",
     }

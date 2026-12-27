@@ -729,6 +729,7 @@ function subscribeToVimeoPlayerEvents() {
 
 const showVimeoPlayControl = computed(() => {
 	if (!iframeEl.value || props.background || shouldUseLivestream.value) return false;
+	if (isPlayingTranslationVideo.value && activeTranslationVideoId.value) return false;
 	const streamType = isScheduleDrivenStage.value ? props.room?.currentStream?.stream_type : null;
 	const isVimeo = streamType === STREAM_TYPE_VIMEO || module.value?.type === 'livestream.vimeo';
 	if (!isVimeo) return false;

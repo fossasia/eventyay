@@ -1392,6 +1392,16 @@ def test_connection_testing_preserves_host_header():
         assert sent_headers["Host"] == "loungemesh.com"
         assert sent_headers["x-service-secret"] == "secret123"
 
+        # IDNA hostname preserves ASCII authority and explicit port
+        ok, msg = svc_test_loungemesh_server_connection("https://例子.中国:8443", "secret123")
+        assert ok is True
+        assert mock_get.call_args.kwargs["headers"]["Host"] == "xn--fsqu00a.xn--fiqs8s:8443"
+
+        # IPv6 literal preserves brackets and explicit port
+        ok, msg = svc_test_loungemesh_server_connection("http://[::1]:8780", "secret123")
+        assert ok is True
+        assert mock_get.call_args.kwargs["headers"]["Host"] == "[::1]:8780"
+
 
 def test_validate_loungemesh_host_docker_internal_uses_dns():
     fake_addrinfo = [(2, 1, 6, "", ("192.168.65.254", 0))]
