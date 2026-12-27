@@ -229,7 +229,7 @@ def test_account_navigation_order(authenticated_client):
 
 
 @pytest.mark.django_db
-def test_preview_hides_avatar_on_validation_error_when_use_default_checked(
+def test_preview_hides_avatar_on_validation_error_when_use_generated_checked(
     authenticated_client, user, media_root
 ):
     with scopes_disabled():
