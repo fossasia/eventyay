@@ -120,7 +120,7 @@ def validate_loungemesh_server_url(
         return _res(False, _("Production server URLs must use secure https://."))
 
     # Check for localhost / loopback aliases
-    if allow_private and is_local_host:
+    if allow_private and lowered_host in ("localhost", "127.0.0.1", "::1"):
         return _res(True, "ok", "127.0.0.1" if lowered_host != "::1" else "::1")
 
     try:
@@ -168,8 +168,10 @@ def test_loungemesh_server_connection(url: str, api_secret: str, timeout: float 
         return False, _("Service secret is required.")
 
     base_url = normalize_server_url(url)
+    parsed_base = urlparse(base_url)
     verify_url = f"{base_url}/api/integration/verify"
     headers = {
+        "Host": parsed_base.netloc,
         "x-service-secret": api_secret.strip(),
         "User-Agent": "Eventyay-LoungeMesh-Verifier/1.0",
     }
