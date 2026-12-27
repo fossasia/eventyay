@@ -50,6 +50,7 @@ from eventyay.base.models.fields import MultiStringField
 from eventyay.base.models.mixins import FileCleanupMixin, TimestampedModel
 from eventyay.base.plugins import get_all_plugins
 from eventyay.base.reldate import RelativeDateWrapper
+from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.validators import EventSlugBanlistValidator
 from eventyay.common.exceptions import SendMailException
@@ -125,6 +126,7 @@ def default_feature_flags():
         'show_accepted_publicly': False,
         'show_featured': 'never',
         'show_featured_speakers': 'never',
+        'show_speakers_before_release': False,
         'show_widget_if_not_public': False,
         'session_popularity_enabled': False,
         'session_popularity_show_on_schedule': True,
@@ -1031,7 +1033,8 @@ class Event(
     def save(self, *args, **kwargs):
         was_created = not bool(self.pk)
         locales_changed = False
-        
+        early_speakers_changed = False
+
         # Check if locales have changed by comparing locale_array directly
         if not was_created:
             try:
@@ -1041,6 +1044,9 @@ class Event(
                 new_locales = set(code for code in self.locale_array.split(',') if code)
                 if old_locales != new_locales:
                     locales_changed = True
+                early_speakers_changed = old_instance.get_feature_flag(
+                    'show_speakers_before_release'
+                ) != self.get_feature_flag('show_speakers_before_release')
             except self.__class__.DoesNotExist:
                 pass
         
@@ -1061,7 +1067,10 @@ class Event(
         elif locales_changed:
             # Backfill all existing mail templates with new locales
             self._backfill_all_mail_template_locales()
-        
+
+        if early_speakers_changed:
+            bump_schedule_cache_version_on_commit(self.pk)
+
         return obj
 
     def _backfill_all_mail_template_locales(self):
