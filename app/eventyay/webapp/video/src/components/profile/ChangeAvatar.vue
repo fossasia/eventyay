@@ -1,8 +1,6 @@
 <template lang="pug">
 .c-change-avatar(v-if="modelValue")
 	.inputs
-		bunt-button.btn-randomize(@click="changeIdenticon") {{ $t('randomize') }}
-		span {{ $t('or') }}
 		upload-button.btn-upload(@change="fileSelected", accept="image/png, image/jpg, image/jpeg, image/webp, .png, .jpg, .jpeg, .webp") {{ $t('upload') }}
 	.upload-info {{ uploadInfoText }}
 	.image-wrapper
@@ -10,7 +8,7 @@
 			.mdi.mdi-alert-octagon
 			.message {{ fileError }}
 		Cropper(v-else-if="avatarImage", ref="cropperRef", class="cropper", :stencilComponent="CircleStencil", :src="avatarImage", :stencilProps="{aspectRatio: '1/1'}", :sizeRestrictionsAlgorithm="pixelsRestrictions")
-		identicon(v-else, :user="identiconUser", @click="changeIdenticon")
+		identicon(v-else, :user="identiconUser")
 </template>
 <script setup>
 import { ref, computed, onMounted, getCurrentInstance, nextTick } from 'vue'
@@ -62,14 +60,6 @@ const uploadInfoText = computed(() => {
 })
 
 // Actions
-function changeIdenticon() {
-	fileError.value = null
-	avatarImage.value = null
-	selectedFileSize.value = null
-	identiconValue.value = uuid()
-	emit('blockSave', false)
-}
-
 function fileSelected(event) {
 	fileError.value = null
 	avatarImage.value = null
@@ -239,7 +229,6 @@ defineExpose({ update })
 		border-radius: 2px
 		line-height: 1.5
 	.c-identicon
-		cursor: pointer
 		height: 128px
 		width: 128px
 	.inputs
@@ -247,10 +236,6 @@ defineExpose({ update })
 		justify-content: center
 		align-items: center
 		margin-bottom: 16px
-		> span
-			margin: 0 28px 0 16px
-	.btn-randomize
-		themed-button-secondary()
 	.btn-upload .bunt-button
 		themed-button-primary()
 	.image-wrapper

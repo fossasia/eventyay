@@ -18,7 +18,7 @@ prompt.c-profile-greeting-prompt(:allowCancel="true", @close="$emit('close')")
 			a.account-profile-link(:href="publicProfileUrl") {{ $t('Edit your public profile in account settings') }}
 		.step-avatar(v-else-if="activeStep === 'avatar'")
 			h1 {{ $t('Choose your look') }}
-			p {{ $t('Pick an identicon or upload a picture.') }}
+			p {{ $t('Upload a picture or keep your default avatar.') }}
 			change-avatar(ref="step", v-model="profile.avatar", :profile="profile", @blockSave="blockSave = $event")
 		.step-visibility(v-else-if="activeStep === 'visibility'")
 			h1 {{ $t('Profile visibility') }}
