@@ -80,8 +80,8 @@ function initMap(grp) {
   }
 
   const marker = L.marker([lat, lon], markerOptions).addTo(map);
-  const address = grp.dataset.address;
-  const mapUrl = grp.dataset.mapUrl;
+  const address = grp.dataset.address?.trim() || "";
+  const mapUrl = grp.dataset.mapUrl?.trim() || "";
   if (mapUrl) {
     const popup = document.createElement("div");
     if (address) {

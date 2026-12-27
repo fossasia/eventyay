@@ -133,8 +133,8 @@
                              data-attrib="{{ global_settings.leaflet_tiles_attribution }}"
                              data-icon="{% static 'leaflet/images/marker-icon.png' %}"
                              data-shadow="{% static 'leaflet/images/marker-shadow.png' %}"
-                             data-address="{{ venue_address_text }}"
-                             data-map-url="{{ venue_map_links.open_in_map_url }}">
+                             data-address="{{ venue_address_text|default_if_none:'' }}"
+                             data-map-url="{% if venue_map_links %}{{ venue_map_links.open_in_map_url|default_if_none:'' }}{% endif %}">
                             <div class="public-geodata-map meetup-map-container" role="region" aria-label="{% trans 'Map of the event location' %}"></div>
                         </div>
                         {% if ev.location or venue_map_links or venue_address_text %}
