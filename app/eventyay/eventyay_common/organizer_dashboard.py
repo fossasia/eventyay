@@ -57,6 +57,7 @@ EventStatus = TypedDict('EventStatus', {'label': str, 'class': str})
 
 
 class ActionRequiredCard(TypedDict, total=False):
+    key: str
     title: str
     count: int
     description: str
@@ -128,6 +129,7 @@ def build_event_action_card(
     cta: str,
     multi_cta: str | None = None,
     multi_url: str | None = None,
+    key: str | None = None,
 ) -> ActionRequiredCard | None:
     """Build a single action-required card with per-event counts and direct links."""
     affected_events: list[ActionEventItem] = []
@@ -166,6 +168,8 @@ def build_event_action_card(
         'overflow_events_count': len(overflow_events),
         'show_event_hint': False,
     }
+    if key is not None:
+        card['key'] = key
     if len(affected_events) == 1:
         card['url'] = affected_events[0]['url']
         card['cta'] = cta
@@ -760,6 +764,7 @@ def build_event_action_cards(
     use_draft_list_cta = not (has_past_draft or has_uneditable_draft)
     append_if_present(
         build_event_action_card(
+            key='draft_events',
             title=_('Draft events incomplete'),
             description=_('Finish setup and publish when you are ready.'),
             icon='file-text-o',
@@ -1225,8 +1230,9 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
         view_order_event_ids=order_event_ids,
     )
 
+    has_non_draft_actions = any(card.get('key') != 'draft_events' for card in event_action_cards)
     has_meaningful_data = bool(
-        event_action_cards
+        has_non_draft_actions
         or live_count
         or upcoming_count
         or paid_orders
