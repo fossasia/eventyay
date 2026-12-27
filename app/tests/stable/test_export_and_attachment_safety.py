@@ -106,3 +106,14 @@ def test_attendee_session_list_workbook_stores_formulas_as_text():
     assert ws['B4'].data_type == 's' and ws['B4'].value == "'-999"
     assert ws['C4'].data_type == 's' and ws['C4'].value == "'=CMD()"
     assert ws['E4'].data_type == 's' and ws['E4'].value == "'=TRAIT1,ok"
+
+
+def test_invoice_paragraph_sanitized_br_parses_in_reportlab():
+    import nh3
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph
+
+    raw = 'Ticket<br />Attendee: Jane Doe<script>alert(1)</script>'
+    cleaned = nh3.clean(raw, tags={'br', 'b', 'i', 'u'}).replace('<br>', '<br/>')
+    p = Paragraph(cleaned, getSampleStyleSheet()['Normal'])
+    assert '<br/>' in p.text and '<script>' not in p.text

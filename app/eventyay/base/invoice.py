@@ -632,7 +632,7 @@ class ClassicInvoiceRenderer(BaseReportlabInvoiceRenderer):
             if has_taxes:
                 tdata.append(
                     (
-                        Paragraph(nh3.clean(line.description, tags={'br', 'b', 'i', 'u'}), self.stylesheet['Normal']),
+                        Paragraph(nh3.clean(line.description, tags={'br', 'b', 'i', 'u'}).replace('<br>', '<br/>'), self.stylesheet['Normal']),
                         '1',
                         localize(line.tax_rate) + ' %',
                         money_filter(line.net_value, self.invoice.event.currency),
@@ -642,7 +642,7 @@ class ClassicInvoiceRenderer(BaseReportlabInvoiceRenderer):
             else:
                 tdata.append(
                     (
-                        Paragraph(nh3.clean(line.description, tags={'br', 'b', 'i', 'u'}), self.stylesheet['Normal']),
+                        Paragraph(nh3.clean(line.description, tags={'br', 'b', 'i', 'u'}).replace('<br>', '<br/>'), self.stylesheet['Normal']),
                         '1',
                         money_filter(line.gross_value, self.invoice.event.currency),
                     )
