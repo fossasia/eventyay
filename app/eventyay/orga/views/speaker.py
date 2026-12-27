@@ -140,10 +140,18 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
         )
         return (direction, 'speaker_name')
 
-    def sort_queryset(self, qs):
+    def _ensure_sortable_fields(self) -> None:
         # Only allow voucher sorting when the feature is enabled and annotated.
         if self.speaker_vouchers_enabled and 'voucher_sort' not in self.sortable_fields:
             self.sortable_fields = (*type(self).sortable_fields, 'voucher_sort')
+
+    @context
+    def current_sort(self) -> str:
+        self._ensure_sortable_fields()
+        return super().current_sort()
+
+    def sort_queryset(self, qs):
+        self._ensure_sortable_fields()
         sort_key = self._normalize_sort_key(self.request.GET.get('sort') or '')
         if not sort_key or sort_key == 'default':
             sort_key = getattr(self, 'default_sort_field', None) or ''
@@ -284,6 +292,18 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        # Mirror the template's ``has_event_perm`` check so admin mode renders matching columns.
+        can_update_speaker = is_admin_mode_active(self.request) or self.request.user.has_perm(
+            'base.update_speakerprofile', self.request.event
+        )
+        column_count = 6
+        if can_update_speaker:
+            column_count += 1
+        if self.speaker_vouchers_enabled:
+            column_count += 1
+        if self.speaker_vouchers_enabled and can_update_speaker:
+            column_count += 1
+        context['table_column_count'] = column_count
         if self.speaker_vouchers_enabled:
             for profile in context.get('speakers') or []:
                 profile.voucher_row_state = speaker_voucher_row_state(profile)
@@ -316,6 +336,8 @@ class SpeakerList(EventPermissionRequired, Sortable, Filterable, PaginationMixin
     def post(self, request, *args, **kwargs):
         if not request.user.has_perm('base.update_speakerprofile', request.event):
             raise Http404
+        if not self.is_manual_order():
+            return HttpResponse(status=400)
         order = request.POST.get('order')
         if not order:
             return HttpResponse(status=400)
