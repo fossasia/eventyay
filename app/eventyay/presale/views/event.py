@@ -26,6 +26,7 @@ from django.db.models import (
     Prefetch,
     Q,
     Value,
+    prefetch_related_objects,
 )
 from django.db.models.expressions import OrderBy
 from django.http import Http404, HttpResponse
@@ -122,7 +123,7 @@ def product_group_by_category(products):
     )
 
 
-def _product_is_free(product):
+def product_is_free(product):
     """Return True if every current offer on the product is free.
 
     Ignore ended/upcoming phases only. Sold-out variants still count (same as
@@ -165,6 +166,13 @@ def get_grouped_products(
     requires_seat = Exists(SeatCategoryMapping.objects.filter(product_id=OuterRef('pk'), subevent=subevent))
     if not event.settings.seating_choice:
         requires_seat = Value(0, output_field=IntegerField())
+
+    quota_variation_ids = None
+    if voucher and voucher.quota_id:
+        # A voucher can cover several dates. Check the selected date's availability separately.
+        quota_variation_ids = set(voucher.quota.variations.values_list('pk', flat=True))
+    elif voucher and voucher.pk:
+        prefetch_related_objects([voucher], 'limit_products', 'limit_variations')
 
     products = (
         base_qs.using(settings.DATABASE_REPLICA)
@@ -274,11 +282,6 @@ def get_grouped_products(
         product_price_override = {}
         var_price_override = {}
 
-    restrict_vars = set()
-    if voucher and voucher.quota_id:
-        # If a voucher is set to a specific quota, we need to filter out on that level
-        restrict_vars = set(voucher.quota.variations.all())
-
     quotas_to_compute = []
     for product in products:
         if product.has_variations:
@@ -312,10 +315,6 @@ def get_grouped_products(
     )
 
     for product in products:
-        if voucher and voucher.product_id and voucher.variation_id:
-            # Restrict variations if the voucher only allows one
-            product.available_variations = [v for v in product.available_variations if v.pk == voucher.variation_id]
-
         if get_all_sales_channels()[channel].unlimited_products_per_order:
             max_per_order = sys.maxsize
         else:
@@ -389,6 +388,13 @@ def get_grouped_products(
 
             display_add_to_cart = display_add_to_cart or product.order_max > 0
         else:
+            if quota_variation_ids is not None:
+                product.available_variations = [v for v in product.available_variations if v.pk in quota_variation_ids]
+            elif voucher:
+                product.available_variations = [
+                    v for v in product.available_variations if voucher.applies_to(product, v)
+                ]
+
             product.limit_one_per_user = product.pk in limit_one_per_user_product_ids
             product.single_variation_selection = (
                 max_per_order == 1
@@ -522,12 +528,7 @@ def get_grouped_products(
                 else None
             )
 
-            product.available_variations = [
-                v
-                for v in product.available_variations
-                if v._subevent_quotas
-                and (not voucher or not voucher.quota_id or v in restrict_vars)
-            ]
+            product.available_variations = [v for v in product.available_variations if v._subevent_quotas]
 
             if event.settings.hide_sold_out:
                 product.available_variations = [
@@ -535,9 +536,6 @@ def get_grouped_products(
                     for v in product.available_variations
                     if v.cached_availability[0] >= Quota.AVAILABILITY_RESERVED
                 ]
-
-            if voucher and voucher.variation_id:
-                product.available_variations = [v for v in product.available_variations if v.pk == voucher.variation_id]
 
             if len(product.available_variations) > 0:
                 # Keep sold-out prices in the range, excluding past and future phases.
@@ -909,7 +907,7 @@ class EventIndex(EventViewMixin, EventListMixin, CartMixin, TemplateView):
             # allfree drives "Register" vs "Order now". Only purchasable
             # variations count so an expired paid phase does not flip the CTA
             # when every buyable variation is free.
-            context['allfree'] = bool(products) and all(_product_is_free(p) for p in products)
+            context['allfree'] = bool(products) and all(product_is_free(p) for p in products)
 
             # Regroup those by category
             context['products_by_category'] = product_group_by_category(products)
