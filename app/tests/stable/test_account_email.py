@@ -184,6 +184,9 @@ def mailed_confirmation_url(message):
 @pytest.mark.parametrize(
     'password', ['testpass123', 'different-password-776!'], ids=['same-password', 'different-password']
 )
+# Allauth's three-minute cooldown is shared per address across accounts and tests
+# using the same cache. This test needs both verification links immediately.
+@override_settings(ACCOUNT_EMAIL_CONFIRMATION_COOLDOWN=0)
 def test_signup_claims_another_accounts_pending_secondary(client, user, email_url, mailoutbox, password):
     email = 'pending@example.com'
     assert client.post(email_url, {'email': email, 'action_add': ''}, secure=True).status_code == 302
