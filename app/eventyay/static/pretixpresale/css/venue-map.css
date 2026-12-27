@@ -6,11 +6,10 @@
     flex-wrap: wrap;
 }
 
-/* The map keeps its full .geo-map-frame width (same as in the organizer
-   settings) and only shrinks when the screen is narrower than that. */
 .venue-map-main {
-    flex: 0 1 650px;
-    max-width: 650px;
+    flex: 1 1 100%;
+    min-width: 0;
+    width: 100%;
 }
 
 .public-geodata-group {
@@ -21,9 +20,34 @@
     overflow: hidden;
 }
 
+.venue-map .geo-map-frame,
+.meetup-location-map {
+    max-width: none;
+}
+
 .venue-map-details {
-    flex: 55 1 200px;
-    padding-top: 20px;
+    position: absolute;
+    z-index: 500;
+    top: 16px;
+    right: 16px;
+    width: min(360px, calc(100% - 32px));
+    max-height: calc(100% - 32px);
+    overflow: auto;
+    padding: 16px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+    transition: opacity 120ms ease;
+}
+
+.venue-map-details.is-interacting {
+    opacity: 0.25;
+    pointer-events: none;
+}
+
+.venue-map-view-larger {
+    margin: 8px 0 0;
 }
 
 .venue-map-heading {
@@ -34,8 +58,15 @@
 }
 
 .venue-map-details-only {
-    flex: 1 1 100%;
-    padding-top: 0;
+    position: static;
+    width: 100%;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
 }
 
 .venue-map-unavailable {
@@ -81,6 +112,17 @@
 
 /* Same breakpoint as .geo-map-frame in common/css/_geo_map.css. */
 @media (max-width: 767px) {
+    .venue-map-details,
+    .meetup-location-address-card {
+        top: auto;
+        right: 8px;
+        bottom: 8px;
+        left: 8px;
+        width: auto;
+        max-height: 45%;
+        padding: 12px;
+    }
+
     .venue-map-actions {
         flex-direction: column;
     }
@@ -89,6 +131,16 @@
         width: 100%;
         min-height: 44px; /* Comfortable touch target. */
     }
+}
+
+.venue-map-details.venue-map-details-only {
+    position: static;
+    right: auto;
+    bottom: auto;
+    left: auto;
+    width: 100%;
+    max-height: none;
+    overflow: visible;
 }
 
 .venue-map #venue {

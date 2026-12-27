@@ -6,13 +6,16 @@ const FEEDBACK_DURATION_MS = 2000;
 
 /** Fallback for non-secure contexts (plain HTTP) and denied clipboard permissions. */
 function legacyCopy(text) {
+  const previousFocus = document.activeElement;
   const helper = document.createElement("textarea");
   helper.value = text;
   helper.setAttribute("readonly", "");
   helper.setAttribute("aria-hidden", "true");
-  helper.style.position = "absolute";
+  helper.style.position = "fixed";
+  helper.style.top = "0";
   helper.style.left = "-9999px";
   document.body.appendChild(helper);
+  helper.focus({ preventScroll: true });
   helper.select();
   try {
     return document.execCommand("copy");
@@ -21,6 +24,9 @@ function legacyCopy(text) {
     return false;
   } finally {
     helper.remove();
+    if (previousFocus instanceof HTMLElement) {
+      previousFocus.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -44,6 +50,8 @@ function initCopyButton(button) {
     : null;
   const defaultLabel = label?.textContent ?? "";
   let resetTimer = null;
+  let feedbackFrame = null;
+  let copyAttempt = 0;
 
   const showFeedback = (succeeded) => {
     const message = succeeded
@@ -55,12 +63,18 @@ function initCopyButton(button) {
     if (status) {
       // Clear first so repeated clicks are announced again.
       status.textContent = "";
-      requestAnimationFrame(() => {
+      if (feedbackFrame !== null) cancelAnimationFrame(feedbackFrame);
+      feedbackFrame = requestAnimationFrame(() => {
         status.textContent = message;
+        feedbackFrame = null;
       });
     }
     clearTimeout(resetTimer);
     resetTimer = setTimeout(() => {
+      if (feedbackFrame !== null) {
+        cancelAnimationFrame(feedbackFrame);
+        feedbackFrame = null;
+      }
       button.classList.remove("is-copied", "is-copy-failed");
       if (label) label.textContent = defaultLabel;
       if (status) status.textContent = "";
@@ -70,7 +84,9 @@ function initCopyButton(button) {
   button.addEventListener("click", async () => {
     const text = button.dataset.address ?? "";
     if (!text) return;
-    showFeedback(await copyText(text));
+    const attempt = ++copyAttempt;
+    const succeeded = await copyText(text);
+    if (attempt === copyAttempt) showFeedback(succeeded);
   });
 }
 

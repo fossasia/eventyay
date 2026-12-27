@@ -2,6 +2,7 @@ import hashlib
 import logging
 import math
 from collections.abc import Mapping
+from typing import TypedDict
 from urllib.parse import quote, urlencode
 
 import requests
@@ -17,11 +18,14 @@ logger = logging.getLogger(__name__)
 
 NULL_ISLAND_EPSILON = 1e-6
 
-# Cross-platform Google Maps URLs (https://developers.google.com/maps/documentation/urls/get-started).
-# They need no API key, accept either "lat,lon" or free text, and open the
-# native maps app on mobile devices.
-EXTERNAL_MAP_SEARCH_URL = 'https://www.google.com/maps/search/'
-EXTERNAL_MAP_DIRECTIONS_URL = 'https://www.google.com/maps/dir/'
+EXTERNAL_MAP_SEARCH_URL = 'https://www.openstreetmap.org/'
+EXTERNAL_MAP_ADDRESS_SEARCH_URL = 'https://www.openstreetmap.org/search'
+EXTERNAL_MAP_DIRECTIONS_URL = 'https://www.openstreetmap.org/directions'
+
+
+class VenueExternalMapUrls(TypedDict):
+    open_in_map_url: str
+    directions_url: str
 
 
 def clean_address_query(address: str) -> str:
@@ -300,7 +304,16 @@ def build_open_in_map_url(coordinates: Mapping | None = None, location=None) -> 
     query = _external_map_query(coordinates, location)
     if not query:
         return None
-    return _build_external_map_url(EXTERNAL_MAP_SEARCH_URL, {'api': '1', 'query': query})
+    if coordinates:
+        lat = coordinates.get('lat')
+        lon = coordinates.get('lon')
+        if is_valid_geo_coordinates(lat, lon):
+            lat_value, lon_value = clip_geo_coordinates(normalize_coordinate(lat), normalize_coordinate(lon))
+            return _build_external_map_url(
+                EXTERNAL_MAP_SEARCH_URL,
+                {'mlat': _format_coordinate(lat_value), 'mlon': _format_coordinate(lon_value)},
+            ) + f'#map=15/{_format_coordinate(lat_value)}/{_format_coordinate(lon_value)}'
+    return _build_external_map_url(EXTERNAL_MAP_ADDRESS_SEARCH_URL, {'query': query})
 
 
 def build_directions_url(coordinates: Mapping | None = None, location=None) -> str | None:
@@ -312,10 +325,13 @@ def build_directions_url(coordinates: Mapping | None = None, location=None) -> s
     destination = _external_map_query(coordinates, location)
     if not destination:
         return None
-    return _build_external_map_url(EXTERNAL_MAP_DIRECTIONS_URL, {'api': '1', 'destination': destination})
+    return _build_external_map_url(
+        EXTERNAL_MAP_DIRECTIONS_URL,
+        {'engine': 'fossgis_osrm_car', 'route': f';{destination}'},
+    )
 
 
-def get_venue_external_map_urls(venue, coordinates: Mapping | None = None) -> dict[str, str] | None:
+def get_venue_external_map_urls(venue, coordinates: Mapping | None = None) -> VenueExternalMapUrls | None:
     """Return ``{'open_in_map_url': ..., 'directions_url': ...}`` for an Event or SubEvent.
 
     Pass already-resolved *coordinates* (e.g. ``venue_map_location`` from
@@ -325,11 +341,12 @@ def get_venue_external_map_urls(venue, coordinates: Mapping | None = None) -> di
     """
     location = getattr(venue, 'location', None)
     open_in_map_url = build_open_in_map_url(coordinates, location)
-    if not open_in_map_url:
+    directions_url = build_directions_url(coordinates, location)
+    if not open_in_map_url or not directions_url:
         return None
     return {
         'open_in_map_url': open_in_map_url,
-        'directions_url': build_directions_url(coordinates, location),
+        'directions_url': directions_url,
     }
 
 

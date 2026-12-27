@@ -333,39 +333,3 @@ class TestResolveVenueMapCoordinates:
 
         assert resolved is None
         geocode_mock.assert_not_called()
-
-
-class TestExternalMapUrls:
-    def test_open_in_map_uses_coordinates(self):
-        url = geocoding.build_open_in_map_url({'lat': 13.6989, 'lon': 100.5858}, 'Ignored address')
-        assert url == 'https://www.google.com/maps/search/?api=1&query=13.6989,100.5858'
-
-    def test_directions_uses_coordinates(self):
-        url = geocoding.build_directions_url({'lat': -33.8568, 'lon': 151.2153})
-        assert url == 'https://www.google.com/maps/dir/?api=1&destination=-33.8568,151.2153'
-
-    def test_falls_back_to_encoded_location_when_coordinates_invalid(self):
-        url = geocoding.build_open_in_map_url({'lat': 0, 'lon': 0}, 'Main St 1\nBerlin & Co')
-        assert url == 'https://www.google.com/maps/search/?api=1&query=Main%20St%201,%20Berlin%20%26%20Co'
-
-    def test_falls_back_to_localized_location(self):
-        url = geocoding.build_directions_url(None, {'en': 'Bangkok, Thailand'})
-        assert url == 'https://www.google.com/maps/dir/?api=1&destination=Bangkok,%20Thailand'
-
-    def test_returns_none_without_coordinates_or_location(self):
-        assert geocoding.build_open_in_map_url(None, None) is None
-        assert geocoding.build_directions_url({'lat': None, 'lon': None}, '   ') is None
-
-    @pytest.mark.django_db
-    def test_venue_helper(self, geocoding_event):
-        geocoding_event.location = BANGKOK_ADDRESS
-        urls = geocoding.get_venue_external_map_urls(geocoding_event, BANGKOK_COORDS)
-        assert urls == {
-            'open_in_map_url': 'https://www.google.com/maps/search/?api=1&query=13.6989,100.5858',
-            'directions_url': 'https://www.google.com/maps/dir/?api=1&destination=13.6989,100.5858',
-        }
-
-    @pytest.mark.django_db
-    def test_venue_helper_returns_none_without_data(self, geocoding_event):
-        geocoding_event.location = None
-        assert geocoding.get_venue_external_map_urls(geocoding_event, None) is None

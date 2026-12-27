@@ -79,7 +79,28 @@ function initMap(grp) {
     });
   }
 
-  L.marker([lat, lon], markerOptions).addTo(map);
+  const marker = L.marker([lat, lon], markerOptions).addTo(map);
+  const address = grp.dataset.address;
+  const mapUrl = grp.dataset.mapUrl;
+  if (address && mapUrl) {
+    const popup = document.createElement("div");
+    const addressText = document.createElement("p");
+    addressText.textContent = address;
+    const popupLink = document.createElement("a");
+    popupLink.href = mapUrl;
+    popupLink.target = "_blank";
+    popupLink.rel = "noopener noreferrer";
+    popupLink.textContent = "Open in OpenStreetMap";
+    popup.append(addressText, popupLink);
+    marker.bindPopup(popup);
+  }
+
+  const addressCard = grp.querySelector(".venue-map-details");
+  const setCardInteracting = (interacting) => {
+    if (addressCard) addressCard.classList.toggle("is-interacting", interacting);
+  };
+  map.on("movestart zoomstart mousedown touchstart", () => setCardInteracting(true));
+  map.on("moveend zoomend mouseup touchend", () => setCardInteracting(false));
 
   requestAnimationFrame(() => map.invalidateSize());
   maps.push(map);
