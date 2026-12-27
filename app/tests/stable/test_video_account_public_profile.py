@@ -16,6 +16,7 @@ from eventyay.base.models.auth import User, public_profile
 from eventyay.base.models.orders import Order
 from eventyay.base.services.user import (
     _apply_public_identity,
+    account_public_profile_defaults,
     get_public_users,
     get_user,
     list_users,
@@ -23,6 +24,7 @@ from eventyay.base.services.user import (
     publish_video_public_profile,
     publish_video_visibility,
     save_account_public_profile,
+    set_account_show_publicly,
     sync_video_user_with_account_profile,
     update_user,
     video_broadcast_payload,
@@ -32,6 +34,8 @@ from eventyay.base.services.user import (
 from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
 from eventyay.base.public_profile import (
     VISIBILITY_ANONYMOUS,
+    VISIBILITY_PRIVATE,
+    VISIBILITY_PUBLIC,
     resolve_join_identity,
 )
 from eventyay.common.signals import user_dashboard_links
@@ -1300,5 +1304,136 @@ def test_starred_sharing_toggle_syncs_account_visibility_and_personas(authentica
     assert user.profile['video_public_visibility'] == 'public'
     assert persona.show_publicly is True
     assert persona.profile['video_public_visibility'] == 'public'
+
+
+@pytest.mark.django_db
+def test_set_account_show_publicly_false_preserves_anonymous(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='anon-stars@example.com',
+            password='x',
+            fullname='Anon Stars',
+            show_publicly=True,
+            profile={
+                'display_name': 'Anon Stars',
+                'video_public_visibility': VISIBILITY_ANONYMOUS,
+                'video_show_publicly': True,
+            },
+        )
+        persona = _video_user(
+            event,
+            encode_email(account.email),
+            'Anon Stars',
+            account.email,
+            show_publicly=True,
+        )
+        persona.profile = {
+            **(persona.profile or {}),
+            'video_public_visibility': VISIBILITY_ANONYMOUS,
+        }
+        persona.save(update_fields=['profile'])
+
+        set_account_show_publicly(account, False)
+
+        account.refresh_from_db()
+        persona.refresh_from_db()
+        assert account.show_publicly is False
+        assert account.profile['video_public_visibility'] == VISIBILITY_ANONYMOUS
+        assert persona.show_publicly is False
+        assert persona.profile['video_public_visibility'] == VISIBILITY_ANONYMOUS
+
+
+@pytest.mark.django_db
+def test_account_public_profile_defaults_uses_legacy_show_publicly_without_persona():
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='legacy-public@example.com',
+            password='x',
+            fullname='Legacy Public',
+            show_publicly=True,
+            profile={},
+        )
+        name, visibility = account_public_profile_defaults(account)
+        assert name == 'Legacy Public'
+        assert visibility == VISIBILITY_PUBLIC
+
+        account.show_publicly = False
+        account.save(update_fields=['show_publicly'])
+        _, private_visibility = account_public_profile_defaults(account)
+        assert private_visibility == VISIBILITY_PRIVATE
+
+
+@pytest.mark.django_db
+def test_publish_video_visibility_updates_cached_profile_revision(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='rev-cache@example.com',
+            password='x',
+            fullname='Rev Cache',
+            profile={'display_name': 'Rev Cache', 'video_profile_revision': 3},
+        )
+        persona = _video_user(
+            event,
+            encode_email(account.email),
+            'Rev Cache',
+            account.email,
+            show_publicly=False,
+        )
+        persona._account_profile_revision = 3
+        persona.show_publicly = True
+
+        publish_video_visibility(persona)
+
+        assert persona._account_profile_revision == 4
+
+
+@pytest.mark.django_db
+def test_publish_video_public_profile_drops_missing_managed_avatar(event):
+    with scopes_disabled():
+        account = User.objects.create_user(
+            email='missing-avatar@example.com',
+            password='x',
+            fullname='Missing Avatar',
+        )
+        persona = _video_user(
+            event,
+            encode_email(account.email),
+            'Missing Avatar',
+            account.email,
+            show_publicly=True,
+        )
+        missing_url = f'/media/public_profiles/user_{account.pk}/gone.png'
+        persona.profile = {
+            **(persona.profile or {}),
+            'display_name': 'Missing Avatar',
+            'avatar': {'url': missing_url},
+        }
+        persona.save(update_fields=['profile'])
+
+        with patch('eventyay.base.services.user.default_storage.exists', return_value=False), patch(
+            'eventyay.base.services.user.public_avatar_path_for_url',
+            return_value=f'public_profiles/user_{account.pk}/gone.png',
+        ):
+            publish_video_public_profile(persona)
+
+        account.refresh_from_db()
+        assert account.profile.get('avatar') is None
+
+
+def test_set_publicly_visible_rejects_non_string_visibility():
+    from asgiref.sync import async_to_sync
+    from eventyay.features.live.modules.auth import AuthModule
+
+    consumer = MagicMock()
+    consumer.user = MagicMock()
+    consumer.event.has_permission_async = AsyncMock(return_value=True)
+    consumer.send_error = AsyncMock()
+    module = AuthModule(consumer)
+
+    for bad_visibility in ([], {}, 123, True):
+        consumer.send_error.reset_mock()
+        async_to_sync(module.set_publicly_visible)({'visibility': bad_visibility})
+        consumer.send_error.assert_awaited_once_with(code='user.set_publicly_visible.invalid')
+
 
 

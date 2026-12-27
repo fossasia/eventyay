@@ -27,7 +27,7 @@
 					span.display-name
 						| {{ user.profile.display_name }}
 						span.ui-badge(v-for="badge in user.badges") {{ badge }}
-		chat-user-card(v-if="userCardUser", ref="avatarCard", :user="userCardUser", @close="userCardUser = false")
+		chat-user-card(v-if="userCardUser", ref="avatarCard", :user="userCardUser", @close="closeUserCard")
 </template>
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
@@ -68,7 +68,12 @@ const emit = defineEmits(['change'])
 const store = useStore()
 
 // Local state
-const userCardUser = ref(null)
+const userCardUserId = ref(null)
+const userCardFallback = ref(null)
+const userCardUser = computed(() => {
+	if (!userCardUserId.value) return null
+	return usersLookup.value?.[userCardUserId.value] || userCardFallback.value
+})
 const scrollPosition = ref(0)
 const syncedScroll = ref(true)
 
@@ -191,9 +196,15 @@ function send(content) {
 	store.dispatch('chat/sendMessage', { content })
 }
 
+function closeUserCard() {
+	userCardUserId.value = null
+	userCardFallback.value = null
+}
+
 async function showUserCard(event, user, placement = 'left-start') {
 	console.log(user.id)
-	userCardUser.value = user
+	userCardUserId.value = user.id
+	userCardFallback.value = user
 	await nextTick()
 	const target = event.target.closest('.user') || event.target
 	if (!avatarCard.value?.$refs?.card) return

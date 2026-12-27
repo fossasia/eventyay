@@ -30,6 +30,7 @@ import {
 const PUBLIC_PROFILE_REFRESH_DELAY = 250
 const PUBLIC_PROFILE_MAX_RETRIES = 5
 const PUBLIC_PROFILE_MAX_RETRY_DELAY = 8000
+const PUBLIC_PROFILE_RECOVERY_DELAY = 30000
 const USER_FETCH_BATCH_SIZE = 100
 const pendingPublicProfileIds = new Set()
 const roomViewerRevisions = new Map()
@@ -336,6 +337,9 @@ export default new Vuex.Store({
 				dispatch('schedule/fetch', {root: true})
 				dispatch('offlineInput/flush')
 				dispatch('refreshStreamPolling')
+				if (pendingPublicProfileIds.size > 0) {
+					dispatch('refreshPublicProfiles')
+				}
 			})
 			api.on('closed', (code) => {
 				state.reconnecting = false
@@ -441,7 +445,9 @@ export default new Vuex.Store({
 							clearTimeout(publicProfileRefreshTimer)
 							publicProfileRefreshTimer = setTimeout(() => dispatch('refreshPublicProfiles'), delay)
 						} else {
-							publicProfileRetryCount = 0
+							// Keep retrying slowly so a transient outage does not leave stale identities cached.
+							clearTimeout(publicProfileRefreshTimer)
+							publicProfileRefreshTimer = setTimeout(() => dispatch('refreshPublicProfiles'), PUBLIC_PROFILE_RECOVERY_DELAY)
 						}
 						return
 					}

@@ -227,3 +227,29 @@ def test_account_navigation_order_and_general_settings_link(authenticated_client
         'History',
     ]
     assert reverse('eventyay_common:account.public-profile') in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_preview_hides_avatar_on_validation_error_when_use_default_checked(
+    authenticated_client, user, media_root
+):
+    with scopes_disabled():
+        user.profile = {
+            'display_name': 'Stage',
+            'video_public_visibility': 'public',
+            'avatar': {'url': '/media/public_profiles/existing.png'},
+        }
+        user.save(update_fields=['profile'])
+    url = reverse('eventyay_common:account.public-profile')
+
+    response = authenticated_client.post(
+        url,
+        {
+            'display_name': 'Stage',
+            'visibility': 'invalid',
+            'use_default_avatar': 'on',
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.context['preview']['show_avatar'] is False

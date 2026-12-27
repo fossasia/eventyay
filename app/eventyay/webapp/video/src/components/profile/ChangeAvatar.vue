@@ -2,6 +2,7 @@
 .c-change-avatar(v-if="modelValue")
 	.inputs
 		upload-button.btn-upload(@change="fileSelected", accept="image/png, image/jpg, image/jpeg, image/webp, .png, .jpg, .jpeg, .webp") {{ $t('upload') }}
+		bunt-button.btn-reset-default(v-if="avatarImage", @click="selectDefaultAvatar") {{ $t('Use default avatar') }}
 	.upload-info {{ uploadInfoText }}
 	.image-wrapper
 		.file-error(v-if="fileError")
@@ -38,6 +39,7 @@ const { proxy } = getCurrentInstance()
 const avatarImage = ref(null)
 const fileError = ref(null)
 const changedImage = ref(false)
+const useDefaultAvatar = ref(false)
 const cropperRef = ref(null)
 const selectedFileSize = ref(null)
 
@@ -51,10 +53,20 @@ const uploadInfoText = computed(() => {
 })
 
 // Actions
+function selectDefaultAvatar() {
+	fileError.value = null
+	avatarImage.value = null
+	selectedFileSize.value = null
+	changedImage.value = false
+	useDefaultAvatar.value = true
+	emit('blockSave', false)
+}
+
 function fileSelected(event) {
 	fileError.value = null
 	avatarImage.value = null
 	selectedFileSize.value = null
+	useDefaultAvatar.value = false
 	emit('blockSave', false)
 	if (event.target.files.length !== 1) return
 	const avatarFile = event.target.files[0]
@@ -109,6 +121,10 @@ function pixelsRestrictions({ minWidth, minHeight, maxWidth, maxHeight }) {
 async function update() {
 	const { canvas } = cropperRef.value?.getResult() || {}
 	if (!canvas) {
+		if (useDefaultAvatar.value) {
+			emit('update:modelValue', { default: true })
+			useDefaultAvatar.value = false
+		}
 		return
 	}
 	if (!changedImage.value) return
@@ -229,7 +245,10 @@ defineExpose({ update })
 		display: flex
 		justify-content: center
 		align-items: center
+		gap: 12px
 		margin-bottom: 16px
+	.btn-reset-default
+		themed-button-secondary()
 	.btn-upload .bunt-button
 		themed-button-primary()
 	.image-wrapper

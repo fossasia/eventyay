@@ -10,6 +10,7 @@ from channels.db import database_sync_to_async
 from channels.exceptions import ChannelFull
 from channels.layers import get_channel_layer
 from django.core.cache import cache
+from django.core.files.storage import default_storage
 from django.core.paginator import InvalidPage, Paginator
 from django.db.models import Case, CharField, Exists, F, Func, OuterRef, Q, TextField, Value, When
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
@@ -32,6 +33,7 @@ from eventyay.base.public_profile import (
     VISIBILITY_PUBLIC,
     delete_public_avatars,
     profile_avatar_url,
+    public_avatar_path_for_url,
     public_identity_fields,
     resolve_visibility,
     show_publicly_for_visibility,
@@ -1350,6 +1352,7 @@ def publish_video_visibility(video_user, visibility=None):
         account_name = (platform_user.fullname or "").strip()
         video_user._account_fullname = account_name
         revision = int(stored.get("video_profile_revision") or 0)
+        video_user._account_profile_revision = revision
         changed_personas = []
         updated_personas = []
         for user in _account_personas(platform_user, video_user):
@@ -1437,6 +1440,8 @@ def account_public_profile_defaults(platform_user):
         visibility = resolve_visibility(profile)
     elif promoted and promoted.get("show_publicly"):
         visibility = VISIBILITY_PUBLIC
+    elif not promoted and platform_user.show_publicly:
+        visibility = VISIBILITY_PUBLIC
     else:
         visibility = VISIBILITY_PRIVATE
     return name, visibility
@@ -1450,7 +1455,12 @@ def set_account_show_publicly(platform_user, show_publicly: bool):
         if platform_user is None:
             return platform_user
         stored = _profile_dict(platform_user.profile)
-        desired = visibility_for_show_flag(show, stored_visibility(stored))
+        current_visibility = stored_visibility(stored)
+        # Disabling starred sharing must not turn an Anonymous account into Private (which unmasks identity).
+        if not show and current_visibility == VISIBILITY_ANONYMOUS:
+            desired = VISIBILITY_ANONYMOUS
+        else:
+            desired = visibility_for_show_flag(show, current_visibility)
         account_fields = []
         if (
             stored.get("video_show_publicly") is not show
@@ -1475,7 +1485,17 @@ def set_account_show_publicly(platform_user, show_publicly: bool):
             locked = _locked_persona(user)
             if locked is None:
                 continue
-            if _store_persona_visibility(locked, desired):
+            persona_profile = _profile_dict(locked.profile)
+            persona_fields = []
+            if persona_profile.get("video_public_visibility") != desired:
+                persona_profile["video_public_visibility"] = desired
+                locked.profile = persona_profile
+                persona_fields.append("profile")
+            if bool(locked.show_publicly) != show:
+                locked.show_publicly = show
+                persona_fields.append("show_publicly")
+            if persona_fields:
+                locked.save(update_fields=persona_fields)
                 updated_personas.append(locked)
             _schedule_persona_refresh(locked, account_name, revision=revision)
         if updated_personas:
@@ -1535,7 +1555,26 @@ def save_account_public_profile(platform_user, *, display_name, visibility, avat
         if superseded_avatar_urls:
             keep_url = profile_avatar_url({"avatar": avatar})
             cleanup_urls = list(dict.fromkeys(superseded_avatar_urls))
-            on_commit(lambda: delete_public_avatars(platform_user, keep_url=keep_url, urls=cleanup_urls))
+            account_pk = platform_user.pk
+
+            def _cleanup_unreferenced_avatars():
+                with scopes_disabled():
+                    fresh_account = User.objects.filter(pk=account_pk).first()
+                    if fresh_account is None:
+                        return
+                    referenced = {keep_url} if keep_url else set()
+                    account_url = profile_avatar_url(fresh_account.profile)
+                    if account_url:
+                        referenced.add(account_url)
+                    for linked in _account_personas(fresh_account):
+                        linked_url = profile_avatar_url(linked.profile)
+                        if linked_url:
+                            referenced.add(linked_url)
+                    unreferenced = [url for url in cleanup_urls if url not in referenced]
+                    if unreferenced:
+                        delete_public_avatars(fresh_account, keep_url=keep_url, urls=unreferenced)
+
+            on_commit(_cleanup_unreferenced_avatars)
     return platform_user
 
 
@@ -1561,17 +1600,23 @@ def _notify_public_profile_rooms(persona_ids, previous_show):
         room_ids = open_rooms.get(persona.id)
         if not room_ids:
             continue
-        currently_shown = bool(persona.show_publicly)
-        was_shown = bool(previous_show.get(persona.id, currently_shown))
+        # Read the account revision before reloading the persona row so a message
+        # never pairs a newer revision with an older profile snapshot.
         revision = account_profile_revision_for_video_user(persona)
-        config = persona.event.config if persona.event_id and persona.event is not None else {}
+        with scopes_disabled():
+            fresh_persona = User.objects.filter(pk=persona.id).select_related("event").first()
+        if fresh_persona is None:
+            continue
+        currently_shown = bool(fresh_persona.show_publicly)
+        was_shown = bool(previous_show.get(fresh_persona.id, currently_shown))
+        config = fresh_persona.event.config if fresh_persona.event_id and fresh_persona.event is not None else {}
         trait_badges_map = config.get("trait_badges_map") if isinstance(config, dict) else None
         for room_id in room_ids:
             try:
                 if currently_shown:
                     payload = {
                         "type": "room.viewer.added",
-                        "user": persona.serialize_public(trait_badges_map=trait_badges_map),
+                        "user": fresh_persona.serialize_public(trait_badges_map=trait_badges_map),
                         "_show_publicly": True,
                         "_room": str(room_id),
                     }
@@ -1581,7 +1626,7 @@ def _notify_public_profile_rooms(persona_ids, previous_show):
                 elif was_shown:
                     payload = {
                         "type": "room.viewer.removed",
-                        "user_id": str(persona.id),
+                        "user_id": str(fresh_persona.id),
                         "_show_publicly": False,
                         "_visibility_changed": True,
                         "_room": str(room_id),
@@ -1616,6 +1661,12 @@ def publish_video_public_profile(video_user, include_visibility=False):
         if platform_user is None:
             return video_user
         avatar = profile.get("avatar") if isinstance(profile.get("avatar"), dict) else None
+        # Do not let a stale Video form republish a managed public photo that was deleted.
+        avatar_url = profile_avatar_url({"avatar": avatar})
+        if avatar_url:
+            managed_path = public_avatar_path_for_url(platform_user, avatar_url)
+            if managed_path and not default_storage.exists(managed_path):
+                avatar = None
         identity = {
             "display_name": name,
             "avatar": avatar,

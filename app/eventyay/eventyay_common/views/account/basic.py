@@ -239,6 +239,7 @@ class PublicProfileSettingsView(LoginRequiredMixin, AccountMenuMixIn, FormView):
         if visibility not in VISIBILITY_VALUES:
             visibility = resolve_visibility(self.request.user.profile)
         anonymous = visibility == VISIBILITY_ANONYMOUS
+        use_default = bool(form is not None and form['use_default_avatar'].value())
         avatar_url = profile_avatar_url(self.request.user.profile)
         notes = {
             VISIBILITY_PUBLIC: _('Shown in video and attendee lists'),
@@ -248,7 +249,7 @@ class PublicProfileSettingsView(LoginRequiredMixin, AccountMenuMixIn, FormView):
         ctx['preview'] = {
             'visibility': visibility,
             'avatar_url': avatar_url,
-            'show_avatar': bool(avatar_url) and not anonymous,
+            'show_avatar': bool(avatar_url) and not anonymous and not use_default,
             'name': ANONYMOUS_DISPLAY_NAME if anonymous else (form['display_name'].value() if form else ''),
             'note': notes[visibility],
             'notes': notes,

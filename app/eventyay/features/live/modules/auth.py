@@ -542,7 +542,7 @@ class AuthModule(BaseModule):
         visibility = body.get("visibility")
         show_publicly = body.get("show_publicly")
         if visibility is not None:
-            if visibility not in VISIBILITY_VALUES:
+            if not isinstance(visibility, str) or visibility not in VISIBILITY_VALUES:
                 await self.consumer.send_error(code="user.set_publicly_visible.invalid")
                 return
             show_publicly = show_publicly_for_visibility(visibility)

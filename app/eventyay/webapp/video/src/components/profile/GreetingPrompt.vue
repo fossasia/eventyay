@@ -193,8 +193,13 @@ export default {
 				if (this.$refs.step?.update) {
 					await this.$refs.step.update()
 				}
+				const changingVisibility = this.isEditMode && this.visibility !== this.currentVisibility
+				// Apply Anonymous masking before publishing edited identifying fields.
+				if (changingVisibility && this.visibility === 'anonymous') {
+					await this.$store.dispatch('setProfileVisibility', this.visibility)
+				}
 				await this.$store.dispatch('updateUser', {profile: this.profile})
-				if (this.isEditMode && this.visibility !== this.currentVisibility) {
+				if (changingVisibility && this.visibility !== 'anonymous') {
 					await this.$store.dispatch('setProfileVisibility', this.visibility)
 				}
 				if (!this.isEditMode && this.interfaceLanguage) {

@@ -373,6 +373,8 @@ class RoomModule(BaseModule):
         )
         await self._update_view_count(self.room, actual_view_count)
 
+        await self.consumer.user.refresh_from_db_if_outdated(allowed_age=0)
+        self.consumer.user._account_profile_revision = None
         viewer_revision = await database_sync_to_async(account_profile_revision_for_video_user)(
             self.consumer.user
         )
