@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 
 from eventyay.api.auth.permission import EventPermission
 from eventyay.api.documentation import build_expand_docs, build_search_docs
-from eventyay.api.mixins import PretalxViewSetMixin, prefetch_speaker_profiles
+from eventyay.api.mixins import EarlySpeakersReadMixin, PretalxViewSetMixin, prefetch_speaker_profiles
 from eventyay.api.serializers.legacy import (
     LegacySpeakerOrgaSerializer,
     LegacySpeakerReviewerSerializer,
@@ -24,7 +24,11 @@ from eventyay.api.versions import LEGACY
 from eventyay.base.i18n import language
 from eventyay.base.models.profile import SpeakerProfile
 from eventyay.base.services.talkimport import import_speaker_records
-from eventyay.talk_rules.agenda import can_view_wip_schedule
+from eventyay.talk_rules.agenda import (
+    can_view_wip_schedule,
+    early_public_speaker_profiles,
+    early_public_submissions,
+)
 from eventyay.talk_rules.person import is_only_reviewer
 from eventyay.talk_rules.submission import (
     are_featured_speakers_visible,
@@ -141,6 +145,7 @@ class SpeakerImportView(APIView):
     ),
 )
 class SpeakerViewSet(
+    EarlySpeakersReadMixin,
     PretalxViewSetMixin,
     mixins.RetrieveModelMixin,
     mixins.UpdateModelMixin,
@@ -207,6 +212,8 @@ class SpeakerViewSet(
 
     @cached_property
     def submissions_for_user(self):
+        if self.is_early_public_read:
+            return early_public_submissions(self.event).select_related('event')
         return submissions_for_user(self.event, self.request.user).select_related('event')
 
     def get_serializer_context(self):
@@ -240,7 +247,18 @@ class SpeakerViewSet(
         if not self.event:
             # This is just during api doc creation
             return self.queryset
-        if self.list_speakers_from_public_rules():
+        if self.is_early_public_read:
+            profiles = early_public_speaker_profiles(self.event)
+            if not self.event.private_testmode_talks_enabled and are_featured_speakers_visible(
+                self.request.user, self.event
+            ):
+                featured = public_featured_speaker_profiles(self.event)
+                profiles = SpeakerProfile.objects.filter(
+                    Q(pk__in=profiles.values('pk'))
+                    | (Q(pk__in=featured.values('pk')) & ~Q(user_id__in=profiles.values('user_id')))
+                )
+            queryset = profiles.order_by('pk')
+        elif self.list_speakers_from_public_rules():
             # Featured sessions must not fill the speaker list when featured speakers are hidden.
             if not self.event.private_testmode_talks_enabled and are_featured_speakers_visible(
                 self.request.user, self.event
@@ -252,10 +270,7 @@ class SpeakerViewSet(
             queryset = speaker_profiles_for_user(
                 self.event, self.request.user, submissions=self.submissions_for_user
             ).order_by('pk')
-        queryset = prefetch_speaker_profiles(
-            queryset,
-            self.event,
-        )
+        queryset = prefetch_speaker_profiles(queryset, self.event)
         if fields := self.check_expanded_fields(
             'answers.question',
             'answers.question.tracks',

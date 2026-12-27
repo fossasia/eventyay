@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 
 import jwt
 from django.db import IntegrityError
+from django.db.models import Prefetch
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
@@ -13,8 +14,9 @@ from django.utils.functional import cached_property
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 from django_filters import rest_framework as filters
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
+from rest_flex_fields import FIELDS_PARAM, OMIT_PARAM, WILDCARD_VALUES, split_levels
 from rest_framework import serializers, status, viewsets
 from rest_framework.authentication import SessionAuthentication, get_authorization_header
 from rest_framework.decorators import (
@@ -32,6 +34,7 @@ from eventyay.api.auth.permission import EventPermission
 from eventyay.api.documentation import build_expand_docs, build_search_docs
 from eventyay.api.mixins import (
     CachedCatalogListMixin,
+    EarlySpeakersReadMixin,
     PretalxViewSetMixin,
     WriteRulesMixin,
     prefetch_legacy_submission_speakers,
@@ -52,6 +55,7 @@ from eventyay.api.serializers.submission import (
 from eventyay.api.versions import LEGACY
 from eventyay.base.i18n import language
 from eventyay.base.models.auth import User
+from eventyay.base.models.review import Review
 from eventyay.base.models.submission import (
     Submission,
     SubmissionFavouriteDeprecated,
@@ -66,6 +70,7 @@ from eventyay.common import exceptions
 from eventyay.common.auth import TokenAuthentication
 from eventyay.common.exceptions import SubmissionError
 from eventyay.common.text.rich_text import is_empty_rich_text
+from eventyay.talk_rules.agenda import early_public_submissions
 from eventyay.talk_rules.orga import (
     can_view_speaker_names,
     enforces_hide_speaker_names,
@@ -278,7 +283,7 @@ with scopes_disabled():
         responses={200: SubmissionOrgaSerializer},
     ),
 )
-class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelViewSet):
+class SubmissionViewSet(WriteRulesMixin, EarlySpeakersReadMixin, PretalxViewSetMixin, viewsets.ModelViewSet):
     serializer_class = SubmissionSerializer
     queryset = Submission.objects.none()
     lookup_field = 'code__iexact'
@@ -367,6 +372,19 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             return SubmissionOrgaSerializer
         return SubmissionSerializer
 
+    def organizer_list_fields(self) -> set[str]:
+        # Match flex-fields' repeated and bracketed parameters as well as comma-separated lists.
+        def values(name: str) -> list[str]:
+            params = self.request.query_params
+            items = params.getlist(name) or params.getlist(f'{name}[]')
+            return items[0].split(',') if len(items) == 1 else items
+
+        fields, _ = split_levels(values(FIELDS_PARAM))
+        omitted, nested_omits = split_levels(values(OMIT_PARAM))
+        if not fields or set(fields).intersection(WILDCARD_VALUES or ()):
+            fields = SubmissionOrgaSerializer.Meta.fields
+        return set(fields) - (set(omitted) - nested_omits.keys())
+
     @cached_property
     def is_orga(self):
         if not self.event:
@@ -396,8 +414,11 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
             return context
         context['questions'] = questions_for_user(self.request, self.event, self.request.user)
         context['speakers'] = self.speaker_profiles_for_user
+        # Slots carry the date and room, which early session pages and pre-release featured reads must not reveal.
         context['schedule'] = (
-            self.event.current_schedule if can_view_schedule_slots(self.request, self.event) else None
+            None
+            if self.is_early_public_read or not can_view_schedule_slots(self.request, self.event)
+            else self.event.current_schedule
         )
         context['public_slots'] = not self.has_perm('delete')
         return context
@@ -417,9 +438,22 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
         if not self.event:
             # This is just during api doc creation
             return self.queryset
-        queryset = self._visible_submissions().order_by('code')
+        if self.is_early_public_read:
+            queryset = early_public_submissions(self.event).order_by('code')
+        else:
+            queryset = self._visible_submissions().order_by('code')
+        if self.action == 'list' and self.is_orga:
+            fields = self.organizer_list_fields()
+            if fields.intersection({'reviews', 'median_score', 'mean_score'}):
+                with scope(event=self.event):
+                    queryset = queryset.prefetch_related(
+                        Prefetch('reviews', queryset=Review.objects.only('submission_id', 'score'))
+                    )
+            if 'assigned_reviewers' in fields:
+                queryset = queryset.prefetch_related(Prefetch('assigned_reviewers', queryset=User.objects.only('code')))
         expanded_fields = list(
             self.check_expanded_fields(
+                'speakers',
                 'speakers.user',
                 'answers.question',
                 'answers.question.tracks',
@@ -429,7 +463,12 @@ class SubmissionViewSet(WriteRulesMixin, PretalxViewSetMixin, viewsets.ModelView
                 'resources',
             )
         )
-        return prefetch_submission_relations(queryset, self.event, expanded_fields)
+        return prefetch_submission_relations(
+            queryset,
+            self.event,
+            expanded_fields,
+            speaker_codes_only=self.action == 'list' and 'speakers' not in expanded_fields,
+        )
 
     def perform_destroy(self, request, *args, **kwargs):
         self.get_object().remove(force=True, person=self.request.user)

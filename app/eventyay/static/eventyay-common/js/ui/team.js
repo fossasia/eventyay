@@ -1,5 +1,6 @@
-document.addEventListener('DOMContentLoaded', function () {
-    document.querySelectorAll('.team-review-settings').forEach(function (settingsDiv) {
+function initTeamPanelWidgets(root) {
+    const scope = root || document;
+    scope.querySelectorAll('.team-review-settings').forEach(function (settingsDiv) {
         const reviewToggleId = settingsDiv.getAttribute('data-review-toggle');
         const submissionToggleId = settingsDiv.getAttribute('data-submission-toggle');
 
@@ -19,7 +20,7 @@ document.addEventListener('DOMContentLoaded', function () {
         toggle();
     });
 
-    document.querySelectorAll('.team-exhibition-permissions').forEach(function (container) {
+    scope.querySelectorAll('.team-exhibition-permissions').forEach(function (container) {
         const eventIds = (container.getAttribute('data-exhibition-events') || '')
             .split(',')
             .filter(Boolean);
@@ -61,7 +62,7 @@ document.addEventListener('DOMContentLoaded', function () {
         toggle(false);
     });
 
-    document.querySelectorAll('.team-permission-children').forEach(function (container) {
+    scope.querySelectorAll('.team-permission-children').forEach(function (container) {
         const parentId = container.getAttribute('data-parent');
         const parent = document.getElementById(parentId);
         if (!parent) return;
@@ -92,4 +93,10 @@ document.addEventListener('DOMContentLoaded', function () {
         syncFromChild();
         syncFromParent();
     });
+}
+
+window.initTeamPanelWidgets = initTeamPanelWidgets;
+
+document.addEventListener('DOMContentLoaded', function () {
+    initTeamPanelWidgets(document);
 });
