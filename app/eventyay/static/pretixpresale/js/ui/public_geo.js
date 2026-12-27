@@ -102,8 +102,8 @@ function initMap(grp) {
   const setCardInteracting = (interacting) => {
     if (addressCard) addressCard.classList.toggle("is-interacting", interacting);
   };
-  map.on("movestart zoomstart mousedown touchstart", () => setCardInteracting(true));
-  map.on("moveend zoomend mouseup touchend", () => setCardInteracting(false));
+  map.on("movestart zoomstart", () => setCardInteracting(true));
+  map.on("moveend zoomend", () => setCardInteracting(false));
 
   requestAnimationFrame(() => map.invalidateSize());
   maps.push(map);
