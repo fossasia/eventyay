@@ -139,7 +139,8 @@ def get_deployment_type() -> str:
 
 def get_storage_backend() -> str:
     """Report the default file storage type without loading the backend."""
-    backend = settings.STORAGES.get('default', {}).get('BACKEND', '').lower()
+    backend_path = settings.STORAGES.get('default', {}).get('BACKEND', '')
+    backend = backend_path.lower()
 
     if 's3' in backend or 'boto' in backend:
         return 's3'
@@ -147,7 +148,10 @@ def get_storage_backend() -> str:
         return 'gcs'
     if 'azure' in backend:
         return 'azure'
-    if 'filesystem' in backend:
+    if 'filesystem' in backend or backend_path in (
+        'django.contrib.staticfiles.storage.StaticFilesStorage',
+        'django.contrib.staticfiles.storage.ManifestStaticFilesStorage',
+    ):
         return 'file'
     return 'unknown'
 

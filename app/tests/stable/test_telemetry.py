@@ -8,6 +8,8 @@ from eventyay.base.services.telemetry import get_storage_backend
     ('backend', 'expected'),
     [
         ('django.core.files.storage.FileSystemStorage', 'file'),
+        ('django.contrib.staticfiles.storage.StaticFilesStorage', 'file'),
+        ('django.contrib.staticfiles.storage.ManifestStaticFilesStorage', 'file'),
         ('storages.backends.s3.S3Storage', 's3'),
         ('storages.backends.gcloud.GoogleCloudStorage', 'gcs'),
         ('storages.backends.azure_storage.AzureStorage', 'azure'),
