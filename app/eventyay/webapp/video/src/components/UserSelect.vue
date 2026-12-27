@@ -13,7 +13,7 @@
 					input(ref="input", name="search", v-model="search", @focus="focus", @blur="blur", autofocus, autocomplete="off")
 		bunt-button(@click="submit") {{ buttonLabel }}
 	scrollbars.search-results(y)
-		.user(v-for="user of results", :class="{selected: isSelected(user), inactive: user.inactive}", @click="addUser(user)")
+		.user(v-for="user of results", :key="user.id", :class="{selected: isSelected(user), inactive: user.inactive}", @click="addUser(user)")
 			avatar(:user="user", :size="36")
 			.display-name
 				| {{ user.profile.display_name }}
@@ -21,7 +21,8 @@
 				span.inactive-label(v-if="user.moderation_state === 'banned'") {{ $t('banned') }}
 				span.inactive-label(v-else-if="user.moderation_state === 'silenced'") {{ $t('silenced') }}
 				span.inactive-label(v-else-if="user.inactive") {{ $t('inactive') }}
-		.no-results(v-if="!loading && !nextPage && !results.length")
+		.no-results(v-if="failed", role="alert") {{ $t('An error occurred. Please try again.') }}
+		.no-results(v-else-if="!loading && !nextPage && !results.length")
 			span(v-if="minimumSearchChars", v-text="$t('Enter at least {{count}} characters to search.', {count: minimumSearchChars})")
 			span(v-if="!minimumSearchChars") {{ $t('No people found. People with a private profile may not be listed.') }}
 		infinite-scroll(v-if="nextPage", :loading="loading", @load="loadPage")
@@ -59,8 +60,10 @@ export default {
 			search: '',
 			results: [],
 			loading: false,
+			failed: false,
 			nextPage: null,
-			minimumSearchChars: 0
+			minimumSearchChars: 0,
+			searchSequence: 0
 		}
 	},
 	watch: {
@@ -73,7 +76,9 @@ export default {
 	},
 	methods: {
 		async reloadResults() {
+			this.searchSequence += 1
 			this.loading = false
+			this.failed = false
 			this.results = []
 			this.minimumSearchChars = 0
 			this.nextPage = 1
@@ -82,25 +87,46 @@ export default {
 		async loadPage() {
 			if (!this.nextPage || this.loading) return
 			this.loading = true
+			this.failed = false
+			const sequence = this.searchSequence
 			const search = this.search
 			const page = this.nextPage
-			const newPage = (await api.call('user.list.search', {
-				search_term: this.search,
-				page,
-				include_banned: false,
-			}))
-			if (search !== this.search) {
-				this.loading = false
-				return
+			try {
+				const newPage = (await api.call('user.list.search', {
+					search_term: search,
+					page,
+					include_banned: false,
+				}))
+				if (sequence !== this.searchSequence || search !== this.search) return
+				this.minimumSearchChars = newPage.minimumSearchChars || 0
+				const incoming = newPage.results.filter(e => !this.exclude.includes(e.id))
+				if (page === 1) {
+					const seen = new Set()
+					this.results = incoming.filter(e => {
+						if (seen.has(e.id)) return false
+						seen.add(e.id)
+						return true
+					})
+				} else {
+					const seen = new Set(this.results.map(e => e.id))
+					this.results.push(...incoming.filter(e => {
+						if (seen.has(e.id)) return false
+						seen.add(e.id)
+						return true
+					}))
+				}
+				this.nextPage = newPage.isLastPage ? null : page + 1
+			} catch (error) {
+				console.error('Failed to search for people', error)
+				if (sequence === this.searchSequence) {
+					this.failed = true
+					if (page === 1) this.results = []
+				}
+			} finally {
+				if (sequence === this.searchSequence) {
+					this.loading = false
+				}
 			}
-			this.minimumSearchChars = newPage.minimumSearchChars || 0
-			this.results.push(...newPage.results.filter(e => !this.exclude.includes(e.id)))
-			if (newPage.isLastPage) {
-				this.nextPage = null
-			} else {
-				this.nextPage = page + 1
-			}
-			this.loading = false
 		},
 		addUser(user) {
 			if (this.isSelected(user)) return this.removeUser(user)
