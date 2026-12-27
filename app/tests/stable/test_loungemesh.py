@@ -1397,6 +1397,11 @@ def test_connection_testing_preserves_host_header():
         assert ok is True
         assert mock_get.call_args.kwargs["headers"]["Host"] == "xn--fsqu00a.xn--fiqs8s:8443"
 
+        # IDNA 2008 sharp-s hostname matches Requests' prepared hostname
+        ok, msg = svc_test_loungemesh_server_connection("https://faß.de:8443", "secret123")
+        assert ok is True
+        assert mock_get.call_args.kwargs["headers"]["Host"] == "xn--fa-hia.de:8443"
+
         # IPv6 literal preserves brackets and explicit port
         ok, msg = svc_test_loungemesh_server_connection("http://[::1]:8780", "secret123")
         assert ok is True

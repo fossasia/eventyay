@@ -5,6 +5,7 @@ import time
 import uuid
 from urllib.parse import urlparse
 
+import idna
 import jwt
 import requests
 from django.conf import settings
@@ -163,8 +164,8 @@ def _build_host_header(base_url: str) -> str:
         ascii_host = f"[{hostname}]"
     else:
         try:
-            ascii_host = hostname.encode("idna").decode("ascii")
-        except UnicodeError:
+            ascii_host = idna.encode(hostname, uts46=True).decode("ascii")
+        except (idna.IDNAError, UnicodeError):
             ascii_host = hostname
     try:
         port = parsed.port
