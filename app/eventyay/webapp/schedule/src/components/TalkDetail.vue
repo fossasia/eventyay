@@ -4,7 +4,7 @@
 		detail-top-actions(
 			:export-options="talkExportOptions",
 			:qrcodes-url="talkQrcodesUrl",
-			:show-fav="!favsReadOnly",
+			:show-fav="!favsReadOnly && !isSchedulePending",
 			:faved="isFaved",
 			@toggleFav="toggleFav")
 	.talk-wrapper(v-if="talkDetailReady")
@@ -606,7 +606,7 @@ export default {
 			this.$emit('joinRoom', event)
 		},
 		async toggleFav() {
-			if (this.favsReadOnly) return
+			if (this.favsReadOnly || this.isSchedulePending) return
 			if (!this.resolvedTalk) return
 			const favId = this.resolvedTalk.code || this.resolvedTalk.id || this.talkId
 			if (this.isFaved) {
