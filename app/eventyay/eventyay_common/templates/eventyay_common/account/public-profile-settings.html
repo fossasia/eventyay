@@ -4,6 +4,18 @@
 {% load static %}
 {% block title %}{% translate 'Public profile' %}{% endblock %}
 
+{% block nav_top_header %}
+  <a href="{% url 'eventyay_common:account' %}" class='dropdown-toggle'>
+    <span class='fa-stack fa-lg'>
+      <i class='fa fa-circle fa-stack-2x'></i>
+      <i class='fa fa-user fa-stack-1x fa-inverse'></i>
+    </span>
+    <div class='context-indicator'>
+      <span class='context-name'>{{ _('Account') }}</span>
+    </div>
+  </a>
+{% endblock nav_top_header %}
+
 {% block content %}
   <h1>{% translate 'Public profile' %}</h1>
   <p class='text-muted'>
@@ -16,6 +28,17 @@
     {% csrf_token %}
     {% bootstrap_form_errors form type='non_fields' %}
     {% bootstrap_field form.display_name layout='horizontal' %}
+    {% if preview.avatar_url %}
+      <div class='form-group'>
+        <div class='col-md-9 col-md-offset-3'>
+          <div class='user-avatar-preview'>
+            <a href='{{ preview.avatar_url }}' data-lightbox='{{ preview.avatar_url }}'>
+              <img src='{{ preview.avatar_url }}' class='user-avatar-preview-image' alt='{% translate "Profile photo" %}' />
+            </a>
+          </div>
+        </div>
+      </div>
+    {% endif %}
     {% bootstrap_field form.avatar layout='horizontal' %}
     {% bootstrap_field form.use_default_avatar layout='horizontal' %}
     <div class='form-group{% if form.visibility.errors %} has-error{% endif %}'>

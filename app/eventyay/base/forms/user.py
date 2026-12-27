@@ -266,7 +266,12 @@ class PublicProfileSettingsForm(forms.Form):
         required=False,
         label=_('Profile photo'),
         validators=[validate_image],
-        widget=forms.FileInput(attrs={'accept': 'image/png,image/jpeg,image/webp,image/gif'}),
+        widget=forms.FileInput(
+            attrs={
+                'accept': 'image/png,image/jpeg,image/webp,image/gif',
+                'data-eventyay-file-wrapper': 'disabled',
+            }
+        ),
         help_text=_(
             'Shown next to your name in video, chat and attendee lists. '
             'Your speaker photo is managed separately.'
