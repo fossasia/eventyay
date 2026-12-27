@@ -82,16 +82,19 @@ function initMap(grp) {
   const marker = L.marker([lat, lon], markerOptions).addTo(map);
   const address = grp.dataset.address;
   const mapUrl = grp.dataset.mapUrl;
-  if (address && mapUrl) {
+  if (mapUrl) {
     const popup = document.createElement("div");
-    const addressText = document.createElement("p");
-    addressText.textContent = address;
+    if (address) {
+      const addressText = document.createElement("p");
+      addressText.textContent = address;
+      popup.append(addressText);
+    }
     const popupLink = document.createElement("a");
     popupLink.href = mapUrl;
     popupLink.target = "_blank";
     popupLink.rel = "noopener noreferrer";
     popupLink.textContent = "Open in OpenStreetMap";
-    popup.append(addressText, popupLink);
+    popup.append(popupLink);
     marker.bindPopup(popup);
   }
 
