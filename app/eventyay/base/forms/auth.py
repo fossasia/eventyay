@@ -289,6 +289,9 @@ class ReauthForm(forms.Form):
 
     def clean(self):
         self.cleaned_data['email'] = self.user.email
+        if not all(k in self.cleaned_data for k, f in self.fields.items() if f.required):
+            return self.cleaned_data
+
         if str(self.data.get('webauthn', '')).strip():
             raise forms.ValidationError(self.error_messages['invalid_login'], code='invalid_login')
         user_cache = self.backend.form_authenticate(self.request, self.cleaned_data)

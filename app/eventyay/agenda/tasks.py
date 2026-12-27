@@ -2,6 +2,8 @@ import logging
 
 from django.conf import settings
 from django.core.cache import cache
+from django.core.management import call_command
+from django.db import transaction
 from django.utils.translation import activate
 from django_scopes import scope, scopes_disabled
 
@@ -14,10 +16,8 @@ LOGGER = logging.getLogger(__name__)
 
 @app.task(name='pretalx.agenda.export_schedule_html')
 def export_schedule_html(*, event_id: int, make_zip=True):
-    from django.core.management import call_command
-
     with scopes_disabled():
-        event = Event.objects.prefetch_related('submissions').filter(pk=event_id).first()
+        event = Event.objects.filter(pk=event_id).first()
     if not event:
         LOGGER.error('Could not find Event ID %s for export.', event_id)
         return
@@ -27,18 +27,30 @@ def export_schedule_html(*, event_id: int, make_zip=True):
             LOGGER.error('Event %s could not be exported: it has no schedule.', event.slug)
             return
 
+        pending_key = 'schedule_export_rebuild_pending'
+        pending = None
+        if make_zip:
+            pending = event._settings_objects.filter(key=pending_key).values_list('value', flat=True).first()
+
     cmd = ['export_schedule_html', event.slug]
     if make_zip:
         cmd.append('--zip')
     call_command(*cmd)
+
+    if pending:
+        # A removal during the export needs its own rebuild.
+        with scope(event=event), transaction.atomic():
+            if event._settings_objects.select_for_update().filter(key=pending_key, value=pending).exists():
+                event.settings.delete(pending_key)
 
 
 @app.task(name='eventyay.agenda.warm_schedule_caches')
 def warm_schedule_caches(*, schedule_pk: int):
     """Pre-build and cache schedule JSON payloads for the newly released schedule.
 
-    Warms non-enriched, enriched, meta, exporters, and per-talk/speaker inline
-    caches so the first real user request after a schedule publish hits warm data.
+    Warms enriched schedules, talk and speaker details, landing widgets,
+    metadata, and exporters. Schedule pages cache their request-specific
+    variants on demand.
 
     Note: Schedule and agenda.views.utils are imported locally to break the
     circular import chain: base.models.schedule → agenda.tasks → base.models.
@@ -53,8 +65,10 @@ def warm_schedule_caches(*, schedule_pk: int):
         _serialize_schedule_build_data,
         build_public_schedule_exporters,
         build_schedule_meta_json,
+        enriched_schedule_cache_key,
         get_or_build_landing_featured_widget_schedule,
         get_or_build_speakers_list_meta,
+        get_schedule_cache_version,
         warm_scoped_schedule_caches,
     )
     from eventyay.base.models import Schedule
@@ -71,22 +85,14 @@ def warm_schedule_caches(*, schedule_pk: int):
     with scope(event=schedule.event):
         for featured in (True, False):
             try:
+                cache_version = get_schedule_cache_version(schedule.event_id)
                 cache.set(
-                    f'eagenda:schedule:{schedule.pk}:{int(featured)}',
-                    _serialize_schedule_build_data(
-                        schedule,
-                        all_talks=False,
-                        enrich=False,
-                        include_featured_speaker_metadata=featured,
+                    enriched_schedule_cache_key(
+                        schedule.event_id,
+                        schedule.pk,
+                        featured,
+                        cache_version=cache_version,
                     ),
-                    CACHE_TTL,
-                )
-            except Exception:
-                LOGGER.exception('Failed to warm non-enriched cache for schedule %s (featured=%s)', schedule.pk, featured)
-
-            try:
-                cache.set(
-                    f'eagenda:enriched:{schedule.pk}:{int(featured)}',
                     _serialize_schedule_build_data(
                         schedule,
                         enrich=True,

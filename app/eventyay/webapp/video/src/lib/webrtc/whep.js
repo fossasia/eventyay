@@ -33,7 +33,7 @@ export function normalizeWhepEndpoint(url) {
 }
 
 export class WhepClient {
-	constructor(url, audioElement) {
+	constructor(url, audioElement, { onStateChange } = {}) {
 		this.url = normalizeWhepEndpoint(url)
 		this.audioElement = audioElement
 		this.abortController = new AbortController()
@@ -46,6 +46,10 @@ export class WhepClient {
 				this.audioElement.srcObject = event.streams[0]
 				this.audioElement.play().catch(e => console.warn('WHEP audio play failed:', e))
 			}
+		}
+
+		this.peerConnection.onconnectionstatechange = () => {
+			if (this.peerConnection) onStateChange?.(this.peerConnection.connectionState)
 		}
 
 		this.peerConnection.addTransceiver('audio', { direction: 'recvonly' })
@@ -111,7 +115,9 @@ export class WhepClient {
 			})
 
 			if (!response.ok) {
-				throw new Error(`WHEP endpoint returned ${response.status}`)
+				const error = new Error(`WHEP endpoint returned ${response.status}`)
+				error.isOffAir = response.status === 404
+				throw error
 			}
 
 			const originalAnswerSdp = await response.text();
@@ -128,9 +134,19 @@ export class WhepClient {
 			})
 		} catch (error) {
 			if (error.name === 'AbortError') return;
-			logOperational({action: 'whep.connect', outcome: 'failure', backend: 'whep', error_code: 'connect_failed'})
+			// No stream yet is normal before the interpreter goes on air.
+			if (!error.isOffAir) logOperational({action: 'whep.connect', outcome: 'failure', backend: 'whep', error_code: 'connect_failed'})
 			throw error
 		}
+	}
+
+	/** Total energy of the sound received so far: it stays the same during silence. `null` while unknown. */
+	async soundEnergy() {
+		const stats = await this.peerConnection?.getStats()
+		for (const report of stats?.values() || []) {
+			if (report.type === 'inbound-rtp' && report.kind === 'audio') return report.totalAudioEnergy ?? null
+		}
+		return null
 	}
 
 	disconnect() {

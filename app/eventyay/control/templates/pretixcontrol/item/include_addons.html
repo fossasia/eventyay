@@ -13,25 +13,23 @@
 </p>
 <div class="formset" data-formset data-formset-prefix="{{ formset.prefix }}">
     {{ formset.management_form }}
+    {% include 'pretixcontrol/includes/reorder_version.html' %}
     {% bootstrap_formset_errors formset %}
-    <div data-formset-body>
+    <div data-formset-body{% if formset.is_bound %} data-dnd-bound{% endif %} data-dnd-url="{% if product.pk and not formset.is_bound %}{% url 'control:event.products.addons.reorder' organizer=request.event.organizer.slug event=request.event.slug product=product.pk %}{% endif %}">
         {% for form in formset %}
-            <div class="panel panel-default" data-formset-form>
+            <div class="panel panel-default" data-formset-form data-dnd-id="{{ form.instance.pk|default:'' }}">
                 <div class="sr-only">
                     {{ form.id }}
                     {% bootstrap_field form.ORDER form_group_class="" layout="inline" %}
                     {% bootstrap_field form.DELETE form_group_class="" layout="inline" %}
                 </div>
                 <div class="panel-heading">
+                    {% include 'common/includes/drag_handle.html' %}
                     <div class="row">
                         <div class="col-sm-8">
                             <h3 class="panel-title">{% trans "Add-On" %}</h3>
                         </div>
                         <div class="col-sm-4 text-right flip">
-                            <button type="button" class="btn btn-xs btn-default" data-formset-move-up-button>
-                                <i class="fa fa-arrow-up"></i></button>
-                            <button type="button" class="btn btn-xs btn-default" data-formset-move-down-button>
-                                <i class="fa fa-arrow-down"></i></button>
                             <button type="button" class="btn btn-xs btn-delete btn-danger" data-formset-delete-button>
                                 <i class="fa fa-trash"></i></button>
                         </div>
@@ -50,22 +48,19 @@
     </div>
     <script type="form-template" data-formset-empty-form>
         {% escapescript %}
-            <div class="panel panel-default" data-formset-form>
+            <div class="panel panel-default" data-formset-form data-dnd-id="">
                 <div class="sr-only">
                     {{ formset.empty_form.id }}
                     {% bootstrap_field formset.empty_form.ORDER form_group_class="" layout="inline" %}
                     {% bootstrap_field formset.empty_form.DELETE form_group_class="" layout="inline" %}
                 </div>
                 <div class="panel-heading">
+                    {% include 'common/includes/drag_handle.html' %}
                     <div class="row">
                         <div class="col-sm-8">
                             <h3 class="panel-title">{% trans "Add-On" %}</h3>
                         </div>
                         <div class="col-sm-4 text-right flip">
-                            <button type="button" class="btn btn-xs btn-default" data-formset-move-up-button>
-                                <i class="fa fa-arrow-up"></i></button>
-                            <button type="button" class="btn btn-xs btn-default" data-formset-move-down-button>
-                                <i class="fa fa-arrow-down"></i></button>
                             <button type="button" class="btn btn-xs btn-delete btn-danger" data-formset-delete-button>
                                 <i class="fa fa-trash"></i></button>
                         </div>

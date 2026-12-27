@@ -52,6 +52,7 @@ import Notifications from 'components/notifications'
 import GreetingPrompt from 'components/profile/GreetingPrompt'
 import { isRoomVisibleToAttendee } from 'lib/video-providers'
 import { ACCOUNT_PUBLIC_PROFILE_PATH, platformUrl } from 'lib/urls'
+import { getSidebarArea, loadSavedSidebarState, resolveSidebarCollapsed, toggleSidebarCollapsed } from 'lib/sidebarState'
 import config from 'config'
 
 const mediaModules = ['livestream.native', 'livestream.youtube', 'livestream.vimeo', 'call.bigbluebutton', 'call.janus', 'call.zoom', 'call.jitsi', 'call.loungemesh']
@@ -136,7 +137,7 @@ export default {
 			backgroundRoom: null,
 			leftRoomId: null,
 			previousRouteName: null,
-			sidebarCollapsed: typeof window !== 'undefined' ? localStorage.getItem('sidebarCollapsed') === '1' : false,
+			savedSidebarCollapsed: loadSavedSidebarState(),
 			showMobileSidebar: false,
 			windowHeight: null,
 			shareStarredSessions: !!window.eventyay?.showPublicly,
@@ -200,6 +201,14 @@ export default {
 		},
 		isOrganizerArea() {
 			return Boolean(window.eventyay?.isOrganizerArea || this.isAdminRoute)
+		},
+		sidebarArea() {
+			// The organizer area shares its sidebar state with Home, Tickets and Talks;
+			// the attendee rooms list keeps its own.
+			return getSidebarArea(this.isAdminRoute)
+		},
+		sidebarCollapsed() {
+			return resolveSidebarCollapsed(this.sidebarArea, this.savedSidebarCollapsed[this.sidebarArea])
 		},
 		// TODO since this is used EVERYWHERE, use provide/inject?
 		modules() {
@@ -447,12 +456,7 @@ export default {
 			if (this.$mq?.below?.m) {
 				this.showMobileSidebar = !this.showMobileSidebar
 			} else {
-				this.sidebarCollapsed = !this.sidebarCollapsed
-				try {
-					localStorage.setItem('sidebarCollapsed', this.sidebarCollapsed ? '1' : '')
-				} catch (e) {
-					// ignore
-				}
+				toggleSidebarCollapsed(this.savedSidebarCollapsed, this.sidebarArea)
 			}
 		},
 		onGlobalPointerDown(event) {

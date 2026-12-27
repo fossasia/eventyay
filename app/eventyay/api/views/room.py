@@ -5,6 +5,7 @@ from django.db import transaction
 from django.db.models.deletion import ProtectedError
 from django.http import HttpResponse
 from django.utils.cache import patch_cache_control
+from django.utils.functional import cached_property
 from django.utils.http import http_date
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import exceptions, pagination, status, viewsets
@@ -105,13 +106,20 @@ class RoomViewSet(PretalxViewSetMixin, viewsets.ModelViewSet):
     search_fields = ("name",)
     write_permission = "can_change_event_settings"
 
+    @cached_property
+    def can_update_rooms(self) -> bool:
+        return self.has_perm("update")
+
     def get_queryset(self):
         if self.event:
-            return self.event.rooms.with_has_linked_sessions().select_related("event")
+            rooms = self.event.rooms.with_has_linked_sessions().select_related("event")
+            if self.action == "list" and self.can_update_rooms:
+                rooms = rooms.prefetch_related("availabilities")
+            return rooms
         return Room.objects.none()
 
     def get_unversioned_serializer_class(self):
-        if self.request.method not in SAFE_METHODS or self.has_perm("update"):
+        if self.request.method not in SAFE_METHODS or self.can_update_rooms:
             return RoomOrgaSerializer
         return RoomSerializer
 

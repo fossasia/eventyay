@@ -1,7 +1,6 @@
 import json
 import logging
 from collections import OrderedDict, namedtuple
-from json.decoder import JSONDecodeError
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
@@ -25,6 +24,8 @@ from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import require_POST
+from django_scopes import scope
 from django.views.generic import FormView, ListView
 from django.views.generic.detail import DetailView, SingleObjectMixin
 from django.views.generic.edit import CreateView, DeleteView, UpdateView
@@ -35,9 +36,9 @@ from eventyay.api.serializers.product import (
     ProductBundleSerializer,
     ProductVariationSerializer,
 )
-from eventyay.base.forms import I18nFormSet
 from eventyay.base.models import (
     CartPosition,
+    Event,
     Order,
     Product,
     ProductCategory,
@@ -76,6 +77,7 @@ from eventyay.control.forms.product import (
     ProductVariationsFormSet,
     QuestionForm,
     QuestionOptionForm,
+    ReorderableModelFormSet,
     QuotaForm,
 )
 from eventyay.control.permissions import (
@@ -83,6 +85,7 @@ from eventyay.control.permissions import (
     event_permission_required,
 )
 from eventyay.control.views.event import EventSettingsFormView
+from eventyay.control.views.reordering import formset_order_snapshot, read_order, validate_formset_order
 from eventyay.control.signals import product_forms, product_formsets
 from eventyay.helpers.models import modelcopy
 
@@ -93,108 +96,32 @@ from . import ChartContainingView, CreateView, PaginationMixin, UpdateView
 logger = logging.getLogger(__name__)
 
 
-class ProductList(EventPermissionRequiredMixin, PaginationMixin, ListView):
+class ReorderableList(EventPermissionRequiredMixin, PaginationMixin, ListView):
+    permission = 'can_change_items'
+
+    def get_paginate_by(self, queryset):
+        if self.request.GET.get('reorder') == 'all':
+            return None
+        return super().get_paginate_by(queryset)
+
+
+class ProductList(ReorderableList):
     model = Product
     context_object_name = 'products'
     template_name = 'pretixcontrol/items/index.html'
-    permission = 'can_change_items'
 
     def get_queryset(self):
         return (
             Product.objects.filter(event=self.request.event)
             .annotate(var_count=Count('variations'))
-            .prefetch_related('category')
-            .order_by('category__position', 'category', 'position')
+            .select_related('category')
+            .order_by('category__position', 'category_id', 'position', 'name', 'pk')
         )
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        products = list(ctx['products'])
-        category_ids = {product.category_id for product in products}
-        category_filter = Q()
-        non_empty_category_ids = {category_id for category_id in category_ids if category_id is not None}
-        if non_empty_category_ids:
-            category_filter |= Q(category_id__in=non_empty_category_ids)
-        if None in category_ids:
-            category_filter |= Q(category__isnull=True)
-
-        products_by_category = {}
-        if category_filter:
-            for product_id, category_id in (
-                self.request.event.products.filter(category_filter)
-                .order_by('category_id', 'position')
-                .values_list('id', 'category_id')
-            ):
-                products_by_category.setdefault(category_id, []).append(product_id)
-
-        move_states = {}
-        for category_products in products_by_category.values():
-            last_index = len(category_products) - 1
-            for index, product_id in enumerate(category_products):
-                move_states[product_id] = {
-                    'can_move_up': index > 0,
-                    'can_move_down': index < last_index,
-                }
-
-        for product in products:
-            state = move_states.get(product.pk, {})
-            product.can_move_up = state.get('can_move_up', False)
-            product.can_move_down = state.get('can_move_down', False)
-
-        ctx['products'] = products
         ctx['sales_channels'] = get_all_sales_channels()
         return ctx
-
-
-def product_move(request, product, up=True):
-    """
-    This is a helper function to avoid duplicating code in product_move_up and
-    product_move_down. It takes an product and a direction and then tries to bring
-    all products for this category in a new order.
-    """
-    try:
-        product = request.event.products.get(id=product)
-    except Product.DoesNotExist:
-        raise Http404(_('The requested product does not exist.'))
-    products = list(request.event.products.filter(category=product.category).order_by('position'))
-
-    index = products.index(product)
-    if index != 0 and up:
-        products[index - 1], products[index] = products[index], products[index - 1]
-    elif index != len(products) - 1 and not up:
-        products[index + 1], products[index] = products[index], products[index + 1]
-
-    for i, product in enumerate(products):
-        if product.position != i:
-            product.position = i
-            product.save()
-    messages.success(request, _('The order of products has been updated.'))
-
-
-def product_list_redirect(request):
-    url = reverse(
-        'control:event.products',
-        kwargs={
-            'organizer': request.event.organizer.slug,
-            'event': request.event.slug,
-        },
-    )
-    query = request.GET.urlencode()
-    if query:
-        url = f'{url}?{query}'
-    return HttpResponseRedirect(url)
-
-
-@event_permission_required('can_change_items')
-def product_move_up(request, organizer, event, product):
-    product_move(request, product, up=True)
-    return product_list_redirect(request)
-
-
-@event_permission_required('can_change_items')
-def product_move_down(request, organizer, event, product):
-    product_move(request, product, up=False)
-    return product_list_redirect(request)
 
 
 class CategoryDelete(EventPermissionRequiredMixin, DeleteView):
@@ -322,65 +249,13 @@ class CategoryCreate(EventPermissionRequiredMixin, CreateView):
         return super().form_invalid(form)
 
 
-class CategoryList(EventPermissionRequiredMixin, PaginationMixin, ListView):
+class CategoryList(ReorderableList):
     model = ProductCategory
     context_object_name = 'categories'
     template_name = 'pretixcontrol/items/categories.html'
-    permission = 'can_change_items'
 
     def get_queryset(self):
         return self.request.event.categories.all()
-
-
-def category_move(request, category, up=True):
-    """
-    This is a helper function to avoid duplicating code in category_move_up and
-    category_move_down. It takes a category and a direction and then tries to bring
-    all categories for this event in a new order.
-    """
-    try:
-        category = request.event.categories.get(id=category)
-    except ProductCategory.DoesNotExist:
-        raise Http404(_('The requested product category does not exist.'))
-    categories = list(request.event.categories.order_by('position'))
-
-    index = categories.index(category)
-    if index != 0 and up:
-        categories[index - 1], categories[index] = (
-            categories[index],
-            categories[index - 1],
-        )
-    elif index != len(categories) - 1 and not up:
-        categories[index + 1], categories[index] = (
-            categories[index],
-            categories[index + 1],
-        )
-
-    for i, cat in enumerate(categories):
-        if cat.position != i:
-            cat.position = i
-            cat.save()
-    messages.success(request, _('The order of categories has been updated.'))
-
-
-@event_permission_required('can_change_items')
-def category_move_up(request, organizer, event, category):
-    category_move(request, category, up=True)
-    return redirect(
-        'control:event.products.categories',
-        organizer=request.event.organizer.slug,
-        event=request.event.slug,
-    )
-
-
-@event_permission_required('can_change_items')
-def category_move_down(request, organizer, event, category):
-    category_move(request, category, up=False)
-    return redirect(
-        'control:event.products.categories',
-        organizer=request.event.organizer.slug,
-        event=request.event.slug,
-    )
 
 
 class QuestionList(EventPermissionRequiredMixin, View):
@@ -404,52 +279,52 @@ class QuestionList(EventPermissionRequiredMixin, View):
         )
 
 
-@transaction.atomic
+CUSTOMER_ORDER_FIELDS = ('order_email', 'order_phone', 'name_address')
+
+
+def order_form_fields(questions, system_order):
+    customer = sorted(
+        CUSTOMER_ORDER_FIELDS,
+        key=lambda key: system_order[key]
+        if system_order.get(key, -1) >= 0
+        else CUSTOMER_ORDER_FIELDS.index(key),
+    )
+    attendee_positions = {
+        key: system_order[key] if system_order.get(key, -1) >= 0 else index - len(SYSTEM_QUESTION_FIELDS)
+        for index, key in enumerate(SYSTEM_QUESTION_FIELDS)
+    }
+    attendee_positions.update((str(question.pk), question.position) for question in questions)
+    attendee = sorted(attendee_positions, key=attendee_positions.__getitem__)
+    return customer, attendee
+
+
 @event_permission_required('can_change_items')
+@require_POST
+@transaction.atomic
 def reorder_questions(request, organizer, event):
-    try:
-        ids = json.loads(request.body.decode('utf-8'))['ids']
-    except (JSONDecodeError, KeyError, ValueError):
-        return HttpResponseBadRequest('expected JSON: {ids:[]}')
+    change = read_order(request)
+    if not change:
+        return HttpResponseBadRequest('Invalid order.')
 
-    digit_ids = [i for i in ids if i.isdigit()]
-    input_questions = request.event.questions.none()
-    if digit_ids:
-        input_questions = request.event.questions.filter(id__in=digit_ids)
+    with scope(event=request.event, organizer=request.organizer):
+        locked_event = Event.objects.select_for_update().get(pk=request.event.pk)
+        questions = list(locked_event.questions.order_by('position', 'pk'))
+        system_order = locked_event.settings.system_question_order or {}
+        customer, attendee = order_form_fields(questions, system_order)
+        if change.previous != customer + attendee:
+            return HttpResponse(status=409)
+        if set(change.ids[:len(customer)]) != set(customer):
+            return HttpResponseBadRequest('Order form fields cannot move between sections.')
 
-        if input_questions.count() != len(digit_ids):
-            raise Http404(_('Some of the provided question ids are invalid.'))
-
-        if input_questions.count() != request.event.questions.count():
-            raise Http404(_('Not all questions have been selected.'))
-
-    for q in input_questions:
-        pos = ids.index(str(q.pk))
-        if pos != q.position:  # Save unneccessary UPDATE queries
-            q.position = pos
-            q.save(update_fields=['position'])
-
-    system_question_order = {}
-    for s in (
-        'attendee_name_parts',
-        'attendee_email',
-        'company',
-        'job_title',
-        'street',
-        'zipcode',
-        'city',
-        'country',
-        'order_email',
-        'order_phone',
-        'name_address',
-    ):
-        if s in ids:
-            system_question_order[s] = ids.index(s)
-        else:
-            system_question_order[s] = -1
-    request.event.settings.system_question_order = system_question_order
-
-    return HttpResponse()
+        positions = {key: index for index, key in enumerate(change.ids)}
+        for question in questions:
+            position = positions[str(question.pk)]
+            if question.position != position:
+                question.position = position
+                question.save(update_fields=['position'])
+        system_order.update((key, positions[key]) for key in (*CUSTOMER_ORDER_FIELDS, *SYSTEM_QUESTION_FIELDS))
+        locked_event.settings.system_question_order = system_order
+    return HttpResponse(status=204)
 
 
 class QuestionDelete(EventPermissionRequiredMixin, DeleteView):
@@ -569,7 +444,7 @@ class QuestionMixin:
             Question,
             QuestionOption,
             form=QuestionOptionForm,
-            formset=I18nFormSet,
+            formset=ReorderableModelFormSet,
             can_order=True,
             can_delete=True,
             extra=0,
@@ -596,12 +471,7 @@ class QuestionMixin:
                     form.instance.delete()
                     form.instance.pk = None
 
-            forms = self.formset.ordered_forms + [
-                ef
-                for ef in self.formset.extra_forms
-                if ef not in self.formset.ordered_forms and ef not in self.formset.deleted_forms
-            ]
-            for i, form in enumerate(forms):
+            for i, form in enumerate(self.formset.ordered_forms):
                 form.instance.position = i
                 form.instance.question = obj
                 created = not form.instance.pk
@@ -620,6 +490,7 @@ class QuestionMixin:
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        self.formset.reorder_version = formset_order_snapshot(self.request, self.formset)
         ctx['formset'] = self.formset
         return ctx
 
@@ -764,8 +635,15 @@ class QuestionUpdate(EventPermissionRequiredMixin, QuestionMixin, UpdateView):
 
     @transaction.atomic
     def form_valid(self, form):
+        with scope(event=self.request.event):
+            current = get_object_or_404(self.request.event.questions.select_for_update(), pk=self.object.pk)
+            form.instance.position = current.position
+            if form.cleaned_data.get('type') in Question.OPTION_TYPES and not validate_formset_order(
+                self.request, form, self.formset
+            ):
+                return self.form_invalid(form)
         if form.cleaned_data.get('type') in Question.OPTION_TYPES:
-            if not self.save_formset(self.get_object()):
+            if not self.save_formset(self.object):
                 return self.get(self.request, *self.args, **self.kwargs)
 
         if form.has_changed():
@@ -1449,12 +1327,7 @@ class ProductUpdateGeneral(ProductDetailMixin, EventPermissionRequiredMixin, Met
             and all(f.is_valid() for f in self.formsets.values())
         )
         if v and form.cleaned_data['category'] and form.cleaned_data['category'].is_addon:
-            addons = self.formsets['addons'].ordered_forms + [
-                ef
-                for ef in self.formsets['addons'].extra_forms
-                if ef not in self.formsets['addons'].ordered_forms and ef not in self.formsets['addons'].deleted_forms
-            ]
-            if addons:
+            if self.formsets['addons'].ordered_forms:
                 messages.error(
                     self.request,
                     _('You cannot add add-ons to a product that is only available as an add-on itself.'),
@@ -1494,11 +1367,7 @@ class ProductUpdateGeneral(ProductDetailMixin, EventPermissionRequiredMixin, Met
             form.instance.pk = None
 
         if order:
-            forms = self.formsets[key].ordered_forms + [
-                ef
-                for ef in self.formsets[key].extra_forms
-                if ef not in self.formsets[key].ordered_forms and ef not in self.formsets[key].deleted_forms
-            ]
+            forms = self.formsets[key].ordered_forms
         else:
             forms = [ef for ef in self.formsets[key].forms if ef not in self.formsets[key].deleted_forms]
         for i, form in enumerate(forms):
@@ -1522,6 +1391,12 @@ class ProductUpdateGeneral(ProductDetailMixin, EventPermissionRequiredMixin, Met
 
     @transaction.atomic
     def form_valid(self, form):
+        with scope(event=self.request.event, organizer=self.request.organizer):
+            current = get_object_or_404(self.request.event.products.select_for_update(), pk=self.object.pk)
+            form.instance.position = current.position
+            for key in ('variations', 'addons'):
+                if key in self.formsets and not validate_formset_order(self.request, form, self.formsets[key]):
+                    return self.form_invalid(form)
         self.save_meta()
         messages.success(self.request, _('Your changes have been saved.'))
         if form.has_changed() or any(f.has_changed() for f in self.plugin_forms):
@@ -1573,6 +1448,9 @@ class ProductUpdateGeneral(ProductDetailMixin, EventPermissionRequiredMixin, Met
         ctx = super().get_context_data()
         ctx['plugin_forms'] = self.plugin_forms
         ctx['meta_forms'] = self.meta_forms
+        for key in ('variations', 'addons'):
+            if key in self.formsets:
+                self.formsets[key].reorder_version = formset_order_snapshot(self.request, self.formsets[key])
         ctx['formsets'] = self.formsets
 
         if not ctx['product'].active and ctx['product'].bundled_with.count() > 0:
@@ -1759,54 +1637,19 @@ class OrderFormList(EventPermissionRequiredMixin, FormView):
         ctx = super().get_context_data(**kwargs)
         ctx['sform'] = self.sform()
 
-        # Include custom fields (questions) for attendee data section
-        questions = list(self.request.event.questions.prefetch_related('products').order_by('position'))
-
-        # Build sorted field order list for template rendering
-        system_question_order = self.request.event.settings.system_question_order or {}
-        system_fields = list(SYSTEM_QUESTION_FIELDS)
-        admission_products = list(self.request.event.products.filter(admission=True).order_by('position', 'id'))
-
-        # Create questions lookup map for O(1) access
-        questions_by_id = {str(q.id): q for q in questions}
-
-        # Create list of (field_id, position) tuples
-        field_order = []
-
-        # Add system fields with their saved positions (or default if not saved)
-        for idx, field_name in enumerate(system_fields):
-            # Check if field has a valid saved position (>= 0)
-            # Position -1 indicates field wasn't in drag-and-drop list
-            if system_question_order and field_name in system_question_order and system_question_order[field_name] >= 0:
-                position = system_question_order[field_name]
-            else:
-                # Use negative default positions to avoid conflicts with custom fields,
-                # whose positions start at 0. This ensures system fields always appear
-                # before custom questions when no explicit order is configured.
-                position = idx - len(system_fields)
-            field_order.append((field_name, position))
-
-        # Add custom fields with their positions
-        for q in questions:
-            field_order.append((str(q.id), q.position))
-
-        # Sort by position
-        field_order.sort(key=lambda x: x[1])
-
-        # Build ordered_fields structure for single-pass template rendering
-        # Each item is a simple object with 'id', 'type', and optionally 'question'
+        with scope(event=self.request.event, organizer=self.request.organizer):
+            questions = list(self.request.event.questions.prefetch_related('products').order_by('position', 'pk'))
+            admission_products = list(self.request.event.products.filter(admission=True).order_by('position', 'id'))
+        system_order = self.request.event.settings.system_question_order or {}
+        customer, attendee = order_form_fields(questions, system_order)
+        questions_by_id = {str(question.pk): question for question in questions}
         OrderedField = namedtuple('OrderedField', ['id', 'type', 'question'])
-        ordered_fields = []
+        ctx['ordered_fields'] = [
+            OrderedField(key, 'question' if key in questions_by_id else 'system', questions_by_id.get(key))
+            for key in attendee
+        ]
+        ctx['ordered_customer_fields'] = customer
 
-        for field_id, _ in field_order:
-            if field_id in system_fields:
-                ordered_fields.append(OrderedField(id=field_id, type='system', question=None))
-            else:
-                q = questions_by_id.get(field_id)
-                if q is not None:
-                    ordered_fields.append(OrderedField(id=field_id, type='question', question=q))
-
-        ctx['ordered_fields'] = ordered_fields
         base_states = get_system_question_base_states(self.request.event)
         product_overrides = get_system_question_product_overrides(self.request.event)
         enabled_system_fields_by_product_id = {
@@ -1833,17 +1676,6 @@ class OrderFormList(EventPermissionRequiredMixin, FormView):
             )
             for field_id in SYSTEM_QUESTION_FIELDS
         }
-
-        customer_field_ids = ['order_email', 'order_phone', 'name_address']
-        customer_field_order = []
-        for idx, field_id in enumerate(customer_field_ids):
-            if system_question_order and field_id in system_question_order and system_question_order[field_id] >= 0:
-                position = system_question_order[field_id]
-            else:
-                position = idx
-            customer_field_order.append((field_id, position))
-        customer_field_order.sort(key=lambda x: x[1])
-        ctx['ordered_customer_fields'] = [field_id for field_id, _ in customer_field_order]
 
         return ctx
 

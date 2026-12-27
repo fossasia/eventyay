@@ -248,8 +248,9 @@ export default {
 		toggleMic() {
 			const comp = this.$refs.providerComponent
 			if (comp?.toggleMic) {
-				comp.toggleMic()
-				this.isMicMuted = !this.isMicMuted
+				if (comp.toggleMic() !== false) {
+					this.isMicMuted = !this.isMicMuted
+				}
 			} else if (comp?.jitsiApi) {
 				comp.jitsiApi.executeCommand('toggleAudio')
 				this.isMicMuted = !this.isMicMuted
@@ -258,8 +259,9 @@ export default {
 		toggleCamera() {
 			const comp = this.$refs.providerComponent
 			if (comp?.toggleCamera) {
-				comp.toggleCamera()
-				this.isCameraOff = !this.isCameraOff
+				if (comp.toggleCamera() !== false) {
+					this.isCameraOff = !this.isCameraOff
+				}
 			} else if (comp?.jitsiApi) {
 				comp.jitsiApi.executeCommand('toggleVideo')
 				this.isCameraOff = !this.isCameraOff

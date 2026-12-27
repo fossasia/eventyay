@@ -240,7 +240,7 @@ def test_speaker_profile_photo_preserves_custom_labels_and_help(speaker, event, 
 def test_cfp_speaker_profile_uses_speaker_photo_wording(speaker_client, event):
     event.talks_published = True
     event.save(update_fields=["talks_published"])
-    response = speaker_client.get(event.urls.user, follow=True)
+    response = speaker_client.get(event.urls.user, {'edit': '1'}, follow=True)
     assert response.status_code == 200
     assert "Speaker photo" in response.text
     assert 'alt="Speaker photo"' in response.text
@@ -519,7 +519,7 @@ def test_speaker_list_sorts_by_featured(
         doc = bs4.BeautifulSoup(response.content, 'lxml')
         table = doc.select_one('table tbody')
         assert table is not None
-        return [link.get_text(strip=True) for link in table.select('td a[href*="/speakers/"]')]
+        return [link.get_text(strip=True) for link in table.select('td.speaker-list-name-cell a[href*="/speakers/"]')]
 
     names = speaker_names_in_table(response)
     assert names[0] == speaker.fullname
@@ -529,7 +529,7 @@ def speaker_names_in_list(response):
     doc = bs4.BeautifulSoup(response.content, 'lxml')
     table = doc.select_one('table tbody')
     assert table is not None
-    return [link.get_text(strip=True) for link in table.select('td a[href*="/speakers/"]')]
+    return [link.get_text(strip=True) for link in table.select('td.speaker-list-name-cell a[href*="/speakers/"]')]
 
 
 @pytest.mark.django_db

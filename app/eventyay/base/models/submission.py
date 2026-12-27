@@ -11,7 +11,7 @@ from django.core.validators import MinValueValidator
 from django.db import models, transaction
 from django.db.models import JSONField, Q
 from django.db.models.fields.files import FieldFile
-from django.db.models.signals import post_save
+from django.db.models.signals import m2m_changed, post_save
 from django.dispatch import receiver
 from django.shortcuts import get_object_or_404
 from django.utils.crypto import get_random_string
@@ -36,6 +36,7 @@ from eventyay.submission.constants import AUTO_DRAFT_TITLE
 from eventyay.submission.signals import submission_state_change
 from eventyay.talk_rules.agenda import (
     event_uses_feedback,
+    is_agenda_slot_visible,
     is_agenda_submission_visible,
     is_agenda_visible,
 )
@@ -366,9 +367,11 @@ class Submission(GenerateCode, PretalxModel):
             'confirm': can_be_confirmed & (is_speaker | orga_can_change_submissions),
             'cancel': can_be_canceled & orga_can_change_submissions,
             'remove': can_be_removed & orga_can_change_submissions,
-            'view_feedback_page': event_uses_feedback & is_agenda_submission_visible,
+            # Feedback follows the public schedule only; sessions shown early on the
+            # speakers page stay closed for feedback until the schedule is public.
+            'view_feedback_page': event_uses_feedback & is_agenda_slot_visible,
             'view_feedback': is_speaker | has_reviewer_access | orga_can_change_submissions,
-            'give_feedback': is_agenda_submission_visible & is_feedback_ready,
+            'give_feedback': is_agenda_slot_visible & is_feedback_ready,
             'is_speaker': is_speaker,
             'add_speaker': can_be_edited & can_request_speakers,
         }
@@ -1209,39 +1212,51 @@ class Submission(GenerateCode, PretalxModel):
 
         user_created = False
         context = {}
-        try:
-            speaker = User.objects.get(email__iexact=email)
-            if not speaker.profiles.filter(event=self.event).exists():
-                SpeakerProfile.objects.create(user=speaker, event=self.event)
-            normalized_name = name.strip() if name else ""
-            if normalized_name:
-                # The organizer's name for this speaker applies to this event only.
-                profile = SpeakerProfile.objects.filter(user=speaker, event=self.event).first()
-                if profile and profile.display_name != normalized_name:
-                    profile.display_name = normalized_name
-                    profile.save(update_fields=['display_name'])
-                # An account without a name takes its first one from here.
-                give_account_first_name(speaker, normalized_name)
-        except User.DoesNotExist:
-            speaker = create_user(email=email, name=name, event=self.event)
-            user_created = True
-            context['invitation_link'] = build_absolute_uri(
-                'cfp:event.new_recover',
-                kwargs={
-                    'organizer': self.event.organizer.slug,
-                    'event': self.event.slug,
-                    'token': speaker.pw_reset_token,
-                },
-            )
+        with transaction.atomic(), scope(event=self.event):
+            try:
+                # Lock User before SpeakerProfile (same order as delete_event_profile)
+                # so a submission link never commits without an event profile.
+                speaker = User.objects.select_for_update().get(email__iexact=email)
+                profiles = list(
+                    SpeakerProfile.objects.select_for_update()
+                    .filter(user=speaker, event=self.event)
+                    .order_by('-pk')
+                )
+                if not profiles:
+                    profile = SpeakerProfile.objects.create(user=speaker, event=self.event)
+                    is_removed = False
+                else:
+                    profile = profiles[0]
+                    is_removed = any(p.removed_at is not None for p in profiles)
+                normalized_name = name.strip() if name else ""
+                if normalized_name and not is_removed:
+                    # The organizer's name for this speaker applies to this event only.
+                    if profile.display_name != normalized_name:
+                        profile.display_name = normalized_name
+                        profile.save(update_fields=['display_name'])
+                    # An account without a name takes its first one from here.
+                    give_account_first_name(speaker, normalized_name)
+            except User.DoesNotExist:
+                speaker = create_user(email=email, name=name, event=self.event)
+                user_created = True
+                is_removed = False
+                profile = SpeakerProfile.objects.get(user=speaker, event=self.event)
+                context['invitation_link'] = build_absolute_uri(
+                    'cfp:event.new_recover',
+                    kwargs={
+                        'organizer': self.event.organizer.slug,
+                        'event': self.event.slug,
+                        'token': speaker.pw_reset_token,
+                    },
+                )
 
-        if biography and not is_empty_rich_text(biography):
-            profile = SpeakerProfile.objects.get(user=speaker, event=self.event)
-            if is_empty_rich_text(profile.biography):
-                profile.biography = biography
-                profile.save(update_fields=['biography'])
+            if biography and not is_empty_rich_text(biography) and not is_removed:
+                if is_empty_rich_text(profile.biography):
+                    profile.biography = biography
+                    profile.save(update_fields=['biography'])
 
-        self.speakers.add(speaker)
-        self.log_action('eventyay.submission.speakers.add', person=user, orga=True)
+            self.speakers.add(speaker)
+            self.log_action('eventyay.submission.speakers.add', person=user, orga=True)
         context['user'] = speaker
         template = self.event.get_mail_template(
             MailTemplateRoles.EXISTING_SPEAKER_INVITE if not user_created else MailTemplateRoles.NEW_SPEAKER_INVITE
@@ -1432,11 +1447,32 @@ def invalidate_schedule_cache_on_submission_change(sender, instance, **kwargs):
         ).exists()
         if on_released_schedule:
             should_bump = True
-        elif instance.event.get_feature_flag('show_accepted_publicly'):
-            # Public coming-soon pages read unscheduled accepted sessions.
+        elif instance.event.get_feature_flag('show_accepted_publicly') or instance.event.get_feature_flag(
+            'show_speakers_before_release'
+        ):
+            # Public coming-soon pages and the early speakers page read unscheduled sessions.
             # A state change also drops a session that just left an accepted state.
             update_fields = kwargs.get('update_fields')
             state_changed = update_fields is None or 'state' in update_fields
             should_bump = instance.state in SubmissionStates.accepted_states or state_changed
     if should_bump:
         bump_schedule_cache_version_on_commit(event_id)
+
+
+def bump_schedule_cache_for_early_speakers(submission):
+    from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
+
+    if submission.event.get_feature_flag('show_speakers_before_release'):
+        bump_schedule_cache_version_on_commit(submission.event_id)
+
+
+@receiver(post_save, sender=SpeakerRole)
+def refresh_early_speakers_on_role_save(sender, instance, **kwargs):
+    bump_schedule_cache_for_early_speakers(instance.submission)
+
+
+@receiver(m2m_changed, sender=SpeakerRole)
+def refresh_early_speakers_on_speakers_change(sender, instance, action, **kwargs):
+    # ``submission.speakers.add()`` inserts roles in bulk, which sends no post_save.
+    if action in ('post_add', 'post_remove', 'post_clear') and isinstance(instance, Submission):
+        bump_schedule_cache_for_early_speakers(instance)

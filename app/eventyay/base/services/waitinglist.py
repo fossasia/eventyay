@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.dispatch import receiver
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
@@ -71,8 +71,9 @@ def assign_automatically(self, event: Event, user_id: int = None, subevent_id: i
 @receiver(signal=periodic_task)
 @scopes_disabled()
 def process_waitinglist(sender, **kwargs):
+    pending_entries = WaitingListEntry.objects.filter(event=OuterRef('pk'), voucher__isnull=True)
     qs = (
-        Event.objects.filter(live=True)
+        Event.objects.filter(Exists(pending_entries), live=True)
         .exclude(
             Q(date_to__isnull=True) | Q(date_to__lt=now() - timedelta(days=14)),
             Q(presale_end__isnull=True) | Q(presale_end__lt=now() - timedelta(days=14)),

@@ -1,6 +1,6 @@
 <template lang="pug">
 .c-polls
-	.polls(v-if="polls && module.config.active", :class="{'can-vote': hasPermission('room:poll.vote')}", v-scrollbar.y="")
+	.polls(v-if="polls && module.config?.active !== false", :class="{'can-vote': hasPermission('room:poll.vote')}", v-scrollbar.y="")
 		.empty-placeholder(v-if="sortedPolls.length === 0") {{ $t('No polls currently running') }}
 		poll(v-for="poll of sortedPolls", :poll="poll", @edit="$emit('edit', poll)")
 	connection-lost-prompt(v-if="showInputConnectionLost", inline)

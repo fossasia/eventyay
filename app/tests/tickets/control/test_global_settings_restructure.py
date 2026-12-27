@@ -50,6 +50,7 @@ class TestGlobalSettingsTabsAndSections:
 
         # Expected order of tabs
         expected_tabs = [
+            'platform-info',
             'meta-data',
             'event-creation',
             'organizers',

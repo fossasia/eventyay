@@ -20,7 +20,7 @@
 					.name {{ kiosk.profile.display_name }}
 					.room {{ roomsLookup[kiosk.profile.room_id] ? roomsLookup[kiosk.profile.room_id].name : '' }}
 				.actions-col
-					a.open-link(:href="getKioskLoginUrl(kiosk)", target="_blank", rel="noopener", :title="$t('Open kiosk in new tab')", @click.stop)
+					a.open-link(v-if="kiosk.token", :href="getKioskLoginUrl(kiosk)", target="_blank", rel="noopener", :title="$t('Open kiosk in new tab')", @click.stop)
 						i.mdi.mdi-open-in-new
 </template>
 <script>
@@ -89,6 +89,7 @@ export default {
 			}
 		},
 		getKioskLoginUrl(kiosk) {
+			if (!kiosk?.token) return ''
 			return `${window.location.origin}/login/${kiosk.token}`
 		}
 	}

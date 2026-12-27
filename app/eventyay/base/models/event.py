@@ -50,6 +50,7 @@ from eventyay.base.models.fields import MultiStringField
 from eventyay.base.models.mixins import FileCleanupMixin, TimestampedModel
 from eventyay.base.plugins import get_all_plugins
 from eventyay.base.reldate import RelativeDateWrapper
+from eventyay.base.services.stale_cache import bump_schedule_cache_version_on_commit
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.validators import EventSlugBanlistValidator
 from eventyay.common.exceptions import SendMailException
@@ -57,7 +58,7 @@ from eventyay.common.language import LANGUAGE_NAMES
 from eventyay.common.text.path import path_with_hash, resolve_media_path as _resolve_media_path
 from eventyay.common.text.phrases import phrases
 from eventyay.common.urls import EventUrls, is_http_url
-from eventyay.consts import TIMEZONE_CHOICES
+from eventyay.consts import GEO_ZOOM_MAX, GEO_ZOOM_MIN, TIMEZONE_CHOICES
 from eventyay.core.permissions import (
     MAX_PERMISSIONS_IF_SILENCED,
     ORGANIZER_ROLES,
@@ -125,6 +126,7 @@ def default_feature_flags():
         'show_accepted_publicly': False,
         'show_featured': 'never',
         'show_featured_speakers': 'never',
+        'show_speakers_before_release': False,
         'show_widget_if_not_public': False,
         'session_popularity_enabled': False,
         'session_popularity_show_on_schedule': True,
@@ -629,6 +631,16 @@ class Event(
             MaxValueValidator(180),
         ],
     )
+    geo_zoom = models.PositiveSmallIntegerField(
+        verbose_name=_('Map zoom level'),
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(GEO_ZOOM_MIN),
+            MaxValueValidator(GEO_ZOOM_MAX),
+        ],
+        help_text=_('Initial zoom level of the map shown on the public event page.'),
+    )
     plugins = models.TextField(
         null=False,
         blank=True,
@@ -892,6 +904,12 @@ class Event(
         verbose_name_plural = _('Events')
         ordering = ('date_from', 'name')
         unique_together = (('organizer', 'slug'),)
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(geo_zoom__isnull=True) | models.Q(geo_zoom__lte=GEO_ZOOM_MAX),
+                name='event_geo_zoom_lte_max',
+            ),
+        ]
 
         # Note: The views which use these permissions need to revisit the permission names.
         # The permission names change when we move the code to a different app.
@@ -1015,7 +1033,8 @@ class Event(
     def save(self, *args, **kwargs):
         was_created = not bool(self.pk)
         locales_changed = False
-        
+        early_speakers_changed = False
+
         # Check if locales have changed by comparing locale_array directly
         if not was_created:
             try:
@@ -1025,6 +1044,9 @@ class Event(
                 new_locales = set(code for code in self.locale_array.split(',') if code)
                 if old_locales != new_locales:
                     locales_changed = True
+                early_speakers_changed = old_instance.get_feature_flag(
+                    'show_speakers_before_release'
+                ) != self.get_feature_flag('show_speakers_before_release')
             except self.__class__.DoesNotExist:
                 pass
         
@@ -1045,7 +1067,10 @@ class Event(
         elif locales_changed:
             # Backfill all existing mail templates with new locales
             self._backfill_all_mail_template_locales()
-        
+
+        if early_speakers_changed:
+            bump_schedule_cache_version_on_commit(self.pk)
+
         return obj
 
     def _backfill_all_mail_template_locales(self):
@@ -1223,6 +1248,7 @@ class Event(
             self.location = other.location
             self.geo_lat = other.geo_lat
             self.geo_lon = other.geo_lon
+            self.geo_zoom = other.geo_zoom
             self.currency = other.currency
 
             with scope(event=other):
@@ -3472,8 +3498,9 @@ class Event(
         placeholder = dt.datetime(1970, 1, 2, tzinfo=dt.UTC)
         phases.sort(key=lambda x: (x.start or placeholder, x.end or placeholder))
         for i, phase in enumerate(phases):
-            phase.position = i
-            phase.save(update_fields=['position'])
+            if phase.position != i:
+                phase.position = i
+                phase.save(update_fields=['position'])
 
     def update_review_phase(self):
         """This method activates the next review phase if the current one is
