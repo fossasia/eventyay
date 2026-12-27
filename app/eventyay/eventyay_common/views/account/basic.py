@@ -1,5 +1,4 @@
 import datetime as dt
-import uuid
 from collections import defaultdict
 from logging import getLogger
 
@@ -264,8 +263,8 @@ class PublicProfileSettingsView(LoginRequiredMixin, AccountMenuMixIn, FormView):
         upload = form.cleaned_data.get('avatar')
         if upload is not None:
             avatar = store_public_avatar(user, upload.content, upload.ext)
-        elif form.cleaned_data.get('use_generated_avatar'):
-            avatar = {'identicon': uuid.uuid4().hex}
+        elif form.cleaned_data.get('use_default_avatar'):
+            avatar = {'default': True}
         save_account_public_profile(
             user,
             display_name=form.cleaned_data['display_name'],

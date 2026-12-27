@@ -254,7 +254,8 @@ def test_private_visibility_syncs_account_show_publicly_and_hides_stars(client, 
 
 
 @pytest.mark.django_db
-def test_generated_avatar_does_not_restore_legacy_avatar(event):
+@pytest.mark.parametrize('avatar', [{'default': True}, {'identicon': 'legacy'}])
+def test_default_avatar_does_not_restore_legacy_avatar(event, avatar):
     from django.core.files.uploadedfile import SimpleUploadedFile
     from eventyay.base.public_profile import public_avatar_url, public_avatar_urls
 
@@ -263,7 +264,7 @@ def test_generated_avatar_does_not_restore_legacy_avatar(event):
     account.profile = {
         'display_name': 'Gen Avatar',
         'video_public_visibility': VISIBILITY_PUBLIC,
-        'avatar': {'identicon': 'abc123'},
+        'avatar': avatar,
     }
     account.save(update_fields=['profile'])
     urls = public_avatar_urls(account, event)

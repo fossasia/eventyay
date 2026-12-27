@@ -18,7 +18,11 @@ export default {
 		identityKey() {
 			const preview = this.$store.state.user?.public_preview
 			if (!preview) return null
-			return JSON.stringify([preview.display_name || '', preview.avatar?.url || '', preview.avatar?.identicon || ''])
+			return JSON.stringify([
+				preview.display_name || '',
+				preview.avatar?.url || '',
+				Boolean(preview.avatar?.default || preview.avatar?.identicon)
+			])
 		}
 	},
 	watch: {

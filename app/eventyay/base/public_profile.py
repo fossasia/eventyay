@@ -81,7 +81,7 @@ def visibility_for_show_flag(show: bool, current: str | None) -> str:
 def anonymous_attendee_profile(user_id) -> dict:
     return {
         'display_name': str(ANONYMOUS_DISPLAY_NAME),
-        'avatar': {'identicon': str(user_id)},
+        'avatar': {},
     }
 
 
@@ -193,12 +193,14 @@ def public_display_name(user, *, reveal=False) -> str:
     return user.get_display_name() if reveal else str(ANONYMOUS_DISPLAY_NAME)
 
 
-def has_generated_avatar(profile) -> bool:
-    """Whether the user explicitly picked a generated avatar rather than leaving it unset."""
+def uses_default_avatar(profile) -> bool:
+    """Whether the user explicitly picked the default profile icon rather than leaving it unset."""
     if not isinstance(profile, dict):
         return False
     avatar = profile.get('avatar')
-    return isinstance(avatar, dict) and bool(avatar.get('identicon')) and not profile_avatar_url(profile)
+    if not isinstance(avatar, dict) or profile_avatar_url(profile):
+        return False
+    return bool(avatar.get('default') or avatar.get('identicon'))
 
 
 def public_listing_q(prefix: str = '', *, include_anonymous: bool = True) -> Q:
@@ -220,7 +222,7 @@ def public_avatar_urls(user, event=None, *, reveal=False) -> dict:
     if external:
         url = external if external.startswith(('http://', 'https://')) else public_url_for_path(external, event)
         return {'avatar': url, 'avatar_thumbnail_default': url, 'avatar_thumbnail_tiny': url}
-    if has_generated_avatar(user.profile):
+    if uses_default_avatar(user.profile):
         return list_avatar_urls(user, event, include=False)
     return list_avatar_urls(user, event)
 

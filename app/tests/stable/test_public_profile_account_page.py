@@ -120,7 +120,7 @@ def test_concurrent_staged_upload_is_not_deleted_by_earlier_save(
 
 
 @pytest.mark.django_db
-def test_generated_avatar_sets_identicon_and_removes_uploads(
+def test_default_avatar_sets_marker_and_removes_uploads(
     authenticated_client, user, event, media_root, django_capture_on_commit_callbacks
 ):
     url = reverse('eventyay_common:account.public-profile')
@@ -130,14 +130,14 @@ def test_generated_avatar_sets_identicon_and_removes_uploads(
 
     with django_capture_on_commit_callbacks() as callbacks:
         response = authenticated_client.post(
-            url, {'display_name': 'Stage', 'visibility': 'public', 'use_generated_avatar': 'on'}
+            url, {'display_name': 'Stage', 'visibility': 'public', 'use_default_avatar': 'on'}
         )
     _run_avatar_cleanup(callbacks)
 
     assert response.status_code == 302
     user.refresh_from_db()
     persona.refresh_from_db()
-    assert set(user.profile['avatar']) == {'identicon'}
+    assert user.profile['avatar'] == {'default': True}
     assert persona.profile['avatar'] == user.profile['avatar']
     _, files = default_storage.listdir(f'public_profiles/{user.code or f"u{user.pk}"}')
     assert files == []
@@ -188,12 +188,12 @@ def test_rejects_oversized_upload(authenticated_client, user, media_root, settin
 
 
 @pytest.mark.django_db
-def test_upload_and_generated_avatar_together_is_rejected(authenticated_client, user, media_root):
+def test_upload_and_default_avatar_together_is_rejected(authenticated_client, user, media_root):
     url = reverse('eventyay_common:account.public-profile')
 
     response = authenticated_client.post(
         url,
-        {'display_name': 'Stage', 'visibility': 'public', 'avatar': _png(), 'use_generated_avatar': 'on'},
+        {'display_name': 'Stage', 'visibility': 'public', 'avatar': _png(), 'use_default_avatar': 'on'},
     )
 
     assert response.status_code == 200
