@@ -1,0 +1,24 @@
+{% load i18n %}
+{% load safelink %}
+{% load privacy_consent %}
+
+{% consent_provider as provider %}
+{% if provider == 'klaro' %}
+    {% privacy_policy_url as privacy_policy %}
+    {% cookie_policy_url as cookie_policy %}
+    {% terms_url as terms_of_service %}
+    <nav class="core-footer-nav eventyay-privacy-footer" aria-label="{% translate 'Privacy' %}">
+        <div class="core-footer-links-container">
+            <a href="#" class="core-footer-link" data-privacy-settings>{% translate "Privacy settings" %}</a>
+            {% if privacy_policy %}
+                <a href="{% safelink privacy_policy %}" class="core-footer-link">{% translate "Privacy Policy" %}</a>
+            {% endif %}
+            {% if cookie_policy %}
+                <a href="{% safelink cookie_policy %}" class="core-footer-link">{% translate "Cookie Policy" %}</a>
+            {% endif %}
+            {% if terms_of_service %}
+                <a href="{% safelink terms_of_service %}" class="core-footer-link">{% translate "Terms of Service" %}</a>
+            {% endif %}
+        </div>
+    </nav>
+{% endif %}

@@ -7,7 +7,10 @@
     <div class="consent-embed"
          data-consent-embed="{{ service }}"
          data-consent-src="{{ src }}"
-         data-consent-title="{{ title }}">
+         data-consent-title="{{ title }}"
+         {% if frame_id %}data-consent-frame-id="{{ frame_id }}"{% endif %}
+         {% if frame_class %}data-consent-frame-class="{{ frame_class }}"{% endif %}
+         {% if allow %}data-consent-allow="{{ allow }}"{% endif %}>
         <div class="consent-embed-placeholder" data-consent-placeholder>
             <p>
                 {% blocktrans trimmed %}
@@ -22,5 +25,12 @@
     </div>
 {% else %}
     {# No built-in banner is active, so nothing would ever swap a placeholder in. #}
-    <iframe src="{{ src }}" title="{{ title }}" loading="lazy" allowfullscreen></iframe>
+    <iframe {% if frame_id %}id="{{ frame_id }}"{% endif %}
+            {% if frame_class %}class="{{ frame_class }}"{% endif %}
+            src="{{ src }}"
+            title="{{ title }}"
+            {% if hidden %}style="display: none;"{% endif %}
+            {% if allow %}allow="{{ allow }}"{% endif %}
+            loading="lazy"
+            allowfullscreen></iframe>
 {% endif %}

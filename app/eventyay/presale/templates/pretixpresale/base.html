@@ -112,6 +112,7 @@
 
 {% block body_bottom %}
     {{ html_foot|safe }}
+    {% include "eventyay/privacy/consent.html" %}
     {% include "pretixpresale/fragment_modals.html" %}
 {% endblock %}
 
