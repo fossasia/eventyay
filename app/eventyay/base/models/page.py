@@ -87,6 +87,7 @@ def resolve_legal_page_status(role, settings):
         return {
             'role': role,
             'source': 'page',
+            'source_label': _('Page'),
             'status': 'published' if page.is_published else 'draft',
             'url': reverse('page', kwargs={'slug': page.slug}),
             'page': page,
@@ -101,6 +102,7 @@ def resolve_legal_page_status(role, settings):
             return {
                 'role': role,
                 'source': 'default_page',
+                'source_label': _('Default page'),
                 'status': 'published',
                 'url': reverse('page', kwargs={'slug': role}),
                 'page': None,
@@ -115,6 +117,7 @@ def resolve_legal_page_status(role, settings):
             return {
                 'role': role,
                 'source': 'external_url',
+                'source_label': _('External URL'),
                 'status': 'published',
                 'url': fallback_url,
                 'page': None,
@@ -125,6 +128,7 @@ def resolve_legal_page_status(role, settings):
     return {
         'role': role,
         'source': 'missing',
+        'source_label': _('Missing'),
         'status': 'missing',
         'url': '',
         'page': None,
