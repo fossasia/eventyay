@@ -1,3 +1,4 @@
+import json
 import statistics
 from collections import defaultdict
 from contextlib import suppress
@@ -26,6 +27,7 @@ from eventyay.common.views.mixins import (
     EventPermissionRequired,
     PermissionRequired,
 )
+from eventyay.helpers.http import redirect_to_local_url
 from eventyay.orga.forms.review import (
     DirectionForm,
     ProposalForReviewerForm,
@@ -33,6 +35,7 @@ from eventyay.orga.forms.review import (
     ReviewerForProposalForm,
     ReviewForm,
     TagsForm,
+    parse_bulk_review_initial_state,
 )
 from eventyay.orga.forms.submission import SubmissionStateChangeForm
 from eventyay.orga.speaker_names import prime_event_speaker_names
@@ -422,7 +425,19 @@ class BulkReview(EventPermissionRequired, TemplateView):
             self.request,
             [speaker.pk for submission in self.submissions for speaker in submission.speakers.all()],
         )
+        initial_state = (
+            self.parsed_initial_state
+            if self.parsed_initial_state is not None
+            else {code: form.snapshot_initial_state() for code, form in self.forms.items()}
+        )
+        result['initial_state_json'] = json.dumps(initial_state, separators=(',', ':'))
         return result
+
+    @cached_property
+    def parsed_initial_state(self) -> dict[str, dict[str, str]] | None:
+        if self.request.method != 'POST' or '_initial_state' not in self.request.POST:
+            return None
+        return parse_bulk_review_initial_state(self.request.POST['_initial_state'])
 
     @context
     @cached_property
@@ -443,6 +458,7 @@ class BulkReview(EventPermissionRequired, TemplateView):
             for track in category.limit_tracks.all():
                 categories[track.pk].append(category)
             categories[None].append(category)
+        initial_state = self.parsed_initial_state
         return {
             submission.code: ReviewForm(
                 event=self.request.event,
@@ -455,6 +471,7 @@ class BulkReview(EventPermissionRequired, TemplateView):
                 categories=(categories[submission.track_id] if submission.track_id else []) + categories[None],
                 data=(self.request.POST if self.request.method == 'POST' else None),
                 default_renderer=InlineFormRenderer,
+                initial_snapshot=(initial_state.get(submission.code, {}) if initial_state is not None else None),
             )
             for submission in self.submissions
         }
@@ -473,14 +490,22 @@ class BulkReview(EventPermissionRequired, TemplateView):
 
     @transaction.atomic
     def post(self, request, *args, **kwargs):
-        if not all(form.is_valid() for form in self.forms.values()):
+        try:
+            self.parsed_initial_state
+        except ValueError:
+            messages.error(self.request, phrases.base.error_saving_changes)
+            return redirect_to_local_url(request.get_full_path())
+        forms_to_validate = [
+            form for form in self.forms.values() if form.initial_snapshot is None or form.has_changed()
+        ]
+        if not all([form.is_valid() for form in forms_to_validate]):
             messages.error(self.request, phrases.base.error_saving_changes)
             return super().get(request, *args, **kwargs)
-        for form in self.forms.values():
+        for form in forms_to_validate:
             if form.has_changed():
                 form.save()
         messages.success(self.request, phrases.base.saved)
-        return super().get(request, *args, **kwargs)
+        return redirect_to_local_url(request.get_full_path())
 
 
 class ReviewViewMixin:

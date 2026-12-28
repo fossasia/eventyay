@@ -1,22 +1,59 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import defaultdict
 from contextlib import suppress
 
 from django import forms
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext as _n
+from django_scopes import scope
 from django_scopes.forms import SafeModelMultipleChoiceField
 
 from eventyay.base.models import Review, Submission, SubmissionStates, TalkQuestion, User
 from eventyay.common.forms.mixins import ReadOnlyFlag
 from eventyay.common.forms.renderers import InlineFormRenderer, TabularFormRenderer
-from eventyay.common.forms.widgets import EnhancedSelectMultiple, RichTextWidget
+from eventyay.common.forms.widgets import EnhancedSelectMultiple, RichTextWidget, normalize_rich_text
 from eventyay.common.text.phrases import phrases
 from eventyay.orga.forms.export import ExportForm
+
+
+def normalize_review_text(value: str | None) -> str:
+    normalized = normalize_rich_text(value)
+    if not normalized or not isinstance(normalized, str):
+        return ''
+    return normalized.replace('\r\n', '\n').replace('\r', '\n').strip()
+
+
+def review_text_digest(value: str | None) -> str:
+    return hashlib.sha256(normalize_review_text(value).encode('utf-8')).hexdigest()
+
+
+def normalize_score_value(value: object) -> str:
+    if value in (None, ''):
+        return ''
+    return str(value)
+
+
+def parse_bulk_review_initial_state(raw: str) -> dict[str, dict[str, str]]:
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError('Bulk review initial state must be an object.')
+    validated: dict[str, dict[str, str]] = {}
+    for code, fields in parsed.items():
+        if not isinstance(code, str) or not isinstance(fields, dict):
+            raise ValueError('Bulk review initial state row must be an object.')
+        row: dict[str, str] = {}
+        for field_name, value in fields.items():
+            if not isinstance(field_name, str) or not isinstance(value, str):
+                raise ValueError('Bulk review initial state field must be a string.')
+            row[field_name] = value
+        validated[code] = row
+    return validated
 
 
 class TagsForm(ReadOnlyFlag, forms.ModelForm):
@@ -53,6 +90,7 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         submission=None,
         allow_empty=False,
         default_renderer=None,
+        initial_snapshot: dict[str, str] | None = None,
         **kwargs,
     ):
         self.event = event
@@ -61,6 +99,7 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         self.submission = submission
         self.allow_empty = allow_empty
         self.default_renderer = default_renderer or self.default_renderer
+        self.initial_snapshot = initial_snapshot
 
         super().__init__(*args, instance=instance, **kwargs)
 
@@ -138,7 +177,103 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
                 self.add_error(f'score_{category.id}', _('Please provide a review score!'))
         return cleaned_data
 
+    def snapshot_initial_state(self) -> dict[str, str]:
+        snapshot = {'text': review_text_digest(self.initial.get('text'))}
+        for category in self.categories:
+            snapshot[f'score_{category.id}'] = normalize_score_value(self.scores.get(category))
+        return snapshot
+
+    @cached_property
+    def changed_data(self):
+        if self.initial_snapshot is None:
+            return super().changed_data
+        if not self.is_bound:
+            return []
+        changed = []
+        if 'text' in self.initial_snapshot and 'text' in self.fields:
+            raw_text = self.fields['text'].widget.value_from_datadict(
+                self.data, self.files, self.add_prefix('text')
+            )
+            if review_text_digest(raw_text) != self.initial_snapshot['text']:
+                changed.append('text')
+        for category in self.categories:
+            field_name = f'score_{category.id}'
+            if field_name not in self.initial_snapshot or field_name not in self.fields:
+                continue
+            raw_score = self.fields[field_name].widget.value_from_datadict(
+                self.data, self.files, self.add_prefix(field_name)
+            )
+            if normalize_score_value(raw_score) != self.initial_snapshot[field_name]:
+                changed.append(field_name)
+        return changed
+
+    def save_changed_fields(self) -> Review | None:
+        changed = set(self.changed_data)
+        changed_categories = [
+            category for category in self.categories if f'score_{category.id}' in changed
+        ]
+        text_changed = 'text' in changed
+        if not text_changed and not changed_categories:
+            return None
+
+        has_new_score = any(self.cleaned_data.get(f'score_{category.id}') for category in changed_categories)
+        with scope(event=self.event), transaction.atomic():
+            instance = (
+                Review.objects.select_for_update()
+                .filter(submission=self.submission, user=self.user)
+                .first()
+            )
+            created = False
+            if instance is None:
+                if not text_changed and not has_new_score:
+                    return None
+                instance = Review(
+                    submission=self.submission,
+                    user=self.user,
+                    text=self.cleaned_data.get('text') if text_changed else '',
+                )
+                try:
+                    with transaction.atomic():
+                        instance.save(update_score=False)
+                        created = True
+                except IntegrityError:
+                    instance = Review.objects.select_for_update().get(
+                        submission=self.submission,
+                        user=self.user,
+                    )
+                    if text_changed:
+                        instance.text = self.cleaned_data.get('text')
+            elif text_changed:
+                instance.text = self.cleaned_data.get('text')
+
+            if changed_categories:
+                for category in changed_categories:
+                    score_id = self.cleaned_data.get(f'score_{category.id}')
+                    existing = instance.scores.filter(category=category)
+                    if score_id:
+                        score_pk = int(score_id)
+                        instance.scores.remove(*existing.exclude(pk=score_pk))
+                        instance.scores.add(score_pk)
+                    else:
+                        instance.scores.remove(*existing)
+                instance.update_score()
+
+            update_fields = []
+            if text_changed and not created:
+                update_fields.append('text')
+            if changed_categories:
+                update_fields.append('score')
+            if update_fields:
+                update_fields.append('updated')
+                instance.save(update_score=False, update_fields=update_fields)
+            self.instance = instance
+            return instance
+
     def save(self, *args, **kwargs):
+        commit = kwargs.get('commit', True)
+        if commit and self.initial_snapshot is not None:
+            return self.save_changed_fields()
+
         self.instance.submission = self.submission
         self.instance.user = self.user
         instance = super().save(*args, **kwargs)

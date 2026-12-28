@@ -37,6 +37,7 @@
     <div data-ajax-results-region>
     <form method="post">
         {% csrf_token %}
+        <input type="hidden" name="_initial_state" value="{{ initial_state_json }}">
         <div class="table-responsive-sm">
             <table class="table table-sm table-flip table-sticky">
                 <thead>

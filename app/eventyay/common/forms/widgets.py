@@ -147,6 +147,12 @@ class AnswerFileInput(ClearableBasenameFileInput):
         return ctx
 
 
+def normalize_rich_text(value: str | None) -> str | None:
+    if value and isinstance(value, str) and not html_unescape(strip_tags(value)).strip():
+        return ''
+    return value
+
+
 class RichTextWidget(Textarea):
     """Tiptap-enhanced textarea for simple rich text editing.
 
@@ -172,9 +178,7 @@ class RichTextWidget(Textarea):
 
     def value_from_datadict(self, data, files, name):
         value = super().value_from_datadict(data, files, name)
-        if value and isinstance(value, str) and not html_unescape(strip_tags(value)).strip():
-            return ''
-        return value
+        return normalize_rich_text(value)
 
 
 class MarkdownWidget(RichTextWidget):
