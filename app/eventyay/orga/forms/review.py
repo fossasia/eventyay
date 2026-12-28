@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import defaultdict
 from contextlib import suppress
@@ -42,6 +43,13 @@ class TagsForm(ReadOnlyFlag, forms.ModelForm):
         }
 
 
+def _normalize_newlines(value):
+    # Browsers post textarea line breaks as \r\n.
+    if isinstance(value, str):
+        return value.replace('\r\n', '\n').replace('\r', '\n')
+    return value
+
+
 class ReviewForm(ReadOnlyFlag, forms.ModelForm):
     def __init__(
         self,
@@ -52,7 +60,7 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         categories=None,
         submission=None,
         allow_empty=False,
-        show_hidden_initial=False,
+        shown_values=None,
         default_renderer=None,
         **kwargs,
     ):
@@ -61,6 +69,8 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         self.categories = categories
         self.submission = submission
         self.allow_empty = allow_empty
+        # What a page showed for this form when it was loaded, if it posts that back.
+        self.shown_values = shown_values
         self.default_renderer = default_renderer or self.default_renderer
 
         super().__init__(*args, instance=instance, **kwargs)
@@ -83,12 +93,6 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
                 hide_optional=self.event.review_settings['score_mandatory'],
             )
         self.fields['text'].widget.attrs['rows'] = 2
-        if show_hidden_initial:
-            # Post back the values the page was loaded with, so changed_data only
-            # lists what the reviewer changed on that page, even if the review was
-            # saved somewhere else in the meantime.
-            for field in self.fields.values():
-                field.show_hidden_initial = True
 
     def build_score_field(self, category, read_only=False, initial=None, hide_optional=False):
         choices = [(None, _('No score'))] if (not category.required or self.allow_empty) else []
@@ -121,6 +125,38 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         with suppress(KeyError):
             return self[f'score_{category.id}']
 
+    def _shown_value(self, name, value):
+        """Return ``value`` the way a page records what it showed for a field.
+
+        The value is read the way the widget reads posted data, so an unchanged
+        value matches however the browser sends it. The text is recorded as a
+        digest, so a page does not post every review text twice.
+        """
+        field = self.fields[name]
+        value = field.widget.value_from_datadict({name: value}, {}, name)
+        value = field.to_python(_normalize_newlines(value))
+        value = '' if value is None else str(value)
+        if name == 'text':
+            return hashlib.sha256(value.encode()).hexdigest()
+        return value
+
+    def get_shown_values(self):
+        """Return what this form shows, for the page to post back with the form."""
+        return {name: self._shown_value(name, self[name].initial) for name in self.fields}
+
+    @cached_property
+    def changed_data(self):
+        if self.shown_values is None:
+            return super().changed_data
+        # Compare with what the page showed, not with the review as stored now,
+        # because it may have been saved somewhere else since the page was loaded.
+        changed = []
+        for name, field in self.fields.items():
+            shown = self.shown_values.get(name, self._shown_value(name, None))
+            if not field.disabled and self._shown_value(name, self[name].data) != shown:
+                changed.append(name)
+        return changed
+
     def clean(self):
         # We have to run all validation in the clean method rather than in the
         # clean_* methods, because we want to allow completely empty forms if
@@ -146,25 +182,40 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         return cleaned_data
 
     def save(self, *args, **kwargs):
-        # Only write the fields that changed in this form. Everything else keeps
-        # its stored value, which may be newer than the one the page showed.
         self.instance.submission = self.submission
         self.instance.user = self.user
-        if self.instance.pk and 'text' not in self.changed_data:
-            self.instance.text = self.initial.get('text')
         instance = super().save(*args, **kwargs)
         current_scores = []
         for category in self.categories:
-            field_name = f'score_{category.id}'
-            if field_name in self.changed_data:
-                score_id = self.cleaned_data.get(field_name)
-            else:
-                score_id = self.scores.get(category)
+            score_id = self.cleaned_data.get(f'score_{category.id}')
             if score_id:
                 current_scores.append(score_id)
         instance.scores.set(current_scores)
         instance.save()
         return instance
+
+    def save_changes(self):
+        """Save only the changed fields of an existing review.
+
+        Unlike ``save()``, fields the form did not change are not written back,
+        so changes saved somewhere else in the meantime are kept.
+        """
+        if not self.instance.pk:
+            return self.save()
+        review = self.instance
+        update_fields = ['score', 'updated']
+        if 'text' in self.changed_data:
+            update_fields.append('text')
+        for category in self.categories:
+            field_name = f'score_{category.id}'
+            if field_name not in self.changed_data:
+                continue
+            review.scores.remove(*review.scores.filter(category=category))
+            score_id = self.cleaned_data.get(field_name)
+            if score_id:
+                review.scores.add(score_id)
+        review.save(update_fields=update_fields)
+        return review
 
     class Meta:
         model = Review

@@ -1,3 +1,4 @@
+import json
 import statistics
 from collections import defaultdict
 from contextlib import suppress
@@ -450,7 +451,7 @@ class BulkReview(EventPermissionRequired, TemplateView):
                 submission=submission,
                 read_only=False,
                 allow_empty=True,
-                show_hidden_initial=True,
+                shown_values=self.shown_values_for(submission),
                 instance=own_reviews.get(submission.pk),
                 prefix=f'{submission.code}',
                 categories=(categories[submission.track_id] if submission.track_id else []) + categories[None],
@@ -459,6 +460,34 @@ class BulkReview(EventPermissionRequired, TemplateView):
             )
             for submission in self.submissions
         }
+
+    @cached_property
+    def posted_shown_values(self):
+        """What the page showed for each proposal, as posted back with the form."""
+        if self.request.method != 'POST':
+            return None
+        with suppress(ValueError):
+            values = json.loads(self.request.POST.get('shown_values', ''))
+            if isinstance(values, dict):
+                return values
+        return None
+
+    def shown_values_for(self, submission):
+        if self.posted_shown_values is None:
+            return None
+        values = self.posted_shown_values.get(submission.code)
+        # A proposal that was not on the page cannot have been changed there.
+        return values if isinstance(values, dict) else {}
+
+    @context
+    @cached_property
+    def shown_values_json(self):
+        # One field for all rows, so the POST does not grow by a field per row
+        # and score (the page has no pagination; see DATA_UPLOAD_MAX_NUMBER_FIELDS).
+        if self.posted_shown_values is not None:
+            # Shown again after an error: keep what the page showed first.
+            return json.dumps(self.posted_shown_values)
+        return json.dumps({code: form.get_shown_values() for code, form in self.forms.items()})
 
     @context
     @cached_property
@@ -479,7 +508,7 @@ class BulkReview(EventPermissionRequired, TemplateView):
             return super().get(request, *args, **kwargs)
         for form in self.forms.values():
             if form.has_changed():
-                form.save()
+                form.save_changes()
         messages.success(self.request, phrases.base.saved)
         # Reload the page so it shows the stored reviews, including changes made
         # elsewhere that this save kept.

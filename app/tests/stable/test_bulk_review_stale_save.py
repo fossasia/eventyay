@@ -5,6 +5,7 @@ from django.urls import reverse
 from django_scopes import scope
 
 from eventyay.base.models import Review, SubmissionStates, Team
+from eventyay.orga.forms.review import ReviewForm
 
 
 pytestmark = pytest.mark.django_db
@@ -39,8 +40,10 @@ class PostFormData(HTMLParser):
         if tag == 'form':
             self.in_post_form = False
         elif tag == 'textarea' and self.textarea:
-            # Browsers drop the newline that Django renders right after <textarea>.
-            self.data[self.textarea] = self.data[self.textarea].removeprefix('\n')
+            # Browsers drop the newline that Django renders right after <textarea>,
+            # and send line breaks as \r\n.
+            text = self.data[self.textarea].removeprefix('\n')
+            self.data[self.textarea] = text.replace('\r\n', '\n').replace('\n', '\r\n')
             self.textarea = None
 
     def handle_data(self, data):
@@ -156,6 +159,150 @@ def test_bulk_save_still_applies_changes_to_existing_reviews(authenticated_clien
         review.refresh_from_db()
         assert review.text == 'Changed my mind'
         assert list(review.scores.all()) == [high]
+
+
+def test_bulk_save_keeps_scores_of_categories_that_are_not_on_the_page(authenticated_client, review_setup, user):
+    event, overall, _, (first, _) = review_setup
+    with scope(event=event):
+        low, high = low_and_high(overall)
+        retired = event.score_categories.create(name='Retired')
+        old_score = retired.scores.create(label='Old', value=1)
+        review = Review.objects.create(submission=first, user=user, text='First thoughts')
+        review.scores.add(low, old_score)
+        review.save()
+        retired.active = False
+        retired.save()
+    url = bulk_url(event)
+    data = page_form_data(authenticated_client.get(url))
+
+    data[f'FIRST-score_{overall.id}'] = str(high.id)
+    authenticated_client.post(url, data)
+
+    with scope(event=event):
+        review.refresh_from_db()
+        assert set(review.scores.all()) == {high, old_score}
+
+
+def test_bulk_save_ignores_how_browsers_send_line_breaks(authenticated_client, review_setup, user):
+    event, _, _, (first, _) = review_setup
+    with scope(event=event):
+        review = Review.objects.create(submission=first, user=user, text='Line one\nLine two')
+    url = bulk_url(event)
+    data = page_form_data(authenticated_client.get(url))
+    assert data['FIRST-text'] == 'Line one\r\nLine two'
+    with scope(event=event):
+        # Another tab changes the text after the page was loaded.
+        Review.objects.filter(pk=review.pk).update(text='Changed in another tab')
+
+    authenticated_client.post(url, data)
+
+    with scope(event=event):
+        review.refresh_from_db()
+        assert review.text == 'Changed in another tab'
+
+
+def test_bulk_save_treats_untouched_empty_markup_as_unchanged(authenticated_client, review_setup, user):
+    event, _, _, (first, _) = review_setup
+    with scope(event=event):
+        # The rich-text widget reads markup without visible text as an empty text.
+        review = Review.objects.create(submission=first, user=user, text='<p></p>')
+    url = bulk_url(event)
+    data = page_form_data(authenticated_client.get(url))
+    with scope(event=event):
+        Review.objects.filter(pk=review.pk).update(text='<p>Written in another tab</p>')
+
+    authenticated_client.post(url, data)
+
+    with scope(event=event):
+        review.refresh_from_db()
+        assert review.text == '<p>Written in another tab</p>'
+
+
+def test_bulk_save_keeps_changes_saved_after_the_forms_were_built(review_setup, user):
+    event, overall, relevance, (first, _) = review_setup
+    with scope(event=event):
+        low, high = low_and_high(overall)
+        relevant = relevance.scores.get()
+        review = Review.objects.create(submission=first, user=user, text='First thoughts')
+        review.scores.add(low)
+        review.save()
+        categories = list(event.score_categories.filter(active=True))
+
+        def build_form(data=None, shown_values=None):
+            return ReviewForm(
+                event=event,
+                user=user,
+                submission=first,
+                instance=Review.objects.get(pk=review.pk),
+                categories=categories,
+                allow_empty=True,
+                prefix=first.code,
+                data=data,
+                shown_values=shown_values,
+            )
+
+        form = build_form(
+            data={
+                f'{first.code}-text': 'First thoughts',
+                f'{first.code}-score_{overall.id}': str(low.id),
+                f'{first.code}-score_{relevance.id}': str(relevant.id),
+            },
+            shown_values=build_form().get_shown_values(),
+        )
+        assert form.is_valid()
+        # Another tab saves the review after this request has read it.
+        Review.objects.filter(pk=review.pk).update(text='Saved meanwhile')
+        review.scores.set([high])
+
+        form.save_changes()
+
+        review.refresh_from_db()
+        assert review.text == 'Saved meanwhile'
+        assert set(review.scores.all()) == {high, relevant}
+
+
+def test_bulk_save_leaves_proposals_that_were_not_on_the_page_alone(authenticated_client, review_setup, user):
+    event, overall, _, _ = review_setup
+    url = bulk_url(event)
+    data = page_form_data(authenticated_client.get(url))
+    with scope(event=event):
+        _, high = low_and_high(overall)
+        # A proposal shows up after the page was loaded and is reviewed in another tab.
+        late = event.submissions.create(
+            code='LATE',
+            title='LATE',
+            submission_type=event.cfp.default_type,
+            state=SubmissionStates.SUBMITTED,
+        )
+        review = Review.objects.create(submission=late, user=user, text='Reviewed in another tab')
+        review.scores.add(high)
+        review.save()
+
+    authenticated_client.post(url, data)
+
+    with scope(event=event):
+        review.refresh_from_db()
+        assert review.text == 'Reviewed in another tab'
+        assert list(review.scores.all()) == [high]
+
+
+def test_bulk_page_adds_a_single_small_field_to_the_post(authenticated_client, review_setup, user):
+    event, _, _, proposals = review_setup
+    with scope(event=event):
+        Review.objects.create(submission=proposals[0], user=user, text='Long review text')
+        categories = event.score_categories.filter(active=True).count()
+    data = page_form_data(authenticated_client.get(bulk_url(event)))
+    codes = {proposal.code for proposal in proposals}
+
+    # Each row posts its text and one choice per score category, as before. What the
+    # page showed travels in one field for the whole page, so the POST does not grow
+    # by a field per row and score (see DATA_UPLOAD_MAX_NUMBER_FIELDS).
+    row_fields = [name for name in data if name.split('-')[0] in codes]
+    assert len(row_fields) == len(codes) * (1 + categories)
+    assert 'shown_values' in data
+    assert not [name for name in data if name.startswith('initial-')]
+    # Texts are recorded as digests, so the page does not post every text twice.
+    assert 'Long review text' not in data['shown_values']
 
 
 def test_review_page_still_saves_text_and_scores(authenticated_client, review_setup, user):
