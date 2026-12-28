@@ -42,6 +42,7 @@ Vue.component('resize-observer', VueResize.ResizeObserver)
 
 var strings = {
     'sold_out': django.pgettext('widget', 'Sold out'),
+    'fully_booked': django.pgettext('widget', 'FULLY BOOKED'),
     'buy': django.pgettext('widget', 'Buy'),
     'register': django.pgettext('widget', 'Register'),
     'reserved': django.pgettext('widget', 'Reserved'),
@@ -54,6 +55,11 @@ var strings = {
     'quota_left': django.pgettext('widget', 'currently available: %s'),
     'voucher_required': django.pgettext('widget', 'Only available with a voucher'),
     'order_min': django.pgettext('widget', 'minimum amount to order: %s'),
+    'limit_one_per_user': django.pgettext('widget', 'Limit: 1 per user'),
+    'on_sale_until': django.pgettext('widget', 'On sale until %(date)s'),
+    'from_date': django.pgettext('widget', 'From %(date)s'),
+    'variation_limit_exceeded_one': django.pgettext('widget', 'You can only choose a maximum of 1 option for %(product)s.'),
+    'variation_limit_exceeded': django.pgettext('widget', 'You can only choose a maximum of %(max)s options for %(product)s.'),
     'exit': django.pgettext('widget', 'Close ticket shop'),
     'loading_error': django.pgettext('widget', 'The ticket shop could not be loaded.'),
     'cart_error': django.pgettext('widget', 'The cart could not be created. Please try again later'),
@@ -67,6 +73,8 @@ var strings = {
     'close': django.pgettext('widget', 'Close'),
     'continue': django.pgettext('widget', 'Continue'),
     'variations': django.pgettext('widget', 'See variations'),
+    'show_variations': django.pgettext('widget', 'Show variants'),
+    'hide_variations': django.pgettext('widget', 'Hide variants'),
     'back_to_list': django.pgettext('widget', 'Choose a different event'),
     'back_to_dates': django.pgettext('widget', 'Choose a different date'),
     'back': django.pgettext('widget', 'Back'),
@@ -247,18 +255,18 @@ Vue.component('availbox', {
         + '</div>'
         + '<div class="pretix-widget-availability-gone" '
         + '       v-if="!require_voucher && avail[0] <= 10">'
-        + strings.sold_out
+        + '{{ gone_label }}'
         + '</div>'
         + '<div class="pretix-widget-waiting-list-link"'
         + '     v-if="waiting_list_show">'
         + '<a :href="waiting_list_url" target="_blank" @click="$root.open_link_in_frame">' + strings.waiting_list + '</a>'
         + '</div>'
-        + '<div class="pretix-widget-availability-available" v-if="!require_voucher && avail[0] === 100">'
-        + '<label class="pretix-widget-item-count-single-label" v-if="order_max === 1">'
-        + '<input type="checkbox" value="1" :checked="!!amount_selected" @change="amount_selected = $event.target.checked" :name="input_name">'
+        + '<div class="pretix-widget-availability-available" v-if="!require_voucher && avail[0] === 100 && order_max > 0">'
+        + '<label class="pretix-widget-item-count-single-label" :class="{\'is-exclusive-disabled\': is_exclusive_disabled}" v-if="order_max === 1">'
+        + '<input type="checkbox" value="1" :id="input_id" :checked="!!amount_selected" :disabled="is_exclusive_disabled" @change="on_checkbox_change" :name="input_name">'
         + '</label>'
         + '<input type="number" class="pretix-widget-item-count-multiple" placeholder="0" min="0"'
-        + '       v-model="amount_selected" :max="order_max" :name="input_name"'
+        + '       :id="input_id" :value="amount_selected" @input="on_number_input" @change="on_number_input" :max="order_max" :disabled="is_exclusive_disabled" :name="input_name"'
         + '       v-if="order_max !== 1">'
         + '</div>'
         + '</div>'),
@@ -268,16 +276,89 @@ Vue.component('availbox', {
     },
     mounted: function() {
         if (this.item.has_variations) {
-            this.$set(this.variation, 'amount_selected', 0);
+            if (typeof this.variation.amount_selected === 'undefined') {
+                this.$set(this.variation, 'amount_selected', 0);
+            }
         } else {
             // Automatically set the only available item to be selected.
             this.$set(this.item, 'amount_selected', this.$root.itemnum === 1 && !this.$root.has_seating_plan ? 1 : 0);
         }
         this.$root.$emit('amounts_changed')
     },
+    methods: {
+        apply_amount: function (rawValue, targetEl) {
+            var value = Number(rawValue || 0);
+            if (!Number.isFinite(value) || value < 0) {
+                value = 0;
+            } else {
+                value = Math.floor(value);
+            }
+            if (this.order_max !== null && this.order_max !== undefined && value > this.order_max) {
+                value = this.order_max;
+            }
+
+            if (this.item.has_variations) {
+                var maxTotal = this.item.effective_max_per_order;
+                if (maxTotal && maxTotal > 0 && !this.item.single_variation_selection) {
+                    var self = this;
+                    var othersTotal = this.item.variations.reduce(function (sum, v) {
+                        if (v.id === self.variation.id) {
+                            return sum;
+                        }
+                        var amt = Number(v.amount_selected || 0);
+                        return sum + (Number.isFinite(amt) && amt > 0 ? Math.floor(amt) : 0);
+                    }, 0);
+                    if (othersTotal + value > maxTotal) {
+                        value = Math.max(0, maxTotal - othersTotal);
+                        var msg = maxTotal === 1
+                            ? django.interpolate(strings.variation_limit_exceeded_one, {product: this.item.name}, true)
+                            : django.interpolate(strings.variation_limit_exceeded, {max: maxTotal, product: this.item.name}, true);
+                        this.$emit('limit-exceeded', msg);
+                    } else {
+                        this.$emit('limit-exceeded', null);
+                    }
+                }
+                this.variation.amount_selected = value;
+            } else {
+                this.item.amount_selected = value;
+            }
+
+            if (targetEl) {
+                if (targetEl.type === 'checkbox') {
+                    targetEl.checked = value > 0;
+                } else {
+                    targetEl.value = value === 0 ? '' : String(value);
+                }
+            }
+            this.$root.$emit("amounts_changed");
+        },
+        on_checkbox_change: function (event) {
+            this.apply_amount(event.target.checked ? 1 : 0, event.target);
+        },
+        on_number_input: function (event) {
+            this.apply_amount(event.target.value, event.target);
+        }
+    },
     computed: {
         require_voucher: function () {
             return this.item.require_voucher && !this.$root.voucher_code
+        },
+        gone_label: function () {
+            var price = this.item.has_variations ? this.variation.price : this.item.price;
+            if (price && price.gross === "0.00") {
+                return strings.fully_booked;
+            }
+            return strings.sold_out;
+        },
+        is_exclusive_disabled: function () {
+            if (!this.item.has_variations || !this.item.single_variation_selection) {
+                return false;
+            }
+            var self = this;
+            var other_selected = this.item.variations.some(function (v) {
+                return v.id !== self.variation.id && (v.amount_selected || 0) > 0;
+            });
+            return other_selected && !(this.variation.amount_selected > 0);
         },
         amount_selected: {
             get: function () {
@@ -286,15 +367,14 @@ Vue.component('availbox', {
                 return selected
             },
             set: function (value) {
-                // Unary operator to force boolean to integer conversion, as the HTML form submission
-                // needs the value to be integer for all products.
-                value = (+value);
-                if (this.item.has_variations) {
-                    this.variation.amount_selected = value;
-                } else {
-                    this.item.amount_selected = value;
-                }
-                this.$root.$emit("amounts_changed")
+                this.apply_amount(value, null);
+            }
+        },
+        input_id: function () {
+            if (this.item.has_variations) {
+                return 'pretix-widget-variation-' + this.item.id + '-' + this.variation.id;
+            } else {
+                return 'pretix-widget-item-' + this.item.id;
             }
         },
         input_name: function () {
@@ -305,7 +385,8 @@ Vue.component('availbox', {
             }
         },
         order_max: function () {
-            return this.item.has_variations ? this.variation.order_max : this.item.order_max;
+            var max = this.item.has_variations ? this.variation.order_max : this.item.order_max;
+            return max === null || typeof max === 'undefined' ? 0 : max;
         },
         avail: function () {
             return this.item.has_variations ? this.variation.avail : this.item.avail;
@@ -329,8 +410,8 @@ Vue.component('availbox', {
 });
 Vue.component('pricebox', {
     template: ('<div class="pretix-widget-pricebox">'
-        + '<span v-if="!free_price && !original_price">{{ priceline }}</span>'
-        + '<span v-if="!free_price && original_price">'
+        + '<span v-if="!free_price && (!show_original || !original_price)">{{ priceline }}</span>'
+        + '<span v-if="!free_price && show_original && original_price">'
         + '<del class="pretix-widget-pricebox-original-price">{{ original_line }}</del> '
         + '<ins class="pretix-widget-pricebox-new-price">{{ priceline }}</ins></span>'
         + '<div v-if="free_price" class="pretix-widget-pricebox-free-price">'
@@ -339,7 +420,7 @@ Vue.component('pricebox', {
         + '       :min="display_price_nonlocalized" :value="display_price_nonlocalized" :name="field_name"'
         + '       step="any">'
         + '</div>'
-        + '<small class="pretix-widget-pricebox-tax" v-if="price.rate != \'0.00\' && price.gross != \'0.00\'">'
+        + '<small class="pretix-widget-pricebox-tax" v-if="show_tax && price.rate != \'0.00\' && price.gross != \'0.00\'">'
         + '{{ taxline }}'
         + '</small>'
         + '</div>'),
@@ -347,7 +428,15 @@ Vue.component('pricebox', {
         price: Object,
         free_price: Boolean,
         field_name: String,
-        original_price: String
+        original_price: String,
+        show_tax: {
+            type: Boolean,
+            default: true
+        },
+        show_original: {
+            type: Boolean,
+            default: true
+        }
     },
     computed: {
         display_price: function () {
@@ -398,28 +487,35 @@ Vue.component('pricebox', {
     }
 });
 Vue.component('variation', {
-    template: ('<div class="pretix-widget-variation">'
+    template: ('<div :class="variationClasses">'
         + '<div class="pretix-widget-item-row">'
 
         + '<div class="pretix-widget-item-info-col">'
         + '<div class="pretix-widget-item-title-and-description">'
-        + '<strong class="pretix-widget-item-title">{{ variation.value }}</strong>'
-        + '<div class="pretix-widget-item-description" v-if="variation.description" v-html="variation.description"></div>'
-        + '<p class="pretix-widget-item-meta" '
-        + '   v-if="!variation.has_variations && variation.avail[1] !== null && variation.avail[0] === 100">'
+        + '<div class="pretix-widget-variation-heading">'
+        + '<strong class="pretix-widget-item-title">'
+        + '<label v-if="is_selectable" :for="input_id">{{ variation.value }}</label>'
+        + '<span v-else>{{ variation.value }}</span>'
+        + '</strong>'
+        + '<span v-if="sales_date_label" :class="salesDateClasses">{{ sales_date_label }}</span>'
+        + '<p class="pretix-widget-item-meta pretix-widget-quota-left" '
+        + '   v-if="sales_state !== \'upcoming\' && variation.avail && variation.avail[1] !== null && variation.avail[0] === 100">'
         + '<small>{{ quota_left_str }}</small>'
         + '</p>'
+        + '</div>'
+        + '<div class="pretix-widget-item-description" v-if="sales_state !== \'upcoming\' && variation.description" v-html="variation.description"></div>'
         + '</div>'
         + '</div>'
 
         + '<div class="pretix-widget-item-price-col">'
-        + '<pricebox :price="variation.price" :free_price="item.free_price" :original_price="orig_price"'
+        + '<pricebox :price="variation.price" :free_price="item.free_price && variation.order_max > 0" :original_price="orig_price"'
+        + '          :show_tax="show_tax" :show_original="sales_state !== \'upcoming\'"'
         + '          :field_name="\'price_\' + item.id + \'_\' + variation.id" v-if="$root.showPrices">'
         + '</pricebox>'
         + '<span v-if="!$root.showPrices">&nbsp;</span>'
         + '</div>'
         + '<div class="pretix-widget-item-availability-col">'
-        + '<availbox :item="item" :variation="variation"></availbox>'
+        + '<availbox v-if="sales_state !== \'upcoming\'" :item="item" :variation="variation" @limit-exceeded="$emit(\'limit-exceeded\', $event)"></availbox>'
         + '</div>'
 
         + '<div class="pretix-widget-clear"></div>'
@@ -430,6 +526,61 @@ Vue.component('variation', {
         item: Object,
     },
     computed: {
+        sales_state: function () {
+            if (this.variation.sales_state) {
+                return this.variation.sales_state;
+            }
+            if (this.variation.avail && this.variation.avail[0] < 10) {
+                return 'sold_out';
+            }
+            return 'active';
+        },
+        is_selectable: function () {
+            return this.sales_state !== 'upcoming' && this.variation.order_max > 0;
+        },
+        is_exclusive_disabled: function () {
+            if (!this.item.has_variations || !this.item.single_variation_selection) {
+                return false;
+            }
+            var self = this;
+            var other_selected = this.item.variations.some(function (v) {
+                return v.id !== self.variation.id && (v.amount_selected || 0) > 0;
+            });
+            return other_selected && !(this.variation.amount_selected > 0);
+        },
+        input_id: function () {
+            return 'pretix-widget-variation-' + this.item.id + '-' + this.variation.id;
+        },
+        variationClasses: function () {
+            return {
+                'pretix-widget-variation': true,
+                'pretix-widget-variation-active': this.sales_state === 'active',
+                'pretix-widget-variation-upcoming': this.sales_state === 'upcoming',
+                'pretix-widget-variation-sold-out': this.sales_state === 'sold_out',
+                'is-exclusive-disabled': this.is_exclusive_disabled,
+            };
+        },
+        show_tax: function () {
+            return this.sales_state === 'active';
+        },
+        sales_date_label: function () {
+            if (!this.variation.sales_date_display) {
+                return null;
+            }
+            if (this.sales_state === 'active') {
+                return django.interpolate(strings.on_sale_until, {date: this.variation.sales_date_display}, true);
+            }
+            if (this.sales_state === 'upcoming') {
+                return django.interpolate(strings.from_date, {date: this.variation.sales_date_display}, true);
+            }
+            return null;
+        },
+        salesDateClasses: function () {
+            return {
+                'pretix-widget-variation-sales-date': true,
+                'pretix-widget-variation-sales-date--active': this.sales_state === 'active',
+            };
+        },
         orig_price: function () {
             if (this.variation.original_price) {
                 return this.variation.original_price;
@@ -449,6 +600,7 @@ Vue.component('item', {
         + '<img :src="item.picture" v-if="item.picture" class="pretix-widget-item-picture">'
         + '<div class="pretix-widget-item-title-and-description">'
         + '<a v-if="item.has_variations && show_toggle" class="pretix-widget-item-title" href="#"'
+        + '   :aria-expanded="expanded ? \'true\' : \'false\'" :aria-controls="variations_id"'
         + '   @click.prevent="expand">'
         + '{{ item.name }}'
         + '</a>'
@@ -456,6 +608,9 @@ Vue.component('item', {
         + '<div class="pretix-widget-item-description" v-if="item.description" v-html="item.description"></div>'
         + '<p class="pretix-widget-item-meta" v-if="item.order_min && item.order_min > 1">'
         + '<small>{{ min_order_str }}</small>'
+        + '</p>'
+        + '<p class="pretix-widget-item-meta pretix-widget-limit-one-per-user" v-if="item.limit_one_per_user">'
+        + '<small>' + strings.limit_one_per_user + '</small>'
         + '</p>'
         + '<p class="pretix-widget-item-meta" '
         + '    v-if="!item.has_variations && item.avail[1] !== null && item.avail[0] === 100">'
@@ -468,19 +623,26 @@ Vue.component('item', {
         + '<pricebox :price="item.price" :free_price="item.free_price" v-if="!item.has_variations && $root.showPrices"'
         + '          :field_name="\'price_\' + item.id" :original_price="item.original_price">'
         + '</pricebox>'
-        + '<div class="pretix-widget-pricebox" v-if="item.has_variations && $root.showPrices">{{ pricerange }}</div>'
+        + '<div class="pretix-widget-pricebox" v-if="item.has_variations && show_toggle && $root.showPrices">{{ pricerange }}</div>'
         + '<span v-if="!$root.showPrices">&nbsp;</span>'
         + '</div>'
         + '<div class="pretix-widget-item-availability-col">'
-        + '<a v-if="show_toggle" href="#" @click.prevent="expand">'+ strings.variations + '</a>'
+        + '<a v-if="show_toggle" href="#" class="pretix-widget-variation-toggle" role="button"'
+        + '   :aria-expanded="expanded ? \'true\' : \'false\'" :aria-controls="variations_id"'
+        + '   @click.prevent="expand">'
+        + '<span class="pretix-widget-variation-toggle-caret" aria-hidden="true"></span>'
+        + '<span class="pretix-widget-variation-toggle-label">{{ toggle_label }}</span>'
+        + '</a>'
         + '<availbox v-if="!item.has_variations" :item="item"></availbox>'
         + '</div>'
 
         + '<div class="pretix-widget-clear"></div>'
         + '</div>'
 
-        + '<div :class="varClasses" v-if="item.has_variations">'
-        + '<variation v-for="variation in item.variations" :variation="variation" :item="item" :key="variation.id">'
+        + '<p class="pretix-widget-variation-limit-error" v-if="limit_error" role="alert">{{ limit_error }}</p>'
+
+        + '<div :id="variations_id" :class="varClasses" :aria-hidden="!expanded ? \'true\' : \'false\'" v-if="item.has_variations">'
+        + '<variation v-for="variation in item.variations" :variation="variation" :item="item" :key="variation.id" @limit-exceeded="on_limit_exceeded">'
         + '</variation>'
         + '</div>'
 
@@ -490,20 +652,32 @@ Vue.component('item', {
     },
     data: function () {
         return {
-            expanded: this.$root.show_variations_expanded
+            expanded: this.$root.show_variations_expanded,
+            limit_error: null
         };
     },
     methods: {
         expand: function () {
             this.expanded = !this.expanded;
+        },
+        on_limit_exceeded: function (message) {
+            this.limit_error = message;
         }
     },
     computed: {
+        variations_id: function () {
+            return 'pretix-widget-item-' + this.item.id + '-variations';
+        },
+        toggle_label: function () {
+            return this.expanded ? strings.hide_variations : strings.show_variations;
+        },
         classObject: function () {
             return {
                 'pretix-widget-item': true,
                 'pretix-widget-item-with-picture': !!this.item.picture,
-                'pretix-widget-item-with-variations': this.item.has_variations
+                'pretix-widget-item-with-variations': this.item.has_variations,
+                'pretix-widget-item-with-variations--permanent': this.item.has_variations && this.$root.show_variations_expanded,
+                'pretix-widget-item-variations-open': this.item.has_variations && this.expanded
             }
         },
         varClasses: function () {
