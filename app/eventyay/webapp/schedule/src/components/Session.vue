@@ -702,13 +702,15 @@ expandClampedSessionText()
 			ul, ol
 				padding-left: 1.25em
 		.bottom-info
-			flex: 1 1 auto
+			margin-top: auto
+			flex: 0 0 auto
 			display: flex
-			align-items: flex-end
+			align-items: center
 			justify-content: space-between
 			gap: 6px
 			min-width: 0
-			padding-top: 2px
+			min-height: 20px
+			padding-top: 4px
 			font-size: 12px
 			.bottom-meta
 				display: flex
@@ -721,6 +723,8 @@ expandClampedSessionText()
 				flex: 0 1 auto
 				min-width: 0
 				font-weight: 500
+				line-height: 20px
+				height: 20px
 				color: var(--track-color)
 				&:not(.single-line-clamped)
 					ellipsis()
@@ -728,6 +732,8 @@ expandClampedSessionText()
 					sessionMetaClamp()
 			.room
 				flex: 0 0 auto
+				line-height: 20px
+				height: 20px
 				color: $clr-secondary-text-light
 				white-space: nowrap
 				overflow: hidden
@@ -737,6 +743,7 @@ expandClampedSessionText()
 			align-items: center
 			gap: 5px
 			flex-shrink: 0
+			height: 20px
 			.interpretation, .do_not_record
 				width: 20px
 				height: 20px
@@ -770,7 +777,9 @@ expandClampedSessionText()
 		display: inline-flex
 		align-items: center
 		gap: 4px
-		padding: 3px 8px
+		height: 20px
+		box-sizing: border-box
+		padding: 0 8px
 		border: none
 		border-radius: 999px
 		background-color: $clr-danger
@@ -793,7 +802,9 @@ expandClampedSessionText()
 	.is-live
 		display: inline-flex
 		align-items: center
-		padding: 2px 6px
+		height: 20px
+		box-sizing: border-box
+		padding: 0 6px
 		border-radius: 4px
 		background-color: $clr-danger
 		color: $clr-primary-text-dark

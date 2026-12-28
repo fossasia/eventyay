@@ -449,20 +449,23 @@ sessionTextExpand()
 			&.speakers-clamped
 				sessionTextClamp(1)
 		.bottom-info
-			flex: 1 1 auto
+			margin-top: auto
+			flex: 0 0 auto
 			display: flex
-			align-items: flex-end
+			align-items: center
 			justify-content: space-between
 			gap: 6px
 			min-width: 0
-			padding-top: 2px
+			min-height: 20px
+			padding-top: 4px
 			.track
 				flex: 0 1 auto
 				min-width: 0
 				color: var(--track-color)
 				font-size: 11px
 				font-weight: 500
-				line-height: 1.2
+				line-height: 20px
+				height: 20px
 				ellipsis()
 		.do_not_record
 			flex: none
