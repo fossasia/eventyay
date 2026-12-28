@@ -1,73 +1,71 @@
 <template lang="pug">
 a.c-linear-schedule-session(:class="{faved, 'has-date': showDate, 'short-session': isShortSession, 'grid-very-short': isGridVeryShort, 'schedule-pending-session': isSchedulePending, 'has-fav-count': hasFavCount}", :style="style", :href="sessionHref", @click="onSessionClick", :target="sessionHref ? linkTarget : null")
-	.time-box
-		.start.schedule-pending(v-if="isSchedulePending")
-			svg.schedule-pending-icon(viewBox="0 0 24 24", fill="none", stroke="currentColor", stroke-width="2", stroke-linecap="round", stroke-linejoin="round", aria-hidden="true")
-				rect(x="3", y="4", width="18", height="18", rx="2", ry="2")
-				line(x1="16", y1="2", x2="16", y2="6")
-				line(x1="8", y1="2", x2="8", y2="6")
-				line(x1="3", y1="10", x2="21", y2="10")
-			.schedule-pending-label
-				span.schedule-pending-text {{ schedulePendingText }}
-		template(v-else)
-			.start(:class="{'has-ampm': startTime.ampm}")
-				.date(v-if="showDate")
-					.weekday {{ weekdayLabel }}
-					.day-month {{ dayMonthLabel }}
-				.clock
-					.time {{ startTime.time }}
-					.ampm(v-if="startTime.ampm") {{ startTime.ampm }}
-				.duration {{ getPrettyDuration(session.start, session.end) }}
-		.buffer(v-if="!isSchedulePending")
-		.is-live(v-if="showLiveBadge && isLive") {{ $t('live') }}
-	.info(:class="{'has-icons': hasAnyRightIcons, 'grid-session-info': showSessionType, 'has-bottom-icons': hasBottomIcons}", :style="bottomIconsPaddingStyle")
-		template(v-if="showSessionType")
-			.title(:class="gridTitleClampClass", :title="gridMetaTitle(getLocalizedString(session.title))") {{ getLocalizedString(session.title) }}
-			.session-type(v-if="sessionTypeLabel", :class="{'single-line-clamped': isGridVeryShort}", :title="gridMetaTitle(sessionTypeLabel)") {{ sessionTypeLabel }}
-		template(v-else)
-			.title(:class="{'title-clamped': isShortSession}") {{ getLocalizedString(session.title) }}
-		.speakers-row(v-if="namedSpeakers.length")
-			.speakers(
-				ref="speakersRow",
-				:class="{'names-clamped': isShortSession}",
-				:aria-label="speakersAriaLabel")
-				span.speaker(v-for="(speaker, i) of namedSpeakers", :key="speaker.code || i")
-					img(
-						v-if="speaker.avatar_thumbnail_tiny || speaker.avatar_thumbnail_default",
-						:src="speaker.avatar_thumbnail_tiny || speaker.avatar_thumbnail_default",
-						alt="",
-						aria-hidden="true",
-						loading="lazy",
-						decoding="async")
-					span.speaker-label {{ speakerLabel(speaker) }}
-					span.speaker-separator(v-if="i + 1 < namedSpeakers.length", aria-hidden="true") ,
-			span.speakers-overflow-hint(
-				v-if="speakersHiddenCount > 0",
-				:aria-label="speakersOverflowLabel") {{ speakersOverflowHint }}
-		p.schedule-pending-note(v-if="showTentativeSessionNote") {{ tentativeSessionText }}
-		.tags-box(v-if="showTags && session.tags && session.tags.length")
-			.tags(v-for="tag_item of session.tags")
-				.tag-item(:style="{'background-color': tag_item.color, 'color': getContrastColor(tag_item.color)}") {{ tag_item.tag }}
-		.abstract(v-if="showAbstract", v-html="abstractText", @click.stop)
-		.bottom-info
-			.track(v-if="session.track", :class="{'single-line-clamped': isGridVeryShort}", :title="gridMetaTitle(getLocalizedString(session.track.name))") {{ getLocalizedString(session.track.name) }}
-			.room(v-if="showRoom && session.room", :title="getLocalizedString(session.room.name)") {{ getLocalizedString(session.room.name) }}
-		.session-bottom-icons(v-if="hasBottomIcons")
-			.interpretation(v-if="showRoomInterpretation", :title="roomInterpretationTooltip", :aria-label="roomInterpretationTooltip")
-				svg.globe-icon(viewBox="0 0 24 24", width="18", height="18", fill="currentColor", xmlns="http://www.w3.org/2000/svg", aria-hidden="true")
-					path(d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z")
-			.do_not_record(v-if="session.do_not_record", :title="doNotRecordTooltip", :aria-label="doNotRecordTooltip")
-				svg(viewBox="0 0 116.59076 116.59076", width="24px", height="24px", fill="none", xmlns="http://www.w3.org/2000/svg", aria-hidden="true")
-					g(transform="translate(-9.3465481,-5.441411)")
-						rect(style="fill:#000000;fill-opacity;stroke:none;stroke-width:11.2589;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1;paint-order:markers stroke fill", width="52.753284", height="39.619537", x="35.496307", y="43.927021", rx="5.5179553", ry="7.573648")
-						path(style="fill:#000000;fill-opacity:1;stroke:none;stroke-width:18.7997;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1;paint-order:markers stroke fill", d="M 99.787546,47.04792 V 80.425654 L 77.727407,63.736793 Z")
-						path(style="fill:none;stroke:#b23e65;stroke-width:12;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1;paint-order:markers stroke fill", d="m 35.553146,95.825578 64.177559,-64.17757 m 16.294055,32.08879 A 48.382828,48.382828 0 0 1 67.641925,112.11961 48.382828,48.382828 0 0 1 19.259099,63.736798 48.382828,48.382828 0 0 1 67.641925,15.353968 48.382828,48.382828 0 0 1 116.02476,63.736798 Z")
-	span.fav-count(v-if="hasFavCount", :aria-label="favCountLabel") {{ favCountLabel }}
-	.stream-indicator(v-if="canOpenStream", :class="{live: isLive}", :title="streamTooltip", @click.prevent.stop="openStream")
-		svg(viewBox="0 0 24 24", width="20", height="20", fill="currentColor", xmlns="http://www.w3.org/2000/svg")
-			path(d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z")
-	.session-icons(v-if="showFavButton", @click.prevent.stop)
-		fav-button(@toggleFav="toggleFav")
+	.session-card-body
+		.session-top-row
+			.time-box
+				.start.schedule-pending(v-if="isSchedulePending")
+					svg.schedule-pending-icon(viewBox="0 0 24 24", fill="none", stroke="currentColor", stroke-width="2", stroke-linecap="round", stroke-linejoin="round", aria-hidden="true")
+						rect(x="3", y="4", width="18", height="18", rx="2", ry="2")
+						line(x1="16", y1="2", x2="16", y2="6")
+						line(x1="8", y1="2", x2="8", y2="6")
+						line(x1="3", y1="10", x2="21", y2="10")
+					span.schedule-pending-text {{ schedulePendingText }}
+				template(v-else)
+					span.date-chip(v-if="showDate") {{ weekdayLabel }} {{ dayMonthLabel }}
+					span.time-range {{ timeRangeLabel }}
+					span.duration-chip(v-if="sessionDurationMinutes") {{ getPrettyDuration(session.start, session.end) }}
+			.session-top-actions(v-if="hasFavCount || showFavButton")
+				span.fav-count(v-if="hasFavCount", :aria-label="favCountLabel") {{ favCountLabel }}
+				.session-icons(v-if="showFavButton", @click.prevent.stop)
+					fav-button(@toggleFav="toggleFav")
+		.info(:class="{'grid-session-info': showSessionType}")
+			template(v-if="showSessionType")
+				.title(:class="gridTitleClampClass", :title="gridMetaTitle(getLocalizedString(session.title))") {{ getLocalizedString(session.title) }}
+				.session-type(v-if="sessionTypeLabel", :class="{'single-line-clamped': isGridVeryShort}", :title="gridMetaTitle(sessionTypeLabel)") {{ sessionTypeLabel }}
+			template(v-else)
+				.title(:class="{'title-clamped': isShortSession}") {{ getLocalizedString(session.title) }}
+			.speakers-row(v-if="namedSpeakers.length")
+				.speakers(
+					ref="speakersRow",
+					:class="{'names-clamped': isShortSession}",
+					:aria-label="speakersAriaLabel")
+					span.speaker(v-for="(speaker, i) of namedSpeakers", :key="speaker.code || i")
+						img(
+							v-if="speaker.avatar_thumbnail_tiny || speaker.avatar_thumbnail_default",
+							:src="speaker.avatar_thumbnail_tiny || speaker.avatar_thumbnail_default",
+							alt="",
+							aria-hidden="true",
+							loading="lazy",
+							decoding="async")
+						span.speaker-label {{ speakerLabel(speaker) }}
+						span.speaker-separator(v-if="i + 1 < namedSpeakers.length", aria-hidden="true") ,
+				span.speakers-overflow-hint(
+					v-if="speakersHiddenCount > 0",
+					:aria-label="speakersOverflowLabel") {{ speakersOverflowHint }}
+			p.schedule-pending-note(v-if="showTentativeSessionNote") {{ tentativeSessionText }}
+			.tags-box(v-if="showTags && session.tags && session.tags.length")
+				.tags(v-for="tag_item of session.tags")
+					.tag-item(:style="{'background-color': tag_item.color, 'color': getContrastColor(tag_item.color)}") {{ tag_item.tag }}
+			.abstract(v-if="showAbstract", v-html="abstractText", @click.stop)
+			.bottom-info
+				.bottom-meta
+					.track(v-if="session.track", :class="{'single-line-clamped': isGridVeryShort}", :title="gridMetaTitle(getLocalizedString(session.track.name))") {{ getLocalizedString(session.track.name) }}
+					.room(v-if="showRoom && session.room", :title="getLocalizedString(session.room.name)") · {{ getLocalizedString(session.room.name) }}
+				.session-bottom-icons(v-if="hasBottomIcons || canOpenStream || (showLiveBadge && isLive)")
+					button.stream-indicator(v-if="canOpenStream", type="button", :class="{live: isLive}", :title="streamTooltip", :aria-label="streamTooltip", @click.prevent.stop="openStream")
+						svg(viewBox="0 0 24 24", width="12", height="12", fill="currentColor", xmlns="http://www.w3.org/2000/svg", aria-hidden="true")
+							path(d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z")
+						span.live-label {{ $t('live') }}
+					span.is-live(v-else-if="showLiveBadge && isLive") {{ $t('live') }}
+					.interpretation(v-if="showRoomInterpretation", :title="roomInterpretationTooltip", :aria-label="roomInterpretationTooltip")
+						svg.globe-icon(viewBox="0 0 24 24", width="16", height="16", fill="currentColor", xmlns="http://www.w3.org/2000/svg", aria-hidden="true")
+							path(d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z")
+					.do_not_record(v-if="session.do_not_record", :title="doNotRecordTooltip", :aria-label="doNotRecordTooltip")
+						svg(viewBox="0 0 116.59076 116.59076", width="18px", height="18px", fill="none", xmlns="http://www.w3.org/2000/svg", aria-hidden="true")
+							g(transform="translate(-9.3465481,-5.441411)")
+								rect(style="fill:#000000;fill-opacity;stroke:none;stroke-width:11.2589;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1;paint-order:markers stroke fill", width="52.753284", height="39.619537", x="35.496307", y="43.927021", rx="5.5179553", ry="7.573648")
+								path(style="fill:#000000;fill-opacity:1;stroke:none;stroke-width:18.7997;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1;paint-order:markers stroke fill", d="M 99.787546,47.04792 V 80.425654 L 77.727407,63.736793 Z")
+								path(style="fill:none;stroke:#b23e65;stroke-width:12;stroke-linecap:round;stroke-dasharray:none;stroke-opacity:1;paint-order:markers stroke fill", d="m 35.553146,95.825578 64.177559,-64.17757 m 16.294055,32.08879 A 48.382828,48.382828 0 0 1 67.641925,112.11961 48.382828,48.382828 0 0 1 19.259099,63.736798 48.382828,48.382828 0 0 1 67.641925,15.353968 48.382828,48.382828 0 0 1 116.02476,63.736798 Z")
 
 </template>
 <script>
@@ -180,6 +178,28 @@ export default {
 				return { time: this.schedulePendingText }
 			}
 			return getSessionTime(this.session, this.effectiveTimezone, this.locale, this.effectiveHasAmPm)
+		},
+		endTime () {
+			if (this.isSchedulePending || !this.session.end) {
+				return null
+			}
+			return getSessionTime({ start: this.session.end }, this.effectiveTimezone, this.locale, this.effectiveHasAmPm)
+		},
+		timeRangeLabel () {
+			if (this.isSchedulePending) {
+				return this.schedulePendingText
+			}
+			const start = this.startTime
+			const end = this.endTime
+			if (!end) {
+				return start.ampm ? `${start.time} ${start.ampm}` : start.time
+			}
+			if (start.ampm && end.ampm) {
+				return start.ampm === end.ampm
+					? `${start.time}–${end.time} ${end.ampm}`
+					: `${start.time} ${start.ampm}–${end.time} ${end.ampm}`
+			}
+			return `${start.time}–${end.time}`
 		},
 		isSchedulePending () {
 			return isTalkSchedulePending(this.session)
@@ -459,133 +479,105 @@ expandClampedSessionText()
 	.speakers-overflow-hint
 		display: none
 
-.c-linear-schedule-session, .break
+.c-linear-schedule-session
 	z-index: 10
 	display: flex
 	align-items: stretch
 	min-width: 0
-	min-height: 96px
-	margin: 8px 0
-	margin-right: 12px
+	min-height: 76px
+	margin: 4px 0
 	overflow: hidden
-	color: rgb(13 15 16)
+	color: var(--pretalx-clr-text, rgb(13 15 16))
 	position: relative
 	font-size: 14px
+	background-color: $clr-white
+	border: border-separator()
+	border-left: 4px solid var(--track-color)
+	border-radius: 6px
+	box-sizing: border-box
 	&[href]
 		cursor: pointer
-	.time-box
-		width: 64px
-		flex-shrink: 0
-		box-sizing: border-box
-		background-color: var(--track-color)
-		padding: 10px 4px 6px 4px
-		border-radius: 6px 0 0 6px
+	.session-card-body
+		flex: 1 1 auto
+		min-width: 0
 		display: flex
 		flex-direction: column
+		padding: 6px 10px 8px 10px
+		gap: 3px
+	.session-top-row
+		display: flex
 		align-items: center
+		justify-content: space-between
+		gap: 6px
+		flex-wrap: nowrap
+		min-width: 0
+	.time-box
+		display: flex
+		align-items: center
+		gap: 6px
+		min-width: 0
+		flex: 1 1 auto
+		color: var(--pretalx-clr-text, rgb(13 15 16))
 		.start.schedule-pending
-			display: flex
-			flex-direction: column
+			display: inline-flex
 			align-items: center
-			justify-content: center
 			gap: 4px
-			width: 100%
-			margin-bottom: 0
-			flex: 1
-			color: $clr-primary-text-dark
+			padding: 1px 6px
+			border-radius: 4px
+			border: border-separator()
+			background-color: $clr-grey-50
+			color: $clr-secondary-text-light
 			.schedule-pending-icon
-				width: 16px
-				height: 16px
-				opacity: 0.9
+				width: 12px
+				height: 12px
+				opacity: 0.85
 				flex-shrink: 0
-			.schedule-pending-label
-				display: flex
-				flex-direction: column
-				align-items: center
-				width: 100%
 			.schedule-pending-text
 				font-size: 11px
 				font-weight: 600
-				line-height: 1.25
-				text-align: center
-				letter-spacing: 0.02em
-				color: $clr-primary-text-dark
-				max-width: 100%
-				word-break: break-word
-		.start
-			color: $clr-primary-text-dark
-			display: flex
-			flex-direction: column
-			align-items: center
-			text-align: center
-			width: 100%
-			&.has-ampm
-				align-self: stretch
-			.date
-				display: inline-flex
-				flex-direction: column
-				align-items: center
-				justify-content: center
-				background-color: rgba(255, 255, 255, 0.18)
-				color: rgba(255, 255, 255, 0.95)
-				border-radius: 6px
-				padding: 4px 6px
-				margin-bottom: 6px
-				max-width: 100%
-				box-sizing: border-box
-				text-align: center
-				.weekday
-					font-size: 10px
-					font-weight: 700
-					text-transform: uppercase
-					letter-spacing: 0.5px
-					line-height: 1
-				.day-month
-					font-size: 11px
-					font-weight: 600
-					text-transform: uppercase
-					letter-spacing: 0.3px
-					line-height: 1
-					margin-top: 2px
-			.clock
-				display: flex
-				flex-direction: column
-				align-items: center
-				max-width: 100%
-			.time
-				font-size: 14px
-				font-weight: 700
 				line-height: 1.2
 				white-space: nowrap
-				font-variant-numeric: tabular-nums
-			.ampm
-				font-weight: 400
-				font-size: 10px
-				margin-top: 1px
-				opacity: 0.85
-				text-transform: uppercase
-				white-space: nowrap
-			.duration
-				font-weight: 400
-				font-size: 11px
-				color: rgba(255, 255, 255, 0.7)
-				margin-top: 4px
-				white-space: nowrap
-		.buffer
-			flex: auto
-		.is-live
-			align-self: stretch
-			text-align: center
-			font-weight: 600
-			padding: 2px 4px
+		.date-chip
+			display: inline-flex
+			align-items: center
+			padding: 1px 6px
 			border-radius: 4px
-			margin: 0 -8px 0 -4px // HACK
-			background-color: $clr-danger
-			color: $clr-primary-text-dark
-			letter-spacing: 0.5px
+			background-color: $clr-grey-100
+			color: $clr-secondary-text-light
+			font-size: 10px
+			font-weight: 600
 			text-transform: uppercase
+			letter-spacing: 0.03em
+			white-space: nowrap
+			flex-shrink: 0
+		.time-range
+			font-size: 12px
+			font-weight: 700
+			line-height: 1.2
+			letter-spacing: -0.01em
+			white-space: nowrap
+			font-variant-numeric: tabular-nums
+			color: var(--pretalx-clr-text, rgb(13 15 16))
+		.duration-chip
+			display: inline-flex
+			align-items: center
+			padding: 1px 6px
+			border-radius: 4px
+			border: border-separator()
+			background-color: $clr-grey-50
+			color: $clr-secondary-text-light
+			font-size: 10px
+			font-weight: 600
+			line-height: 1.2
+			white-space: nowrap
+			flex-shrink: 0
+	.session-top-actions
+		display: inline-flex
+		align-items: center
+		gap: 2px
+		flex-shrink: 0
 	.schedule-pending-note
-		margin: 4px 0 0
+		margin: 2px 0 0
 		font-size: 12px
 		font-weight: 400
 		line-height: 1.35
@@ -593,41 +585,28 @@ expandClampedSessionText()
 	&.schedule-pending-session
 		&[href]
 			cursor: pointer
-		.time-box
-			justify-content: center
-	&.has-date
-		.time-box
-			width: 88px
 	.info
 		position: relative
-		flex: auto
+		flex: 1 1 auto
 		display: flex
 		flex-direction: column
-		padding: 8px
-		padding-right: 8px
-		&.has-icons
-			padding-right: 44px
-		border: border-separator()
-		border-left: none
-		border-radius: 0 6px 6px 0
-		background-color: $clr-white
+		gap: 2px
 		min-width: 0
 		.title
-			font-size: 16px
-			font-weight: 500
-			margin-bottom: 4px
-			margin-right: 0
+			font-size: 14px
+			font-weight: 600
+			line-height: 1.3
+			margin: 0
 			&.title-clamped
 				sessionTextClamp(2)
 		.single-line-clamped
 			sessionMetaClamp()
 		.session-type
-			font-size: 12px
+			font-size: 11px
 			font-weight: 600
 			text-transform: uppercase
 			letter-spacing: 0.04em
 			color: $clr-secondary-text-light
-			margin-bottom: 2px
 			display: block
 			min-width: 0
 			max-width: 100%
@@ -647,9 +626,10 @@ expandClampedSessionText()
 				color: $clr-secondary-text-light
 				font-weight: 500
 		.speakers
-			--session-speaker-line-height: 24px
-			--session-speaker-avatar-size: 24px
+			--session-speaker-line-height: 22px
+			--session-speaker-avatar-size: 20px
 			color: $clr-secondary-text-light
+			font-size: 12px
 			display: flex
 			flex-flow: row wrap
 			align-items: center
@@ -672,7 +652,7 @@ expandClampedSessionText()
 					border-radius: 50%
 					height: var(--session-speaker-avatar-size)
 					width: var(--session-speaker-avatar-size)
-					margin: 0 6px 0 0
+					margin: 0 5px 0 0
 					object-fit: cover
 					flex: 0 0 auto
 				.speaker-label
@@ -683,9 +663,6 @@ expandClampedSessionText()
 				.speaker-separator
 					flex: 0 0 auto
 					white-space: nowrap
-			// Outside the one-line clamp of short sessions, the speakers flow like a sentence
-			// and only wrap where the line is full. The avatar stays with the name and the
-			// comma with the role, so a long role does not start a new line for each speaker.
 			&:not(.names-clamped)
 				display: block
 				white-space: normal
@@ -697,7 +674,6 @@ expandClampedSessionText()
 					.speaker-label
 						white-space: normal
 						overflow-wrap: break-word
-					// A real space after the comma, so the line can break between speakers.
 					.speaker-separator
 						white-space: normal
 						&::after
@@ -706,8 +682,7 @@ expandClampedSessionText()
 				max-height: var(--session-speaker-line-height)
 				overflow: hidden
 		.abstract
-			margin: 8px 0 12px 0
-			// TODO make this take up more space if available?
+			margin: 4px 0 6px 0
 			sessionTextClamp(3)
 			p, ul, ol
 				margin: 0.35em 0
@@ -718,40 +693,44 @@ expandClampedSessionText()
 			ul, ol
 				padding-left: 1.25em
 		.bottom-info
-			flex: auto
+			flex: 1 1 auto
 			display: flex
 			align-items: flex-end
-			gap: 4px
+			justify-content: space-between
+			gap: 6px
 			min-width: 0
-			overflow: hidden
-			.track
-				flex: 1 1 0%
+			padding-top: 2px
+			font-size: 12px
+			.bottom-meta
+				display: flex
+				align-items: center
+				gap: 4px
 				min-width: 0
+				flex: 1 1 auto
+				overflow: hidden
+			.track
+				flex: 0 1 auto
+				min-width: 0
+				font-weight: 500
 				color: var(--track-color)
 				&:not(.single-line-clamped)
 					ellipsis()
 				&.single-line-clamped
 					sessionMetaClamp()
 			.room
-				flex: 1
-				min-width: 0
-				text-align: right
+				flex: 0 0 auto
 				color: $clr-secondary-text-light
 				white-space: nowrap
 				overflow: hidden
 				text-overflow: ellipsis
-		&.has-bottom-icons .bottom-info
-			padding-right: var(--session-bottom-icons-width, 32px)
 		.session-bottom-icons
-			position: absolute
-			right: 2px
-			bottom: 2px
-			display: flex
+			display: inline-flex
 			align-items: center
-			z-index: 5
+			gap: 5px
+			flex-shrink: 0
 			.interpretation, .do_not_record
-				width: 32px
-				height: 32px
+				width: 20px
+				height: 20px
 				display: flex
 				justify-content: center
 				align-items: center
@@ -768,52 +747,54 @@ expandClampedSessionText()
 		&.grid-session-info
 			min-width: 0
 			overflow: hidden
-			.bottom-info .track:not(.single-line-clamped)
-				display: block
-				flex: 1 1 auto
-				white-space: normal
-				overflow: visible
-				text-overflow: clip
-				overflow-wrap: anywhere
-				word-break: break-word
 	.tags-box
 		display: flex
 		flex-wrap: wrap
-		margin: 5px 0px
+		margin: 3px 0
 		.tags
-			margin: 0px 2px
+			margin: 0 2px
 			.tag-item
-				padding: 3px
+				padding: 2px 5px
 				border-radius: 3px
-				font-size: 12px
+				font-size: 11px
 	.stream-indicator
-		position: absolute
-		right: 6px
-		top: 50%
-		transform: translateY(-50%)
-		width: 32px
-		height: 32px
-		display: flex
+		display: inline-flex
 		align-items: center
-		justify-content: center
-		border-radius: 50%
-		background-color: var(--track-color)
+		gap: 4px
+		padding: 3px 8px
+		border: none
+		border-radius: 999px
+		background-color: $clr-danger
 		color: $clr-primary-text-dark
+		font-size: 10px
+		font-weight: 700
+		line-height: 1
+		letter-spacing: 0.04em
+		text-transform: uppercase
+		white-space: nowrap
 		cursor: pointer
-		z-index: 20
-		box-shadow: 0 2px 6px rgba(0,0,0,0.25)
-		transition: transform 0.15s ease, background-color 0.15s ease
-		&.live
-			background-color: $clr-danger
+		box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18)
+		transition: filter 0.15s ease, transform 0.15s ease
 		&:hover
-			transform: translateY(-50%) scale(1.15)
-	svg
+			filter: brightness(0.92)
+			transform: translateY(-1px)
+		svg
 			pointer-events: none
+			flex-shrink: 0
+	.is-live
+		display: inline-flex
+		align-items: center
+		padding: 2px 6px
+		border-radius: 4px
+		background-color: $clr-danger
+		color: $clr-primary-text-dark
+		font-size: 9px
+		font-weight: 700
+		line-height: 1
+		letter-spacing: 0.04em
+		text-transform: uppercase
+		white-space: nowrap
 	.fav-count
-		position: absolute
-		top: 10px
-		right: 38px
-		z-index: 25
 		display: inline-flex
 		align-items: center
 		justify-content: center
@@ -828,33 +809,23 @@ expandClampedSessionText()
 		font-variant-numeric: tabular-nums
 		white-space: nowrap
 		color: var(--track-color)
-		background-color: unquote('color-mix(in srgb, var(--track-color) 16%, transparent)')
-		border: 1px solid unquote('color-mix(in srgb, var(--track-color) 32%, transparent)')
-		box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08)
+		background-color: unquote('color-mix(in srgb, var(--track-color) 14%, transparent)')
+		border: 1px solid unquote('color-mix(in srgb, var(--track-color) 28%, transparent)')
 		pointer-events: none
 	.session-icons
-		position: absolute
-		top: 2px
-		right: 2px
-		display: flex
+		display: inline-flex
 		.btn-fav-container
-			margin-top: 2px
 			display: inline-flex
 			icon-button-style(style: clear)
 			padding: 2px
-			width: 32px
-			height: 32px
-	&.has-fav-count
-		.info.has-icons
-			padding-right: 68px
+			width: 28px
+			height: 28px
 	&.grid-very-short
 		position: relative
 	&:hover
-		.info
-			border: 1px solid var(--track-color)
-			border-left: none
-			.title
-				color: var(--pretalx-clr-primary)
+		border-color: var(--track-color)
+		.info .title
+			color: var(--pretalx-clr-primary)
 	&:focus-visible
 		expandClampedSessionText()
 	@media (hover: hover) and (pointer: fine)
@@ -869,81 +840,46 @@ expandClampedSessionText()
 @media (max-width: 900px)
 	.c-linear-schedule-session, .break
 		min-width: 0
-		margin-right: 4px
 
-.density-compact .c-linear-schedule-session,
-.density-compact .break
-	min-height: 64px
-	margin: 4px 4px
+.density-compact .c-linear-schedule-session
+	min-height: 56px
+	margin: 3px 0
 	font-size: 12px
+	.session-card-body
+		padding: 4px 8px 5px 8px
+		gap: 2px
 	.time-box
-		width: 56px
-		padding: 6px 4px 4px 4px
-		.start
-			.date
-				padding: 3px 4px
-				margin-bottom: 4px
-				border-radius: 5px
-				.weekday
-					font-size: 9px
-				.day-month
-					font-size: 10px
-			.time
-				font-size: 12px
-			.ampm
-				font-size: 9px
-			.duration
-				font-size: 10px
+		.time-range
+			font-size: 11px
+		.duration-chip
+			font-size: 9px
+			padding: 1px 4px
 	.info
-		padding: 4px
-		padding-right: 4px
-		&.has-icons
-			padding-right: 36px
 		.title
 			font-size: 13px
 		.speakers
-			font-size: 12px
+			font-size: 11px
 		.bottom-info
 			font-size: 11px
-	&.has-fav-count .info.has-icons
-		padding-right: 60px
 
-.density-comfortable .c-linear-schedule-session,
-.density-comfortable .break
-	min-height: 120px
-	margin: 12px 8px
-	font-size: 16px
+.density-comfortable .c-linear-schedule-session
+	min-height: 100px
+	margin: 8px 0
+	font-size: 15px
+	.session-card-body
+		padding: 9px 12px 10px 12px
+		gap: 5px
 	.time-box
-		width: 72px
-		padding: 14px 6px 8px 6px
-		.start
-			font-size: 16px
-			margin-bottom: 10px
-			.date
-				padding: 5px 8px
-				margin-bottom: 6px
-				border-radius: 8px
-				.weekday
-					font-size: 11px
-				.day-month
-					font-size: 12px
-			.time
-				font-size: 16px
-			.duration
-				font-size: 13px
-			.ampm
-				font-size: 12px
+		.time-range
+			font-size: 13px
+		.duration-chip
+			font-size: 11px
+			padding: 2px 7px
 	.info
-		padding: 12px
-		padding-right: 12px
-		&.has-icons
-			padding-right: 52px
 		.title
-			font-size: 18px
+			font-size: 16px
 		.speakers
-			font-size: 15px
-		.bottom-info
 			font-size: 14px
-	&.has-fav-count .info.has-icons
-		padding-right: 76px
+		.bottom-info
+			font-size: 13px
 </style>
