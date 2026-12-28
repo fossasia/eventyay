@@ -23,7 +23,6 @@
 						span.dot
 				.timeline(:class="getSliceClasses(slice)", :style="getTimelineStyle(slice)")
 			.now(v-if="nowSlice", ref="now", :style="nowLineStyle")
-			.now-arrow-wrap(v-if="nowSlice", :style="nowLineStyle")
 				.now-arrow
 					svg(viewBox="0 0 10 10", :title="nowHoverTime")
 						path(d="M 0 0 L 10 5 L 0 10 z")
@@ -1063,7 +1062,7 @@ export default {
 			pointer-events: none
 			z-index: 1
 	.now
-		z-index: 5
+		z-index: 22
 		position: relative
 		pointer-events: none
 		&::before
@@ -1075,10 +1074,6 @@ export default {
 			top: calc(var(--offset) * 100%)
 			left: 0
 			width: 100%
-	.now-arrow-wrap
-		z-index: 22
-		position: relative
-		pointer-events: none
 		.now-arrow
 			position: sticky
 			left: 2px
