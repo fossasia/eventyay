@@ -645,7 +645,8 @@ export default {
 				const date = slice.date
 				return date.format('ddd') + '\n' + date.format('D MMM')
 			}
-			return slice.date.clone().tz(this.timezone).format('h:mm A')
+			const zoned = slice.date.clone().tz(this.timezone)
+			return this.hasAmPm ? zoned.format('h:mm A') : zoned.format('HH:mm')
 		},
 		changeDay (day) {
 			this._initialAutoScrollActive = false
@@ -897,7 +898,7 @@ export default {
 	flex: auto
 	background-color: $clr-grey-50
 	--room-col-min: 248px
-	--time-rail-width: 72px
+	--time-rail-width: 78px
 	&.is-shift-mode
 		--room-col-min: 420px
 	.sticky-header
@@ -1056,7 +1057,7 @@ export default {
 			pointer-events: none
 			z-index: 1
 	.now
-		z-index: 22
+		z-index: 5
 		position: relative
 		pointer-events: none
 		&::before
@@ -1130,7 +1131,7 @@ export default {
 
 @media (max-width: 1024px)
 	.c-grid-schedule
-		--time-rail-width: 64px
+		--time-rail-width: 68px
 		--room-col-min: 248px
 		.grid-viewport .grid
 			.c-linear-schedule-session, .c-grid-schedule-break
@@ -1144,9 +1145,9 @@ export default {
 
 @media (max-width: 600px)
 	.c-grid-schedule
-		--time-rail-width: 56px
+		--time-rail-width: 60px
 		--room-col-min: 248px
 		.timeslice
-			padding: 6px 2px 0 2px
-			font-size: 10px
+			padding: 6px 3px 0 3px
+			font-size: 10.5px
 </style>

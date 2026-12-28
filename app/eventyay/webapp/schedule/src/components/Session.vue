@@ -196,10 +196,10 @@ export default {
 			}
 			if (start.ampm && end.ampm) {
 				return start.ampm === end.ampm
-					? `${start.time}–${end.time} ${end.ampm}`
-					: `${start.time} ${start.ampm}–${end.time} ${end.ampm}`
+					? `${start.time} – ${end.time} ${end.ampm}`
+					: `${start.time} ${start.ampm} – ${end.time} ${end.ampm}`
 			}
-			return `${start.time}–${end.time}`
+			return `${start.time} – ${end.time}`
 		},
 		isSchedulePending () {
 			return isTalkSchedulePending(this.session)
