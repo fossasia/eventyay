@@ -18,6 +18,7 @@ from eventyay.base.i18n import LazyI18nString
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
 from eventyay.base.services.mail import mail, SendMailException as MailTransportError
 from eventyay.common.exceptions import SendMailException
+from eventyay.plugins.sendmail.checkin_filter import position_matches_checkin_filter
 
 
 logger = logging.getLogger(__name__)
@@ -437,6 +438,9 @@ class EmailQueue(models.Model):
             return
 
         recipients_mode = filters.recipients or "orders"
+        checkin_enabled = bool(filters.has_filter_checkins)
+        not_checked_in = bool(filters.not_checked_in)
+        checkin_list_ids = filters.checkin_lists or []
         with scope(event=self.event):
             orders = list(
                 Order.objects.filter(
@@ -460,6 +464,13 @@ class EmailQueue(models.Model):
                 if pos.canceled:
                     continue
                 if individual_positions is not None and pos.pk not in individual_positions:
+                    continue
+                if recipients_mode != "individual" and not position_matches_checkin_filter(
+                    pos,
+                    enabled=checkin_enabled,
+                    not_checked_in=not_checked_in,
+                    list_ids=checkin_list_ids,
+                ):
                     continue
                 pos_email = (pos.attendee_email or "").strip().lower()
                 if pos_email:

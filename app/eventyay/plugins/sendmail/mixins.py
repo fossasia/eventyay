@@ -9,8 +9,8 @@ from django.utils.translation import gettext_lazy as _
 from eventyay.base.models import CachedFile, Order, OrderPosition, Team
 from eventyay.base.models.event import SubEvent
 
+from eventyay.plugins.sendmail.checkin_filter import position_matches_checkin_filter
 from .models import ComposingFor, EmailQueue, EmailQueueFilter
-
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ def calculate_attendee_recipient_count(event, qmf):
         elif ql:
             opq = opq.filter(ql[0])
         else:
-            opq = opq.none()
+            opq = opq.filter(checkins__isnull=False)
 
     if qmf.subevent:
         opq = opq.filter(subevent_id=qmf.subevent)
@@ -90,12 +90,22 @@ def calculate_attendee_recipient_count(event, qmf):
     orders = orders.annotate(match_pos=Exists(opq)).filter(match_pos=True).distinct()
 
     recipients_mode = qmf.recipients or "orders"
+    checkin_enabled = bool(qmf.has_filter_checkins)
+    not_checked_in = bool(qmf.not_checked_in)
+    checkin_list_ids = qmf.checkin_lists or []
     unique_emails = set()
-    for order in orders.prefetch_related('all_positions__product'):
+    for order in orders.prefetch_related('all_positions__product', 'all_positions__checkins'):
         order_fallback_needed = False
         attendee_found = False
         for pos in order.all_positions.all():
             if pos.canceled:
+                continue
+            if not position_matches_checkin_filter(
+                pos,
+                enabled=checkin_enabled,
+                not_checked_in=not_checked_in,
+                list_ids=checkin_list_ids,
+            ):
                 continue
             if pos.attendee_email:
                 attendee_found = True

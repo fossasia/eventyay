@@ -39,6 +39,7 @@ from eventyay.control.forms import CachedFileField, SplitDateTimeField
 from eventyay.control.forms.widgets import Select2, Select2Multiple
 from eventyay.helpers.timezone import attach_timezone_to_naive_clock_time, get_browser_timezone
 from eventyay.orga.forms.mails import TalkSplitDateTimePickerWidget
+from eventyay.plugins.sendmail.checkin_filter import position_matches_checkin_filter
 from eventyay.plugins.sendmail.models import (
     ComposingFor,
     EmailQueue,
@@ -587,7 +588,7 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
             elif ql:
                 opq = opq.filter(ql[0])
             else:
-                opq = opq.none()
+                opq = opq.filter(checkins__isnull=False)
 
         if cleaned.get('subevent'):
             opq = opq.filter(subevent=cleaned.get('subevent'))
@@ -612,10 +613,19 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
         if not self.cleaned_data.get('recipients'):
             return []
         with scope(event=self.event):
-            orders = list(self.resolve_orders().prefetch_related('all_positions__product'))
-        recipients_mode = self.cleaned_data.get('recipients') or 'orders'
+            orders = list(
+                self.resolve_orders().prefetch_related(
+                    'all_positions__product',
+                    'all_positions__checkins',
+                )
+            )
+        cleaned = self.cleaned_data
+        checkin_enabled = bool(cleaned.get('has_filter_checkins'))
+        not_checked_in = bool(cleaned.get('not_checked_in'))
+        checkin_list_ids = [i.pk for i in (cleaned.get('checkin_lists') or [])]
+        recipients_mode = cleaned.get('recipients') or 'orders'
         individual_positions = (
-            {pos.pk for pos in self.cleaned_data.get('individual_attendees', [])}
+            {pos.pk for pos in cleaned.get('individual_attendees', [])}
             if recipients_mode == 'individual'
             else None
         )
@@ -626,6 +636,13 @@ class MailForm(ScheduledAtValidationMixin, forms.Form):
                 if pos.canceled:
                     continue
                 if individual_positions is not None and pos.pk not in individual_positions:
+                    continue
+                if recipients_mode != 'individual' and not position_matches_checkin_filter(
+                    pos,
+                    enabled=checkin_enabled,
+                    not_checked_in=not_checked_in,
+                    list_ids=checkin_list_ids,
+                ):
                     continue
                 attendee_email = (pos.attendee_email or '').strip().lower()
                 if attendee_email:
