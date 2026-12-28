@@ -315,7 +315,7 @@ sessionTextExpand()
 			text-align: center
 			.time-range
 				font-size: 12px
-				font-weight: 700
+				font-weight: 600
 				white-space: nowrap
 				font-variant-numeric: tabular-nums
 				color: $clr-primary-text-light
@@ -372,7 +372,7 @@ sessionTextExpand()
 		flex: 1 1 auto
 		.time-range
 			font-size: 12px
-			font-weight: 700
+			font-weight: 600
 			line-height: 1.2
 			letter-spacing: -0.01em
 			white-space: nowrap

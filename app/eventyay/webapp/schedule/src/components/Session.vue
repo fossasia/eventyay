@@ -552,7 +552,7 @@ expandClampedSessionText()
 			flex-shrink: 0
 		.time-range
 			font-size: 12px
-			font-weight: 700
+			font-weight: 600
 			line-height: 1.2
 			letter-spacing: -0.01em
 			white-space: nowrap
