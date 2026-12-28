@@ -498,7 +498,7 @@ $(function () {
         ));
     }
     var cancel_fee_slider = $('#cancel-fee-slider').slider({
-    }).on('slide', function () {
+    }).on('slide change', function () {
         cancel_fee_slider_update();
     }).data('slider');
     if (cancel_fee_slider) {

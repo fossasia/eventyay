@@ -1238,7 +1238,7 @@ class OrderCancel(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, T
         ctx['can_auto_refund'] = sum(proposals.values()) == refund_amount
         ctx['proposals'] = [p.payment_provider.payment_presale_render(payment=p) for p in proposals]
         if self.request.event.settings.cancel_allow_user_paid_adjust_fees_step:
-            steps = [fee]
+            steps = []
             s = fee
             while s < prs:
                 steps.append(s)
@@ -1281,7 +1281,10 @@ class OrderCancelDo(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin,
                     messages.error(request, _('You chose an invalid cancellation fee.'))
                     return redirect(self.get_order_url())
             if custom_fee is not None and fee <= custom_fee <= self.order.payment_refund_sum:
-                if self.request.event.settings.cancel_allow_user_paid_adjust_fees_step:
+                if (
+                    self.request.event.settings.cancel_allow_user_paid_adjust_fees_step
+                    and custom_fee != self.order.payment_refund_sum
+                ):
                     if (
                         custom_fee - fee
                     ) % self.request.event.settings.cancel_allow_user_paid_adjust_fees_step != Decimal('0.00'):
