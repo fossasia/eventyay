@@ -1006,10 +1006,10 @@ export default {
 		&.datebreak
 			font-weight: 700
 			border-top: none
-			border-bottom: none
+			border-bottom: 1px solid $clr-dividers-light
 			white-space: pre
 			padding-top: 8px
-			padding-bottom: 4px
+			padding-bottom: 6px
 			font-size: 12px
 			line-height: 1.25
 			overflow: hidden

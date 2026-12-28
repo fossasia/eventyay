@@ -13,6 +13,7 @@ a.c-linear-schedule-session(:class="{faved, 'has-date': showDate, 'short-session
 				template(v-else)
 					span.date-chip(v-if="showDate") {{ weekdayLabel }} {{ dayMonthLabel }}
 					span.time-range {{ timeRangeLabel }}
+					span.duration-sep(v-if="sessionDurationMinutes", aria-hidden="true") ·
 					span.duration-chip(v-if="sessionDurationMinutes") {{ getPrettyDuration(session.start, session.end) }}
 			.session-top-actions(v-if="hasFavCount || showFavButton")
 				span.fav-count(v-if="hasFavCount", :aria-label="favCountLabel") {{ favCountLabel }}
@@ -558,16 +559,17 @@ expandClampedSessionText()
 			white-space: nowrap
 			font-variant-numeric: tabular-nums
 			color: var(--pretalx-clr-text, rgb(13 15 16))
+		.duration-sep
+			color: $clr-secondary-text-light
+			font-size: 12px
+			line-height: 1.2
+			flex-shrink: 0
 		.duration-chip
 			display: inline-flex
 			align-items: center
-			padding: 1px 6px
-			border-radius: 4px
-			border: border-separator()
-			background-color: $clr-grey-50
 			color: $clr-secondary-text-light
-			font-size: 10px
-			font-weight: 600
+			font-size: 11px
+			font-weight: 400
 			line-height: 1.2
 			white-space: nowrap
 			flex-shrink: 0
@@ -852,8 +854,8 @@ expandClampedSessionText()
 		.time-range
 			font-size: 11px
 		.duration-chip
-			font-size: 9px
-			padding: 1px 4px
+			font-size: 10px
+			padding: 0
 	.info
 		.title
 			font-size: 13px
@@ -873,8 +875,8 @@ expandClampedSessionText()
 		.time-range
 			font-size: 13px
 		.duration-chip
-			font-size: 11px
-			padding: 2px 7px
+			font-size: 12px
+			padding: 0
 	.info
 		.title
 			font-size: 16px

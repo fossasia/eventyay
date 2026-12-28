@@ -5,6 +5,7 @@
 			span.time-range(v-if="timeRangeLabel") {{ timeRangeLabel }}
 			span.separator(v-if="timeRangeLabel", aria-hidden="true") ·
 			span.title {{ getLocalizedString(session.title) }}
+			span.duration-sep(v-if="durationPretty", aria-hidden="true") ·
 			span.duration-chip(v-if="durationPretty") {{ durationPretty }}
 		button.unschedule-btn.no-print(v-if="showUnschedule", type="button", @pointerdown.stop, @pointerup.stop, @click.stop="onUnschedule", :aria-label="$t('Remove from schedule')", :title="$t('Remove from schedule')")
 			i.fa.fa-times(aria-hidden="true")
@@ -13,6 +14,7 @@
 			.session-top-row
 				.time-box
 					span.time-range(v-if="timeRangeLabel") {{ timeRangeLabel }}
+					span.duration-sep(v-if="durationPretty", aria-hidden="true") ·
 					span.duration-chip(v-if="durationPretty") {{ durationPretty }}
 				.session-top-actions.no-print(v-if="warnings?.length || showUnschedule")
 					.warning(v-if="warnings?.length", tabindex="0", :aria-label="warningTooltipText(warnings)")
@@ -325,16 +327,14 @@ sessionTextExpand()
 				font-size: 13px
 				font-weight: 500
 				color: $clr-secondary-text-light
+			.duration-sep
+				color: $clr-secondary-text-light
 			.duration-chip
 				display: inline-flex
 				align-items: center
-				padding: 1px 6px
-				border-radius: 4px
-				border: 1px solid $clr-dividers-light
-				background-color: $clr-grey-50
 				color: $clr-secondary-text-light
-				font-size: 10px
-				font-weight: 600
+				font-size: 11px
+				font-weight: 400
 				line-height: 1.2
 				white-space: nowrap
 	&.istalk
@@ -378,16 +378,17 @@ sessionTextExpand()
 			white-space: nowrap
 			font-variant-numeric: tabular-nums
 			color: $clr-primary-text-light
+		.duration-sep
+			color: $clr-secondary-text-light
+			font-size: 12px
+			line-height: 1.2
+			flex-shrink: 0
 		.duration-chip
 			display: inline-flex
 			align-items: center
-			padding: 1px 6px
-			border-radius: 4px
-			border: 1px solid $clr-dividers-light
-			background-color: $clr-grey-50
 			color: $clr-secondary-text-light
-			font-size: 10px
-			font-weight: 600
+			font-size: 11px
+			font-weight: 400
 			line-height: 1.2
 			white-space: nowrap
 			flex-shrink: 0

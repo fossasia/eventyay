@@ -4,6 +4,7 @@
 		span.time-range {{ timeRangeLabel }}
 		span.separator(aria-hidden="true") ·
 		span.title {{ getLocalizedString(session.title) }}
+		span.duration-sep(v-if="durationLabel", aria-hidden="true") ·
 		span.duration-chip(v-if="durationLabel") {{ durationLabel }}
 </template>
 <script>
@@ -88,16 +89,14 @@ export default {
 			font-size: 13px
 			font-weight: 500
 			color: $clr-secondary-text-light
+		.duration-sep
+			color: $clr-secondary-text-light
 		.duration-chip
 			display: inline-flex
 			align-items: center
-			padding: 1px 6px
-			border-radius: 4px
-			border: border-separator()
-			background-color: $clr-grey-50
 			color: $clr-secondary-text-light
-			font-size: 10px
-			font-weight: 600
+			font-size: 11px
+			font-weight: 400
 			line-height: 1.2
 			white-space: nowrap
 </style>
