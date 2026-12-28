@@ -30,10 +30,9 @@
 						i.fa.fa-times(aria-hidden="true")
 			.info
 				.title(:class="{'title-clamped': isShortSession}") {{ getLocalizedString(session.title) }}
-				.meta-row(v-if="sessionType || isPending || isUnconfirmed")
+				.meta-row(v-if="sessionType || isPending")
 					.session-type(v-if="sessionType", :title="sessionType") {{ sessionType }}
 					span.status-pill.pending-pill(v-if="isPending", :title="$t('Pending proposal state')") {{ $t('Pending') }}
-					span.status-pill.unconfirmed-pill(v-else-if="isUnconfirmed") {{ $t('Unconfirmed') }}
 				.speakers(v-if="hasSpeakersWithNames", :class="{'speakers-clamped': isShortSession}") {{ speakerNames }}
 				.bottom-info(v-if="session.track || session.do_not_record")
 					.track(v-if="session.track", :title="getLocalizedString(session.track.name)") {{ getLocalizedString(session.track.name) }}
@@ -163,10 +162,6 @@ const style = computed(() => {
 })
 
 const isPending = computed(() => !isBreak.value && props.session.state === 'pending')
-const isUnconfirmed = computed(() => {
-  if (isBreak.value || isPending.value) return false
-  return props.session.state !== 'confirmed'
-})
 
 const formatMomentTime = (time?: Moment): { time: string; ampm?: string } | undefined => {
   if (!time) return undefined
