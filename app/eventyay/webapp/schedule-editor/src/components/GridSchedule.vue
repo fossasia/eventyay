@@ -19,9 +19,10 @@
 				:isDragClone="true",
 				:overrideStart="hoverSlice ? hoverSlice.time : null"
 			)
-		template(v-for="session of visibleSessions", :key="session.id")
+		transition-group(name="session-card")
 			session(
-				v-if="hasValidPosition(session)"
+				v-for="session of validVisibleSessions",
+				:key="session.id",
 				:session="session",
 				:warnings="warningsFor(session)",
 				:isDragged="draggedSession && (session.id === draggedSession.id)",
@@ -531,6 +532,10 @@ watch([visibleRooms, visibleTimeslices, gridStyle], () => {
 
 const visibleSessions = computed(() => {
   return props.sessions.filter(session => !hiddenRooms.value.includes(session.room))
+})
+
+const validVisibleSessions = computed(() => {
+  return visibleSessions.value.filter(hasValidPosition)
 })
 
 const visibleAvailabilities = computed(() => {
@@ -1162,6 +1167,19 @@ onUnmounted(() => {
 			transition: padding 0.2s ease, font-size 0.2s ease
 			&.short-session
 				align-self: start
+		.session-card-enter-active,
+		.session-card-leave-active
+			transition: opacity 0.18s ease, transform 0.18s ease
+		.session-card-leave-active
+			pointer-events: none
+		.session-card-enter-from,
+		.session-card-leave-to
+			opacity: 0
+			transform: scale(0.95)
+		@media (prefers-reduced-motion: reduce)
+			.session-card-enter-active,
+			.session-card-leave-active
+				transition: none
 	&.fine-steps
 		.timeslice
 			padding: 4px 4px 0 4px
