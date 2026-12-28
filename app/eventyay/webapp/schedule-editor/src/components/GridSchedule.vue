@@ -1169,13 +1169,14 @@ onUnmounted(() => {
 				align-self: start
 		.session-card-enter-active,
 		.session-card-leave-active
-			transition: opacity 0.18s ease, transform 0.18s ease
+			transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)
+			will-change: opacity, transform
 		.session-card-leave-active
 			pointer-events: none
 		.session-card-enter-from,
 		.session-card-leave-to
 			opacity: 0
-			transform: scale(0.95)
+			transform: scale(0.97)
 		@media (prefers-reduced-motion: reduce)
 			.session-card-enter-active,
 			.session-card-leave-active

@@ -2321,18 +2321,21 @@ onUnmounted(() => {
 		overflow-x: hidden
 		scrollbar-width: thin
 		scrollbar-color: #cbd5e1 transparent
+		.sidebar-session-move,
 		.sidebar-session-enter-active,
 		.sidebar-session-leave-active
-			transition: opacity 0.2s ease, transform 0.2s ease
+			transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)
+			will-change: opacity, transform
 		.sidebar-session-leave-active
 			pointer-events: none
 		.sidebar-session-enter-from
 			opacity: 0
-			transform: translateY(-6px) scale(0.97)
+			transform: translateY(-8px) scale(0.97)
 		.sidebar-session-leave-to
 			opacity: 0
-			transform: scale(0.95)
+			transform: scale(0.97)
 		@media (prefers-reduced-motion: reduce)
+			.sidebar-session-move,
 			.sidebar-session-enter-active,
 			.sidebar-session-leave-active
 				transition: none
