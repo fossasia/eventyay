@@ -1,4 +1,5 @@
 import json
+from urllib.parse import unquote
 
 import pytest
 from django.test import Client, RequestFactory
@@ -141,7 +142,7 @@ def test_account_privacy_page_saves_record_and_updates_cookie(user):
     assert record.categories['analytics'] is True
     assert record.categories['marketing'] is False
 
-    cookie = json.loads(post_resp.cookies['eventyay_consent'].value)
+    cookie = json.loads(unquote(post_resp.cookies['eventyay_consent'].value))
     assert cookie['ga'] is True
 
 

@@ -1,5 +1,5 @@
 import json
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from django import forms
 from django.contrib import messages
@@ -20,6 +20,8 @@ from eventyay.base.models.privacy import (
 )
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.templatetags.privacy_consent import public_http_url
+
+from .common import AccountMenuMixIn
 
 
 def _sanitize_source_page(raw_value):
@@ -121,7 +123,7 @@ class ConsentPreferencesAPIView(LoginRequiredMixin, View):
         return JsonResponse({'record': record.serialize_public()}, status=201)
 
 
-class PrivacySettingsAccountView(LoginRequiredMixin, FormView):
+class PrivacySettingsAccountView(AccountMenuMixIn, LoginRequiredMixin, FormView):
     """Dedicated Account Settings → Privacy & Cookies page for logged-in users."""
 
     template_name = 'eventyay_common/account/privacy-settings.html'
@@ -196,7 +198,7 @@ class PrivacySettingsAccountView(LoginRequiredMixin, FormView):
         response = super().form_valid(form)
         response.set_cookie(
             'eventyay_consent',
-            build_klaro_cookie_value(normalized, settings),
+            quote(build_klaro_cookie_value(normalized, settings), safe=''),
             max_age=60 * 60 * 24 * 365,
             samesite='Lax',
             httponly=False,
