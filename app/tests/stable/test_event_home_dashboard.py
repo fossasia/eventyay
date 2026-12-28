@@ -35,7 +35,7 @@ def kpis(response):
     return {str(metric['label']): metric['value'] for metric in response.context['home_dashboard']['kpis']}
 
 
-@override_settings(SITE_URL='https://testserver')
+@override_settings(SITE_URL='https://testserver', COMPRESS_ENABLED=False, COMPRESS_OFFLINE=False)
 def test_home_uses_shared_dashboard_sections_and_navigation(organizer_client, event):
     response = organizer_client.get(home_url(event))
     assert response.status_code == 200
