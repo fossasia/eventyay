@@ -52,6 +52,7 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         categories=None,
         submission=None,
         allow_empty=False,
+        show_hidden_initial=False,
         default_renderer=None,
         **kwargs,
     ):
@@ -82,6 +83,12 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
                 hide_optional=self.event.review_settings['score_mandatory'],
             )
         self.fields['text'].widget.attrs['rows'] = 2
+        if show_hidden_initial:
+            # Post back the values the page was loaded with, so changed_data only
+            # lists what the reviewer changed on that page, even if the review was
+            # saved somewhere else in the meantime.
+            for field in self.fields.values():
+                field.show_hidden_initial = True
 
     def build_score_field(self, category, read_only=False, initial=None, hide_optional=False):
         choices = [(None, _('No score'))] if (not category.required or self.allow_empty) else []
@@ -139,12 +146,20 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         return cleaned_data
 
     def save(self, *args, **kwargs):
+        # Only write the fields that changed in this form. Everything else keeps
+        # its stored value, which may be newer than the one the page showed.
         self.instance.submission = self.submission
         self.instance.user = self.user
+        if self.instance.pk and 'text' not in self.changed_data:
+            self.instance.text = self.initial.get('text')
         instance = super().save(*args, **kwargs)
         current_scores = []
         for category in self.categories:
-            score_id = self.cleaned_data.get(f'score_{category.id}')
+            field_name = f'score_{category.id}'
+            if field_name in self.changed_data:
+                score_id = self.cleaned_data.get(field_name)
+            else:
+                score_id = self.scores.get(category)
             if score_id:
                 current_scores.append(score_id)
         instance.scores.set(current_scores)

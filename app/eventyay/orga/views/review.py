@@ -450,6 +450,7 @@ class BulkReview(EventPermissionRequired, TemplateView):
                 submission=submission,
                 read_only=False,
                 allow_empty=True,
+                show_hidden_initial=True,
                 instance=own_reviews.get(submission.pk),
                 prefix=f'{submission.code}',
                 categories=(categories[submission.track_id] if submission.track_id else []) + categories[None],
@@ -480,7 +481,9 @@ class BulkReview(EventPermissionRequired, TemplateView):
             if form.has_changed():
                 form.save()
         messages.success(self.request, phrases.base.saved)
-        return super().get(request, *args, **kwargs)
+        # Reload the page so it shows the stored reviews, including changes made
+        # elsewhere that this save kept.
+        return redirect(request.get_full_path())
 
 
 class ReviewViewMixin:
