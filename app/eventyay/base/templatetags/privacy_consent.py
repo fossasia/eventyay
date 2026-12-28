@@ -103,15 +103,23 @@ def build_klaro_translations(lang):
     }
 
 
+def _active_provider(settings):
+    """Return the active consent provider slug, defaulting to ``disabled``."""
+    return settings.get('privacy_consent_provider') or ConsentProvider.DISABLED
+
+
 def _legal_links_from_settings(settings):
-    """Return validated supplemental legal links rendered by consent.js."""
+    """Return validated legal links rendered by consent.js."""
     links = []
+    privacy_url = public_http_url(settings.get('privacy_policy_url'))
+    if privacy_url:
+        links.append({'url': privacy_url, 'label': gettext('Privacy Policy'), 'inModal': False})
     cookie_policy_url = public_http_url(settings.get('privacy_cookie_policy_url'))
     if cookie_policy_url:
-        links.append({'url': cookie_policy_url, 'label': gettext('Cookie Policy')})
+        links.append({'url': cookie_policy_url, 'label': gettext('Cookie Policy'), 'inModal': True})
     terms_url = public_http_url(settings.get('privacy_terms_url'))
     if terms_url:
-        links.append({'url': terms_url, 'label': gettext('Terms of Service')})
+        links.append({'url': terms_url, 'label': gettext('Terms of Service'), 'inModal': True})
     return links
 
 
@@ -124,7 +132,7 @@ def build_consent_config():
     """
     gs = GlobalSettingsObject()
     settings = gs.settings
-    provider = settings.get('privacy_consent_provider') or ConsentProvider.DISABLED
+    provider = _active_provider(settings)
 
     if provider != ConsentProvider.KLARO:
         return None
@@ -179,8 +187,7 @@ def consent_config():
 @register.simple_tag
 def consent_provider():
     """Return the active consent provider key."""
-    gs = GlobalSettingsObject()
-    return gs.settings.get('privacy_consent_provider') or ConsentProvider.DISABLED
+    return _active_provider(GlobalSettingsObject().settings)
 
 
 @register.simple_tag
@@ -207,10 +214,10 @@ def terms_url():
 @register.simple_tag
 def external_cmp_script():
     """Return the external CMP script URL when External CMP mode is active."""
-    gs = GlobalSettingsObject()
-    if (gs.settings.get('privacy_consent_provider') or '') != ConsentProvider.EXTERNAL:
+    settings = GlobalSettingsObject().settings
+    if _active_provider(settings) != ConsentProvider.EXTERNAL:
         return ''
-    return public_http_url(gs.settings.get('privacy_cmp_script_url'))
+    return public_http_url(settings.get('privacy_cmp_script_url'))
 
 
 @register.inclusion_tag('eventyay/privacy/embed_placeholder.html')

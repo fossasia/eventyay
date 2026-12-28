@@ -38,15 +38,19 @@ if (configElement && klaro) {
             if (!parsed || !entry?.label) {
                 return null;
             }
-            return { href: parsed.href, label: String(entry.label) };
+            return {
+                href: parsed.href,
+                label: String(entry.label),
+                inModal: entry.inModal !== false,
+            };
         })
         .filter(Boolean);
 
     if (legalLinks.length) {
-        const buildLegalLinksBar = () => {
+        const buildLegalLinksBar = (items) => {
             const container = document.createElement('p');
             container.className = 'eventyay-cookie-policy eventyay-legal-links';
-            legalLinks.forEach((item) => {
+            items.forEach((item) => {
                 const link = document.createElement('a');
                 link.href = item.href;
                 link.textContent = item.label;
@@ -55,16 +59,20 @@ if (configElement && klaro) {
             return container;
         };
 
+        const modalLinks = legalLinks.filter((item) => item.inModal);
+
         const ensureLegalLinks = () => {
             const noticeText = document.getElementById('id-cookie-notice');
             if (noticeText && !noticeText.parentElement.querySelector('.eventyay-cookie-policy')) {
-                noticeText.after(buildLegalLinksBar());
+                noticeText.after(buildLegalLinksBar(legalLinks));
             }
-            document.querySelectorAll('.cm-header').forEach((header) => {
-                if (!header.querySelector('.eventyay-cookie-policy')) {
-                    header.appendChild(buildLegalLinksBar());
-                }
-            });
+            if (modalLinks.length) {
+                document.querySelectorAll('.cm-header').forEach((header) => {
+                    if (!header.querySelector('.eventyay-cookie-policy')) {
+                        header.appendChild(buildLegalLinksBar(modalLinks));
+                    }
+                });
+            }
         };
 
         const klaroRoot = document.getElementById(config.elementID) || document.body;

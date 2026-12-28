@@ -35,7 +35,10 @@
     left: 1rem;
     right: 1rem;
     bottom: 1rem;
-    top: auto;
+    top: auto !important;
+    height: auto !important;
+    max-height: calc(100vh - 1.5rem);
+    overflow-y: auto;
     max-width: 960px;
     width: auto;
     margin: 0 auto;
@@ -48,9 +51,10 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.75rem 1.25rem;
     margin: 0;
     padding: 0;
+    height: auto !important;
 }
 
 #klaro .klaro .cookie-notice .cn-body p {
@@ -61,23 +65,24 @@
     flex: 1 1 320px;
 }
 
-#klaro .klaro .cookie-notice .cn-body a,
-#klaro .klaro .cookie-modal a {
+#klaro .klaro .cookie-notice .cn-body a:not(.cn-learn-more),
+#klaro .klaro .cookie-modal a:not(.cm-btn) {
     color: var(--ev-consent-primary);
     text-decoration: underline;
     text-underline-offset: 2px;
 }
 
-#klaro .klaro .cookie-notice .cn-body a:hover,
-#klaro .klaro .cookie-modal a:hover {
+#klaro .klaro .cookie-notice .cn-body a:not(.cn-learn-more):hover,
+#klaro .klaro .cookie-modal a:not(.cm-btn):hover {
     color: var(--ev-consent-primary-hover);
 }
 
 #klaro .klaro .eventyay-legal-links {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.75rem 1rem;
-    margin: 0.5rem 0 0;
+    flex: 1 0 100%;
+    gap: 0.5rem 1rem;
+    margin: 0.25rem 0 0;
     font-size: 0.875rem;
 }
 
@@ -87,17 +92,21 @@
     align-items: center;
     gap: 0.5rem;
     margin: 0;
+    flex: 0 0 auto;
 }
 
 #klaro .klaro .cn-ok .cn-buttons {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 0.5rem;
     margin: 0;
 }
 
 /* Equal-weight, accessible buttons */
-#klaro .klaro .cm-btn {
+#klaro .klaro .cm-btn,
+#klaro .klaro .cn-learn-more,
+#klaro .klaro .cm-btn-lern-more {
     appearance: none;
     display: inline-flex;
     align-items: center;
@@ -113,18 +122,23 @@
     font-weight: 600;
     line-height: 1.25;
     cursor: pointer;
-    text-decoration: none;
+    text-decoration: none !important;
+    white-space: nowrap;
     transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-#klaro .klaro .cm-btn:hover {
+#klaro .klaro .cm-btn:hover,
+#klaro .klaro .cn-learn-more:hover,
+#klaro .klaro .cm-btn-lern-more:hover {
     background-color: var(--ev-consent-surface);
     border-color: var(--ev-consent-muted);
     color: var(--ev-consent-text);
+    text-decoration: none !important;
 }
 
 #klaro .klaro .cm-btn:focus-visible,
 #klaro .klaro .cm-link:focus-visible,
+#klaro .klaro .cn-learn-more:focus-visible,
 #klaro .klaro .hide:focus-visible {
     outline: none;
     box-shadow: var(--ev-consent-focus);
@@ -161,31 +175,6 @@
     border-color: var(--ev-consent-muted);
 }
 
-#klaro .klaro .cn-learn-more,
-#klaro .klaro .cm-btn-lern-more {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 2.375rem;
-    padding: 0.5rem 1rem;
-    margin: 0;
-    border-radius: var(--ev-consent-radius);
-    border: 1px solid var(--ev-consent-border);
-    background-color: var(--ev-consent-bg);
-    color: var(--ev-consent-text);
-    font-size: 0.875rem;
-    font-weight: 600;
-    text-decoration: none;
-    cursor: pointer;
-}
-
-#klaro .klaro .cn-learn-more:hover,
-#klaro .klaro .cm-btn-lern-more:hover {
-    background-color: var(--ev-consent-surface);
-    border-color: var(--ev-consent-muted);
-    color: var(--ev-consent-text);
-}
-
 /* Centered preference modal */
 #klaro .klaro .cookie-modal {
     background-color: rgba(13, 15, 16, 0.55);
@@ -207,7 +196,7 @@
 }
 
 #klaro .klaro .cookie-modal .cm-header {
-    padding: 1.25rem 1.5rem 1rem;
+    padding: 1.25rem 3rem 1rem 1.5rem;
     border-bottom: 1px solid var(--ev-consent-border);
     background-color: var(--ev-consent-bg);
 }
@@ -241,8 +230,11 @@
     font-size: 0.875rem;
 }
 
-#klaro .klaro .cookie-modal .cm-list-input:checked + .cm-list-label .slider {
-    background-color: var(--ev-consent-primary);
+/* Override Klaro's default green toggles with Eventyay primary color */
+#klaro .klaro .cookie-modal .cm-list-input:checked + .cm-list-label .slider,
+#klaro .klaro .cookie-modal .cm-list-input.half-checked:checked + .cm-list-label .slider,
+#klaro .klaro .cookie-modal .cm-purpose.cm-toggle-all .cm-list-input:checked + .cm-list-label .slider {
+    background-color: var(--ev-consent-primary) !important;
 }
 
 #klaro .klaro .cookie-modal .cm-required .cm-list-label .slider {
@@ -271,6 +263,31 @@
     color: var(--ev-consent-muted);
     top: 1rem;
     right: 1rem;
+    padding: 0.25rem;
+    border-radius: var(--ev-consent-radius);
+}
+
+#klaro .klaro .cookie-modal .cm-modal .hide:hover {
+    color: var(--ev-consent-text);
+    background-color: var(--ev-consent-surface);
+}
+
+#klaro .klaro .cookie-modal .cm-modal .hide svg,
+#klaro .klaro .cookie-modal .cm-modal .hide svg line {
+    stroke: currentColor !important;
+}
+
+/* Shared privacy footer links alignment */
+.eventyay-privacy-footer {
+    padding: 0.75rem 1rem;
+    text-align: center;
+}
+
+.eventyay-privacy-footer .core-footer-links-container {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem 1rem;
 }
 
 /* Contextual embed placeholder */
@@ -315,18 +332,28 @@
         left: 0.5rem;
         right: 0.5rem;
         bottom: 0.5rem;
+        top: auto !important;
+        height: auto !important;
         padding: 1rem;
     }
 
     #klaro .klaro .cookie-notice:not(.cookie-modal-notice) .cn-body {
         flex-direction: column;
         align-items: stretch;
+        justify-content: flex-start;
+        height: auto !important;
+        gap: 0.75rem;
+    }
+
+    #klaro .klaro .cookie-notice .cn-body p {
+        flex: 0 0 auto;
     }
 
     #klaro .klaro .cn-ok,
     #klaro .klaro .cn-ok .cn-buttons {
         width: 100%;
         flex-direction: column;
+        align-items: stretch;
     }
 
     #klaro .klaro .cn-ok .cm-btn,
