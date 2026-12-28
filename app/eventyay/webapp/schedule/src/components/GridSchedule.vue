@@ -1006,7 +1006,7 @@ export default {
 		&.datebreak
 			font-weight: 700
 			border-top: none
-			border-bottom: 1px solid $clr-dividers-light
+			border-bottom: none
 			white-space: pre
 			padding-top: 8px
 			padding-bottom: 6px
@@ -1043,11 +1043,15 @@ export default {
 		left: 0
 		width: 100%
 		&.datebreak
-			height: 2px
-			background-color: $clr-grey-500
+			height: 100%
+			background-color: transparent
+			border-top: 2px solid $clr-grey-500
+			border-bottom: 1px solid $clr-dividers-light
+			box-sizing: border-box
 			z-index: 21
 			top: 0
 			left: 0
+			pointer-events: none
 		&.gap
 			height: 100%
 			top: 0
