@@ -82,7 +82,7 @@ export default {
 			align-items: center
 			height: 20px
 			font-size: 12px
-			font-weight: 500
+			font-weight: 550
 			line-height: 1
 			white-space: nowrap
 			font-variant-numeric: tabular-nums

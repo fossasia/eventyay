@@ -559,7 +559,7 @@ expandClampedSessionText()
 			align-items: center
 			height: 20px
 			font-size: 12px
-			font-weight: 500
+			font-weight: 550
 			line-height: 1
 			letter-spacing: -0.01em
 			white-space: nowrap
