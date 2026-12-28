@@ -1668,6 +1668,9 @@ class Event(
             if clone_review_settings:
                 from eventyay.base.models import ReviewPhase, ReviewScoreCategory, ReviewScore
 
+                self.review_settings = copy.deepcopy(other.review_settings)
+                self.save(update_fields=['review_settings'])
+
                 with scope(event=self):
                     self.review_phases.all().delete()
                 with scope(event=other):
@@ -1696,6 +1699,41 @@ class Event(
                             score.category = sc
                             score.save()
         
+        if clone_email_settings:
+            with scope(event=self):
+                existing_templates = {
+                    template.role: template
+                    for template in self.mail_templates.all()
+                    if template.role
+                }
+            with scope(event=other):
+                source_templates = list(
+                    other.mail_templates.filter(is_auto_created=False)
+                )
+            for template in source_templates:
+                with scope(event=self):
+                    existing = (
+                        existing_templates.get(template.role)
+                        if template.role
+                        else None
+                    )
+                    if existing:
+                        for field in (
+                            'internal_name',
+                            'subject',
+                            'text',
+                            'reply_to',
+                            'bcc',
+                        ):
+                            setattr(existing, field, getattr(template, field))
+                        existing.save()
+                        existing.log_action('eventyay.object.cloned')
+                    else:
+                        template.pk = None
+                        template.event = self
+                        template.save()
+                        template.log_action('eventyay.object.cloned')
+
         event_copy_data.send(
             sender=self,
             other=other,
