@@ -79,14 +79,14 @@ export function getPrettyDuration (start, end) {
 	const hourLabel = translate('h')
 	let minutes = end.diff(start, 'minutes')
 	if (minutes <= 60) {
-		return `${minutes}${minLabel}`
+		return `${minutes} ${minLabel}`
 	}
 	const hours = Math.floor(minutes / 60)
 	minutes = minutes % 60
 	if (minutes) {
-		return `${hours}${hourLabel}${minutes}${minLabel}`
+		return `${hours} ${hourLabel} ${minutes} ${minLabel}`
 	}
-	return `${hours}${hourLabel}`
+	return `${hours} ${hourLabel}`
 }
 
 export function getSessionTime(session, timezone, locale, hasAmPm) {

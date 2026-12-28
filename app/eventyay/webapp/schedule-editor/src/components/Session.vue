@@ -5,7 +5,6 @@
 			span.time-range(v-if="timeRangeLabel") {{ timeRangeLabel }}
 			span.separator(v-if="timeRangeLabel", aria-hidden="true") ·
 			span.title {{ getLocalizedString(session.title) }}
-			span.duration-sep(v-if="durationPretty", aria-hidden="true") ·
 			span.duration-chip(v-if="durationPretty") {{ durationPretty }}
 		button.unschedule-btn.no-print(v-if="showUnschedule", type="button", @pointerdown.stop, @pointerup.stop, @click.stop="onUnschedule", :aria-label="$t('Remove from schedule')", :title="$t('Remove from schedule')")
 			i.fa.fa-times(aria-hidden="true")
@@ -14,7 +13,6 @@
 			.session-top-row
 				.time-box
 					span.time-range(v-if="timeRangeLabel") {{ timeRangeLabel }}
-					span.duration-sep(v-if="durationPretty", aria-hidden="true") ·
 					span.duration-chip(v-if="durationPretty") {{ durationPretty }}
 				.session-top-actions.no-print(v-if="warnings?.length || showUnschedule")
 					.warning(v-if="warnings?.length", tabindex="0", :aria-label="warningTooltipText(warnings)")
@@ -225,14 +223,14 @@ const durationPretty = computed<string | undefined>(() => {
   const hourLabel = translate('h')
 
   if (minutes <= 60) {
-    return `${minutes}${minLabel}`
+    return `${minutes} ${minLabel}`
   }
   const hours = Math.floor(minutes / 60)
   const leftoverMinutes = minutes % 60
   if (leftoverMinutes) {
-    return `${hours}${hourLabel}${leftoverMinutes}${minLabel}`
+    return `${hours} ${hourLabel} ${leftoverMinutes} ${minLabel}`
   }
-  return `${hours}${hourLabel}`
+  return `${hours} ${hourLabel}`
 })
 
 function onPointerDown(event: PointerEvent): void {
@@ -327,14 +325,15 @@ sessionTextExpand()
 				font-size: 13px
 				font-weight: 500
 				color: $clr-secondary-text-light
-			.duration-sep
-				color: $clr-secondary-text-light
 			.duration-chip
 				display: inline-flex
 				align-items: center
+				padding: 2px 7px
+				border-radius: 999px
+				background-color: $clr-grey-100
 				color: $clr-secondary-text-light
-				font-size: 11px
-				font-weight: 400
+				font-size: 10px
+				font-weight: 500
 				line-height: 1.2
 				white-space: nowrap
 	&.istalk
@@ -378,17 +377,15 @@ sessionTextExpand()
 			white-space: nowrap
 			font-variant-numeric: tabular-nums
 			color: $clr-primary-text-light
-		.duration-sep
-			color: $clr-secondary-text-light
-			font-size: 12px
-			line-height: 1.2
-			flex-shrink: 0
 		.duration-chip
 			display: inline-flex
 			align-items: center
+			padding: 2px 7px
+			border-radius: 999px
+			background-color: $clr-grey-100
 			color: $clr-secondary-text-light
-			font-size: 11px
-			font-weight: 400
+			font-size: 10px
+			font-weight: 500
 			line-height: 1.2
 			white-space: nowrap
 			flex-shrink: 0
