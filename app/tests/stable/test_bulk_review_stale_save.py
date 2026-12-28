@@ -286,6 +286,34 @@ def test_bulk_save_leaves_proposals_that_were_not_on_the_page_alone(authenticate
         assert list(review.scores.all()) == [high]
 
 
+@pytest.mark.parametrize('shown_values', [None, 'not json', '{"FIRST": "not a dict"}'])
+def test_bulk_save_without_usable_shown_values_saves_nothing(authenticated_client, review_setup, user, shown_values):
+    event, overall, _, (first, second) = review_setup
+    url = bulk_url(event)
+    data = page_form_data(authenticated_client.get(url))
+    with scope(event=event):
+        low, high = low_and_high(overall)
+        review = Review.objects.create(submission=first, user=user, text='Reviewed in another tab')
+        review.scores.add(high)
+        review.save()
+    # For example a page that was loaded before this field existed.
+    if shown_values is None:
+        data.pop('shown_values', None)
+    else:
+        data['shown_values'] = shown_values
+    data[f'SECOND-score_{overall.id}'] = str(low.id)
+
+    response = authenticated_client.post(url, data)
+
+    assert response.status_code == 302
+    assert response.url == url
+    with scope(event=event):
+        review.refresh_from_db()
+        assert review.text == 'Reviewed in another tab'
+        assert list(review.scores.all()) == [high]
+        assert not Review.objects.filter(submission=second, user=user).exists()
+
+
 def test_bulk_page_adds_a_single_small_field_to_the_post(authenticated_client, review_setup, user):
     event, _, _, proposals = review_setup
     with scope(event=event):

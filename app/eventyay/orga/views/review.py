@@ -463,21 +463,22 @@ class BulkReview(EventPermissionRequired, TemplateView):
 
     @cached_property
     def posted_shown_values(self):
-        """What the page showed for each proposal, as posted back with the form."""
+        """What the page showed for each proposal, as posted back with the form.
+
+        ``None`` if the page did not send it or sent something unusable.
+        """
         if self.request.method != 'POST':
             return None
         with suppress(ValueError):
             values = json.loads(self.request.POST.get('shown_values', ''))
-            if isinstance(values, dict):
+            if isinstance(values, dict) and all(isinstance(value, dict) for value in values.values()):
                 return values
         return None
 
     def shown_values_for(self, submission):
         if self.posted_shown_values is None:
             return None
-        values = self.posted_shown_values.get(submission.code)
-        # A proposal that was not on the page cannot have been changed there.
-        return values if isinstance(values, dict) else {}
+        return self.posted_shown_values.get(submission.code, {})
 
     @context
     @cached_property
@@ -503,11 +504,19 @@ class BulkReview(EventPermissionRequired, TemplateView):
 
     @transaction.atomic
     def post(self, request, *args, **kwargs):
+        if self.posted_shown_values is None:
+            # Without what the page showed, untouched fields cannot be told apart
+            # from changes, so saving could overwrite reviews saved elsewhere.
+            messages.error(
+                request, _('This page was out of date, so your changes were not saved. Please enter them again.')
+            )
+            return redirect(request.get_full_path())
         if not all(form.is_valid() for form in self.forms.values()):
             messages.error(self.request, phrases.base.error_saving_changes)
             return super().get(request, *args, **kwargs)
-        for form in self.forms.values():
-            if form.has_changed():
+        for code, form in self.forms.items():
+            # A proposal that was not on the page cannot have been changed there.
+            if code in self.posted_shown_values and form.has_changed():
                 form.save_changes()
         messages.success(self.request, phrases.base.saved)
         # Reload the page so it shows the stored reviews, including changes made
