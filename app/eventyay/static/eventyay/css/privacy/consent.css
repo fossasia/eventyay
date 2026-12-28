@@ -26,7 +26,7 @@
     color: var(--ev-consent-text);
 }
 
-#klaro .klaro .cookie-notice {
+#klaro .klaro .cookie-notice:not(.cookie-modal-notice), #klaro .klaro .cookie-notice {
     background-color: var(--ev-consent-bg);
     color: var(--ev-consent-text);
     border: 1px solid var(--ev-consent-border);
@@ -35,8 +35,8 @@
     left: 1rem;
     right: 1rem;
     bottom: 1rem;
-    top: auto !important;
-    height: auto !important;
+    top: auto;
+    height: auto;
     max-height: calc(100vh - 1.5rem);
     overflow-y: auto;
     max-width: 960px;
@@ -54,7 +54,7 @@
     gap: 0.75rem 1.25rem;
     margin: 0;
     padding: 0;
-    height: auto !important;
+    height: auto;
 }
 
 #klaro .klaro .cookie-notice .cn-body p {
@@ -122,7 +122,7 @@
     font-weight: 600;
     line-height: 1.25;
     cursor: pointer;
-    text-decoration: none !important;
+    text-decoration: none;
     white-space: nowrap;
     transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
@@ -133,7 +133,7 @@
     background-color: var(--ev-consent-surface);
     border-color: var(--ev-consent-muted);
     color: var(--ev-consent-text);
-    text-decoration: none !important;
+    text-decoration: none;
 }
 
 #klaro .klaro .cm-btn:focus-visible,
@@ -234,7 +234,7 @@
 #klaro .klaro .cookie-modal .cm-list-input:checked + .cm-list-label .slider,
 #klaro .klaro .cookie-modal .cm-list-input.half-checked:checked + .cm-list-label .slider,
 #klaro .klaro .cookie-modal .cm-purpose.cm-toggle-all .cm-list-input:checked + .cm-list-label .slider {
-    background-color: var(--ev-consent-primary) !important;
+    background-color: var(--ev-consent-primary);
 }
 
 #klaro .klaro .cookie-modal .cm-required .cm-list-label .slider {
@@ -274,7 +274,7 @@
 
 #klaro .klaro .cookie-modal .cm-modal .hide svg,
 #klaro .klaro .cookie-modal .cm-modal .hide svg line {
-    stroke: currentColor !important;
+    stroke: currentColor;
 }
 
 /* Shared privacy footer links alignment */
@@ -328,12 +328,12 @@
 
 /* Mobile responsiveness */
 @media (max-width: 640px) {
-    #klaro .klaro .cookie-notice {
+    #klaro .klaro .cookie-notice:not(.cookie-modal-notice), #klaro .klaro .cookie-notice {
         left: 0.5rem;
         right: 0.5rem;
         bottom: 0.5rem;
-        top: auto !important;
-        height: auto !important;
+        top: auto;
+        height: auto;
         padding: 1rem;
     }
 
@@ -341,7 +341,7 @@
         flex-direction: column;
         align-items: stretch;
         justify-content: flex-start;
-        height: auto !important;
+        height: auto;
         gap: 0.75rem;
     }
 
