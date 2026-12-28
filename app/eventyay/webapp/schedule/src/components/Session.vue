@@ -511,6 +511,7 @@ expandClampedSessionText()
 		gap: 6px
 		flex-wrap: nowrap
 		min-width: 0
+		min-height: 22px
 	.time-box
 		display: flex
 		align-items: center
@@ -540,20 +541,26 @@ expandClampedSessionText()
 		.date-chip
 			display: inline-flex
 			align-items: center
-			padding: 1px 6px
+			height: 20px
+			box-sizing: border-box
+			padding: 0 6px
 			border-radius: 4px
 			background-color: $clr-grey-100
 			color: $clr-secondary-text-light
 			font-size: 10px
 			font-weight: 600
+			line-height: 1
 			text-transform: uppercase
 			letter-spacing: 0.03em
 			white-space: nowrap
 			flex-shrink: 0
 		.time-range
+			display: inline-flex
+			align-items: center
+			height: 20px
 			font-size: 12px
 			font-weight: 500
-			line-height: 1.2
+			line-height: 1
 			letter-spacing: -0.01em
 			white-space: nowrap
 			font-variant-numeric: tabular-nums
@@ -561,13 +568,16 @@ expandClampedSessionText()
 		.duration-chip
 			display: inline-flex
 			align-items: center
-			padding: 2px 7px
+			justify-content: center
+			height: 20px
+			box-sizing: border-box
+			padding: 0 7px
 			border-radius: 999px
 			background-color: $clr-grey-100
 			color: $clr-secondary-text-light
 			font-size: 10px
 			font-weight: 500
-			line-height: 1.2
+			line-height: 1
 			white-space: nowrap
 			flex-shrink: 0
 	.session-top-actions
@@ -797,9 +807,10 @@ expandClampedSessionText()
 		display: inline-flex
 		align-items: center
 		justify-content: center
-		min-width: 20px
-		height: 18px
-		padding: 0 6px
+		min-width: 22px
+		height: 20px
+		box-sizing: border-box
+		padding: 0 7px
 		border-radius: 999px
 		font-size: 10px
 		font-weight: 700
@@ -813,12 +824,16 @@ expandClampedSessionText()
 		pointer-events: none
 	.session-icons
 		display: inline-flex
+		align-items: center
 		.btn-fav-container
 			display: inline-flex
+			align-items: center
+			justify-content: center
 			icon-button-style(style: clear)
 			padding: 2px
 			width: 28px
 			height: 28px
+			margin: -4px -4px -4px 0
 	&.grid-very-short
 		position: relative
 	&:hover
@@ -852,7 +867,8 @@ expandClampedSessionText()
 			font-size: 11px
 		.duration-chip
 			font-size: 9px
-			padding: 1px 6px
+			height: 18px
+			padding: 0 6px
 	.info
 		.title
 			font-size: 13px
@@ -873,7 +889,8 @@ expandClampedSessionText()
 			font-size: 13px
 		.duration-chip
 			font-size: 11px
-			padding: 2px 8px
+			height: 22px
+			padding: 0 8px
 	.info
 		.title
 			font-size: 16px

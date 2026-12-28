@@ -1224,7 +1224,8 @@ onUnmounted(() => {
 					font-size: 11px
 				.duration-chip
 					font-size: 9px
-					padding: 1px 6px
+					height: 18px
+					padding: 0 6px
 			.info
 				.title
 					font-size: 13px
@@ -1257,7 +1258,8 @@ onUnmounted(() => {
 					font-size: 13px
 				.duration-chip
 					font-size: 11px
-					padding: 2px 8px
+					height: 22px
+					padding: 0 8px
 			.info
 				.title
 					font-size: 16px

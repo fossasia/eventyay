@@ -370,9 +370,12 @@ sessionTextExpand()
 		min-width: 0
 		flex: 1 1 auto
 		.time-range
+			display: inline-flex
+			align-items: center
+			height: 20px
 			font-size: 12px
 			font-weight: 500
-			line-height: 1.2
+			line-height: 1
 			letter-spacing: -0.01em
 			white-space: nowrap
 			font-variant-numeric: tabular-nums
@@ -380,13 +383,16 @@ sessionTextExpand()
 		.duration-chip
 			display: inline-flex
 			align-items: center
-			padding: 2px 7px
+			justify-content: center
+			height: 20px
+			box-sizing: border-box
+			padding: 0 7px
 			border-radius: 999px
 			background-color: $clr-grey-100
 			color: $clr-secondary-text-light
 			font-size: 10px
 			font-weight: 500
-			line-height: 1.2
+			line-height: 1
 			white-space: nowrap
 			flex-shrink: 0
 	.session-top-actions
