@@ -127,19 +127,22 @@ def test_invite_link_redirects_to_its_room(client, invite):
     assert response.status_code == 302
     assert response['Location'] == room_url(invite)
 
+    # Invite links are issued without a trailing slash, and open the room in one redirect.
     response = client.get(f'/{INVITE_TOKEN}')
-    assert response.status_code == 301
-    assert response['Location'] == f'/{INVITE_TOKEN}/'
+    assert response.status_code == 302
+    assert response['Location'] == room_url(invite)
 
 
 @pytest.mark.django_db
 def test_unknown_and_expired_invite_links_are_not_found(client, invite):
     assert client.get('/Zz9yXw/').status_code == 404
+    assert client.get('/Zz9yXw').status_code == 404
 
     invite.expires = now() - timedelta(minutes=1)
     with scope(event=invite.event):
         invite.save()
     assert client.get(f'/{INVITE_TOKEN}/').status_code == 404
+    assert client.get(f'/{INVITE_TOKEN}').status_code == 404
 
 
 @pytest.mark.django_db
@@ -157,6 +160,9 @@ def test_live_invite_links_take_precedence_over_organizer_pages(client, invite):
     response = client.get(f'/{INVITE_TOKEN}/')
     assert response.status_code == 302
     assert response['Location'] == f'/{INVITE_TOKEN.lower()}/'
+    response = client.get(f'/{INVITE_TOKEN}')
+    assert response.status_code == 301
+    assert response['Location'] == f'/{INVITE_TOKEN}/'
 
 
 @pytest.mark.django_db
@@ -164,6 +170,9 @@ def test_token_shaped_organizer_page_is_reachable_without_an_invite(client):
     Organizer.objects.create(name='Token-shaped', slug='meetup')
 
     assert client.get('/meetup/').status_code == 200
+    response = client.get('/meetup')
+    assert response.status_code == 301
+    assert response['Location'] == '/meetup/'
 
 
 @pytest.mark.django_db
@@ -172,6 +181,8 @@ async def test_invite_shaped_paths_work_under_asgi():
     # Under ASGI, URL resolution runs inside the event loop, where a database query
     # raises SynchronousOnlyOperation.
     response = await AsyncClient().get('/Zz9yXw/')
+    assert response.status_code == 404
+    response = await AsyncClient().get('/Zz9yXw')
     assert response.status_code == 404
 
 

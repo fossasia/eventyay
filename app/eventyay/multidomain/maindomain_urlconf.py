@@ -24,7 +24,7 @@ from eventyay.presale.views.startpage import (
 )
 
 from eventyay.control.views.pages import SystemPageView
-from .views import VideoAssetView, VideoSPAView
+from .views import AnonymousInviteRedirectView, VideoAssetView, VideoSPAView
 from eventyay.plugins.ticketoutputpdf import urls as ticketoutputpdf_urls
 
 
@@ -168,6 +168,18 @@ unified_event_patterns = [
     ),
 ]
 
+# Anonymous room invite links are issued as /<token>, without a trailing slash. /<token>/ is an
+# organizer page, and EventPermissionMiddleware checks it for a live invite first.
+# The token uses characters: abcdefghijklmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ123456789
+# (excludes visually confusing characters: l, o, I, O, 0)
+anonymous_invite_patterns = [
+    re_path(
+        r'^(?P<token>[a-km-np-zA-HJ-NP-Z1-9]{6})$',
+        AnonymousInviteRedirectView.as_view(),
+        name='anonymous.invite.redirect',
+    ),
+]
+
 urlpatterns = (
     common_patterns
     + storage_patterns
@@ -176,6 +188,8 @@ urlpatterns = (
     + video_attendee_patterns
     # The plugins patterns must be before presale_patterns_main
     # to avoid misdetection of plugin prefixes and organizer/event slugs.
+    # Anonymous invite links without a trailing slash (before presale to avoid slug conflict)
+    + anonymous_invite_patterns
     + plugin_patterns
     + presale_patterns_main
     + unified_event_patterns

@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 ANONYMOUS_INVITE_TOKEN = re.compile(r'[a-km-np-zA-HJ-NP-Z1-9]{6}')
 
 
-def _anonymous_invite_redirect(token):
+def anonymous_invite_redirect(token):
     """Redirect a live anonymous room invite link to the standalone anonymous view of its room."""
     invite = (
         AnonymousInvite.objects.select_related('event__organizer')
@@ -152,7 +152,7 @@ class EventPermissionMiddleware:
             # The lookup needs the database, which URL resolution must not use: under ASGI it runs
             # inside the event loop.
             if url.view_name == 'presale:organizer.index' and ANONYMOUS_INVITE_TOKEN.fullmatch(organizer_slug):
-                invite_redirect = _anonymous_invite_redirect(organizer_slug)
+                invite_redirect = anonymous_invite_redirect(organizer_slug)
                 if invite_redirect is not None:
                     return invite_redirect
             request.organizer = get_object_or_404(Organizer, slug__iexact=organizer_slug)

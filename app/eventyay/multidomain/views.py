@@ -25,8 +25,9 @@ from i18nfield.strings import LazyI18nString
 
 from eventyay.agenda.views.utils import build_public_schedule_exporters, escape_json_for_script
 from eventyay.base.templatetags.eventsignal import profile_dropdown_plugin_links
+from eventyay.common.middleware.event import anonymous_invite_redirect
 from eventyay.common.templatetags.event_tags import short_user_label
-from eventyay.base.models import Event
+from eventyay.base.models import Event, Organizer
 from eventyay.base.services.announcement import is_announcements_enabled
 from eventyay.base.services.event import get_event_timezone_name
 from eventyay.base.services.video_theme import build_video_theme_for_event, public_video_header_context
@@ -430,6 +431,24 @@ class VideoAssetView(View):
             return gzip_if_accepted(request, resp)
         logger.warning('Video asset not found: %s', path)
         raise Http404()
+
+
+class AnonymousInviteRedirectView(View):
+    """
+    Open an anonymous room invite link as it is issued, without a trailing slash (e.g. /eGHhXr).
+
+    A live invite redirects to /{organizer}/{event}/video/standalone/{room_id}/anonymous#invite={token}.
+    Otherwise the path belongs to the organizer with that short form, if there is one: redirect to its
+    page, as APPEND_SLASH does for every other organizer.
+    """
+
+    def get(self, request, token, *args, **kwargs):
+        invite_redirect = anonymous_invite_redirect(token)
+        if invite_redirect is not None:
+            return invite_redirect
+        if Organizer.objects.filter(slug__iexact=token).exists():
+            return redirect(request.get_full_path(force_append_slash=True), permanent=True)
+        raise Http404('Invalid or expired anonymous room link')
 
 
 class VideoAdminRedirectView(View):
