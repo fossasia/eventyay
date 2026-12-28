@@ -8,6 +8,7 @@ the user, administration, and developer guides.
    :maxdepth: 2
 
    ../api/fundamentals
+   Talk API principles <talk-fundamentals>
    ../api/auth
    ../api/oauth
    ../api/deviceauth

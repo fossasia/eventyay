@@ -1,9 +1,11 @@
 """Tests for speaker avatar download during CSV import."""
 import datetime as dt
+from io import BytesIO
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django_scopes import scopes_disabled
+from PIL import Image
 
 from eventyay.base.models import Event, SpeakerProfile, User
 from eventyay.base.services.talkimport import (
@@ -65,6 +67,12 @@ def test_normalize_avatar_url(input_url, expected):
 # --- Helpers ---
 
 
+def photo_bytes(fmt='PNG'):
+    buffer = BytesIO()
+    Image.new('RGB', (900, 600), 'blue').save(buffer, fmt)
+    return buffer.getvalue()
+
+
 def _make_mock_response(data: bytes) -> MagicMock:
     """Return a MagicMock that looks like a non-redirect streaming response."""
     resp = MagicMock()
@@ -94,7 +102,7 @@ def _imported(event, email):
 def test_set_external_avatar_url_downloads_image(_event):
     """When the URL is reachable, the image becomes this event's speaker photo."""
     profile = _new_profile(_event, 'download@test.com', 'Download Test')
-    mock_response = _make_mock_response(b'\x89PNG\r\n\x1a\n' + b'\x00' * 100)
+    mock_response = _make_mock_response(photo_bytes())
 
     with patch('eventyay.base.services.talkimport.requests.get', return_value=mock_response) as mock_get:
         fields = _set_external_avatar_url(profile, 'https://example.com/avatars/test.png')
@@ -105,9 +113,9 @@ def test_set_external_avatar_url_downloads_image(_event):
         allow_redirects=False,
         stream=True,
     )
-    assert fields == ['photo']
+    assert fields == ['photo', 'photo_thumbnail', 'photo_thumbnail_tiny']
     assert profile.photo.name.startswith('speaker_photos/')
-    assert profile.photo.name.endswith('.png')
+    assert profile.photo.name.endswith('.webp')
     assert not profile.user.avatar
 
 
@@ -157,15 +165,15 @@ def test_set_external_avatar_url_invalid_url_returns_empty(input_url):
 
 @pytest.mark.django_db
 def test_set_external_avatar_url_handles_unknown_extension(_event):
-    """URLs without a recognisable image extension default to .jpg."""
+    """URLs without an image extension are decoded and saved as WebP."""
     profile = _new_profile(_event, 'noext@test.com', 'No Extension')
-    mock_response = _make_mock_response(b'\xff\xd8\xff' + b'\x00' * 100)
+    mock_response = _make_mock_response(photo_bytes('JPEG'))
 
     with patch('eventyay.base.services.talkimport.requests.get', return_value=mock_response):
         fields = _set_external_avatar_url(profile, 'https://example.com/api/avatar?id=123')
 
-    assert fields == ['photo']
-    assert profile.photo.name.endswith('.jpg')
+    assert fields == ['photo', 'photo_thumbnail', 'photo_thumbnail_tiny']
+    assert profile.photo.name.endswith('.webp')
 
 
 # --- Integration tests for import_speaker_records with avatar ---
@@ -174,8 +182,7 @@ def test_set_external_avatar_url_handles_unknown_extension(_event):
 @pytest.mark.django_db
 def test_import_speaker_records_downloads_avatar(_event):
     """Full integration: import_speaker_records downloads avatar when avatar_url is provided."""
-    fake_png = b'\x89PNG\r\n\x1a\n' + b'\x00' * 100
-    mock_response = _make_mock_response(fake_png)
+    mock_response = _make_mock_response(photo_bytes())
 
     with scopes_disabled():
         acting_user = User.objects.create_user(

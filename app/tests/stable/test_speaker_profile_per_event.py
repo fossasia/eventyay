@@ -19,9 +19,9 @@ from eventyay.base.models import Event, SpeakerProfile
 migration = importlib.import_module('eventyay.base.migrations.0106_speakerprofile_display_name_photo')
 
 
-def _png_bytes():
+def _png_bytes(color='red', size=(800, 640)):
     buffer = io.BytesIO()
-    Image.new('RGB', (8, 8), color='red').save(buffer, format='PNG')
+    Image.new('RGB', size, color=color).save(buffer, format='PNG')
     return buffer.getvalue()
 
 
@@ -261,20 +261,17 @@ def test_rolled_back_creation_leaves_no_photo_file(speaker, event, media_root, d
 def test_photo_copy_uses_the_account_photo_from_creation_time(
     speaker, event, django_capture_on_commit_callbacks
 ):
-    original = speaker.avatar.read()
-    speaker.avatar.close()
     with scopes_disabled(), django_capture_on_commit_callbacks(execute=False) as callbacks:
         profile = SpeakerProfile.objects.create(user=speaker, event=event)
-        new_photo = io.BytesIO()
-        Image.new('RGB', (8, 8), color='blue').save(new_photo, format='PNG')
-        speaker.avatar.save('replacement.png', ContentFile(new_photo.getvalue()), save=True)
+        speaker.avatar.save('replacement.png', ContentFile(_png_bytes(color='blue')), save=True)
     copies = [cb for cb in callbacks if getattr(cb, '__name__', None) == 'copy_initial_photo']
     assert len(copies) == 1
     copies[0]()
 
     profile.refresh_from_db()
-    with profile.photo.open('rb') as fh:
-        assert fh.read() == original
+    with profile.photo.open('rb') as fh, Image.open(fh) as image:
+        red, green, blue = image.convert('RGB').getpixel((0, 0))
+    assert red > 200 and blue < 50
 
 
 @pytest.mark.django_db
@@ -293,3 +290,31 @@ def test_photo_copy_is_deleted_when_saving_its_name_fails(
 
     assert not profile.photo
     assert not list((media_root / 'speaker_photos').rglob('*.*'))
+
+
+@pytest.mark.django_db
+def test_undersized_account_photo_is_not_copied(create_profile, user, event):
+    user.avatar.save('tiny.png', ContentFile(_png_bytes(size=(120, 120))), save=True)
+    account_photo = user.avatar.name
+    with scopes_disabled():
+        profile = create_profile(user=user, event=event)
+
+    assert profile.pk
+    assert not profile.photo
+    user.refresh_from_db()
+    assert user.avatar.name == account_photo
+    assert default_storage.exists(account_photo)
+
+
+@pytest.mark.django_db
+def test_rectangular_account_photo_is_copied_as_processed_square(create_profile, speaker, event):
+    with scopes_disabled():
+        profile = create_profile(user=speaker, event=event)
+
+    assert profile.photo.name.endswith('.webp')
+    with profile.photo.open('rb') as fh, Image.open(fh) as image:
+        assert image.format == 'WEBP'
+        assert image.size == (640, 640)
+        assert not image.info.get('exif')
+    with speaker.avatar.open('rb') as fh, Image.open(fh) as image:
+        assert image.size == (800, 640)

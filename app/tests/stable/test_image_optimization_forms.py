@@ -93,7 +93,7 @@ def test_speaker_profile_form_clean_avatar_with_new_upload(user, event, settings
     with scope(event=event):
         profile, _ = SpeakerProfile.objects.get_or_create(user=user, event=event)
         
-        upload = _create_test_image()
+        upload = _create_test_image(width=600, height=600)
         form = SpeakerProfileForm(
             user=user,
             event=event,
@@ -111,7 +111,7 @@ def test_speaker_profile_form_clean_avatar_with_new_upload(user, event, settings
 
 
 @pytest.mark.django_db
-def test_speaker_profile_form_clean_avatar_with_svg_upload(user, event):
+def test_speaker_profile_form_rejects_svg_upload(user, event):
     with scope(event=event):
         profile, _ = SpeakerProfile.objects.get_or_create(user=user, event=event)
         form = SpeakerProfileForm(
@@ -124,7 +124,7 @@ def test_speaker_profile_form_clean_avatar_with_svg_upload(user, event):
 
         form.is_valid()
 
-        assert form.cleaned_data['avatar'].content_type == 'image/svg+xml'
+        assert 'JPG, PNG or WebP' in str(form.errors['avatar'])
 
 @pytest.mark.django_db
 def test_speaker_profile_form_clean_avatar_without_new_upload(user, event):
@@ -187,7 +187,7 @@ def test_speaker_profile_form_clean_avatar_with_truncated_jpeg(user, event):
 
         assert form.is_valid() is False
         assert 'avatar' in form.errors
-        assert 'Failed to process image' in str(form.errors['avatar'])
+        assert 'could not be processed' in str(form.errors['avatar'])
 
 
 @pytest.mark.django_db
