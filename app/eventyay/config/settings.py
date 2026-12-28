@@ -260,6 +260,9 @@ conf = BaseSettings()
 
 # --- Now, provide values to Django's settings. ---
 
+# Shown to admins on the System information page.
+LOADED_FILES = tuple(str(p) for p in discover_toml_files())
+
 # Note: DEBUG doesn't mean "development".
 # Sometimes we need "debug" in production for troubleshooting,
 # but please use with caution (it can reveal sensitive data like passwords, API keys).
