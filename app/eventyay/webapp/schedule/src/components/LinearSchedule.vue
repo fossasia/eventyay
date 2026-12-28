@@ -412,30 +412,32 @@ export default {
 				font-weight: 600
 		.break
 			z-index: 10
-			margin: 8px 0
-			margin-right: 8px
-			padding: 8px
-			border-radius: 4px
-			background-color: $clr-grey-200
+			margin: 4px 0
+			padding: 8px 10px
+			border-radius: 6px
+			border: border-separator()
+			border-left: 4px solid $clr-grey-500
+			background-color: $clr-white
 			display: flex
 			justify-content: center
 			align-items: center
 			.title
-				font-size: 20px
+				font-size: 14px
 				font-weight: 500
 				color: $clr-secondary-text-light
 
 @media (max-width: 600px)
 	.c-linear-schedule
 		.bucket
+			padding-top: 6px
 			.bucket-label
 				font-size: 13px
-				padding-left: 0
+				padding-left: 2px
 			.break
-				margin: 6px 0
-				margin-right: 4px
+				margin: 4px 0
+				padding: 6px 10px
 				.title
-					font-size: 16px
+					font-size: 13px
 
 .c-linear-schedule.density-compact
 	.bucket

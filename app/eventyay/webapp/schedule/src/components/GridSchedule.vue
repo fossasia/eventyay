@@ -896,7 +896,8 @@ export default {
 .c-grid-schedule
 	flex: auto
 	background-color: $clr-grey-50
-	--room-col-min: 320px
+	--room-col-min: 248px
+	--time-rail-width: 72px
 	&.is-shift-mode
 		--room-col-min: 420px
 	.sticky-header
@@ -911,17 +912,17 @@ export default {
 		overflow: hidden
 		.rooms-inner
 			display: grid
-			grid-template-columns: 78px repeat(var(--total-rooms), minmax(var(--room-col-min), 1fr)) auto
-			min-width: max(min-content, calc(78px + (var(--total-rooms) * var(--room-col-min)) + 60px))
+			grid-template-columns: var(--time-rail-width) repeat(var(--total-rooms), minmax(var(--room-col-min), 1fr)) auto
+			min-width: max(min-content, calc(var(--time-rail-width) + (var(--total-rooms) * var(--room-col-min)) + 60px))
 			> .room
 				display: flex
 				justify-content: center
 				align-items: center
 				min-width: 0
 				gap: 0.4em
-				font-size: 18px
+				font-size: 16px
 				background-color: $clr-white
-				padding: 8px 4px
+				padding: 6px 4px
 				.room-name
 					min-width: 0
 					overflow: hidden
@@ -983,17 +984,18 @@ export default {
 			display: none
 		.grid
 			display: grid
-			grid-template-columns: 78px repeat(var(--total-rooms), minmax(var(--room-col-min), 1fr)) auto
+			grid-template-columns: var(--time-rail-width) repeat(var(--total-rooms), minmax(var(--room-col-min), 1fr)) auto
 			position: relative
-			min-width: max(min-content, calc(78px + (var(--total-rooms) * var(--room-col-min)) + 60px))
+			min-width: max(min-content, calc(var(--time-rail-width) + (var(--total-rooms) * var(--room-col-min)) + 60px))
 			.c-linear-schedule-session, .c-grid-schedule-break
-				margin: 6px
+				margin: 4px
 				min-width: 0
 				box-sizing: border-box
 	.timeslice
 		color: $clr-secondary-text-light
-		padding: 8px 10px 0 16px
+		padding: 6px 4px 0 4px
 		white-space: nowrap
+		font-size: 12px
 		position: sticky
 		left: 0
 		text-align: center
@@ -1081,8 +1083,9 @@ export default {
 		z-index: 30
 
 .c-grid-schedule.density-compact
+	--time-rail-width: 56px
 	.timeslice
-		padding: 4px 6px 0 10px
+		padding: 4px 4px 0 4px
 		font-size: 12px
 		&.gap
 			padding: 2px 4px 0
@@ -1098,18 +1101,15 @@ export default {
 		padding: 4px 2px
 	.grid-viewport .grid
 		.c-linear-schedule-session, .c-grid-schedule-break
-			margin: 4px 3px
+			margin: 3px
 			min-height: 48px
 			font-size: 12px
-	.grid
-		grid-template-columns: 60px repeat(var(--total-rooms), minmax(var(--room-col-min), 1fr)) auto
-	.rooms-inner
-		grid-template-columns: 60px repeat(var(--total-rooms), minmax(var(--room-col-min), 1fr)) auto
 
 .c-grid-schedule.density-comfortable
+	--time-rail-width: 72px
 	.timeslice
-		padding: 12px 14px 0 20px
-		font-size: 16px
+		padding: 12px 10px 0 10px
+		font-size: 15px
 		&.gap
 			padding: 8px 8px 0
 			.gap-dots
@@ -1120,23 +1120,33 @@ export default {
 					height: 4.5px
 					background-color: $clr-grey-700
 	.rooms-bar .rooms-inner > .room
-		font-size: 20px
-		padding: 12px 6px
+		font-size: 18px
+		padding: 10px 6px
 	.grid-viewport .grid
 		.c-linear-schedule-session, .c-grid-schedule-break
-			margin: 12px 9px
-			min-height: 120px
+			margin: 6px
+			min-height: 100px
 			font-size: 15px
-	.grid
-		grid-template-columns: 96px repeat(var(--total-rooms), minmax(var(--room-col-min), 1fr)) auto
-	.rooms-inner
-		grid-template-columns: 96px repeat(var(--total-rooms), minmax(var(--room-col-min), 1fr)) auto
 
-@media (max-width: 900px)
+@media (max-width: 1024px)
 	.c-grid-schedule
-		--room-col-min: 260px
+		--time-rail-width: 64px
+		--room-col-min: 248px
+		.grid-viewport .grid
+			.c-linear-schedule-session, .c-grid-schedule-break
+				margin: 3px
+		.rooms-bar .rooms-inner > .room
+			font-size: 14px
+			padding: 5px 4px
+		.timeslice
+			padding: 6px 4px 0 4px
+			font-size: 11px
 
 @media (max-width: 600px)
 	.c-grid-schedule
-		--room-col-min: 240px
+		--time-rail-width: 56px
+		--room-col-min: 248px
+		.timeslice
+			padding: 6px 2px 0 2px
+			font-size: 10px
 </style>

@@ -443,7 +443,7 @@ export default {
 		},
 		showGrid() {
 			if (this.computedDays && !this.computedDays.length) return false
-			return !this.linearOnly && this.scrollParentWidth > 710
+			return !this.linearOnly
 		},
 		linearScheduleGroupByDay() {
 			return !this.showGrid && this.computedDays.length > 1
@@ -796,6 +796,8 @@ export default {
 		// The toolbar sits outside this scroll container, so reset
 		// the sticky offset to cancel the +40px baked into GridSchedule.
 		--pretalx-sticky-top-offset: calc(-40px - var(--pretalx-version-warning-height, 0px))
+		@media (max-width: 710px)
+			padding: 0 4px
 	.schedule-error
 		padding: 32px
 		text-align: center
