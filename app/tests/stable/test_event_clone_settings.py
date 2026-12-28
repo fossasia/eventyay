@@ -1,7 +1,7 @@
 import pytest
 from django.test import override_settings
 from django.urls import reverse
-from django_scopes import scopes_disabled
+from django_scopes import scope
 
 from eventyay.base.models import Event, MailTemplate
 
@@ -24,7 +24,7 @@ def clone_payload(slug, **options):
     return payload
 
 def prepare_clone_source(event):
-    with scopes_disabled():
+    with scope(event=event):
         event.review_settings = {
             **event.review_settings,
             'score_mandatory': True,
@@ -48,7 +48,7 @@ def post_clone(client, event, payload):
     return client.post(url, payload)
 
 def cloned_subjects(event):
-    with scopes_disabled():
+    with scope(event=event):
         return [str(template.subject) for template in event.mail_templates.all()]
 
 @pytest.mark.django_db
@@ -72,6 +72,11 @@ def test_clone_copies_mail_templates_and_review_settings(organizer_client, event
     subjects = cloned_subjects(cloned)
     assert 'Welcome, your talk is in!' in subjects
     assert 'Hotel and travel information' in subjects
+    with scope(event=cloned):
+        accepted = cloned.mail_templates.get(
+            role='submission.state.accepted'
+        )
+    assert accepted.is_auto_created is False
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')

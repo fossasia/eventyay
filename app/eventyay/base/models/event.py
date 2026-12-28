@@ -1668,7 +1668,14 @@ class Event(
             if clone_review_settings:
                 from eventyay.base.models import ReviewPhase, ReviewScoreCategory, ReviewScore
 
-                self.review_settings = copy.deepcopy(other.review_settings)
+                source_review_settings = other.review_settings
+                if isinstance(source_review_settings, dict):
+                    self.review_settings = {
+                        **default_review_settings(),
+                        **copy.deepcopy(source_review_settings),
+                    }
+                else:
+                    self.review_settings = default_review_settings()
                 self.save(update_fields=['review_settings'])
 
                 with scope(event=self):
@@ -1699,7 +1706,7 @@ class Event(
                             score.category = sc
                             score.save()
         
-        if clone_email_settings:
+        if clone_common and clone_email_settings:
             with scope(event=self):
                 existing_templates = {
                     template.role: template
@@ -1726,6 +1733,7 @@ class Event(
                             'bcc',
                         ):
                             setattr(existing, field, getattr(template, field))
+                        existing.is_auto_created = False
                         existing.save()
                         existing.log_action('eventyay.object.cloned')
                     else:
