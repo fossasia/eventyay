@@ -1008,9 +1008,10 @@ export default {
 			border-top: none
 			border-bottom: none
 			white-space: pre
-			padding-top: 2px
+			padding-top: 8px
+			padding-bottom: 4px
 			font-size: 12px
-			line-height: 1.2
+			line-height: 1.25
 			overflow: hidden
 			max-height: 100%
 			align-content: start
