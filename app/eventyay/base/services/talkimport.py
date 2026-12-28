@@ -1642,14 +1642,20 @@ def _import_submission_row(event, settings, record, acting_user, speaker_cache=N
             internal_notes,
             _('Legacy original state: accepted'),
         )
-    # Upsert: match by code within this event first, then fall back to title.
-    # The title fallback handles cross-event imports where the CSV carries codes
-    # from a different event (those codes exist globally, so the first import
-    # silently gets new auto-generated codes; subsequent imports must still deduplicate).
+    # Upsert: match by code within this event first. Only fall back to title
+    # when the row has no usable code or its code is already allocated in another
+    # event (those codes exist globally, so the first cross-event import gets a
+    # new auto-generated code and subsequent imports must still deduplicate).
     submission = None
+    code_allocated_elsewhere = False
     if normalized_code:
         submission = Submission.objects.filter(event=event, code__iexact=normalized_code).first()
-    if submission is None:
+        if submission is None:
+            with scopes_disabled():
+                code_allocated_elsewhere = (
+                    Submission.all_objects.filter(code__iexact=normalized_code).exclude(event=event).exists()
+                )
+    if submission is None and (not normalized_code or code_allocated_elsewhere):
         submission = Submission.objects.filter(event=event, title__iexact=title).first()
     was_created = submission is None
 
