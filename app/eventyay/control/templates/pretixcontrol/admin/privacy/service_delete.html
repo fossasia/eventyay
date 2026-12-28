@@ -1,0 +1,18 @@
+{% extends "pretixcontrol/admin/privacy/base.html" %}
+{% load i18n %}
+
+{% block privacy_content %}
+    <h2>{% trans "Delete third-party service" %}</h2>
+    <p>
+        {% blocktrans trimmed with name=service.title %}
+            Are you sure you want to delete "{{ name }}" from the third-party service registry?
+        {% endblocktrans %}
+    </p>
+    <form action="" method="post">
+        {% csrf_token %}
+        <a href="{% url 'eventyay_admin:admin.global.privacy.services' %}" class="btn btn-default">
+            {% trans "Cancel" %}
+        </a>
+        <button type="submit" class="btn btn-danger">{% trans "Delete" %}</button>
+    </form>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "pretixcontrol/admin/privacy/base.html" %}
+{% load i18n %}
+
+{% block privacy_content %}
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>{% trans "Timestamp" %}</th>
+                <th>{% trans "User" %}</th>
+                <th>{% trans "Action" %}</th>
+                <th>{% trans "Details" %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for entry in page_obj %}
+                <tr>
+                    <td>{{ entry.datetime }}</td>
+                    <td>{% if entry.user %}{{ entry.user.email }}{% else %}—{% endif %}</td>
+                    <td>{{ entry.display }}</td>
+                    <td><code>{{ entry.data }}</code></td>
+                </tr>
+            {% empty %}
+                <tr>
+                    <td colspan="4" class="text-muted">{% trans "No privacy audit entries recorded yet." %}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% include "pretixcontrol/pagination.html" %}
+{% endblock %}

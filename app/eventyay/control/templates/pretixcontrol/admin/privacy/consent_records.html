@@ -1,0 +1,43 @@
+{% extends "pretixcontrol/admin/privacy/base.html" %}
+{% load i18n %}
+
+{% block privacy_content %}
+    <form method="get" class="form-inline" style="margin-bottom: 12px;">
+        <input type="text" name="q" value="{{ query }}" class="form-control" placeholder="{% trans 'Filter by user email' %}">
+        <button type="submit" class="btn btn-default">{% trans "Filter" %}</button>
+    </form>
+
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>{% trans "Consent ID" %}</th>
+                <th>{% trans "User" %}</th>
+                <th>{% trans "Granted categories" %}</th>
+                <th>{% trans "Consent version" %}</th>
+                <th>{% trans "Policy version" %}</th>
+                <th>{% trans "Locale" %}</th>
+                <th>{% trans "Source page" %}</th>
+                <th>{% trans "Timestamp" %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for record in page_obj %}
+                <tr>
+                    <td><code>{{ record.consent_id }}</code></td>
+                    <td>{{ record.user.email }}</td>
+                    <td>{{ record.granted_categories|join:", " }}</td>
+                    <td>{{ record.consent_version }}</td>
+                    <td>{{ record.policy_version|default:"—" }}</td>
+                    <td>{{ record.locale }}</td>
+                    <td>{{ record.source_page|default:"—" }}</td>
+                    <td>{{ record.timestamp }}</td>
+                </tr>
+            {% empty %}
+                <tr>
+                    <td colspan="8" class="text-muted">{% trans "No consent records found." %}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% include "pretixcontrol/pagination.html" %}
+{% endblock %}
