@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 from django.utils.timezone import now
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models import Event, Order, OrderPayment, OrderPosition, Organizer, Product, Quota
 
@@ -104,7 +104,7 @@ def test_cancel_fee_slider_unaligned_max_accepted(client, total, submitted):
     order.refresh_from_db()
     assert order.status == Order.STATUS_PAID
     assert order.total == Decimal(submitted)
-    with scopes_disabled():
+    with scope(organizer=orga, event=event):
         assert list(order.fees.values_list('fee_type', 'value')) == [('cancellation', Decimal(submitted))]
 
 
@@ -122,6 +122,6 @@ def test_cancel_fee_slider_invalid_and_out_of_range_rejected(client, bad_value):
     order.refresh_from_db()
     assert order.status == Order.STATUS_PAID
     assert order.total == Decimal('23.00')
-    with scopes_disabled():
+    with scope(organizer=orga, event=event):
         assert order.fees.count() == 0
         assert order.refunds.count() == 0
