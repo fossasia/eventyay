@@ -262,11 +262,11 @@ def test_bulk_save_keeps_changes_saved_after_the_forms_were_built(review_setup, 
 
 
 def test_bulk_save_leaves_proposals_that_were_not_on_the_page_alone(authenticated_client, review_setup, user):
-    event, overall, _, _ = review_setup
+    event, overall, _, (_, second) = review_setup
     url = bulk_url(event)
     data = page_form_data(authenticated_client.get(url))
     with scope(event=event):
-        _, high = low_and_high(overall)
+        low, high = low_and_high(overall)
         # A proposal shows up after the page was loaded and is reviewed in another tab.
         late = event.submissions.create(
             code='LATE',
@@ -278,12 +278,37 @@ def test_bulk_save_leaves_proposals_that_were_not_on_the_page_alone(authenticate
         review.scores.add(high)
         review.save()
 
+    # The same save changes a proposal that was on the page.
+    data[f'SECOND-score_{overall.id}'] = str(low.id)
     authenticated_client.post(url, data)
 
     with scope(event=event):
         review.refresh_from_db()
         assert review.text == 'Reviewed in another tab'
         assert list(review.scores.all()) == [high]
+        assert list(Review.objects.get(submission=second, user=user).scores.all()) == [low]
+
+
+def test_bulk_page_shown_after_an_error_lists_only_the_proposals_it_had(authenticated_client, review_setup):
+    event, overall, _, _ = review_setup
+    url = bulk_url(event)
+    data = page_form_data(authenticated_client.get(url))
+    with scope(event=event):
+        # A proposal becomes reviewable after the page was loaded.
+        event.submissions.create(
+            code='LATE',
+            title='LATE',
+            submission_type=event.cfp.default_type,
+            state=SubmissionStates.SUBMITTED,
+        )
+    data[f'FIRST-score_{overall.id}'] = 'not a score'
+
+    response = authenticated_client.post(url, data)
+
+    # The page is shown again with the error and the first shown values, so it
+    # lists only the proposals it had: a row without shown values could not be saved.
+    assert {row['submission'].code for row in response.context['table']} == {'FIRST', 'SECOND'}
+    assert not [name for name in page_form_data(response) if name.startswith('LATE-')]
 
 
 @pytest.mark.parametrize('shown_values', [None, 'not json', '{"FIRST": "not a dict"}'])

@@ -493,13 +493,18 @@ class BulkReview(EventPermissionRequired, TemplateView):
     @context
     @cached_property
     def table(self):
+        submissions = self.submissions
+        if self.posted_shown_values is not None:
+            # Shown again after an error: list only the proposals the page had, because
+            # only those have shown values to compare with when the page is saved again.
+            submissions = [submission for submission in submissions if submission.code in self.posted_shown_values]
         return [
             {
                 'submission': submission,
                 'form': self.forms[submission.code],
                 'score_fields': [self.forms[submission.code].get_score_field(category) for category in self.categories],
             }
-            for submission in self.submissions
+            for submission in submissions
         ]
 
     @transaction.atomic
