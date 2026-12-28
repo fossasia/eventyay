@@ -1117,7 +1117,7 @@ onUnmounted(() => {
 			.c-linear-schedule-session
 				cursor: not-allowed
 		&.is-dragging
-			.c-linear-schedule-session
+			.c-linear-schedule-session:not(.session-card-leave-active)
 				transition: none
 				pointer-events: none
 		> .room

@@ -131,7 +131,8 @@
 									i.fa.fa-sort-amount-desc(v-if="unassignedSort === method.name && unassignedSortDirection === -1")
 						session.new-break.desktop-break(v-if="caps.canCreateBreak", :session="{title: '+ ' + translations.newBreak, code: null}", :isDragged="false", tabindex="0", @startDragging="startNewBreak", @click.stop="showNewBreakHint", @focus="showNewBreakHint", @blur="removeNewBreakHint", @keydown="onNewBreakKeydown", @pointerleave="removeNewBreakHint", :aria-describedby="newBreakTooltip ? 'new-break-hint' : undefined")
 						.new-break-hint(v-if="newBreakTooltip", id="new-break-hint", role="tooltip") {{ newBreakTooltip }}
-					session(v-for="un in unscheduled", :key="un.id", :session="un", @startDragging="startDragging", :isDragged="draggedSession && un.id === draggedSession.id", @editSession="editorStart($event)", @deleteSession="deleteSessionDirect($event)", @assignMembers="openAssignModal($event)")
+					transition-group(name="sidebar-session")
+						session(v-for="un in unscheduled", :key="un.id", :session="un", @startDragging="startDragging", :isDragged="draggedSession && un.id === draggedSession.id", @editSession="editorStart($event)", @deleteSession="deleteSessionDirect($event)", @assignMembers="openAssignModal($event)")
 					.deleted-room-sessions(v-if="deletedRoomSessions.length")
 						h3 {{ caps.showRoles ? $t('Shifts from Unavailable Rooms') : $t('Deleted Room Sessions') }}
 						p {{ caps.showRoles ? $t('These shifts were in a room that has been deleted or unscheduled. Drag them into another room to restore them to the schedule.') : $t('These sessions were assigned to a room that has been deleted. Drag them into another room to restore them to the schedule.') }}
@@ -2320,6 +2321,21 @@ onUnmounted(() => {
 		overflow-x: hidden
 		scrollbar-width: thin
 		scrollbar-color: #cbd5e1 transparent
+		.sidebar-session-enter-active,
+		.sidebar-session-leave-active
+			transition: opacity 0.2s ease, transform 0.2s ease
+		.sidebar-session-leave-active
+			pointer-events: none
+		.sidebar-session-enter-from
+			opacity: 0
+			transform: translateY(-6px) scale(0.97)
+		.sidebar-session-leave-to
+			opacity: 0
+			transform: scale(0.95)
+		@media (prefers-reduced-motion: reduce)
+			.sidebar-session-enter-active,
+			.sidebar-session-leave-active
+				transition: none
 		@media (min-width: 768px)
 			width: 250px
 			flex: none
