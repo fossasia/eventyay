@@ -79,7 +79,7 @@ export default {
 		text-align: center
 		.time-range
 			font-size: 12px
-			font-weight: 600
+			font-weight: 500
 			white-space: nowrap
 			font-variant-numeric: tabular-nums
 		.separator
