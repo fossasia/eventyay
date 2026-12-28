@@ -137,3 +137,80 @@ test('failed poll vote does not overwrite newer poll answers', async () => {
 
 	assert.deepEqual(poll.answers, ['opt-2'])
 })
+
+test('stores resolve lazily initialized api client via getter', async () => {
+	let liveApi = null
+	const qStore = createQuestionStore(() => liveApi)
+	const pStore = createPollStore(() => liveApi)
+
+	// Simulate initApi() assigning the exported binding after store creation
+	const calls = []
+	liveApi = {
+		async call(method, payload) {
+			calls.push({ method, payload })
+			return []
+		}
+	}
+
+	await qStore.actions.changeRoom(
+		{ state: qStore.state },
+		{ id: 'room-1', modules: [{ type: 'question' }] }
+	)
+	await pStore.actions.changeRoom(
+		{ state: pStore.state },
+		{ id: 'room-1', modules: [{ type: 'poll' }] }
+	)
+
+	assert.deepEqual(calls, [
+		{ method: 'question.list', payload: { room: 'room-1' } },
+		{ method: 'poll.list', payload: { room: 'room-1' } }
+	])
+})
+
+test('queued question submit triggers onSuccess/onError only when replay settles', async () => {
+	let failNext = true
+	const api = {
+		async call() {
+			if (failNext) {
+				const err = new Error('question.inactive')
+				err.apiError = { code: 'question.inactive' }
+				throw err
+			}
+			return { question: { id: 'q-replayed', content: 'Queued question' } }
+		}
+	}
+	const store = createQuestionStore(() => api)
+	store.state.questions = []
+	const rootState = { activeRoom: { id: 'room-1' } }
+	let queuedRun = null
+	const dispatch = async (_name, run) => {
+		queuedRun = run
+		return false
+	}
+
+	let succeeded = 0
+	let lastError = null
+	const sent = await store.actions.submitQuestion(
+		{ state: store.state, rootState, dispatch },
+		{
+			content: 'Queued question',
+			onSuccess: () => { succeeded += 1 },
+			onError: (err) => { lastError = err }
+		}
+	)
+
+	assert.equal(sent, false)
+	assert.equal(succeeded, 0)
+	assert.equal(lastError, null)
+
+	// First replay fails: onError fires, onSuccess does not
+	await assert.rejects(queuedRun(), /question\.inactive/)
+	assert.equal(succeeded, 0)
+	assert.equal(lastError?.apiError?.code, 'question.inactive')
+
+	// Second replay succeeds: onSuccess fires
+	failNext = false
+	await queuedRun()
+	assert.equal(succeeded, 1)
+	assert.equal(store.state.questions.length, 1)
+})

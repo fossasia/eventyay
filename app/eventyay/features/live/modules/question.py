@@ -1,5 +1,7 @@
 import logging
 
+from django.core.exceptions import ValidationError
+
 from eventyay.base.models.roomquestion import RoomQuestion
 from eventyay.base.services.question import (
     QuestionValidationError,
@@ -82,7 +84,7 @@ class QuestionModule(BaseModule):
 
         try:
             old_question = await get_question(body.get('id'), self.room)
-        except RoomQuestion.DoesNotExist:
+        except (RoomQuestion.DoesNotExist, ValidationError, ValueError):
             await self.consumer.send_error('question.not_found', message='Question not found.')
             return
         body['room'] = self.room
@@ -119,7 +121,7 @@ class QuestionModule(BaseModule):
             return
         try:
             old_question = await get_question(body.get('id'), self.room)
-        except RoomQuestion.DoesNotExist:
+        except (RoomQuestion.DoesNotExist, ValidationError, ValueError):
             await self.consumer.send_error('question.not_found', message='Question not found.')
             return
         await delete_question(**body)
@@ -155,8 +157,12 @@ class QuestionModule(BaseModule):
                 user=self.consumer.user,
                 vote=body.get('vote', True),
             )
-        except Exception as e:
-            await self.consumer.send_error('question.vote', message=str(e))
+        except (RoomQuestion.DoesNotExist, ValidationError, ValueError):
+            await self.consumer.send_error('question.not_found', message='Question not found.')
+            return
+        except Exception:
+            logger.warning('Failed to record question vote', exc_info=True)
+            await self.consumer.send_error('question.vote', message='Could not update vote.')
             return
 
         await self.consumer.send_success({'question': question})
@@ -199,7 +205,7 @@ class QuestionModule(BaseModule):
     async def pin_question(self, body):
         try:
             question = await get_question(body.get('id'), self.room)
-        except RoomQuestion.DoesNotExist:
+        except (RoomQuestion.DoesNotExist, ValidationError, ValueError):
             await self.consumer.send_error('question.not_found', message='Question not found.')
             return
         await pin_question(pk=question['id'], room=self.room)

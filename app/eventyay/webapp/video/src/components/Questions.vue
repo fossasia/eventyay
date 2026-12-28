@@ -47,7 +47,8 @@ export default {
 			hasLoaded: false,
 			questionQueued: false,
 			submitting: false,
-			submitError: null
+			submitError: null,
+			submitToken: 0
 		}
 	},
 	computed: {
@@ -84,13 +85,6 @@ export default {
 		}
 	},
 	watch: {
-		'offlineInput.pendingRun'(pending, was) {
-			if (was && !pending && this.questionQueued) {
-				this.question = ''
-				this.showAskingForm = false
-				this.questionQueued = false
-			}
-		},
 		sortedQuestions() {
 			// HACK suppress firing event on `question.list`
 			if (this.hasLoaded) {
@@ -102,11 +96,14 @@ export default {
 	},
 	methods: {
 		openAskingForm() {
+			this.submitToken += 1
 			this.question = ''
 			this.submitError = null
+			this.questionQueued = false
 			this.showAskingForm = true
 		},
 		cancelAsking() {
+			this.submitToken += 1
 			this.submitError = null
 			this.questionQueued = false
 			this.showAskingForm = false
@@ -129,20 +126,30 @@ export default {
 		},
 		async submitQuestion() {
 			if (!this.canSubmit) return
+			const token = ++this.submitToken
 			this.submitting = true
 			this.submitError = null
 			try {
-				const sent = await this.$store.dispatch('question/submitQuestion', this.trimmedQuestion)
+				const sent = await this.$store.dispatch('question/submitQuestion', {
+					content: this.trimmedQuestion,
+					onSuccess: () => {
+						if (this.submitToken !== token) return
+						this.question = ''
+						this.showAskingForm = false
+						this.questionQueued = false
+						this.submitError = null
+					},
+					onError: (error) => {
+						if (this.submitToken !== token) return
+						console.error('Failed to submit question', error)
+						this.submitError = this.getErrorMessage(error)
+					}
+				})
 				if (!sent) {
 					this.questionQueued = true
-					return
 				}
-				this.question = ''
-				this.showAskingForm = false
-				this.questionQueued = false
-			} catch (error) {
-				console.error('Failed to submit question', error)
-				this.submitError = this.getErrorMessage(error)
+			} catch {
+				// Error is already handled in onError
 			} finally {
 				this.submitting = false
 			}

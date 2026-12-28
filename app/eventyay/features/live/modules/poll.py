@@ -1,5 +1,7 @@
 import logging
 
+from django.core.exceptions import ValidationError
+
 from eventyay.base.models.poll import Poll
 from eventyay.base.services.chat import ChatService, get_channel
 from eventyay.base.services.poll import (
@@ -84,7 +86,7 @@ class PollModule(BaseModule):
 
         try:
             old_poll = await get_poll(body.get('id'), self.room)  # make sure poll exists
-        except Poll.DoesNotExist:
+        except (Poll.DoesNotExist, ValidationError, ValueError):
             await self.consumer.send_error('poll.not_found', message='Poll not found.')
             return
         body['room'] = self.room
@@ -135,7 +137,7 @@ class PollModule(BaseModule):
             return
         try:
             old_poll = await get_poll(body.get('id'), self.room)
-        except Poll.DoesNotExist:
+        except (Poll.DoesNotExist, ValidationError, ValueError):
             await self.consumer.send_error('poll.not_found', message='Poll not found.')
             return
         await delete_poll(id=old_poll['id'], room=self.room)
@@ -155,6 +157,12 @@ class PollModule(BaseModule):
     async def vote(self, body):
         if not poll_module_is_active(self.module_config):
             await self.consumer.send_error('poll.inactive')
+            return
+
+        try:
+            await get_poll(body.get('id'), self.room)
+        except (Poll.DoesNotExist, ValidationError, ValueError):
+            await self.consumer.send_error('poll.not_found', message='Poll not found.')
             return
 
         try:
@@ -232,7 +240,7 @@ class PollModule(BaseModule):
     async def pin_poll(self, body):
         try:
             poll = await get_poll(body.get('id'), self.room)
-        except Poll.DoesNotExist:
+        except (Poll.DoesNotExist, ValidationError, ValueError):
             await self.consumer.send_error('poll.not_found', message='Poll not found.')
             return
         await pin_poll(pk=poll['id'], room=self.room)

@@ -13,6 +13,7 @@ from eventyay.base.services.question import (
     create_question,
     validate_question_content,
 )
+from eventyay.features.live.modules import question as question_module_mod
 from eventyay.features.live.modules.poll import PollModule
 from eventyay.features.live.modules.question import QuestionModule
 
@@ -262,3 +263,60 @@ def test_question_and_poll_modules_return_not_found_on_missing_id(monkeypatch, k
         'poll.not_found',
         'poll.not_found',
     ]
+
+
+@pytest.mark.django_db
+def test_question_and_poll_modules_handle_malformed_or_missing_uuid_and_vote_errors(
+    monkeypatch, keep_db_connection_open
+):
+    event, room, user = _create_video_room_fixture()
+    _allow_all_permissions(monkeypatch, event)
+
+    consumer = FakeConsumer(event, user, room)
+    q_module = QuestionModule(consumer)
+    p_module = PollModule(consumer)
+
+    for bad_id in (None, 'not-a-uuid'):
+        async_to_sync(q_module.update_question)({'room': str(room.id), 'id': bad_id, 'state': 'visible'})
+        async_to_sync(q_module.delete_question)({'room': str(room.id), 'id': bad_id})
+        async_to_sync(q_module.pin_question)({'room': str(room.id), 'id': bad_id})
+        async_to_sync(q_module.vote)({'room': str(room.id), 'id': bad_id, 'vote': True})
+
+        async_to_sync(p_module.update_poll)({'room': str(room.id), 'id': bad_id, 'state': 'closed'})
+        async_to_sync(p_module.delete_poll)({'room': str(room.id), 'id': bad_id})
+        async_to_sync(p_module.pin_poll)({'room': str(room.id), 'id': bad_id})
+        async_to_sync(p_module.vote)({'room': str(room.id), 'id': bad_id, 'options': []})
+
+    # Voting on a non-existent valid UUID poll also returns poll.not_found
+    async_to_sync(p_module.vote)({'room': str(room.id), 'id': str(uuid.uuid4()), 'options': []})
+
+    assert len(consumer.successes) == 0
+    expected_codes = [
+        'question.not_found',
+        'question.not_found',
+        'question.not_found',
+        'question.not_found',
+        'poll.not_found',
+        'poll.not_found',
+        'poll.not_found',
+        'poll.not_found',
+    ] * 2 + ['poll.not_found']
+    assert [err['code'] for err in consumer.errors] == expected_codes
+
+
+@pytest.mark.django_db
+def test_question_vote_hides_raw_unexpected_exception(monkeypatch, keep_db_connection_open):
+    event, room, user = _create_video_room_fixture()
+    _allow_all_permissions(monkeypatch, event)
+
+    async def boom(**kwargs):
+        raise RuntimeError('sensitive database detail')
+
+    monkeypatch.setattr(question_module_mod, 'vote_on_question', boom)
+
+    consumer = FakeConsumer(event, user, room)
+    q_module = QuestionModule(consumer)
+    async_to_sync(q_module.vote)({'room': str(room.id), 'id': str(uuid.uuid4()), 'vote': True})
+
+    assert len(consumer.successes) == 0
+    assert consumer.errors == [{'code': 'question.vote', 'message': 'Could not update vote.'}]
