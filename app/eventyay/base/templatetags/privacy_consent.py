@@ -1,12 +1,14 @@
 from urllib.parse import urlsplit
 
 from django import template
+from django.urls import reverse
 from django.utils.html import json_script
 from django.utils.translation import get_language, gettext
 
 from eventyay.base.models.privacy import (
     ConsentCategory,
     ConsentProvider,
+    ConsentRecord,
     enabled_consent_categories,
     published_services,
 )
@@ -123,7 +125,7 @@ def _legal_links_from_settings(settings):
     return links
 
 
-def build_consent_config():
+def build_consent_config(user=None):
     """
     Build the Klaro configuration from admin settings and the service registry.
 
@@ -165,11 +167,22 @@ def build_consent_config():
     if legal_links:
         config['eventyayLegalLinks'] = legal_links
 
+    # Authenticated users persist consent server-side and sync across logins.
+    # Anonymous visitors remain strictly in the local Klaro cookie.
+    if user and getattr(user, 'is_authenticated', False):
+        latest = ConsentRecord.latest_for_user(user)
+        config['eventyaySync'] = {
+            'apiUrl': reverse('eventyay_common:account.privacy.api'),
+            'consentVersion': str(settings.get('privacy_consent_version') or '1'),
+            'savedCategories': dict(latest.categories or {}) if latest else None,
+            'savedAt': latest.timestamp.isoformat() if latest else None,
+        }
+
     return config
 
 
-@register.simple_tag
-def consent_config():
+@register.simple_tag(takes_context=True)
+def consent_config(context=None):
     """
     Render the Klaro configuration as a JSON ``<script>`` element.
 
@@ -178,7 +191,9 @@ def consent_config():
     escapes, which keeps a value containing ``</script>`` from closing the
     element early and injecting markup into every public page.
     """
-    config = build_consent_config()
+    request = context.get('request') if context else None
+    user = getattr(request, 'user', None)
+    config = build_consent_config(user=user)
     if config is None:
         return None
     return json_script(config, CONFIG_ELEMENT_ID)

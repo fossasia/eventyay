@@ -1,3 +1,7 @@
+import json
+import uuid
+from urllib.parse import unquote
+
 from django.core.validators import URLValidator
 from django.db import models
 from django.db.models import Q
@@ -140,3 +144,163 @@ class ThirdPartyService(models.Model):
             # Klaro clears these when the visitor declines or withdraws consent.
             'cookies': self.cookie_name_list,
         }
+
+
+class ConsentRecord(models.Model):
+    """
+    Server-side audit record of an authenticated user's consent decision.
+
+    Anonymous visitors' decisions remain solely in the ``eventyay_consent``
+    Klaro cookie so the platform does not store anonymous visitor IDs or
+    unnecessary personal data server-side.
+    """
+
+    consent_id = models.UUIDField(
+        default=uuid.uuid4,
+        unique=True,
+        editable=False,
+        db_index=True,
+        verbose_name=_('Consent ID'),
+    )
+    user = models.ForeignKey(
+        'User',
+        on_delete=models.CASCADE,
+        related_name='consent_records',
+        verbose_name=_('User'),
+    )
+    categories = models.JSONField(
+        default=dict,
+        verbose_name=_('Consent categories'),
+    )
+    timestamp = models.DateTimeField(
+        auto_now_add=True,
+        db_index=True,
+        verbose_name=_('Consent timestamp'),
+    )
+    consent_version = models.CharField(
+        max_length=50,
+        default='1',
+        verbose_name=_('Consent version'),
+    )
+    policy_version = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        verbose_name=_('Policy version'),
+    )
+    locale = models.CharField(
+        max_length=16,
+        default='en',
+        verbose_name=_('Locale'),
+    )
+    source_page = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name=_('Source page'),
+    )
+
+    class Meta:
+        ordering = ('-timestamp', '-id')
+        indexes = [
+            models.Index(fields=('user', '-timestamp'), name='base_consen_user_id_ts_idx'),
+        ]
+        verbose_name = _('Consent record')
+        verbose_name_plural = _('Consent records')
+
+    def __str__(self):
+        return f'{self.consent_id} ({self.user_id})'
+
+    @classmethod
+    def latest_for_user(cls, user):
+        """Return the newest consent record for ``user``, or ``None``."""
+        if not user or not getattr(user, 'is_authenticated', False):
+            return None
+        return cls.objects.filter(user=user).order_by('-timestamp', '-id').first()
+
+    def granted_categories(self):
+        """Return sorted category slugs granted by this record (always includes ``necessary``)."""
+        granted = {ConsentCategory.NECESSARY.value}
+        if isinstance(self.categories, dict):
+            for key, value in self.categories.items():
+                if value is True:
+                    granted.add(key)
+        return sorted(granted)
+
+    def serialize_public(self):
+        """Serialize safe metadata for API responses and frontend sync."""
+        return {
+            'consent_id': str(self.consent_id),
+            'categories': dict(self.categories or {}),
+            'timestamp': self.timestamp.isoformat(),
+            'consent_version': self.consent_version,
+            'policy_version': self.policy_version,
+            'locale': self.locale,
+            'source_page': self.source_page,
+        }
+
+
+def build_klaro_cookie_value(categories, settings):
+    """
+    Build the JSON payload Klaro expects in the ``eventyay_consent`` cookie.
+    """
+    payload = {}
+    for service in published_services(settings):
+        if service.required:
+            payload[service.name] = True
+        else:
+            payload[service.name] = bool(categories.get(service.category, False))
+    return json.dumps(payload, separators=(',', ':'))
+
+
+def has_consent(request_or_user, target):
+    """
+    Check whether consent has been granted for a category slug or service name.
+
+    ``target`` may be a ``ConsentCategory`` value (e.g. ``'analytics'``) or a
+    registered ``ThirdPartyService.name`` (e.g. ``'google-analytics'``).
+    Returns ``True`` when the consent provider is disabled, or when the target
+    belongs to ``ConsentCategory.NECESSARY``.
+    """
+    from eventyay.base.settings import GlobalSettingsObject
+
+    gs = GlobalSettingsObject()
+    settings = gs.settings
+    provider = settings.get('privacy_consent_provider') or ConsentProvider.DISABLED
+    if provider != ConsentProvider.KLARO:
+        return True
+
+    category = target
+    service_name = None
+    valid_categories = {c.value for c in ConsentCategory}
+    if target not in valid_categories:
+        service = ThirdPartyService.objects.filter(name=target).only('name', 'category').first()
+        if not service:
+            return True
+        service_name = service.name
+        category = service.category
+
+    if category == ConsentCategory.NECESSARY.value:
+        return True
+
+    user = getattr(request_or_user, 'user', request_or_user)
+    if user and getattr(user, 'is_authenticated', False):
+        latest = ConsentRecord.latest_for_user(user)
+        if latest is not None and isinstance(latest.categories, dict):
+            return bool(latest.categories.get(category, False))
+
+    cookies = getattr(request_or_user, 'COOKIES', None)
+    if cookies:
+        raw_cookie = cookies.get('eventyay_consent')
+        if raw_cookie:
+            try:
+                parsed = json.loads(unquote(raw_cookie))
+            except (TypeError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict):
+                if service_name and service_name in parsed:
+                    return bool(parsed[service_name])
+                if category in parsed:
+                    return bool(parsed[category])
+
+    return False

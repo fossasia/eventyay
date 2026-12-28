@@ -602,6 +602,12 @@ def get_account_navigation(request: HttpRequest) -> List[MenuItem]:
             'icon': 'bell',
         },
         {
+            'label': _('Privacy & Cookies'),
+            'url': reverse('eventyay_common:account.privacy'),
+            'active': is_url_matched(visiting_url_name, ('account.privacy',)),
+            'icon': 'shield',
+        },
+        {
             'label': _('Two-factor authentication'),
             'url': reverse('eventyay_common:account.2fa'),
             'active': is_url_matched(visiting_url_name, ('account.2fa',)),
