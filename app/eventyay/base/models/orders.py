@@ -2102,7 +2102,7 @@ class OrderPayment(models.Model):
                         self.order,
                         trigger_pdf=not send_mail or not self.order.event.settings.invoice_email_attachment,
                     )
-                except Exception:
+                except (OSError, ValueError, RuntimeError):
                     logger.exception('Failed to generate invoice for order %s after payment confirm', self.order.code)
                     invoice = None
 
