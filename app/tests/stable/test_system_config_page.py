@@ -1,5 +1,7 @@
 """The System information page must tell admins which settings files were loaded."""
 
+from pathlib import Path
+
 import pytest
 from bs4 import BeautifulSoup
 from django.urls import reverse
@@ -25,14 +27,19 @@ def settings_paragraph(client):
     return page.find('h2', string='Settings').find_next_sibling('p')
 
 
+def test_loaded_files_has_the_testing_settings_file(settings):
+    assert 'eventyay.testing.toml' in [Path(file).name for file in settings.LOADED_FILES]
+
+
 @pytest.mark.django_db
-def test_lists_the_loaded_settings_files(admin_client):
+def test_lists_all_the_loaded_settings_files(admin_client, settings):
+    settings.LOADED_FILES = ('/srv/eventyay.testing.toml', '/srv/eventyay.local.toml')
+
     paragraph = settings_paragraph(admin_client)
 
     files = [code.get_text(strip=True) for code in paragraph.select('code')]
     assert LOADED_TEXT in paragraph.get_text()
-    assert files
-    assert files[0].endswith('eventyay/config/eventyay.testing.toml')
+    assert files == list(settings.LOADED_FILES)
 
 
 @pytest.mark.django_db
