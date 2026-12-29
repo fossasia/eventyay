@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 from channels.db import database_sync_to_async
 from django.db.models import Q
 
@@ -47,15 +49,18 @@ def get_polls(room, moderator=False, early_results=False, for_user=None, **kwarg
         polls = polls.filter(Q(state=Poll.States.OPEN) | Q(state=Poll.States.CLOSED))
     if kwargs:
         polls = polls.filter(**kwargs)
-    if for_user:
-        answers = (
-            PollOption.objects.filter(votes__sender=for_user)
+    polls = list(polls)
+    answers_by_poll = defaultdict(list)
+    if for_user and polls:
+        for poll_id, option_id in (
+            PollOption.objects.filter(poll__in=polls, votes__sender=for_user)
             .distinct()
-            .values_list("id", flat=True)
-        )
+            .values_list("poll_id", "id")
+        ):
+            answers_by_poll[poll_id].append(option_id)
     return [
         poll.serialize_public(
-            answers=answers.filter(poll=poll) if for_user else None,
+            answers=answers_by_poll.get(poll.pk) if for_user else None,
             force_results=early_results,
         )
         for poll in polls
