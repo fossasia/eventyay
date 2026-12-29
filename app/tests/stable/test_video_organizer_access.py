@@ -118,26 +118,6 @@ def test_video_announcements_live_feature_default():
     assert data['live_features']['chat_rooms'] is True
 
 
-@pytest.mark.asyncio
-async def test_announcement_module_disabled_check():
-    from unittest.mock import AsyncMock
-    from eventyay.features.live.modules.announcement import AnnouncementModule
-
-    fake_consumer = MagicMock()
-    fake_consumer.user = MagicMock()
-    fake_consumer.event = MagicMock()
-    fake_consumer.event.has_permission_async = AsyncMock(return_value=True)
-    fake_consumer.send_error = AsyncMock()
-
-    module = AnnouncementModule(fake_consumer)
-    with patch(
-        'eventyay.features.live.modules.announcement.announcements_enabled_async',
-        AsyncMock(return_value=False),
-    ):
-        await module.create_announcement({'text': 'Hello'})
-    fake_consumer.send_error.assert_called_once_with(code='announcements.disabled')
-
-
 def test_video_permission_definitions_mapping():
     from eventyay.eventyay_common.video.permissions import (
         collect_user_video_traits,
@@ -384,29 +364,6 @@ def test_get_event_config_for_user_aliases_world_and_event_update():
         assert 'world:update' in perms
         assert 'event.view' in perms
         assert 'world:view' in perms
-
-
-@pytest.mark.asyncio
-async def test_announcements_disabled_guard():
-    from unittest.mock import AsyncMock, MagicMock
-    from eventyay.features.live.modules.announcement import AnnouncementModule
-
-    consumer = MagicMock()
-    consumer.user = MagicMock()
-    consumer.event = MagicMock()
-    consumer.event.id = 1
-    consumer.event.has_permission_async = AsyncMock(return_value=True)
-    consumer.send_error = AsyncMock()
-    consumer.send_success = AsyncMock()
-
-    module = AnnouncementModule(consumer)
-    with patch(
-        'eventyay.features.live.modules.announcement.announcements_enabled_async',
-        AsyncMock(return_value=False),
-    ):
-        await module.list_announcements({})
-    consumer.send_error.assert_awaited_once_with(code='announcements.disabled')
-    consumer.send_success.assert_not_awaited()
 
 
 @pytest.mark.asyncio

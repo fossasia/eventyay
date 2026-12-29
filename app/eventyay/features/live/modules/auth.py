@@ -353,9 +353,7 @@ class AuthModule(BaseModule):
                     "chat.read_pointers": read_pointers,
                     "chat.notification_counts": login_result.chat_notification_counts,
                     "announcements": (
-                        await get_announcements(
-                            event=self.consumer.event.id, moderator=False
-                        )
+                        await get_announcements(event=self.consumer.event.id)
                         if announcements_enabled(login_result.event_config)
                         else []
                     ),
