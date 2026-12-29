@@ -67,12 +67,15 @@ def broadcast_announcement(announcement):
     )
 
 
-@database_sync_to_async
-def get_announcements(event):
-    """Return the announcements that attendees of the event can currently see."""
-    announcements = Announcement.objects.filter(
+def visible_announcements(event):
+    """Return the announcements that attendees of the event can currently see, newest first."""
+    return Announcement.objects.filter(
         Q(show_until__isnull=True) | Q(show_until__gt=now()),
         event=event,
         state=Announcement.States.ACTIVE,
-    )
-    return [announcement.serialize_public() for announcement in announcements]
+    ).order_by('-timestamp')
+
+
+@database_sync_to_async
+def get_announcements(event):
+    return [announcement.serialize_public() for announcement in visible_announcements(event)]

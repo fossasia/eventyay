@@ -23,4 +23,5 @@ Announcements are always sent out with a ``created_or_updated`` message::
     <= ["announcement.created_or_updated", {"id": "", "text": "", "show_until": "", "state": "active"}]
 
 Additionally, all currently visible announcements are listed in the initial
-response after authenticating, as the ``"announcements"`` field.
+response after authenticating, as the ``"announcements"`` field. The
+``event.updated`` message has the same field while announcements are enabled.

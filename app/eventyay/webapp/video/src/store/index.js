@@ -657,9 +657,10 @@ export default new Vuex.Store({
 			if (String(state.activeRoom.id) !== String(room)) return
 			state.reactions = {...reactions}
 		},
-		'api::world.updated'({state, commit, dispatch}, {world, rooms, permissions}) {
+		'api::world.updated'({state, commit, dispatch}, {world, rooms, permissions, announcements}) {
 			state.world = world
 			state.permissions = permissions
+			if (announcements) commit('announcement/setAnnouncements', announcements)
 			commit('updateRooms', rooms)
 		},
 		// Backwards-compat: server emits 'event.updated' with a payload that contains both

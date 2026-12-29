@@ -6,6 +6,7 @@ from django.db import transaction
 from django.http import Http404
 from django.shortcuts import redirect
 from django.urls import reverse
+from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.generic import CreateView, TemplateView, UpdateView
@@ -175,7 +176,10 @@ class AnnouncementStateChange(AnnouncementViewMixin, View):
         action_type, message = self.transitions[new_state]
         was_visible = announcement.is_visible
         announcement.state = new_state
-        announcement.save(update_fields=['state'])
+        if new_state == Announcement.States.ACTIVE:
+            # Attendees see the newest first, so a draft prepared earlier counts from its activation.
+            announcement.timestamp = now()
+        announcement.save(update_fields=['state', 'timestamp'])
         request.event.log_action(action_type, user=request.user, data=announcement_log_data(announcement))
         # Clients only care if it was or becomes visible.
         if was_visible or announcement.is_visible:

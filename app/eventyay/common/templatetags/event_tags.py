@@ -11,6 +11,7 @@ from django_scopes import scope, scopes_disabled
 
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Order, OrderPosition
+from eventyay.base.services.announcement import is_announcements_enabled, visible_announcements
 from eventyay.common.urls import is_http_url
 from eventyay.common.permissions import is_admin_mode_active, user_has_cfp_submissions
 from eventyay.talk_rules.agenda import (
@@ -35,6 +36,15 @@ def is_meetup(context, event=None):
     request = context.get('request')
     event = event or getattr(request, 'event', None)
     return is_meetup_event(event)
+
+
+@register.simple_tag
+def public_announcements(event):
+    """Return the announcements to show on the public pages of the event."""
+    if not is_announcements_enabled(event):
+        return []
+    with scope(event=event):
+        return list(visible_announcements(event))
 
 
 @register.filter

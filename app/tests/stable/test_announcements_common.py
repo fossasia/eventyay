@@ -19,6 +19,7 @@ from eventyay.base.services.announcement import (
 from eventyay.base.services.event import _config_serializer, get_event_config_for_user
 from eventyay.features.live.modules.announcement import AnnouncementModule
 from eventyay.features.live.modules.auth import AuthModule
+from eventyay.features.live.modules.event import EventModule
 
 
 BROADCAST = 'eventyay.eventyay_common.views.announcements.broadcast_announcement'
@@ -508,3 +509,70 @@ def test_login_payload_follows_the_setting_not_the_legacy_flag(event, enabled):
     assert message == 'authenticated'
     assert payload['event.config']['world']['live_features']['announcements'] is enabled
     assert [a['id'] for a in payload['announcements']] == ([str(active.pk)] if enabled else [])
+
+
+def announce(event, text, state=Announcement.States.ACTIVE, **kwargs):
+    return Announcement.objects.create(event=event, text=text, state=state, **kwargs)
+
+
+def public_page(client, event, name, **extra):
+    page = reverse(name, kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    response = client.get(page, follow=True, **extra)
+    assert response.status_code == 200
+    return response.content.decode()
+
+
+# One page for each base template: ticket shop, My event hub, session pages.
+@pytest.mark.django_db
+@pytest.mark.parametrize('page', ['presale:event.index', 'cfp:event.user.view', 'agenda:featured'])
+def test_visitor_sees_active_announcements_on_every_public_area(organizer_client, enabled_event, page):
+    enabled_event.feature_flags = {**enabled_event.feature_flags, 'show_featured': 'always'}
+    enabled_event.save()
+    older = announce(enabled_event, 'Lunch is in Hall A')
+    newer = announce(enabled_event, '<b>Keynote</b> moves')
+    content = public_page(organizer_client, enabled_event, page)
+    assert content.index(f'data-announcement-id="{newer.pk}"') < content.index(f'data-announcement-id="{older.pk}"')
+    assert '&lt;b&gt;Keynote&lt;/b&gt; moves' in content
+    assert 'common/js/announcements.js' in content
+
+
+@pytest.mark.django_db
+def test_visitor_sees_a_newly_activated_draft_first(organizer_client, enabled_event, draft):
+    announce(enabled_event, 'Created after the draft')
+    organizer_client.post(url(enabled_event, 'event.announcements.state', announcement=draft.pk), {'state': 'active'})
+    content = public_page(organizer_client, enabled_event, 'presale:event.index')
+    assert content.index(draft.text) < content.index('Created after the draft')
+
+
+@pytest.mark.django_db
+def test_visitor_does_not_see_drafts_expired_or_archived_announcements(client, enabled_event, draft):
+    announce(enabled_event, 'Expired one', show_until=now() - dt.timedelta(minutes=1))
+    announce(enabled_event, 'Archived one', state=Announcement.States.ARCHIVED)
+    assert 'event-announcements' not in public_page(client, enabled_event, 'presale:event.index')
+
+
+@pytest.mark.django_db
+def test_visitor_sees_nothing_when_the_feature_is_off(client, event):
+    announce(event, 'Live')
+    assert 'event-announcements' not in public_page(client, event, 'presale:event.index')
+
+
+@pytest.mark.django_db
+def test_static_html_export_leaves_announcements_out(client, enabled_event):
+    announce(enabled_event, 'Live')
+    assert 'event-announcements' not in public_page(client, enabled_event, 'presale:event.index', is_html_export=True)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('enabled', [True, False])
+def test_connected_video_attendee_gets_announcements_when_the_feature_is_enabled(event, enabled):
+    event.settings.announcements_enabled = enabled
+    active = announce(event, 'Live')
+    user = User.objects.create_user(email='a@example.com', password='pw')
+    consumer = SimpleNamespace(event=event, user=user, room_cache={}, send_json=AsyncMock())
+    with patch('channels.db.close_old_connections'):  # would close the connection of the test transaction
+        async_to_sync(EventModule(consumer).push_event_update)({})
+
+    message, payload = consumer.send_json.await_args.args[0]
+    assert message == 'event.updated'
+    assert [a['id'] for a in payload.get('announcements', [])] == ([str(active.pk)] if enabled else [])
