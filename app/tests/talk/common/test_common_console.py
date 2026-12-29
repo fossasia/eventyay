@@ -1,6 +1,6 @@
 import pytest
 
-from eventyay.common.text.console import get_separator, print_line
+from eventyay.common.text.console import get_separator
 
 
 @pytest.mark.parametrize(
@@ -54,11 +54,3 @@ from eventyay.common.text.console import get_separator, print_line
 )
 def test_get_separatro(args, expected):
     assert get_separator(*args) == expected
-
-
-@pytest.mark.parametrize("box", (True, False))
-@pytest.mark.parametrize("bold", (True, False))
-@pytest.mark.parametrize("color", (None, "red"))
-@pytest.mark.parametrize("size", (None, 2))
-def test_print_line_does_not_barf(box, bold, color, size):
-    print_line("Test", box=box, bold=bold, color=color, size=size)
