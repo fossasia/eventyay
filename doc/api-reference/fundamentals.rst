@@ -197,9 +197,9 @@ To perform an idempotent request, add a ``X-Idempotency-Key`` header with a rand
 4 UUID) to your request. If we see a second request with the same ``X-Idempotency-Key`` and the same ``Authorization``
 and ``Cookie`` headers, we will not perform the action for a second time but return the exact same response instead.
 
-Please note that this also goes for most error responses. For example, if we returned you a ``403 Permission Denied``
+Please note that this also goes for most ``4xx`` error responses. For example, if we returned you a ``403 Permission Denied``
 error and you retry with the same ``X-Idempotency-Key``, you will get the same error again, even if you were granted
-permission in the meantime! This includes internal server errors on our side that might have been fixed in the meantime.
+permission in the meantime!
 
 There are only three exceptions to the rule:
 
@@ -208,7 +208,8 @@ There are only three exceptions to the rule:
 
 * Rate-limited responses with status code ``429 Too Many Requests`` are not cached and you can safely retry them.
 
-* Responses with status code ``503 Service Unavailable`` are not cached and you can safely retry them.
+* Server error responses with status codes in the ``5xx`` range (``500``–``599``, including ``503 Service Unavailable``)
+  are not cached and you can safely retry them.
 
 If you send a request with an ``X-Idempotency-Key`` header that we have seen before but that has not yet received a
 response, you will receive a response with status code ``409 Conflict`` and are asked to retry after five seconds.
