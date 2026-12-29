@@ -1342,9 +1342,10 @@ var widgetComponentOptions = {
     },
     computed: {
         classObject: function () {
-            o = {'pretix-widget': true};
+            var o = {'pretix-widget': true, 'eventyay-widget': true};
             if (this.mobile) {
                 o['pretix-widget-mobile'] = true;
+                o['eventyay-widget-mobile'] = true;
             }
             return o;
         }
@@ -1656,7 +1657,7 @@ function isolateWidgetElement(element, targetUrl) {
         shadow.appendChild(link);
     }
     var reset = document.createElement('style');
-    reset.textContent = ':host{display:block}.pretix-widget,.pretix-widget-wrapper{color:#222;color-scheme:light}';
+    reset.textContent = ':host{display:block}.eventyay-widget,.eventyay-widget-wrapper,.pretix-widget,.pretix-widget-wrapper{color:#222;color-scheme:light}';
     shadow.appendChild(reset);
     element.parentNode.insertBefore(host, element);
     shadow.appendChild(element);
