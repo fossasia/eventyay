@@ -92,3 +92,17 @@ def test_cachedfile_input_and_field_bind_session_key(mock_filter):
     assert field.widget.session_key == 'sess-1'
     field.widget.value_from_datadict({'f-cachedfile': 'u1'}, {}, 'f')
     mock_filter.assert_called_once_with(id='u1', session_key='sess-1')
+
+
+@patch('eventyay.base.models.CachedFile.objects.filter')
+def test_bind_cached_file_session_key_wires_form_widget(mock_filter):
+    from eventyay.control.forms import bind_cached_file_session_key
+
+    field = CachedFileField(ext_whitelist=('.pdf',))
+    form = SimpleNamespace(fields={'attachment': field})
+    req = SimpleNamespace(session=SimpleNamespace(session_key='owner-sess', create=lambda: None))
+    bind_cached_file_session_key(form, req)
+    assert field.session_key == 'owner-sess'
+    assert field.widget.session_key == 'owner-sess'
+    field.widget.value_from_datadict({'attachment-cachedfile': 'cf-1'}, {}, 'attachment')
+    mock_filter.assert_called_once_with(id='cf-1', session_key='owner-sess')

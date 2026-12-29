@@ -1,3 +1,4 @@
+from eventyay.control.forms import bind_cached_file_session_key
 import logging
 from urllib.parse import urlencode
 
@@ -213,6 +214,9 @@ class ComposeMailChoice(EventPermissionRequiredMixin, TemplateView):
 
 
 class SenderView(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin, FormView):
+    def get_form(self, form_class=None):
+        return bind_cached_file_session_key(super().get_form(form_class), self.request)
+
     template_name = 'pretixplugins/sendmail/send_form.html'
     permission = 'can_change_orders'
     form_class = forms.MailForm
@@ -768,15 +772,6 @@ class TicketMailTemplateCreateView(TicketMailTemplateMixin, EventPermissionRequi
         kwargs['event'] = self.request.event
         return kwargs
 
-    def get_form(self, form_class=None):
-        form = super().get_form(form_class)
-        attachment_field = form.fields.get('attachment')
-        if attachment_field is not None and hasattr(attachment_field, 'set_session_key'):
-            if not self.request.session.session_key:
-                self.request.session.create()
-            attachment_field.set_session_key(self.request.session.session_key)
-        return form
-
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['is_create'] = True
@@ -808,15 +803,6 @@ class TicketMailTemplateUpdateView(TicketMailTemplateMixin, EventPermissionRequi
         kwargs = super().get_form_kwargs()
         kwargs['event'] = self.request.event
         return kwargs
-
-    def get_form(self, form_class=None):
-        form = super().get_form(form_class)
-        attachment_field = form.fields.get('attachment')
-        if attachment_field is not None and hasattr(attachment_field, 'set_session_key'):
-            if not self.request.session.session_key:
-                self.request.session.create()
-            attachment_field.set_session_key(self.request.session.session_key)
-        return form
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -1362,6 +1348,9 @@ class SentMailView(EventPermissionRequiredMixin, QueryFilterOrderingMixin, ListV
 
 
 class ComposeTeamsMail(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin, FormView):
+    def get_form(self, form_class=None):
+        return bind_cached_file_session_key(super().get_form(form_class), self.request)
+
     template_name = 'pretixplugins/sendmail/send_team_form.html'
     permission = 'can_change_orders'
     form_class = TeamMailForm

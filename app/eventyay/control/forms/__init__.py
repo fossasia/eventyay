@@ -340,6 +340,16 @@ class CachedFileField(ExtFileField):
         return data
 
 
+
+def bind_cached_file_session_key(form, request):
+    attachment_field = form.fields.get('attachment')
+    if attachment_field is not None and hasattr(attachment_field, 'set_session_key'):
+        if not request.session.session_key:
+            request.session.create()
+        attachment_field.set_session_key(request.session.session_key)
+    return form
+
+
 class SlugWidget(forms.TextInput):
     template_name = 'pretixcontrol/slug_widget.html'
     prefix = ''

@@ -1,3 +1,4 @@
+from eventyay.control.forms import bind_cached_file_session_key
 import asyncio
 import hashlib
 import datetime
@@ -601,6 +602,9 @@ SAMPLE_CONTEXT = {
 class AdminMessageComposeView(AdministratorPermissionRequiredMixin, FormView):
     template_name = 'pretixcontrol/admin/messages/compose.html'
     form_class = AdminComposeForm
+
+    def get_form(self, form_class=None):
+        return bind_cached_file_session_key(super().get_form(form_class), self.request)
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
