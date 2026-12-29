@@ -321,8 +321,3 @@ eventyay-hubspot = { git = "https://github.com/fossasia/eventyay-hubspot.git", b
 eventyay-business = { git = "https://github.com/fossasia/eventyay-business.git", branch = "main" }
 eventyay-veditor = { git = "https://github.com/fossasia/eventyay-veditor.git", branch = "main" }
 
-[tool.pyrefly]
-project-includes = [
-    "**/*.py*",
-    "**/*.ipynb",
-]
