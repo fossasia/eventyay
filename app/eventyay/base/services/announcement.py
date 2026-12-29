@@ -6,6 +6,7 @@ from channels.layers import get_channel_layer
 from django.db import transaction
 from django.db.models import Q
 from django.utils.timezone import now
+from django_scopes import scope
 from redis.exceptions import RedisError
 
 from eventyay.base.models import Event
@@ -78,4 +79,5 @@ def visible_announcements(event):
 
 @database_sync_to_async
 def get_announcements(event):
-    return [announcement.serialize_public() for announcement in visible_announcements(event)]
+    with scope(event=event):
+        return [announcement.serialize_public() for announcement in visible_announcements(event)]
