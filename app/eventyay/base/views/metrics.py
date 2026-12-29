@@ -38,9 +38,9 @@ def serve_metrics(request):
     except (binascii.Error, UnicodeDecodeError, ValueError):
         return unauthed_response()
 
-    if not hmac.compare_digest(user, settings.METRICS_USER):
+    if not hmac.compare_digest(user.encode('utf-8'), settings.METRICS_USER.encode('utf-8')):
         return unauthed_response()
-    if not hmac.compare_digest(passphrase, settings.METRICS_PASSPHRASE):
+    if not hmac.compare_digest(passphrase.encode('utf-8'), settings.METRICS_PASSPHRASE.encode('utf-8')):
         return unauthed_response()
 
     # ok, the request passed the authentication-barrier, let's hand out the metrics:

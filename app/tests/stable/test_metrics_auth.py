@@ -13,6 +13,7 @@ from django.test import override_settings
         'Basic !!!invalid!!!',
         'Basic /w==',
         f'Basic {base64.b64encode(b"foo").decode("ascii")}',
+        f'Basic {base64.b64encode("café:bar".encode("utf-8")).decode("ascii")}',
     ],
 )
 def test_metrics_view_malformed_auth_header(client, auth_header):
