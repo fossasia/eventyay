@@ -818,6 +818,18 @@ def platform_user_for_video_user(video_user):
         return User.objects.filter(event__isnull=True, email__iexact=email).first()
 
 
+def account_desktop_notification_settings_for_video_user(video_user):
+    """Saved desktop notification settings for the linked platform account, if any."""
+    if video_user is None:
+        return None
+    if not video_user.event_id:
+        return video_user.desktop_notification_settings()
+    platform_user = platform_user_for_video_user(video_user)
+    if platform_user is None:
+        return None
+    return platform_user.desktop_notification_settings()
+
+
 def account_fullname_for_video_user(video_user):
     """Account full name for the nav and for moderation. Empty when there is no account."""
     if video_user is None:
@@ -1048,7 +1060,7 @@ def _account_personas(platform_user, current=None):
 
 
 def _persona_update_payload(user, account_name):
-    if getattr(user, "_account_fullname", None) is None:
+    if account_name is not None and getattr(user, "_account_fullname", None) is None:
         user._account_fullname = account_name or ""
     config = user.event.config if user.event_id and user.event is not None else None
     trait_badges_map = config.get("trait_badges_map") if isinstance(config, dict) else None
@@ -1073,7 +1085,8 @@ def _schedule_persona_refresh(user, account_name, revision=None):
                 fresh_user = User.objects.filter(pk=user_pk).select_related("event").first()
             if fresh_user is None:
                 return
-            fresh_user._account_fullname = account_name or ""
+            if account_name is not None:
+                fresh_user._account_fullname = account_name or ""
             payload = _persona_update_payload(fresh_user, account_name)
             if revision is not None:
                 payload["profile_revision"] = revision
@@ -1091,6 +1104,14 @@ def _schedule_persona_refresh(user, account_name, revision=None):
 
     send.persona_profile_refresh = True
     on_commit(send)
+
+
+def schedule_account_desktop_notification_refresh(platform_user):
+    """Push saved desktop notification settings to connected video personas."""
+    if platform_user is None or platform_user.event_id:
+        return
+    for user in account_video_users(platform_user):
+        _schedule_persona_refresh(user, None)
 
 
 def _fanout_public_identity(platform_user, identity, current=None, personas=None, notify_all=False):

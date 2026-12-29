@@ -266,6 +266,9 @@ class VideoSPAView(View):
                 'platformDefaultLocale': (getattr(settings, 'LANGUAGE_CODE', 'en') or 'en').lower(),
                 'platformIconUrl': platform_branding['icon_url'],
                 'isAuthenticated': bool(request.user.is_authenticated),
+                'notificationSettings': (
+                    request.user.desktop_notification_settings() if request.user.is_authenticated else None
+                ),
                 'showPublicly': bool(request.user.is_authenticated and request.user.show_publicly),
                 'accountName': (request.user.fullname or '') if request.user.is_authenticated else '',
                 'accountLabel': short_user_label(request.user) if request.user.is_authenticated else '',
