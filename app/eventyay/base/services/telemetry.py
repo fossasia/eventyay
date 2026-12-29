@@ -138,23 +138,21 @@ def get_deployment_type() -> str:
 
 
 def get_storage_backend() -> str:
-    """
-    Detect the configured storage backend.
-    
-    Returns:
-        One of: 'file', 's3', 'gcs', 'azure', 'unknown'
-    """
-    storage_backend = getattr(settings, 'DEFAULT_FILE_STORAGE', '')
-    
-    if 's3' in storage_backend.lower() or 'boto' in storage_backend.lower():
+    """Report the default file storage type without loading the backend."""
+    backend_path = settings.STORAGES.get('default', {}).get('BACKEND', '')
+    backend = backend_path.lower()
+
+    if 's3' in backend or 'boto' in backend:
         return 's3'
-    elif 'gcs' in storage_backend.lower() or 'google' in storage_backend.lower():
+    if 'gcs' in backend or 'google' in backend:
         return 'gcs'
-    elif 'azure' in storage_backend.lower():
+    if 'azure' in backend:
         return 'azure'
-    elif 'FileSystem' in storage_backend or not storage_backend:
+    if 'filesystem' in backend or backend_path in (
+        'django.contrib.staticfiles.storage.StaticFilesStorage',
+        'django.contrib.staticfiles.storage.ManifestStaticFilesStorage',
+    ):
         return 'file'
-    
     return 'unknown'
 
 
