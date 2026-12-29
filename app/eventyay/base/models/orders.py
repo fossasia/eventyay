@@ -62,6 +62,7 @@ from eventyay.base.services.system_questions import product_has_system_questions
 from eventyay.base.settings import PERSON_NAME_SCHEMES
 from eventyay.base.signals import order_gracefully_delete
 from eventyay.helpers.anonymization import is_anonymized_email
+from eventyay.helpers.database import OF_SELF
 from eventyay.helpers.placeholders import escape_stray_braces
 
 from ...helpers.countries import CachedCountries, FastCountryField
@@ -328,44 +329,28 @@ class Order(LockModel, LoggedModel):
         except TypeError:
             return None
 
-    @property
-    @scopes_disabled()
-    def payment_refund_sum(self):
-        payment_sum = self.payments.filter(
-            state__in=(
-                OrderPayment.PAYMENT_STATE_CONFIRMED,
-                OrderPayment.PAYMENT_STATE_REFUNDED,
-            )
-        ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
-        refund_sum = self.refunds.filter(
-            state__in=(
-                OrderRefund.REFUND_STATE_DONE,
-                OrderRefund.REFUND_STATE_TRANSIT,
-                OrderRefund.REFUND_STATE_CREATED,
-            )
-        ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
+    def _payment_refund_balance(self, *, include_external: bool = False) -> Decimal:
+        states = OrderRefund.REFUND_LIMIT_STATES if include_external else OrderRefund.BALANCE_STATES
+        with scope(event=self.event, organizer=self.event.organizer_id):
+            payment_sum = self.payments.filter(
+                state__in=(OrderPayment.PAYMENT_STATE_CONFIRMED, OrderPayment.PAYMENT_STATE_REFUNDED),
+            ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
+            refund_sum = self.refunds.filter(state__in=states).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
         return payment_sum - refund_sum
 
     @property
-    @scopes_disabled()
-    def pending_sum(self):
-        total = self.total
-        if self.status == Order.STATUS_CANCELED:
-            total = Decimal('0.00')
-        payment_sum = self.payments.filter(
-            state__in=(
-                OrderPayment.PAYMENT_STATE_CONFIRMED,
-                OrderPayment.PAYMENT_STATE_REFUNDED,
-            )
-        ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
-        refund_sum = self.refunds.filter(
-            state__in=(
-                OrderRefund.REFUND_STATE_DONE,
-                OrderRefund.REFUND_STATE_TRANSIT,
-                OrderRefund.REFUND_STATE_CREATED,
-            )
-        ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
-        return total - payment_sum + refund_sum
+    def payment_refund_sum(self) -> Decimal:
+        return self._payment_refund_balance()
+
+    @property
+    def available_refund_balance(self) -> Decimal:
+        """Reserve unacknowledged external refunds without changing what the customer owes."""
+        return max(Decimal('0.00'), self._payment_refund_balance(include_external=True))
+
+    @property
+    def pending_sum(self) -> Decimal:
+        total = Decimal('0.00') if self.status == Order.STATUS_CANCELED else self.total
+        return total - self.payment_refund_sum
 
     @classmethod
     def annotate_overpayments(cls, qs, results=True, refunds=True, sums=False):
@@ -493,6 +478,19 @@ class Order(LockModel, LoggedModel):
 
     def touch(self):
         self.save(update_fields=['last_modified'])
+
+    def mark_pending_after_refund(self) -> None:
+        """Recheck the order after the provider call, which runs outside the reservation lock."""
+        with scope(event=self.event, organizer=self.event.organizer_id), transaction.atomic():
+            self.refresh_from_db(from_queryset=self.event.orders.select_for_update(of=OF_SELF))
+            if self.status == Order.STATUS_CANCELED or (self.status == Order.STATUS_PAID and self.pending_sum <= 0):
+                return
+            self.status = Order.STATUS_PENDING
+            self.set_expires(
+                now(),
+                self.event.subevents.filter(id__in=self.positions.values_list('subevent_id', flat=True)),
+            )
+            self.save(update_fields=['status', 'expires'])
 
     def set_expires(self, now_dt=None, subevents=None):
         now_dt = now_dt or now()
@@ -915,18 +913,19 @@ class Order(LockModel, LoggedModel):
 
     def propose_auto_refunds(self, amount: Decimal, payments: list = None, *, currency_precision: bool = False):
         # Algorithm to choose which payments are to be refunded to create the least hassle
-        payments = payments or self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
+        if payments is None:
+            payments = self.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED)
         for p in payments:
             if p.payment_provider and self.event.allows_refund(p.provider, original=True):
                 p.full_refund_possible = p.payment_provider.payment_refund_supported(p)
                 p.partial_refund_possible = p.payment_provider.payment_partial_refund_supported(p)
                 p.propose_refund = Decimal('0.00')
-                p.available_amount = p.amount - p.refunded_amount
+                p.available_amount = max(Decimal('0.00'), p.amount - p.refunded_amount_including_external)
                 if currency_precision:
                     quantum = Decimal(1).scaleb(-settings.CURRENCY_PLACES.get(self.event.currency, 2))
-                    p.available_amount = max(Decimal(0), p.available_amount.quantize(quantum, rounding=ROUND_DOWN))
-                    if not p.partial_refund_possible and p.available_amount != p.amount:
-                        p.full_refund_possible = False
+                    p.available_amount = p.available_amount.quantize(quantum, rounding=ROUND_DOWN)
+                if not p.partial_refund_possible and p.available_amount != p.amount:
+                    p.full_refund_possible = False
             else:
                 p.full_refund_possible = False
                 p.partial_refund_possible = False
@@ -934,14 +933,12 @@ class Order(LockModel, LoggedModel):
                 p.available_amount = Decimal('0.00')
 
         unused_payments = {
-            p for p in payments
-            if (p.full_refund_possible or p.partial_refund_possible)
-            and (not currency_precision or p.available_amount > 0)
+            p for p in payments if p.available_amount > 0 and (p.full_refund_possible or p.partial_refund_possible)
         }
         to_refund = amount
         proposals = {}
 
-        while to_refund and unused_payments:
+        while to_refund > 0 and unused_payments:
             bigger = sorted(
                 [p for p in unused_payments if p.available_amount > to_refund and p.partial_refund_possible],
                 key=lambda p: p.available_amount,
@@ -2206,16 +2203,16 @@ class OrderPayment(models.Model):
     @property
     def refunded_amount(self):
         """
-        The sum of all refund amounts in ``done``, ``transit``, or ``created`` states associated
-        with this payment.
+        Includes completed refunds and pending reservations, excluding unacknowledged external refunds.
         """
-        return self.refunds.filter(
-            state__in=(
-                OrderRefund.REFUND_STATE_DONE,
-                OrderRefund.REFUND_STATE_TRANSIT,
-                OrderRefund.REFUND_STATE_CREATED,
-            )
-        ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
+        refunds = self.refunds.filter(state__in=OrderRefund.BALANCE_STATES)
+        return refunds.aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
+
+    @property
+    def refunded_amount_including_external(self) -> Decimal:
+        """Include external refunds while deciding how much can still be refunded."""
+        refunds = self.refunds.filter(state__in=OrderRefund.REFUND_LIMIT_STATES)
+        return refunds.aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
 
     @property
     def full_id(self):
@@ -2245,28 +2242,32 @@ class OrderPayment(models.Model):
         :type info: str
         :return: OrderRefund
         """
-        r = self.order.refunds.create(
-            state=OrderRefund.REFUND_STATE_EXTERNAL,
-            source=OrderRefund.REFUND_SOURCE_EXTERNAL,
-            amount=amount if amount is not None else self.amount,
-            order=self.order,
-            payment=self,
-            execution_date=execution_date or now(),
-            provider=self.provider,
-            info=info,
-        )
-        self.order.log_action(
-            'eventyay.event.order.refund.created.externally',
-            {
-                'local_id': r.local_id,
-                'provider': r.provider,
-            },
-        )
+        event = self.order.event
+        with scope(event=event, organizer=event.organizer_id), transaction.atomic():
+            locked_order = event.orders.select_for_update(of=OF_SELF).get(pk=self.order_id)
+            locked_payment = locked_order.payments.select_for_update(of=OF_SELF).get(pk=self.pk)
+            r = locked_order.refunds.create(
+                state=OrderRefund.REFUND_STATE_EXTERNAL,
+                source=OrderRefund.REFUND_SOURCE_EXTERNAL,
+                amount=amount if amount is not None else locked_payment.amount,
+                order=locked_order,
+                payment=locked_payment,
+                execution_date=execution_date or now(),
+                provider=locked_payment.provider,
+                info=info,
+            )
+            locked_order.log_action(
+                'eventyay.event.order.refund.created.externally',
+                {
+                    'local_id': r.local_id,
+                    'provider': r.provider,
+                },
+            )
 
-        if self.order.pending_sum + r.amount == Decimal('0.00'):
-            r.done()
+            if locked_order.pending_sum + r.amount == Decimal('0.00'):
+                r.done()
 
-        return r
+            return r
 
 
 class OrderRefund(models.Model):
@@ -2305,6 +2306,9 @@ class OrderRefund(models.Model):
     REFUND_STATE_CREATED = 'created'
     REFUND_STATE_FAILED = 'failed'
 
+    BALANCE_STATES = (REFUND_STATE_DONE, REFUND_STATE_TRANSIT, REFUND_STATE_CREATED)
+    REFUND_LIMIT_STATES = (*BALANCE_STATES, REFUND_STATE_EXTERNAL)
+
     REFUND_STATES = (
         # (REFUND_STATE_REQUESTED, pgettext_lazy('refund_state', 'requested')),
         # (REFUND_STATE_APPROVED, pgettext_lazy('refund_state', 'approved')),
@@ -2321,6 +2325,7 @@ class OrderRefund(models.Model):
     REFUND_SOURCE_ADMIN = 'admin'
     REFUND_SOURCE_EXTERNAL = 'external'
     GIFT_CARD_PROVIDER_MANAGED = 'gift_card_provider_managed'
+    OFFSETTING_PROVIDER_MANAGED = 'offsetting_provider_managed'
 
     REFUND_SOURCES = (
         (REFUND_SOURCE_ADMIN, pgettext_lazy('refund_source', 'Organizer')),
@@ -2384,9 +2389,15 @@ class OrderRefund(models.Model):
     def can_mark_done_manually(self) -> bool:
         if self.state not in (self.REFUND_STATE_CREATED, self.REFUND_STATE_TRANSIT):
             return False
-        info = self.info_data if self.provider == 'giftcard' else None
-        # An API-recorded transfer can be completed manually; a provider reservation needs an actual credit.
-        return not (isinstance(info, dict) and info.get(self.GIFT_CARD_PROVIDER_MANAGED) is True)
+        # Only provider-managed reservations require an actual credit before completion.
+        if self.provider == 'giftcard':
+            marker = self.GIFT_CARD_PROVIDER_MANAGED
+        elif self.provider == 'offsetting':
+            marker = self.OFFSETTING_PROVIDER_MANAGED
+        else:
+            return True
+        info = self.info_data
+        return not (isinstance(info, dict) and info.get(marker) is True)
 
     @transaction.atomic
     def done(self, user=None, auth=None):
@@ -2410,9 +2421,15 @@ class OrderRefund(models.Model):
             auth=auth,
         )
 
-        if self.payment and self.payment.refunded_amount >= self.payment.amount:
-            self.payment.state = OrderPayment.PAYMENT_STATE_REFUNDED
-            self.payment.save(update_fields=['state'])
+        if self.payment_id:
+            with scope(event=self.order.event, organizer=self.order.event.organizer_id):
+                # Serialize completions before summing. Pending reservations can still fail or be canceled.
+                payment = self.payment
+                payment.refresh_from_db(from_queryset=self.order.payments.select_for_update(of=OF_SELF))
+                completed = payment.refunds.filter(state=self.REFUND_STATE_DONE).aggregate(total=Sum('amount'))
+                if completed['total'] >= payment.amount:
+                    payment.state = OrderPayment.PAYMENT_STATE_REFUNDED
+                    payment.save(update_fields=['state'])
 
     @property
     def full_id(self):

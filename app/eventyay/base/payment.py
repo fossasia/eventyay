@@ -43,6 +43,7 @@ from eventyay.base.models import (
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.reldate import RelativeDateField, RelativeDateWrapper
 from eventyay.base.services.cart import get_fees
+from eventyay.base.services.locking import LockTimeoutException
 from eventyay.base.settings import SettingsSandbox
 from eventyay.base.signals import register_payment_providers
 from eventyay.base.templatetags.money import money_filter
@@ -1143,22 +1144,31 @@ class OffsettingProvider(BasePaymentProvider):
             raise PaymentException(str(e))
 
     def execute_refund(self, refund: OrderRefund):
-        code = refund.info_data['orders'][0]
-        try:
-            order = Order.objects.get(code=code, event__organizer=self.event.organizer)
-        except Order.DoesNotExist:
-            raise PaymentException(_('You entered an order that could not be found.'))
-        p = order.payments.create(
-            state=OrderPayment.PAYMENT_STATE_PENDING,
-            amount=refund.amount,
-            payment_date=now(),
-            provider='offsetting',
-            info=json.dumps({'orders': [refund.order.code]}),
-        )
-        try:
-            p.confirm(ignore_date=True)
-        except Quota.QuotaExceededException:
-            pass
+        with transaction.atomic():
+            refund.refresh_from_db(from_queryset=OrderRefund.objects.select_for_update(of=OF_SELF))
+            if refund.state == OrderRefund.REFUND_STATE_DONE:
+                return
+            if refund.state != OrderRefund.REFUND_STATE_CREATED or refund.amount <= 0:
+                raise PaymentException(_('This refund cannot be processed.'))
+            code = refund.info_data['orders'][0]
+            try:
+                order = Order.objects.get(code=code, event__organizer=self.event.organizer)
+            except Order.DoesNotExist:
+                raise PaymentException(_('You entered an order that could not be found.'))
+            p = order.payments.create(
+                state=OrderPayment.PAYMENT_STATE_PENDING,
+                amount=refund.amount,
+                payment_date=now(),
+                provider='offsetting',
+                info=json.dumps({'orders': [refund.order.code]}),
+            )
+            try:
+                p.confirm(ignore_date=True)
+            except LockTimeoutException as exc:
+                raise PaymentException(_('The event is busy. Please try again.')) from exc
+            except Quota.QuotaExceededException as exc:
+                raise PaymentException(str(exc)) from exc
+            refund.done()
 
     @property
     def settings_form_fields(self) -> dict:

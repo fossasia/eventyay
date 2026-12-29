@@ -48993,3 +48993,22 @@ msgstr ""
 msgctxt "proposal status"
 msgid "not accepted"
 msgstr ""
+
+#: eventyay/control/views/orders.py:1294 eventyay/control/views/orders.py:1298
+#: eventyay/control/views/orders.py:1300
+msgid "none"
+msgstr ""
+
+#: eventyay/control/views/orders.py:1302
+#, python-format
+msgid ""
+"Refund processing aborted unexpectedly. Executed: %(executed)s; uncertain "
+"(kept reserved in created state): %(uncertain)s; unattempted canceled: "
+"%(canceled)s."
+msgstr ""
+
+#: eventyay/control/views/orders.py:1743
+msgid ""
+"One of the refunds encountered an unexpected error and its status could not "
+"be confirmed. Check the refund status before retrying."
+msgstr ""
