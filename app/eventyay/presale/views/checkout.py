@@ -38,10 +38,12 @@ class CheckoutView(View):
     def dispatch(self, request, *args, **kwargs):
         self.request = request
 
+        async_id = request.GET.get('async_id', '').strip()
         is_asyncaction_call = (
             request.method == 'GET'
-            and 'async_id' in request.GET
+            and bool(async_id)
             and settings.HAS_CELERY
+            and len(async_id) <= 64
         )
         if not cart_exists(request) and not is_asyncaction_call:
             messages.error(request, _('Your cart is empty'))

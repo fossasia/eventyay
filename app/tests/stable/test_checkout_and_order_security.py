@@ -74,3 +74,28 @@ def test_checkout_async_id_allows_async_selected_step_after_incomplete_prior_ste
     req.user = MagicMock(is_authenticated=False)
     resp = CheckoutView().dispatch(req, step='confirm')
     assert resp.status_code == 200 and resp.content == b'polled'
+
+
+@override_settings(HAS_CELERY=True)
+@patch('eventyay.presale.views.checkout.validate_cart')
+@patch('eventyay.presale.views.checkout.cart_exists', return_value=True)
+@patch('eventyay.presale.views.checkout.get_checkout_flow')
+def test_checkout_blank_async_id_redirects_to_incomplete_step(mock_flow, mock_cart, mock_val):
+    from django.http import HttpResponse
+    from eventyay.base.views.tasks import AsyncAction
+
+    class _AsyncConfirm(AsyncAction, _Step):
+        def get(self, request, *args, **kwargs):
+            return HttpResponse('polled')
+
+    s1 = _Step()
+    s2 = _AsyncConfirm()
+    s2.identifier = 'confirm'
+    mock_flow.return_value = [s1, s2]
+    req = RequestFactory().get('/checkout/confirm/?async_id=')
+    req.session = {}
+    req.event = MagicMock(pk=1, presale_is_running=True)
+    req.event.settings.require_registered_account_for_tickets = False
+    req.user = MagicMock(is_authenticated=False)
+    resp = CheckoutView().dispatch(req, step='confirm')
+    assert resp.status_code == 302 and resp.url == '/checkout/questions/'
