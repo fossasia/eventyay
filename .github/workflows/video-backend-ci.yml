@@ -182,10 +182,14 @@ jobs:
     name: Integration tests (pytest)
     runs-on: ubuntu-latest
     needs: pytest-integration
-    if: always()
+    # A skipped check satisfies branch protection. Only queue a runner to
+    # report an unsuccessful matrix, and let superseded runs cancel cleanly.
+    if: ${{ !cancelled() && needs.pytest-integration.result != 'success' }}
     steps:
-      - name: Check shard results
-        run: test "${{ needs.pytest-integration.result }}" = "success"
+      - name: Report unsuccessful shards
+        run: |
+          echo "::error::Integration test matrix result was ${{ needs.pytest-integration.result }}"
+          exit 1
 
   backend-smoke:
     name: Backend smoke test (healthcheck)
