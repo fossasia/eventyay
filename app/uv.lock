@@ -3790,11 +3790,11 @@ tls = [
 
 [[package]]
 name = "txaio"
-version = "26.11.1"
+version = "26.12.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/82/26/c253124dde1852627af0c9d2023bae3254a8ee6637a2c91be8d222a007c3/txaio-26.11.1.tar.gz", hash = "sha256:036e11153f7cf73351ad4d001dbda3b139941cac0708a39b8fb663482383d3d9", size = 377003, upload-time = "2026-11-30T20:23:02.425Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8e/9f/126e2c5517b6ce9ca5128b2e4c7c69f565ccb77f76ed904bc4be5e738dd4/txaio-26.12.1.tar.gz", hash = "sha256:00b0da63035300c8b678b68aee4a8eaa6532e14c9452936967169bb22a691ab1", size = 377444, upload-time = "2026-12-23T14:31:38.167Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0a/96/9fcf565bea5b26dfbe6ef4be54155cdfcb7dad2c854e8c52f7856d1f4378/txaio-26.11.1-py3-none-any.whl", hash = "sha256:c0f8f8d3571112ada72dbb4d2282dc9aca895e392283c2a63eb301386375e072", size = 31371, upload-time = "2026-11-30T20:23:00.892Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/14/a0e5149d1f2afb04b46d90da5ea4a7b58bf63f810eb81b3b31201299060a/txaio-26.12.1-py3-none-any.whl", hash = "sha256:3070706cd127ebbca058f4f89e8740d49bada01853707733a112a2f2bc95b0cc", size = 31367, upload-time = "2026-12-23T14:31:36.752Z" },
 ]
 
 [[package]]
