@@ -37,22 +37,24 @@ const dismissed = new IdList('dismissedAnnouncements')
 // Shown on a page or in a notification before, in any tab.
 const known = new IdList('knownAnnouncements')
 
-// The account setting is checked on the server. This is the choice made in this browser before accounts had one.
-function isTurnedOffInBrowser() {
+function canNotify() {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return false
     try {
-        return JSON.parse(localStorage.getItem('notificationSettings'))?.notify === false
+        // The account setting is checked on the server. This is the choice made in this browser before accounts had one.
+        return JSON.parse(localStorage.getItem('notificationSettings'))?.notify !== false
     } catch (error) {
         console.warn('Could not read the notification settings', error)
-        return false
+        return true
     }
 }
 
-function showNotification(title, { id, text }) {
+function showNotification(title, { id, text }, onClick) {
     try {
         // Two tabs can get here at the same time. With the same tag the browser shows only one.
         const notification = new Notification(title, { body: text, tag: `announcement-${id}` })
         notification.addEventListener('click', () => {
             window.focus()
+            onClick()
             notification.close()
         })
     } catch (error) {
@@ -71,11 +73,11 @@ class EventAnnouncements extends HTMLElement {
         this.render()
         // Schedule pages of an event with its own domain are on the main domain and cannot reach the URL.
         const { pollUrl } = this.dataset
-        if (pollUrl && 'Notification' in window && new URL(pollUrl, location.href).origin === location.origin) {
+        if (pollUrl && new URL(pollUrl, location.href).origin === location.origin) {
             known.add(...[...this.querySelectorAll('[data-announcement-id]')].map(item => item.dataset.announcementId))
             window.addEventListener('focus', this)
             this.poll = setInterval(() => {
-                if (!document.hasFocus()) this.checkForNew()
+                if (!document.hasFocus() && canNotify()) this.checkForNew()
             }, POLL_INTERVAL)
         }
     }
@@ -114,7 +116,6 @@ class EventAnnouncements extends HTMLElement {
     }
 
     async checkForNew() {
-        if (Notification.permission !== 'granted' || isTurnedOffInBrowser()) return
         let announcements
         try {
             const response = await fetch(this.dataset.pollUrl)
@@ -124,6 +125,13 @@ class EventAnnouncements extends HTMLElement {
             console.warn('Could not check for new announcements', error)
             return
         }
+        // The user logged out or has no valid ticket anymore. That says nothing about what is on the page.
+        if (!announcements) return
+        // Archived or expired since the last check.
+        const ids = new Set(announcements.map(announcement => announcement.id))
+        for (const item of this.querySelectorAll('[data-announcement-id]')) {
+            if (!ids.has(item.dataset.announcementId)) item.remove()
+        }
         known.load()
         dismissed.load()
         // Oldest first, so the newest one ends up on top.
@@ -132,7 +140,8 @@ class EventAnnouncements extends HTMLElement {
             if (known.has(announcement.id) || dismissed.has(announcement.id)) continue
             known.add(announcement.id)
             // In focus, the attendee sees it on the page.
-            if (!document.hasFocus()) showNotification(this.dataset.eventName, announcement)
+            if (document.hasFocus() || !canNotify()) continue
+            showNotification(this.dataset.eventName, announcement, () => this.showFirst(announcement.id))
         }
         this.render()
     }
@@ -144,6 +153,13 @@ class EventAnnouncements extends HTMLElement {
         item.querySelector('.flash-message-text').textContent = text
         item.querySelector('button').addEventListener('click', this)
         this.prepend(item)
+    }
+
+    // The limit may hide the announcement that the attendee clicked.
+    showFirst(id) {
+        const item = this.querySelector(`[data-announcement-id="${id}"]`)
+        if (item) this.prepend(item)
+        this.render()
     }
 }
 

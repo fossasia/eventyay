@@ -88,7 +88,7 @@ def is_registered_attendee(user, event) -> bool:
     """
     if not user or not user.is_authenticated or not user.email:
         return False
-    with scope(organizer=event.organizer):
+    with scope(organizer=event.organizer, event=event):
         return OrderPosition.objects.filter(
             Q(order__email__iexact=user.email) | Q(attendee_email__iexact=user.email),
             order__event=event,

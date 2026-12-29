@@ -519,7 +519,8 @@ def test_login_payload_follows_the_setting_not_the_legacy_flag(event, enabled):
 
 
 def announce(event, text, state=Announcement.States.ACTIVE, **kwargs):
-    return Announcement.objects.create(event=event, text=text, state=state, **kwargs)
+    with scope(event=event):
+        return Announcement.objects.create(event=event, text=text, state=state, **kwargs)
 
 
 def public_page(client, event, name, **extra):
@@ -619,7 +620,9 @@ def polled_texts(client, event):
     response = client.get(poll_url(event))
     assert response.status_code == 200
     assert 'no-store' in response['Cache-Control']
-    return [announcement['text'] for announcement in response.json()['announcements']]
+    announcements = response.json()['announcements']
+    # None: the user gets no notifications. An empty list: there is no active announcement.
+    return None if announcements is None else [announcement['text'] for announcement in announcements]
 
 
 @pytest.mark.django_db
@@ -681,7 +684,7 @@ def test_user_is_not_notified(client, attendee, enabled_event, arrange):
     announce(enabled_event, 'Live')
     arrange(enabled_event, attendee)
     assert poll_url(enabled_event) not in public_page(client, enabled_event, 'presale:event.index')
-    assert polled_texts(client, enabled_event) == []
+    assert polled_texts(client, enabled_event) is None
 
 
 @pytest.mark.django_db
@@ -689,7 +692,7 @@ def test_visitor_without_an_account_is_not_notified(client, enabled_event):
     announce(enabled_event, 'Live')
     buy_ticket(enabled_event)
     assert poll_url(enabled_event) not in public_page(client, enabled_event, 'presale:event.index')
-    assert polled_texts(client, enabled_event) == []
+    assert polled_texts(client, enabled_event) is None
 
 
 @pytest.mark.django_db
@@ -703,7 +706,7 @@ def test_ticket_of_another_event_does_not_count(client, attendee, enabled_event)
         date_to=now() + dt.timedelta(days=1),
     )
     buy_ticket(other)
-    assert polled_texts(client, enabled_event) == []
+    assert polled_texts(client, enabled_event) is None
 
 
 @pytest.mark.django_db

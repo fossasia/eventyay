@@ -1211,8 +1211,11 @@ class EventAnnouncements(EventViewMixin, View):
 
     def get(self, request, *args, **kwargs):
         event = request.event
-        announcements = visible_announcements(event) if can_get_notifications(request.user, event) else []
-        return JsonResponse({'announcements': [announcement.serialize_public() for announcement in announcements]})
+        # Not an empty list: the page would take that as "all announcements are over" and remove them.
+        if not can_get_notifications(request.user, event):
+            return JsonResponse({'announcements': None})
+        announcements = [announcement.serialize_public() for announcement in visible_announcements(event)]
+        return JsonResponse({'announcements': announcements})
 
 
 class EventAuth(View):

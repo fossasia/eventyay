@@ -10,10 +10,21 @@ function loadDismissed() {
 }
 
 // Remember ids as shown to the attendee, for all tabs. Returns the ones that are new.
-function markKnown(ids) {
-	const known = localStorage.knownAnnouncements ? JSON.parse(localStorage.knownAnnouncements) : []
-	const added = ids.filter(id => !known.includes(id))
-	if (added.length) localStorage.setItem('knownAnnouncements', JSON.stringify([...known, ...added]))
+// Also kept in the state, so the video area still opens when localStorage is full.
+function markKnown(state, ids) {
+	try {
+		state.knownAnnouncements = [...new Set([...state.knownAnnouncements, ...JSON.parse(localStorage.knownAnnouncements ?? '[]')])]
+	} catch (error) {
+		console.error('Could not read the known announcements.', error)
+	}
+	const added = ids.filter(id => !state.knownAnnouncements.includes(id))
+	if (!added.length) return added
+	state.knownAnnouncements = [...state.knownAnnouncements, ...added]
+	try {
+		localStorage.setItem('knownAnnouncements', JSON.stringify(state.knownAnnouncements))
+	} catch (error) {
+		console.error('Could not save the known announcements.', error)
+	}
 	return added
 }
 
@@ -22,6 +33,7 @@ export default {
 	state: {
 		rawAnnouncements: [],
 		dismissedAnnouncements: loadDismissed(),
+		knownAnnouncements: [],
 	},
 	getters: {
 		announcements(state, getters, rootState) {
@@ -46,7 +58,12 @@ export default {
 			}
 			state.rawAnnouncements = announcements
 			// In a background tab the attendee has not seen them, so another tab may still notify.
-			if (document.hasFocus()) markKnown(announcements.map(announcement => announcement.id))
+			if (document.hasFocus()) markKnown(state, announcements.map(announcement => announcement.id))
+		},
+		// The limit may hide the announcement that the attendee clicked.
+		showFirst(state, id) {
+			const index = state.rawAnnouncements.findIndex(announcement => announcement.id === id)
+			if (index > 0) state.rawAnnouncements.unshift(...state.rawAnnouncements.splice(index, 1))
 		}
 	},
 	actions: {
@@ -57,15 +74,19 @@ export default {
 			localStorage.setItem('dismissedAnnouncements', JSON.stringify(state.dismissedAnnouncements))
 		},
 		// The server sets notify only for registered attendees and only when an announcement gets activated.
-		async notifyAboutNew({ rootState, dispatch }, { id, text }) {
+		async notifyAboutNew({ state, getters, rootState, commit, dispatch }, { id, text }) {
 			// Another tab of the event may have the focus. Let it mark the announcement as known first.
 			if (!document.hasFocus()) await new Promise(resolve => setTimeout(resolve, 1000))
-			if (!markKnown([id]).length) return
+			// The organizer may have archived it in the meantime.
+			const announcement = getters.announcements.find(a => a.id === id)
+			if (announcement?.state !== 'active' || announcement.expired) return
+			if (!markKnown(state, [id]).length) return
 			// Does nothing while this tab has the focus: the announcement is on the page already.
 			return dispatch('notifications/createDesktopNotification', {
 				title: rootState.world.title,
 				body: text,
-				tag: `announcement-${id}`
+				tag: `announcement-${id}`,
+				onClick: () => commit('showFirst', id)
 			}, { root: true })
 		},
 		async 'api::announcement.created_or_updated'({state, dispatch}, {notify, ...announcement}) {
