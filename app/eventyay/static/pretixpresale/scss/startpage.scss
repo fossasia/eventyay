@@ -205,7 +205,7 @@ html.rtl .startpage-sidebar-open .startpage-sidebar {
   }
 }
 
-@media print, (min-width: 768px) {
+@media print {
   .startpage-sidebar-backdrop {
     display: none !important;
   }

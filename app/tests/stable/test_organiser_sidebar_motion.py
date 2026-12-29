@@ -67,3 +67,11 @@ def test_talks_mobile_drawer_shadow():
     css = (STATIC / 'orga/css/_layout.css').read_text()
     rules = re.findall(r'aside\.sidebar\s*\{([^}]*)\}', css)
     assert any('box-shadow: 2px 0 5px rgba(0, 0, 0, 0.2);' in rule for rule in rules)
+
+
+def test_startpage_drawer_backdrop_is_hidden_only_in_print():
+    # Start and Admin pages keep an off-canvas drawer even on desktop.
+    scss = (STATIC / 'pretixpresale/scss/startpage.scss').read_text()
+    assert re.search(r'@media print\s*\{\s*\.startpage-sidebar-backdrop\s*\{\s*display: none !important;', scss)
+    opened = re.search(r'\.startpage-sidebar-open \.startpage-sidebar-backdrop\s*\{([^}]*)\}', scss)
+    assert opened and 'pointer-events: auto;' in opened.group(1)
