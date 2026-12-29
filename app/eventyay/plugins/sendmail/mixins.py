@@ -1,18 +1,18 @@
 import logging
-import dateutil.parser
 
+import dateutil.parser
 from django.contrib import messages
 from django.db.models import Exists, OuterRef, Q
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
-
 from django_scopes import scope
 
 from eventyay.base.models import CachedFile, Order, OrderPosition, Team
 from eventyay.base.models.event import SubEvent
-
 from eventyay.plugins.sendmail.checkin_filter import position_matches_checkin_filter
+
 from .models import ComposingFor, EmailQueue, EmailQueueFilter
+
 
 logger = logging.getLogger(__name__)
 
