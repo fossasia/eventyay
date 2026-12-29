@@ -48,11 +48,13 @@ ALLOWED_QUESTION_UPDATE_FIELDS = frozenset({"content", "state", "is_pinned"})
 
 
 @database_sync_to_async
-def update_question(**kwargs):
+def update_question(moderator=None, **kwargs):
     question = RoomQuestion.objects.get(pk=kwargs["id"], room=kwargs["room"])
     for key, value in kwargs.items():
         if key in ALLOWED_QUESTION_UPDATE_FIELDS:
             setattr(question, key, value)
+    if moderator is not None:
+        question.moderator = moderator
     question.save()
     return question.serialize_public()
 
