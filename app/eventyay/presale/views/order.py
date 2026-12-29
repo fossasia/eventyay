@@ -1,3 +1,4 @@
+import hmac
 import datetime
 import inspect
 import json
@@ -1486,6 +1487,21 @@ class OrderPositionDownload(OrderProtectedActionMixin, OrderDownloadMixin, Event
     allow_organizer_access = True
     task = generate
     known_errortypes = ['OrderError']
+
+    @cached_property
+    def position(self):
+        p = (
+            OrderPosition.objects.filter(
+                order__event=self.request.event,
+                order__code=self.kwargs['order'],
+                positionid=self.kwargs['position'],
+            )
+            .select_related('order', 'order__event', 'order__event__organizer', 'product', 'variation', 'subevent', 'addon_to')
+            .first()
+        )
+        if not p or not hmac.compare_digest(p.web_secret, self.kwargs['secret']):
+            raise Http404(_('The requested order position could not be found.'))
+        return p
 
     def get_error_url(self):
         return self.get_position_url()
