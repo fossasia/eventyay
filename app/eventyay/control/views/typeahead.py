@@ -32,6 +32,7 @@ from eventyay.control.forms.vouchers import ALL_PRODUCTS
 from eventyay.control.permissions import event_permission_required
 from eventyay.helpers.daterange import daterange
 from eventyay.helpers.i18n import i18ncomp
+from eventyay.helpers.pagination import get_page_number
 
 # Searches shorter than this only return exact name or slug matches when the caller
 # asks for it with ``exact_short=1`` (used by the admin message center), so short
@@ -199,10 +200,7 @@ def event_list(request):
         query = query.strip()
         if not query:
             return JsonResponse(EMPTY_SELECT2_RESPONSE)
-    try:
-        page = int(request.GET.get('page', '1'))
-    except ValueError:
-        page = 1
+    page = get_page_number(request)
 
     if 'can_copy' in request.GET:
         qs = EventWizardCopyForm.copy_from_queryset(request.user, request.session)
@@ -252,10 +250,7 @@ def nav_context_list(request):
     query = request.GET.get('query', '').strip()
     organizer = request.GET.get('organizer', None)
 
-    try:
-        page = int(request.GET.get('page', '1'))
-    except ValueError:
-        page = 1
+    page = get_page_number(request)
 
     qs_events = (
         request.user.get_events_with_any_permission(request)
@@ -361,10 +356,7 @@ def nav_context_list(request):
 @event_permission_required(None)
 def subevent_select2(request, **kwargs):
     query = request.GET.get('query', '')
-    try:
-        page = int(request.GET.get('page', '1'))
-    except ValueError:
-        page = 1
+    page = get_page_number(request)
 
     qf = Q(name__icontains=i18ncomp(query)) | Q(location__icontains=query)
     tz = ZoneInfo(request.event.settings.timezone)
@@ -406,10 +398,7 @@ def subevent_select2(request, **kwargs):
 @event_permission_required(None)
 def quotas_select2(request, **kwargs):
     query = request.GET.get('query', '')
-    try:
-        page = int(request.GET.get('page', '1'))
-    except ValueError:
-        page = 1
+    page = get_page_number(request)
 
     qf = Q(name__icontains=query) | Q(subevent__name__icontains=i18ncomp(query))
     tz = ZoneInfo(request.event.settings.timezone)
@@ -442,10 +431,7 @@ def quotas_select2(request, **kwargs):
 @event_permission_required(None)
 def products_select2(request, **kwargs):
     query = request.GET.get('query', '')
-    try:
-        page = int(request.GET.get('page', '1'))
-    except ValueError:
-        page = 1
+    page = get_page_number(request)
 
     qs = request.event.products.filter(name__icontains=i18ncomp(query)).order_by('position')
 
@@ -468,10 +454,7 @@ def products_select2(request, **kwargs):
 @event_permission_required(None)
 def variations_select2(request, **kwargs):
     query = request.GET.get('query', '')
-    try:
-        page = int(request.GET.get('page', '1'))
-    except ValueError:
-        page = 1
+    page = get_page_number(request)
 
     q = Q(product__event=request.event)
     for word in query.split():
@@ -502,10 +485,7 @@ def variations_select2(request, **kwargs):
 @event_permission_required(None)
 def category_select2(request, **kwargs):
     query = request.GET.get('query', '')
-    try:
-        page = int(request.GET.get('page', '1'))
-    except ValueError:
-        page = 1
+    page = get_page_number(request)
 
     qs = request.event.categories.filter(name__icontains=i18ncomp(query)).order_by('name')
 
@@ -528,10 +508,7 @@ def category_select2(request, **kwargs):
 @event_permission_required(None)
 def checkinlist_select2(request, **kwargs):
     query = request.GET.get('query', '')
-    try:
-        page = int(request.GET.get('page', '1'))
-    except ValueError:
-        page = 1
+    page = get_page_number(request)
 
     qf = Q(name__icontains=query)
 
@@ -568,10 +545,7 @@ def checkinlist_select2(request, **kwargs):
 @event_permission_required(None)
 def productvarquota_select2(request, **kwargs):
     query = request.GET.get('query', '')
-    try:
-        page = int(request.GET.get('page', '1'))
-    except ValueError:
-        page = 1
+    page = get_page_number(request)
 
     choices = []
 
@@ -666,10 +640,7 @@ def organizer_select2(request):
         term = term.strip()
         if not term:
             return JsonResponse(EMPTY_SELECT2_RESPONSE)
-    try:
-        page = int(request.GET.get('page', '1'))
-    except ValueError:
-        page = 1
+    page = get_page_number(request)
     qs = Organizer.objects.all()
     if exact_short and len(term) < SHORT_QUERY_LENGTH:
         qs = qs.filter(Q(name__iexact=term) | Q(slug__iexact=term))
@@ -700,10 +671,7 @@ def users_select2(request):
     term = request.GET.get('query', '').strip()
     if len(term) < 3:
         return JsonResponse({'results': [], 'pagination': {'more': False}})
-    try:
-        page = int(request.GET.get('page', '1'))
-    except ValueError:
-        page = 1
+    page = get_page_number(request)
     qs = User.objects.filter(Q(email__icontains=term) | Q(fullname__icontains=term)).order_by('email')
 
     total = qs.count()

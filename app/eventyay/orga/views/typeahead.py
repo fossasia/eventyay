@@ -1,5 +1,4 @@
 import json
-from contextlib import suppress
 
 from django.conf import settings
 from django.db.models import Exists, OuterRef, Q
@@ -11,6 +10,7 @@ from django_scopes import scopes_disabled
 from eventyay.base.models import Organizer
 from eventyay.base.models import SpeakerProfile, User
 from eventyay.base.models import Submission
+from eventyay.helpers.pagination import get_page_number
 
 
 def serialize_user(user):
@@ -71,9 +71,7 @@ def serialize_admin_user(user):
 def nav_typeahead(request):
     organizer = request.GET.get('organizer')
     query = json.dumps(str(request.GET.get('query', '')))[1:-1]
-    page = 1
-    with suppress(ValueError):
-        page = int(request.GET.get('page', '1'))
+    page = get_page_number(request)
 
     qs_events = (
         request.user.get_events_with_any_permission()
