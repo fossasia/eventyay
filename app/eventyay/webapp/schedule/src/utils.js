@@ -27,6 +27,10 @@ const checkPropScrolling = (node, prop) => ['auto', 'scroll'].includes(getComput
 const isScrolling = node => checkPropScrolling(node, 'overflow') || checkPropScrolling(node, 'overflow-x') || checkPropScrolling(node, 'overflow-y')
 export function findScrollParent (node) {
 	if (!node || node === document.body) return
+	if ((typeof ShadowRoot !== 'undefined' && node instanceof ShadowRoot) || (node.nodeType === 11 && node.host)) {
+		return findScrollParent(node.host)
+	}
+	if (node.nodeType !== 1) return
 	if (isScrolling(node)) return node
 	return findScrollParent(node.parentNode)
 }
