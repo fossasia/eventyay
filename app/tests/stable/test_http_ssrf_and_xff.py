@@ -111,3 +111,16 @@ def test_smtp_reachable_connects_to_vetted_ip(mock_gai, mock_conn, mock_cache_ge
 def test_get_client_ip_uses_rightmost_xff_hop():
     req = SimpleNamespace(META={'REMOTE_ADDR': '10.0.0.1'}, headers={'x-forwarded-for': '203.0.113.9, 198.51.100.4'})
     assert get_client_ip(req) == '198.51.100.4'
+
+
+@patch('eventyay.helpers.http.cache.set')
+@patch('eventyay.helpers.http.cache.get', return_value=None)
+@patch('eventyay.helpers.http.socket.create_connection')
+@patch('eventyay.helpers.http.socket.getaddrinfo', return_value=[(2, 1, 6, '', ('93.184.216.34', 0)), (2, 1, 6, '', ('93.184.216.35', 0))])
+def test_smtp_reachable_tries_remaining_vetted_ips_on_oserror(mock_gai, mock_conn, mock_cache_get, mock_cache_set):
+    ok_ctx = MagicMock()
+    ok_ctx.__enter__ = MagicMock(return_value=None)
+    ok_ctx.__exit__ = MagicMock(return_value=False)
+    mock_conn.side_effect = [OSError('unreachable'), ok_ctx]
+    assert smtp_reachable('mail.example.com', 25) is True
+    assert [c.args[0] for c in mock_conn.call_args_list] == [('93.184.216.34', 25), ('93.184.216.35', 25)]

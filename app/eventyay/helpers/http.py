@@ -219,11 +219,14 @@ def smtp_reachable(host: str | None, port: int | None, timeout: int | float | No
     if not vetted_ips:
         return False
 
-    try:
-        with socket.create_connection((vetted_ips[0], port), connect_timeout):
-            reachable = True
-    except (OSError, TypeError, ValueError):
-        reachable = False
+    reachable = False
+    for ip in vetted_ips:
+        try:
+            with socket.create_connection((ip, port), connect_timeout):
+                reachable = True
+                break
+        except (OSError, TypeError, ValueError):
+            continue
 
     cache_ttl = SMTP_REACHABLE_CACHE_TTL_BASE + random.randint(
         -SMTP_REACHABLE_CACHE_TTL_JITTER, SMTP_REACHABLE_CACHE_TTL_JITTER
