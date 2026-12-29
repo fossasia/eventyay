@@ -3,7 +3,7 @@ import json
 import re
 
 import pytest
-from django.test import override_settings
+from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
@@ -959,8 +959,6 @@ class TestShowAcceptedPubliclyEndToEnd:
     def test_private_talk_testmode_direct_pages_allow_organizers(
         self, orga_client, event, room
     ):
-        from django.test import Client
-
         with scope(event=event):
             sub_type = SubmissionType.objects.create(event=event, name="Talk")
             speaker = User.objects.create_user(
@@ -1002,7 +1000,6 @@ class TestShowAcceptedPubliclyEndToEnd:
     @pytest.mark.django_db
     def test_public_stars_after_release_with_toggle_off(self, client, orga_user, event, slot, user):
         from django.core.cache import cache
-        from django.test import Client
 
         with scope(event=event):
             user.code = "STARREDUSER"

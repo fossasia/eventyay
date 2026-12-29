@@ -45,16 +45,23 @@ from eventyay.schedule.exporters import FavedICalExporter, filter_featured_publi
 from eventyay.talk_rules.agenda import (
     accepted_sessions_publicly_visible,
     can_list_released_schedule_speakers,
+    can_open_speakers_page,
+    can_view_private_testmode_schedule,
+    can_view_private_testmode_speaker_names,
     can_view_public_schedule_sessions,
     can_view_schedule,
+    early_public_speaker_profiles,
     has_public_featured_speakers,
+    is_early_speakers_page_open,
     is_submission_visible_via_accepted,
     is_submission_visible_via_featured,
     pending_public_submission_codes_for_speaker,
+    public_speaker_profile_order,
     public_speakers_list_available,
     require_wip_schedule_access,
     schedule_exposes_slot_times,
     speaker_may_show_pending_sessions,
+    submission_belongs_to_early_public_speaker,
     submission_belongs_to_public_featured_speaker,
 )
 from eventyay.talk_rules.submission import (
@@ -165,10 +172,14 @@ def store_cached_payload(cache_key: str, payload: dict) -> None:
 
 
 def get_cached_speakers_list_json_payload(request: HttpRequest) -> dict | None:
+    if request.event.private_testmode_talks_enabled:
+        return None
     return get_cached_payload(speakers_list_json_cache_key(request))
 
 
 def store_speakers_list_json_payload(request: HttpRequest, payload: dict) -> None:
+    if request.event.private_testmode_talks_enabled:
+        return
     store_cached_payload(speakers_list_json_cache_key(request), payload)
 
 
@@ -319,6 +330,33 @@ def _sort_speaker_sessions(sessions: list[dict]) -> list[dict]:
     )
 
 
+def _early_speaker_sessions(event, user_ids, *, show_content_locale: bool) -> dict[int, list[dict]]:
+    """Confirmed sessions per speaker, without date or room, for the early speakers page."""
+    submissions = (
+        event.submissions.filter(state=SubmissionStates.CONFIRMED, speakers__in=user_ids)
+        .select_related('track')
+        .prefetch_related('speakers')
+        .order_by('title', 'pk')
+        .distinct()
+    )
+    sessions: dict[int, list[dict]] = {}
+    for submission in submissions:
+        track = submission.track
+        session = {
+            'id': submission.code,
+            'slot_id': None,
+            'title': submission.title,
+            'start': None,
+            'end': None,
+            'track': {'id': str(track.id), 'name': track.name, 'color': track.color} if track else None,
+            'room': None,
+            'content_locale': (submission.content_locale or '') if show_content_locale else '',
+        }
+        for speaker in submission.speakers.all():
+            sessions.setdefault(speaker.id, []).append(session)
+    return sessions
+
+
 def build_speaker_cards(profiles, event):
     """Build paginated speaker cards for the public speakers overview.
 
@@ -330,16 +368,33 @@ def build_speaker_cards(profiles, event):
     show_social_links = speaker_public_social_links_enabled(event)
     include_avatar_source, include_avatar_license = speaker_public_photo_attribution_flags(event)
     show_content_locale = speaker_public_content_locale_enabled(event)
-    include_featured = include_public_featured_speaker_metadata(AnonymousUser(), event)
+    early = is_early_speakers_page_open(event)
+    include_featured = early or include_public_featured_speaker_metadata(AnonymousUser(), event)
     cards = []
     profile_list = list(profiles)
 
     schedule = event.current_schedule
     talks = []
-    if schedule:
-        user_ids = [profile.user_id for profile in profile_list]
+    user_ids = [profile.user_id for profile in profile_list]
+    if schedule and not early:
         talks = list(
-            schedule.talks.select_related('submission', 'room', 'submission__track')
+            schedule.talks.select_related(
+                'room', 'submission__track', 'submission__event', 'submission__submission_type'
+            )
+            .only(
+                'schedule_id',  # The reverse manager uses this to attach the schedule to each slot.
+                'start',
+                'end',
+                'room__name',
+                'submission__code',
+                'submission__title',
+                'submission__content_locale',
+                'submission__track__name',
+                'submission__track__color',
+                'submission__event__timezone',
+                'submission__duration',
+                'submission__submission_type__default_duration',
+            )
             .prefetch_related('submission__speakers')
             .filter(
                 room__isnull=False,
@@ -355,6 +410,8 @@ def build_speaker_cards(profiles, event):
         )
 
     speaker_sessions_map: dict[int, list[dict]] = {}
+    if early:
+        speaker_sessions_map = _early_speaker_sessions(event, user_ids, show_content_locale=show_content_locale)
     for talk in talks:
         if not talk.submission:
             continue
@@ -425,6 +482,7 @@ def get_speaker_profile_by_code(event, speaker_code):
     return (
         SpeakerProfile.objects.filter(event=event, user__code__iexact=speaker_code)
         .select_related('user', 'event', 'event__organizer')
+        .order_by(*public_speaker_profile_order())
         .first()
     )
 
@@ -493,7 +551,7 @@ def _empty_widget_schedule_meta(event, *, speakers_list_public=False):
         'timezone': event.timezone,
         'event_start': event.date_from.isoformat(),
         'event_end': event.date_to.isoformat(),
-        'content_locales': event.content_locales,
+        'content_locales': event.content_locales if speaker_public_content_locale_enabled(event) else [],
         'speakers_list_public': speakers_list_public,
         'feature_flags': event.schedule_client_feature_flags(),
     }
@@ -516,11 +574,43 @@ def starred_sharing_payload(user, event):
     return {'show_publicly': bool(user.show_publicly), 'public_url': public_url}
 
 
-def serialize_widget_schedule_data(data, *, event=None, user=None):
+def hide_private_speaker_names(data):
+    hidden_fields = {
+        'name',
+        'biography',
+        'avatar',
+        'avatar_thumbnail_default',
+        'avatar_thumbnail_tiny',
+        'avatar_source',
+        'avatar_license',
+        'social_links',
+    }
+    result = dict(data)
+    result['speakers'] = [
+        {key: value for key, value in speaker.items() if key not in hidden_fields}
+        if isinstance(speaker, dict)
+        else speaker
+        for speaker in data.get('speakers', [])
+    ]
+    return result
+
+
+def redact_private_speaker_names(data, *, event, user, request=None):
+    if (
+        event.private_testmode_talks_enabled
+        and can_view_private_testmode_schedule(user, event, request=request)
+        and not can_view_private_testmode_speaker_names(user, event, request=request)
+    ):
+        return hide_private_speaker_names(data)
+    return data
+
+
+def serialize_widget_schedule_data(data, *, event=None, user=None, request=None):
     if event is not None and isinstance(data, dict):
         from django.contrib.auth.models import AnonymousUser
 
         data = dict(data)
+        data = redact_private_speaker_names(data, event=event, user=user, request=request)
         data['exports_disabled'] = (
             not are_featured_exports_available(event)
             or bool(data.get('exports_disabled'))
@@ -666,10 +756,10 @@ def featured_speaker_talk_codes(schedule, featured_profiles) -> set[str]:
     )
 
 
-def build_landing_featured_speakers_widget_schedule(event, user, featured_profiles):
+def build_landing_featured_speakers_widget_schedule(event, user, featured_profiles, request=None):
     """Build widget schedule payload for the event landing page featured speakers block."""
     featured_speaker_user_codes = {profile.user.code for profile in featured_profiles if profile.user_id}
-    speakers_list_public = public_speakers_list_available(user, event)
+    speakers_list_public = public_speakers_list_available(user, event, request=request)
     base_data = build_featured_only_schedule_data_from_profiles(
         event,
         featured_profiles,
@@ -679,7 +769,7 @@ def build_landing_featured_speakers_widget_schedule(event, user, featured_profil
         return None
 
     schedule = event.current_schedule or getattr(event, 'wip_schedule', None)
-    show_public_times = can_view_public_schedule_sessions(user, event, schedule)
+    show_public_times = can_view_public_schedule_sessions(user, event, schedule, request=request)
     featured = include_public_featured_speaker_metadata(user, event)
     filtered = {'speakers': [], 'talks': [], 'tracks': [], 'rooms': []}
 
@@ -737,72 +827,93 @@ def build_landing_featured_speakers_widget_schedule(event, user, featured_profil
     return base_data
 
 
-def get_or_build_landing_featured_widget_schedule(event, user):
+def get_or_build_landing_featured_widget_schedule(event, user, request=None):
     """Return every public featured speaker for the landing widget, using versioned cache."""
-    cache_key = landing_featured_widget_cache_key(event)
-    cached = cache.get(cache_key)
-    if cached is not None:
-        if not cached.get('speakers'):
+    with scope(event=event):
+        private_mode = event.private_testmode_talks_enabled
+        cache_key = None if private_mode else landing_featured_widget_cache_key(event)
+        if cache_key:
+            cached = cache.get(cache_key)
+            if cached is not None:
+                if not cached.get('speakers'):
+                    return None
+                return copy.deepcopy(cached)
+
+        profiles = load_public_featured_speaker_profiles(user, event)
+        if not profiles:
+            if cache_key:
+                cache.set(cache_key, copy.deepcopy(EMPTY_LANDING_FEATURED_WIDGET), CACHE_TTL)
             return None
-        return copy.deepcopy(cached)
 
-    profiles = load_public_featured_speaker_profiles(user, event)
-    if not profiles:
-        cache.set(cache_key, copy.deepcopy(EMPTY_LANDING_FEATURED_WIDGET), CACHE_TTL)
-        return None
-
-    schedule_data = build_landing_featured_speakers_widget_schedule(event, user, profiles)
-    if not schedule_data:
-        schedule_data = build_featured_only_schedule_data_from_profiles(
-            event,
-            profiles,
-            speakers_list_public=public_speakers_list_available(AnonymousUser(), event),
-        )
-    cache.set(cache_key, copy.deepcopy(schedule_data or EMPTY_LANDING_FEATURED_WIDGET), CACHE_TTL)
-    return schedule_data
+        schedule_data = build_landing_featured_speakers_widget_schedule(event, user, profiles, request=request)
+        if not schedule_data:
+            schedule_data = build_featured_only_schedule_data_from_profiles(
+                event,
+                profiles,
+                speakers_list_public=public_speakers_list_available(AnonymousUser(), event),
+            )
+        if schedule_data and private_mode:
+            schedule_data = redact_private_speaker_names(
+                schedule_data,
+                event=event,
+                user=user,
+                request=request,
+            )
+        if cache_key:
+            cache.set(cache_key, copy.deepcopy(schedule_data or EMPTY_LANDING_FEATURED_WIDGET), CACHE_TTL)
+        return schedule_data
 
 
 def get_or_build_speakers_list_meta(event) -> dict:
     """Return speakers-overview metadata, using versioned cache."""
-    cache_key = speakers_list_meta_cache_key(event)
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return copy.deepcopy(cached)
+    private_mode = event.private_testmode_talks_enabled
+    cache_key = None if private_mode else speakers_list_meta_cache_key(event)
+    if cache_key:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return copy.deepcopy(cached)
 
-    schedule = event.current_schedule
-    meta = {
-        'tracks': [],
-        'content_locales': [],
-        'timezone': event.timezone,
-        'feature_flags': event.schedule_client_feature_flags(),
-        'has_featured_speakers': SpeakerProfile.objects.filter(
-            event=event,
-            user__in=event.speakers,
-            is_featured=True,
-        ).exists(),
-    }
-    if schedule:
-        meta['tracks'] = [
-            {'id': str(track.pk), 'name': track.name, 'color': track.color}
-            for track in event.tracks.filter(
-                submissions__slots__schedule=schedule,
-                submissions__slots__is_visible=True,
-            ).distinct()
-        ]
-        if speaker_public_content_locale_enabled(event):
-            locales = (
-                schedule.talks.filter(is_visible=True)
-                .exclude(submission__content_locale__isnull=True)
-                .exclude(submission__content_locale='')
-                .values_list('submission__content_locale', flat=True)
-                .distinct()
-            )
-            meta['content_locales'] = sorted(set(locales))
-    cache.set(cache_key, copy.deepcopy(meta), CACHE_TTL)
+    with scope(event=event):
+        schedule = event.current_schedule
+        early = is_early_speakers_page_open(event)
+        listed_profiles = (
+            early_public_speaker_profiles(event)
+            if early
+            else SpeakerProfile.objects.filter(event=event, user__in=event.speakers)
+        )
+        meta = {
+            'tracks': [],
+            'content_locales': [],
+            'timezone': event.timezone,
+            'feature_flags': event.schedule_client_feature_flags(),
+            'has_featured_speakers': listed_profiles.filter(is_featured=True).exists(),
+        }
+        if early:
+            # The early list sorts featured speakers first whatever "Show featured speakers" says.
+            meta['feature_flags']['featured_speakers_enabled'] = True
+        elif schedule:
+            meta['tracks'] = [
+                {'id': str(track.pk), 'name': track.name, 'color': track.color}
+                for track in event.tracks.filter(
+                    submissions__slots__schedule=schedule,
+                    submissions__slots__is_visible=True,
+                ).distinct()
+            ]
+            if speaker_public_content_locale_enabled(event):
+                locales = (
+                    schedule.talks.filter(is_visible=True)
+                    .exclude(submission__content_locale__isnull=True)
+                    .exclude(submission__content_locale='')
+                    .values_list('submission__content_locale', flat=True)
+                    .distinct()
+                )
+                meta['content_locales'] = sorted(set(locales))
+    if cache_key:
+        cache.set(cache_key, copy.deepcopy(meta), CACHE_TTL)
     return meta
 
 
-def build_pending_speaker_schedule_json(event, user, speaker_code, featured):
+def build_pending_speaker_schedule_json(event, user, speaker_code, featured, request=None):
     """Build speaker-scoped schedule JSON with coming-soon sessions before public release."""
     profile = get_speaker_profile_by_code(event, speaker_code)
     if not profile:
@@ -814,11 +925,14 @@ def build_pending_speaker_schedule_json(event, user, speaker_code, featured):
     schedule = event.current_schedule or getattr(event, 'wip_schedule', None)
     _apply_pending_speaker_talks(data, event, user, schedule, {speaker_code}, featured=featured)
     data['exports_disabled'] = True
-    return serialize_widget_schedule_data(data, event=event)
+    return serialize_widget_schedule_data(data, event=event, user=user, request=request)
 
 
 def _serialize_schedule_build_data(schedule, **build_kwargs) -> str:
-    return serialize_widget_schedule_data(schedule.build_data(**build_kwargs), event=schedule.event)
+    user = build_kwargs.pop('user', None)
+    request = build_kwargs.pop('request', None)
+    data = schedule.build_data(**build_kwargs)
+    return serialize_widget_schedule_data(data, event=schedule.event, user=user, request=request)
 
 
 def build_schedule_meta_json(event, schedule) -> str:
@@ -884,13 +998,20 @@ def build_enriched_schedule_json(request: HttpRequest, *, wip_preview: bool = Fa
         require_wip_schedule_access(request)
         schedule = event.wip_schedule
     else:
-        schedule = event.current_schedule
+        with scope(event=event):
+            if event.private_testmode_talks_enabled and not can_view_private_testmode_schedule(
+                request.user,
+                event,
+                request=request,
+            ):
+                return '{}'
+            schedule = event.current_schedule
     if not schedule:
         return '{}'
 
     featured = include_public_featured_speaker_metadata(request.user, event)
     cache_key = None
-    if schedule.version:
+    if schedule.version and not event.private_testmode_talks_enabled:
         cache_version = get_schedule_cache_version(event.pk)
         cache_key = enriched_schedule_cache_key(
             event.pk,
@@ -908,6 +1029,8 @@ def build_enriched_schedule_json(request: HttpRequest, *, wip_preview: bool = Fa
         enrich=True,
         include_featured_speaker_metadata=featured,
         respect_public_visibility=not wip_preview,
+        user=request.user,
+        request=request,
     )
 
     if cache_key is not None:
@@ -952,7 +1075,12 @@ def build_public_starred_schedule_json(request: HttpRequest, starred_codes: Iter
     ]
     data['rooms'] = []
     data['tracks'] = []
-    return serialize_widget_schedule_data(data, event=request.event)
+    return serialize_widget_schedule_data(
+        data,
+        event=request.event,
+        user=request.user,
+        request=request,
+    )
 
 
 def build_schedule_json(
@@ -975,17 +1103,30 @@ def build_schedule_json(
     briefly and keyed on the schedule cache version. Organiser previews are not.
     """
     if schedule is None:
-        schedule = request.event.current_schedule
+        with scope(event=request.event):
+            schedule = request.event.current_schedule
     if not schedule:
+        return '{}'
+    if request.event.private_testmode_talks_enabled and not can_view_private_testmode_schedule(
+        request.user,
+        request.event,
+        request=request,
+    ):
         return '{}'
 
     featured = include_public_featured_speaker_metadata(request.user, request.event)
     settings_part = schedule_widget_featured_cache_key_part(request.event)
     if include_scheduled_slots is None:
-        include_scheduled_slots = schedule_exposes_slot_times(request.user, request.event, schedule)
+        include_scheduled_slots = schedule_exposes_slot_times(
+            request.user,
+            request.event,
+            schedule,
+            request=request,
+        )
     language = get_language() or ''
     cache_public_wip = respect_public_visibility and not schedule.version
-    if schedule.version or cache_public_wip:
+    private_mode = request.event.private_testmode_talks_enabled
+    if not private_mode and (schedule.version or cache_public_wip):
         version_part = f':ver={get_schedule_cache_version(schedule.event_id)}'
         cache_key = (
             f'eagenda:schedule:{schedule.pk}:{int(featured)}:{settings_part}:'
@@ -1016,11 +1157,16 @@ def build_schedule_json(
             on_date=on_date,
             view_timezone=view_timezone,
         )
-    result = _serialize_schedule_build_data(schedule, **build_kwargs)
+    result = _serialize_schedule_build_data(
+        schedule,
+        user=request.user,
+        request=request,
+        **build_kwargs,
+    )
 
-    if schedule.version:
+    if not private_mode and schedule.version:
         cache.set(cache_key, result, CACHE_TTL)
-    elif cache_public_wip:
+    elif not private_mode and cache_public_wip:
         cache.set(cache_key, result, PUBLIC_WIP_SCHEDULE_CACHE_TTL)
     return result
 
@@ -1094,23 +1240,31 @@ def build_featured_schedule_payload(request: HttpRequest) -> dict:
         requested_page = 1
 
     published = event.current_schedule
-    public_times = can_view_public_schedule_sessions(request.user, event, published)
+    public_times = can_view_public_schedule_sessions(
+        request.user,
+        event,
+        published,
+        request=request,
+    )
     page_codes, total, page, num_pages = _featured_sessions_page(
         event,
         sort=sort,
         query=query,
         page=requested_page,
     )
-    cache_key = _featured_sessions_cache_key(
-        event,
-        page=page,
-        sort=sort,
-        query=query,
-        public_times=public_times,
-    )
-    cached = get_cached_payload(cache_key)
-    if cached is not None:
-        return cached
+    private_mode = event.private_testmode_talks_enabled
+    cache_key = None
+    if not private_mode:
+        cache_key = _featured_sessions_cache_key(
+            event,
+            page=page,
+            sort=sort,
+            query=query,
+            public_times=public_times,
+        )
+        cached = get_cached_payload(cache_key)
+        if cached is not None:
+            return cached
     featured = are_featured_submissions_visible(request.user, event)
     featured_by_code = {}
     if page_codes:
@@ -1131,7 +1285,7 @@ def build_featured_schedule_payload(request: HttpRequest) -> dict:
             include_featured_speaker_metadata=featured,
         )
         if not public_times:
-            _withhold_unpublished_schedule_details(data)
+            _withhold_unpublished_schedule_details(data, event)
     else:
         wip = event.wip_schedule
         if wip and page_codes:
@@ -1142,7 +1296,7 @@ def build_featured_schedule_payload(request: HttpRequest) -> dict:
                 include_featured_speaker_metadata=featured,
                 respect_public_visibility=False,
             )
-            _withhold_unpublished_schedule_details(data)
+            _withhold_unpublished_schedule_details(data, event)
         else:
             data = _empty_featured_schedule_data(event)
 
@@ -1162,7 +1316,15 @@ def build_featured_schedule_payload(request: HttpRequest) -> dict:
     data['page'] = page
     data['num_pages'] = num_pages
     data['page_size'] = FEATURED_SESSIONS_PAGE_SIZE
-    store_cached_payload(cache_key, data)
+    if private_mode:
+        data = redact_private_speaker_names(
+            data,
+            event=event,
+            user=request.user,
+            request=request,
+        )
+    if cache_key:
+        store_cached_payload(cache_key, data)
     return data
 
 
@@ -1192,7 +1354,7 @@ def _load_pending_speaker_talks(event, user, schedule, speaker_user_codes, *, fe
             respect_public_visibility=False,
         )
     filtered = filter_schedule_data_to_featured_speakers(schedule_data, speaker_user_codes)
-    _withhold_unpublished_schedule_details(filtered)
+    _withhold_unpublished_schedule_details(filtered, event)
     return filtered
 
 
@@ -1242,6 +1404,8 @@ def _empty_featured_schedule_data(event):
         respect_public_visibility=False,
     )
     data['talks'] = []
+    if not speaker_public_content_locale_enabled(event):
+        data['content_locales'] = []
     return data
 
 
@@ -1284,10 +1448,15 @@ def _mark_talk_schedule_pending(talk_data):
     return talk_data
 
 
-def _withhold_unpublished_schedule_details(data):
-    """Remove room and stream metadata from a coming-soon featured payload."""
+def _withhold_unpublished_schedule_details(data, event):
+    """Remove room, stream, and non-public language metadata from a coming-soon payload."""
+    show_content_locale = speaker_public_content_locale_enabled(event)
     for talk in data.get('talks', []):
         _mark_talk_schedule_pending(talk)
+        if not show_content_locale:
+            talk['content_locale'] = ''
+    if not show_content_locale:
+        data['content_locales'] = []
     data['rooms'] = []
     return data
 
@@ -1304,10 +1473,13 @@ def _ensure_schedule_speakers(data, event, include_featured_speaker_metadata):
         return
 
     users = User.objects.filter(code__in=needed_codes)
-    profiles = {
-        profile.user_id: profile
-        for profile in SpeakerProfile.objects.filter(event=event, user__in=users).select_related('user', 'event')
-    }
+    profiles = {}
+    for profile in (
+        SpeakerProfile.objects.filter(event=event, user__in=users)
+        .select_related('user', 'event')
+        .order_by(*public_speaker_profile_order())
+    ):
+        profiles.setdefault(profile.user_id, profile)
     include_avatar, include_biography = speaker_public_field_flags(event)
     missing_thumb_profile_ids = []
 
@@ -1349,7 +1521,7 @@ def _schedule_json_includes_talk(schedule_json: str, submission_code: str) -> bo
     return False
 
 
-def build_pre_agenda_featured_talk_schedule_json(event, user, submission_code):
+def build_pre_agenda_featured_talk_schedule_json(event, user, submission_code, request=None):
     """Build talk detail JSON for featured sessions before a schedule is released."""
     submission = (
         event.submissions.filter(code__iexact=submission_code)
@@ -1360,6 +1532,7 @@ def build_pre_agenda_featured_talk_schedule_json(event, user, submission_code):
     if not submission or not (
         is_submission_visible_via_featured(user, submission)
         or submission_belongs_to_public_featured_speaker(user, submission)
+        or submission_belongs_to_early_public_speaker(submission)
         or is_submission_visible_via_accepted(user, submission)
     ):
         return '{}'
@@ -1367,9 +1540,12 @@ def build_pre_agenda_featured_talk_schedule_json(event, user, submission_code):
     featured = include_public_featured_speaker_metadata(user, event)
     data = _empty_featured_schedule_data(event)
     data['rooms'] = []
-    data['talks'] = [_pending_featured_talk_data(submission, event)]
+    talk = _pending_featured_talk_data(submission, event)
+    if event.cfp.public_description:
+        talk['description'] = submission.description
+    data['talks'] = [talk]
     _ensure_schedule_speakers(data, event, featured)
-    return serialize_widget_schedule_data(data, event=event)
+    return serialize_widget_schedule_data(data, event=event, user=user, request=request)
 
 
 def enriched_schedule_cache_key(
@@ -1419,13 +1595,14 @@ def build_talk_schedule_json(request: HttpRequest, submission_code: str) -> str:
     """
     event = request.event
     user = request.user
-    schedule = event.current_schedule
+    with scope(event=event):
+        schedule = event.current_schedule
     featured = include_public_featured_speaker_metadata(user, event)
 
-    if not can_view_public_schedule_sessions(user, event, schedule):
-        return build_pre_agenda_featured_talk_schedule_json(event, user, submission_code)
+    if not can_view_public_schedule_sessions(user, event, schedule, request=request):
+        return build_pre_agenda_featured_talk_schedule_json(event, user, submission_code, request=request)
 
-    if schedule.version:
+    if schedule.version and not event.private_testmode_talks_enabled:
         cache_version = get_schedule_cache_version(event.pk)
         cache_key = talk_detail_cache_key(
             event.pk,
@@ -1443,19 +1620,30 @@ def build_talk_schedule_json(request: HttpRequest, submission_code: str) -> str:
         enrich=False,
         submission_codes={submission_code},
         include_featured_speaker_metadata=featured,
+        user=user,
+        request=request,
     )
 
     if not _schedule_json_includes_talk(result, submission_code):
-        featured_result = build_pre_agenda_featured_talk_schedule_json(event, user, submission_code)
+        featured_result = build_pre_agenda_featured_talk_schedule_json(
+            event,
+            user,
+            submission_code,
+            request=request,
+        )
         if featured_result != '{}':
             result = featured_result
 
-    if schedule.version and _schedule_json_includes_talk(result, submission_code):
+    if (
+        schedule.version
+        and not event.private_testmode_talks_enabled
+        and _schedule_json_includes_talk(result, submission_code)
+    ):
         cache.set(cache_key, result, CACHE_TTL)
     return result
 
 
-def build_speaker_schedule_json_for_schedule(event, schedule, speaker_code, featured):
+def build_speaker_schedule_json_for_schedule(event, schedule, speaker_code, featured, user=None, request=None):
     """Build speaker-scoped schedule JSON without reading/writing the cache."""
     talk_codes = set(
         schedule.talks.filter(
@@ -1488,7 +1676,7 @@ def build_speaker_schedule_json_for_schedule(event, schedule, speaker_code, feat
     if not talk_codes:
         data['exports_disabled'] = True
 
-    return serialize_widget_schedule_data(data, event=event)
+    return serialize_widget_schedule_data(data, event=event, user=user, request=request)
 
 
 def build_speaker_schedule_json(request: HttpRequest, speaker_code: str) -> str:
@@ -1502,9 +1690,10 @@ def build_speaker_schedule_json(request: HttpRequest, speaker_code: str) -> str:
     """
     event = request.event
     featured = include_public_featured_speaker_metadata(request.user, event)
-    schedule = event.current_schedule
-    if schedule and can_view_public_schedule_sessions(request.user, event, schedule):
-        if schedule.version:
+    with scope(event=event):
+        schedule = event.current_schedule
+    if schedule and can_view_public_schedule_sessions(request.user, event, schedule, request=request):
+        if schedule.version and not event.private_testmode_talks_enabled:
             cache_version = get_schedule_cache_version(event.pk)
             cache_key = speaker_detail_cache_key(
                 event.pk,
@@ -1517,22 +1706,35 @@ def build_speaker_schedule_json(request: HttpRequest, speaker_code: str) -> str:
             if cached is not None:
                 return cached
 
-        result = build_speaker_schedule_json_for_schedule(event, schedule, speaker_code, featured)
+        result = build_speaker_schedule_json_for_schedule(
+            event,
+            schedule,
+            speaker_code,
+            featured,
+            user=request.user,
+            request=request,
+        )
 
-        if schedule.version:
+        if schedule.version and not event.private_testmode_talks_enabled:
             cache.set(cache_key, result, CACHE_TTL)
         return result
 
     if not speaker_may_show_pending_sessions(request.user, event, speaker_code):
         return '{}'
-    return build_pending_speaker_schedule_json(event, request.user, speaker_code, featured)
+    return build_pending_speaker_schedule_json(
+        event,
+        request.user,
+        speaker_code,
+        featured,
+        request=request,
+    )
 
 
 def build_speakers_list_schedule_json(request: HttpRequest) -> str:
     """Build inline schedule JSON for the public speakers overview."""
     event = request.event
     user = request.user
-    if not can_list_released_schedule_speakers(user, event):
+    if not can_list_released_schedule_speakers(user, event, request=request):
         return ''
     schedule = event.current_schedule
     featured = include_public_featured_speaker_metadata(user, event)
@@ -1543,7 +1745,7 @@ def build_speakers_list_schedule_json(request: HttpRequest) -> str:
         )
     if not data:
         return ''
-    return serialize_widget_schedule_data(data, event=event)
+    return serialize_widget_schedule_data(data, event=event, user=user, request=request)
 
 
 def warm_scoped_schedule_caches(schedule, *, featured):
@@ -1681,32 +1883,34 @@ def is_public_schedule_empty(request):
 
 def is_public_speakers_list_empty(request):
     """True when the public speakers overview page has nothing to show."""
-    if can_list_released_schedule_speakers(request.user, request.event):
-        return not public_speakers_list_available(request.user, request.event)
-    if has_public_featured_speakers(request.user, request.event):
-        return False
-    return bool(
-        request.event.is_public
-        and request.event.get_feature_flag('show_schedule')
-        and request.event.current_schedule
-        and not request.event.speakers.exists()
-    )
+    with scope(event=request.event):
+        if can_open_speakers_page(request.user, request.event, request=request):
+            return not public_speakers_list_available(request.user, request.event, request=request)
+        if has_public_featured_speakers(request.user, request.event):
+            return False
+        return bool(
+            request.event.is_public
+            and request.event.get_feature_flag('show_schedule')
+            and request.event.current_schedule
+            and not request.event.speakers.exists()
+        )
 
 
 def is_public_speakers_empty(request):
     """True if speakers are public but there are no published speakers."""
-    if has_public_featured_speakers(request.user, request.event):
-        return False
-    if can_list_released_schedule_speakers(request.user, request.event):
-        return False
-    if accepted_sessions_publicly_visible(request.event):
-        return False
-    return bool(
-        request.event.is_public
-        and request.event.get_feature_flag('show_schedule')
-        and request.event.current_schedule
-        and not request.event.speakers.exists()
-    )
+    with scope(event=request.event):
+        if has_public_featured_speakers(request.user, request.event):
+            return False
+        if can_list_released_schedule_speakers(request.user, request.event, request=request):
+            return False
+        if accepted_sessions_publicly_visible(request.event):
+            return False
+        return bool(
+            request.event.is_public
+            and request.event.get_feature_flag('show_schedule')
+            and request.event.current_schedule
+            and not request.event.speakers.exists()
+        )
 
 
 def is_visible(exporter: BaseExporter, request: HttpRequest, public: bool = False) -> bool:

@@ -46,6 +46,7 @@ from eventyay.schedule.ascii import draw_ascii_schedule
 from eventyay.schedule.exporters import ScheduleData
 from eventyay.talk_rules.agenda import (
     accepted_sessions_publicly_visible,
+    can_view_private_testmode_schedule,
     schedule_exposes_slot_times,
     require_wip_schedule_access,
 )
@@ -223,6 +224,16 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
             return super().has_permission()
         if super().has_permission():
             return True
+        if self.request.event.private_testmode_talks_enabled:
+            with scope(event=self.request.event):
+                return bool(
+                    self.request.event.current_schedule
+                    and can_view_private_testmode_schedule(
+                        self.request.user,
+                        self.request.event,
+                        request=self.request,
+                    )
+                )
         # Accepted sessions can appear on the schedule once a release exists.
         # The WIP preview URL stays on the organiser permission above.
         if not accepted_sessions_publicly_visible(self.request.event):
@@ -279,6 +290,7 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
             request.user,
             request.event,
             self.schedule,
+            request=request,
             preview=self.version == 'wip',
         )
         if not slots_public:
@@ -403,6 +415,7 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
                 self.request.event,
                 self.schedule,
                 preview=wip_preview,
+                request=self.request,
             ),
             respect_public_visibility=not wip_preview,
         )

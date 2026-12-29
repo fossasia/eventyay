@@ -290,13 +290,14 @@
         return;
       }
 
-      if (currentController) {
-        currentController.abort();
-      }
-      currentController = new AbortController();
+      var controller = new AbortController();
+      currentController = controller;
 
-      fetch(searchUrl + '?format=json&q=' + encodeURIComponent(needle), { signal: currentController.signal })
+      fetch(searchUrl + '?format=json&q=' + encodeURIComponent(needle), { signal: controller.signal })
         .then(function (response) {
+          if (controller.signal.aborted) {
+            return null;
+          }
           if (!response.ok) {
             clearResults();
             resultsContainer.classList.remove('is-open');
@@ -305,12 +306,12 @@
           return response.json();
         })
         .then(function (data) {
-          if (data) {
+          if (data && !controller.signal.aborted) {
             renderResults(data.results || [], needle);
           }
         })
         .catch(function (error) {
-          if (error.name !== 'AbortError') {
+          if (!controller.signal.aborted && error.name !== 'AbortError') {
             clearResults();
             resultsContainer.classList.remove('is-open');
             // eslint-disable-next-line no-console
@@ -319,14 +320,19 @@
         });
     }
 
+    function cancelSearch() {
+      clearTimeout(debounceTimer);
+      if (currentController) {
+        currentController.abort();
+        currentController = null;
+      }
+    }
+
+    searchInput.form.addEventListener('submit', cancelSearch);
     searchInput.addEventListener('input', function (event) {
       var value = event.target.value;
-      clearTimeout(debounceTimer);
+      cancelSearch();
       if (!value.trim()) {
-        if (currentController) {
-          currentController.abort();
-          currentController = null;
-        }
         clearResults();
         resultsContainer.classList.remove('is-open');
         return;

@@ -15,7 +15,7 @@ from eventyay.common.permissions import is_admin_mode_active, user_has_cfp_submi
 from eventyay.common.urls import is_http_url
 from eventyay.talk_rules.agenda import (
     accepted_sessions_publicly_visible,
-    can_view_schedule,
+    can_view_private_testmode_schedule,
     is_agenda_visible,
     is_wip_agenda_url,
     public_speakers_nav_available,
@@ -203,26 +203,28 @@ def can_list_schedule(context, event=None):
         return False
 
     user = getattr(request, 'user', None) or AnonymousUser()
-    if getattr(user, 'is_authenticated', False):
-        if is_admin_mode_active(request):
-            return True
-        if user.has_perm('base.list_schedule', event):
-            return True
-        if event.private_testmode_talks_enabled:
-            if can_view_schedule(user, event) and event.current_schedule:
-                return True
-
-    timetable_public = bool(
-        event.talks_published
-        and event.get_feature_flag('show_schedule')
-        and event.current_schedule
-        and not event.private_testmode_talks_enabled
-    )
-    if timetable_public:
-        return True
-    if not accepted_sessions_publicly_visible(event):
-        return False
     with scope(event=event):
+        if getattr(user, 'is_authenticated', False):
+            if hasattr(request, 'session') and is_admin_mode_active(request):
+                return True
+            if user.has_perm('base.list_schedule', event):
+                return True
+            if event.private_testmode_talks_enabled:
+                return bool(
+                    event.current_schedule
+                    and can_view_private_testmode_schedule(user, event, request=request)
+                )
+
+        timetable_public = bool(
+            event.talks_published
+            and event.get_feature_flag('show_schedule')
+            and event.current_schedule
+            and not event.private_testmode_talks_enabled
+        )
+        if timetable_public:
+            return True
+        if not accepted_sessions_publicly_visible(event):
+            return False
         return bool(event.current_schedule)
 
 
@@ -234,7 +236,7 @@ def show_public_speakers_list(context, event=None):
     if not request or not event:
         return False
     user = getattr(request, 'user', None) or AnonymousUser()
-    return public_speakers_nav_available(user, event)
+    return public_speakers_nav_available(user, event, request=request)
 
 
 @register.simple_tag(takes_context=True)
@@ -244,23 +246,25 @@ def show_schedule_nav_tab(context, event=None):
     event = event or getattr(request, 'event', None)
     if not request or not event:
         return False
-    if not can_list_schedule(context, event):
-        return False
-
     path = getattr(request, 'path_info', '') or ''
     user = getattr(request, 'user', None) or AnonymousUser()
 
-    if is_wip_agenda_url(path):
-        return True
-    if is_agenda_visible(user, event) and event.has_schedule_content:
-        return True
-    if accepted_sessions_publicly_visible(event) and event.has_schedule_content:
-        return True
-    if '/featured/' in path:
+    with scope(event=event):
+        if not can_list_schedule(context, event):
+            return False
+        if event.private_testmode_talks_enabled:
+            return bool(event.current_schedule)
+        if is_wip_agenda_url(path):
+            return True
+        if is_agenda_visible(user, event) and event.has_schedule_content:
+            return True
+        if accepted_sessions_publicly_visible(event) and event.has_schedule_content:
+            return True
+        if '/featured/' in path:
+            return False
+        if '/schedule/' in path and '/speakers/' not in path and '/talk/' not in path:
+            return True
         return False
-    if '/schedule/' in path and '/speakers/' not in path and '/talk/' not in path:
-        return True
-    return False
 
 
 @register.simple_tag(takes_context=True)

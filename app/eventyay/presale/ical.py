@@ -1,7 +1,7 @@
 import datetime
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from zoneinfo import ZoneInfo
 import vobject
 from django.conf import settings
 from django.utils.formats import date_format
@@ -11,6 +11,14 @@ from eventyay.base.models import Event
 from eventyay.multidomain.urlreverse import build_absolute_uri
 
 
+def event_zoneinfo(event):
+    tz_name = (event.settings.timezone or '').strip() or settings.TIME_ZONE
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        return ZoneInfo(settings.TIME_ZONE)
+
+
 def get_ical(events):
     cal = vobject.iCalendar()
     cal.add('prodid').value = '-//eventyay//{}//'.format(settings.INSTANCE_NAME.replace(' ', '_'))
@@ -18,7 +26,7 @@ def get_ical(events):
 
     for ev in events:
         event = ev if isinstance(ev, Event) else ev.event
-        tz = ZoneInfo(event.settings.timezone)
+        tz = event_zoneinfo(event)
         if isinstance(ev, Event):
             url = build_absolute_uri(event, 'presale:event.index')
         else:
@@ -62,4 +70,5 @@ def get_ical(events):
         descr.append(_('Organizer: {organizer}').format(organizer=event.organizer.name))
 
         vevent.add('description').value = '\n'.join(descr)
+        vevent.add('url').value = url
     return cal

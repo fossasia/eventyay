@@ -12,6 +12,7 @@ from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import condition
 from i18nfield.utils import I18nJSONEncoder
 
+from eventyay.agenda.views.utils import build_unavailable_widget_schedule_data, redact_private_speaker_names
 from eventyay.base.models import SpeakerProfile, TalkSlot
 from eventyay.base.models.schedule import make_speaker_qr_map, make_talk_qr_map
 from eventyay.common.views import conditional_cache_page
@@ -29,7 +30,6 @@ from eventyay.talk_rules.agenda import (
     schedule_exposes_slot_times,
     wip_preview_build_data,
 )
-from eventyay.agenda.views.utils import build_unavailable_widget_schedule_data
 from eventyay.talk_rules.submission import (
     are_featured_speakers_visible,
     schedule_widget_featured_cache_key_part,
@@ -83,6 +83,8 @@ def widget_js_etag(request, organizer=None, event=None, **kwargs):
 def is_public_and_versioned(request, organizer=None, event=None, version=None, **kwargs):
     if version and version == 'wip':
         # We never cache the wip schedule
+        return False
+    if request.event.private_testmode_talks_enabled:
         return False
     if not is_widget_visible(None, request.event):
         # This will be either a 404, or a page only accessible to the user
@@ -181,7 +183,7 @@ def widget_data(request, organizer=None, event=None, version=None, **kwargs):
         response['Access-Control-Allow-Headers'] = 'authorization,content-type'
         response['Access-Control-Allow-Methods'] = 'GET, OPTIONS'
         return response
-    if not can_access_schedule_widget(request.user, event):
+    if not can_access_schedule_widget(request.user, event, request=request):
         raise Http404()
 
     version = version or unquote(request.GET.get('v') or '')
@@ -206,7 +208,13 @@ def widget_data(request, organizer=None, event=None, version=None, **kwargs):
     enrich = request.GET.get('enrich') in {'1', 'true', 'True'}
     include_qrcodes = request.GET.get('qrcodes') in {'1', 'true', 'True'}
     url_preview = version == 'wip'
-    show_slots = schedule_exposes_slot_times(request.user, event, schedule, preview=url_preview)
+    show_slots = schedule_exposes_slot_times(
+        request.user,
+        event,
+        schedule,
+        preview=url_preview,
+        request=request,
+    )
     # External embeds may show a released timetable while the on-site schedule
     # stays hidden. That flag does not apply to the public schedule page.
     if not show_slots and not url_preview and schedule.version and is_widget_visible(request.user, event):
@@ -222,6 +230,12 @@ def widget_data(request, organizer=None, event=None, version=None, **kwargs):
         )
         if detail is None:
             raise Http404()
+        detail = redact_private_speaker_names(
+            detail,
+            event=event,
+            user=request.user,
+            request=request,
+        )
         response = JsonResponse(detail, encoder=I18nJSONEncoder)
         response['Access-Control-Allow-Headers'] = 'authorization,content-type'
         response['Access-Control-Allow-Origin'] = '*'
@@ -245,6 +259,12 @@ def widget_data(request, organizer=None, event=None, version=None, **kwargs):
         view_timezone=(request.GET.get('tz') or '').strip() or None,
         include_text=request.GET.get('text') in {'1', 'true', 'True'},
         index_only=request.GET.get('index') in {'1', 'true', 'True'},
+    )
+    result = redact_private_speaker_names(
+        result,
+        event=event,
+        user=request.user,
+        request=request,
     )
     response = JsonResponse(result, encoder=I18nJSONEncoder)
     response['Access-Control-Allow-Headers'] = 'authorization,content-type'
@@ -272,7 +292,7 @@ def widget_qrcodes(request, organizer=None, event=None, version=None, kind=None,
         response['Access-Control-Allow-Headers'] = 'authorization,content-type'
         response['Access-Control-Allow-Methods'] = 'GET, OPTIONS'
         return response
-    if not can_access_schedule_widget(request.user, event):
+    if not can_access_schedule_widget(request.user, event, request=request):
         raise Http404()
 
     version = version or unquote(request.GET.get('v') or '')
