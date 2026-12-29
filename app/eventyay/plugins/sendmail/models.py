@@ -487,7 +487,12 @@ class EmailQueue(models.Model):
             if recipients_mode in ("both", "orders") and order_email:
                 recipients[order_email]["orders"].add(order.pk)
                 for pos in order.all_positions.all():
-                    if pos.canceled:
+                    if pos.canceled or not position_matches_checkin_filter(
+                        pos,
+                        enabled=checkin_enabled,
+                        not_checked_in=not_checked_in,
+                        list_ids=checkin_list_ids,
+                    ):
                         continue
                     recipients[order_email]["positions"].add(pos.pk)
                     recipients[order_email]["products"].add(pos.product_id)
