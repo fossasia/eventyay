@@ -73,17 +73,26 @@ class EventAnnouncements extends HTMLElement {
         const { pollUrl } = this.dataset
         if (pollUrl && 'Notification' in window && new URL(pollUrl, location.href).origin === location.origin) {
             known.add(...[...this.querySelectorAll('[data-announcement-id]')].map(item => item.dataset.announcementId))
-            this.poll = setInterval(() => this.notifyAboutNew(), POLL_INTERVAL)
+            window.addEventListener('focus', this)
+            this.poll = setInterval(() => {
+                if (!document.hasFocus()) this.checkForNew()
+            }, POLL_INTERVAL)
         }
     }
 
     disconnectedCallback() {
         window.removeEventListener('storage', this)
         window.removeEventListener('pageshow', this)
+        window.removeEventListener('focus', this)
         clearInterval(this.poll)
     }
 
     handleEvent(event) {
+        if (event.type === 'focus') {
+            // Another tab may have shown the notification. Do not wait for the next check of this one.
+            this.checkForNew()
+            return
+        }
         if (event.type !== 'click') {
             this.render()
             return
@@ -104,8 +113,8 @@ class EventAnnouncements extends HTMLElement {
         this.hidden = !visible
     }
 
-    async notifyAboutNew() {
-        if (Notification.permission !== 'granted' || document.hasFocus() || isTurnedOffInBrowser()) return
+    async checkForNew() {
+        if (Notification.permission !== 'granted' || isTurnedOffInBrowser()) return
         let announcements
         try {
             const response = await fetch(this.dataset.pollUrl)
@@ -115,7 +124,6 @@ class EventAnnouncements extends HTMLElement {
             console.warn('Could not check for new announcements', error)
             return
         }
-        if (document.hasFocus()) return
         known.load()
         dismissed.load()
         // Oldest first, so the newest one ends up on top.
@@ -123,7 +131,8 @@ class EventAnnouncements extends HTMLElement {
             if (!this.querySelector(`[data-announcement-id="${announcement.id}"]`)) this.addItem(announcement)
             if (known.has(announcement.id) || dismissed.has(announcement.id)) continue
             known.add(announcement.id)
-            showNotification(this.dataset.eventName, announcement)
+            // In focus, the attendee sees it on the page.
+            if (!document.hasFocus()) showNotification(this.dataset.eventName, announcement)
         }
         this.render()
     }
