@@ -1059,9 +1059,16 @@ def base_placeholders(sender: Event, **kwargs):
         )
 
     meta_data = sender.meta_data
+    meta_data_cache = {}
+
+    def _get_meta(event, key):
+        if event.pk not in meta_data_cache:
+            meta_data_cache[event.pk] = meta_data if event.pk == sender.pk else event.meta_data
+        return meta_data_cache[event.pk].get(key, '')
+
     for k, v in meta_data.items():
         ph.append(
-            SimpleFunctionalMailTextPlaceholder(f'meta_{k}', ['event'], lambda event, k=k: event.meta_data.get(k, ''), v)
+            SimpleFunctionalMailTextPlaceholder(f'meta_{k}', ['event'], lambda event, k=k: _get_meta(event, k), v)
         )
 
     return ph
