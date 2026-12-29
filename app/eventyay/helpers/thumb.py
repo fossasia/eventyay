@@ -36,6 +36,14 @@ def get_sizes(size, imgsize):
                 int((imgsize[1] * wfactor + imgsize[1] * wfactor) / 2),
             )
         elif wfactor > hfactor:
+            if wfactor == 1:
+                height = max(1, int(imgsize[0] * size[1] / size[0]))
+                return (imgsize[0], imgsize[1]), (
+                    0,
+                    int((imgsize[1] - height) / 2),
+                    imgsize[0],
+                    int((imgsize[1] + height) / 2),
+                )
             return (int(size[0]), int(imgsize[1] * wfactor)), (
                 0,
                 int((imgsize[1] * wfactor - size[1]) / 2),
@@ -43,6 +51,14 @@ def get_sizes(size, imgsize):
                 int((imgsize[1] * wfactor + size[1]) / 2),
             )
         else:
+            if hfactor == 1:
+                width = max(1, int(imgsize[1] * size[0] / size[1]))
+                return (imgsize[0], imgsize[1]), (
+                    int((imgsize[0] - width) / 2),
+                    0,
+                    int((imgsize[0] + width) / 2),
+                    imgsize[1],
+                )
             return (int(imgsize[0] * hfactor), int(size[1])), (
                 int((imgsize[0] * hfactor - size[0]) / 2),
                 0,
