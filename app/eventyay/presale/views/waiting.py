@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib import messages
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
@@ -9,6 +10,7 @@ from django.views.generic import FormView
 
 from eventyay.base.models import Product, ProductVariation, SubEvent, WaitingListEntry
 from eventyay.base.templatetags.urlreplace import url_replace
+from eventyay.helpers.ids import is_valid_pk
 from eventyay.multidomain.urlreverse import eventreverse
 from eventyay.presale.views import EventViewMixin
 
@@ -100,6 +102,8 @@ class WaitingView(EventViewMixin, FormView):
         self.subevent = None
         if request.event.has_subevents:
             if 'subevent' in request.GET:
+                if not is_valid_pk(request.GET['subevent']):
+                    raise Http404()
                 self.subevent = get_object_or_404(
                     SubEvent,
                     event=request.event,

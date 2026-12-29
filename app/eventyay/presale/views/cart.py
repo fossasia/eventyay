@@ -41,6 +41,7 @@ from eventyay.base.services.cart import (
 )
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.views.tasks import AsyncAction
+from eventyay.helpers.ids import is_valid_pk
 from eventyay.multidomain.urlreverse import eventreverse
 from eventyay.presale.views import (
     EventViewMixin,
@@ -691,6 +692,8 @@ class RedeemView(NoSearchIndexViewMixin, EventViewMixin, TemplateView):
         self.subevent = None
         if request.event.has_subevents:
             if request.GET.get('subevent'):
+                if not is_valid_pk(request.GET.get('subevent')):
+                    raise Http404()
                 self.subevent = get_object_or_404(
                     SubEvent,
                     event=request.event,
