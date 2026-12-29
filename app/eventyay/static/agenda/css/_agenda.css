@@ -204,6 +204,7 @@ body.page-agenda .featured-page #featured-talks .talk-title small {
 
   /* The container main now provides the inset. Keep the widget flush inside #fahrplan. */
   pretalx-schedule[view="schedule"],
+  eventyay-schedule[view="schedule"],
   #fahrplan {
     padding: 0 !important;
   }
@@ -235,7 +236,8 @@ body.page-agenda .featured-page #featured-talks .talk-title small {
   width: 100%;
   box-sizing: border-box;
 
-  pretalx-schedule {
+  pretalx-schedule,
+  eventyay-schedule {
     display: block;
     width: 100%;
     --pretalx-sticky-top-offset: 40px;
@@ -243,7 +245,8 @@ body.page-agenda .featured-page #featured-talks .talk-title small {
 }
 
 @media (max-width: 768px) {
-  #main-container #fahrplan pretalx-schedule {
+  #main-container #fahrplan pretalx-schedule,
+  #main-container #fahrplan eventyay-schedule {
     --pretalx-sticky-top-offset: 33px;
   }
 }
