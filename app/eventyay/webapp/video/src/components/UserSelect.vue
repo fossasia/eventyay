@@ -21,13 +21,13 @@
 				span.inactive-label(v-if="user.moderation_state === 'banned'") {{ $t('banned') }}
 				span.inactive-label(v-else-if="user.moderation_state === 'silenced'") {{ $t('silenced') }}
 				span.inactive-label(v-else-if="user.inactive") {{ $t('inactive') }}
-	.no-results(v-if="failed", role="alert")
-		span {{ $t('An error occurred. Please try again.') }}
-		bunt-button(@click="retryPage") {{ $t('Retry') }}
+		.no-results(v-if="failed", role="alert")
+			span {{ $t('An error occurred. Please try again.') }}
+			bunt-button(@click="retryPage") {{ $t('Retry') }}
 		.no-results(v-else-if="!loading && !nextPage && !results.length")
 			span(v-if="minimumSearchChars", v-text="$t('Enter at least {{count}} characters to search.', {count: minimumSearchChars})")
 			span(v-if="!minimumSearchChars") {{ $t('No people found. People with a private profile may not be listed.') }}
-	infinite-scroll(v-if="nextPage && !failed", :loading="loading", @load="loadPage")
+		infinite-scroll(v-if="nextPage && !failed", :loading="loading", @load="loadPage")
 </template>
 <script>
 // USAGE
