@@ -1,4 +1,5 @@
 import pytest
+from bs4 import BeautifulSoup
 from django.urls import reverse
 from django_scopes import scope
 
@@ -178,6 +179,45 @@ def test_dashboard_preserves_scores_and_review_access(
     filtered = organizer_client.get(url, {'track': other_track.pk})
     assert filtered.status_code == 200
     assert list(filtered.context['submissions']) == [outside]
+
+
+def test_dashboard_keeps_scores_with_their_proposal_after_sorting(authenticated_client, dashboard_event, user, team):
+    event = dashboard_event
+    team.is_reviewer = True
+    team.save(update_fields=['is_reviewer'])
+    with scope(event=event):
+        track = event.tracks.create(name='Main track')
+        category = event.score_categories.get()
+        required = event.score_categories.create(name='Relevance', required=True)
+        zero = (category.scores.get(value=0), required.scores.create(value=0, label='No'))
+        high = (category.scores.get(value=2), required.scores.create(value=3, label='Yes'))
+        expected = {}
+        for code, scores in [('AAA', zero), ('BBB', high), ('NEW', ())]:
+            proposal = event.submissions.create(
+                code=code, title=code, submission_type=event.cfp.default_type, track=track
+            )
+            if scores:
+                review = Review.objects.create(submission=proposal, user=user)
+                review.scores.set(scores)
+                review.save()
+            expected[proposal.orga_urls.reviews] = [str(score.pk) for score in scores] or ['', '']
+
+    for sort in ('-count', 'count'):
+        response = authenticated_client.get(
+            dashboard_url(event), {'track': track.pk, 'review-count': '0,2', 'sort': sort}
+        )
+        assert response.status_code == 200
+        table = BeautifulSoup(response.content, 'html.parser').select_one('.review-table')
+        # Browsers can restore unnamed selects by position when returning to a reordered list.
+        assert table.find_parent('form').get('autocomplete') == 'off'
+        assert {
+            row.select_one('a')['href']: [
+                option['value'] for option in row.select('.review-score-select option[selected]')
+            ]
+            for row in table.select('tbody tr')
+        } == expected
+        blank = table.select_one(f'select[data-category="{required.pk}"] option[value=""][selected]')
+        assert blank.has_attr('disabled')
 
 
 def test_review_count_sort_groups_checkmark_rows(organizer_client, dashboard_event, user):
