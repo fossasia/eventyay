@@ -54,8 +54,11 @@ from eventyay.common.views.mixins import (
 )
 from eventyay.talk_rules.agenda import (
     agenda_speaker_talks,
-    can_list_released_schedule_speakers,
+    can_open_speakers_page,
+    early_public_speaker_profiles,
+    is_early_speakers_page_open,
     is_speaker_viewable,
+    public_speaker_profile_order,
     should_hide_public_speaker_sessions,
     speaker_may_show_pending_sessions,
 )
@@ -70,7 +73,7 @@ def public_speaker_search_q(event, query: str) -> Q:
     if include_biography:
         search_q |= Q(biography__icontains=query)
     schedule = event.current_schedule
-    if schedule:
+    if schedule and not is_early_speakers_page_open(event):
         search_q |= Q(
             user__submissions__event=event,
             user__submissions__title__icontains=query,
@@ -130,19 +133,22 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
         return super().render_to_response(context, **response_kwargs)
 
     def has_permission(self):
-        return can_list_released_schedule_speakers(self.request.user, self.request.event)
+        return can_open_speakers_page(self.request.user, self.request.event)
 
     def dispatch(self, request, *args, **kwargs):
         if is_public_speakers_list_empty(request):
             return redirect_to_presale_with_warning(request, _('No published speakers.'))
-        if not can_list_released_schedule_speakers(request.user, request.event):
+        if not can_open_speakers_page(request.user, request.event):
             return redirect_when_public_speakers_unavailable(request)
         return super().dispatch(request, *args, **kwargs)
 
     def get_queryset(self):
         event = self.request.event
-        # Removed profiles are not listed or searchable on public pages.
-        qs = SpeakerProfile.objects.filter(user__in=event.speakers, event=event, removed_at__isnull=True)
+        if is_early_speakers_page_open(event):
+            qs = early_public_speaker_profiles(event)
+        else:
+            # Removed profiles are not listed or searchable on public pages.
+            qs = SpeakerProfile.objects.filter(user__in=event.speakers, event=event, removed_at__isnull=True)
         qs = qs.select_related('user', 'event', 'event__organizer').prefetch_related('social_links')
         sort = self.request.GET.get('sort')
         name = Coalesce(NullIf(F('display_name'), Value('')), F('user__fullname'))
@@ -165,7 +171,7 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
         if query:
             qs = qs.filter(public_speaker_search_q(event, unquote(query)))
         schedule = event.current_schedule
-        if not schedule:
+        if not schedule or is_early_speakers_page_open(event):
             return qs
 
         tracks = self.request.GET.getlist('track')
@@ -234,6 +240,7 @@ class SpeakerView(PermissionRequired, TemplateView):
         return (
             SpeakerProfile.objects.filter(event=self.request.event, user__code__iexact=self.kwargs['code'])
             .select_related('user', 'event', 'event__organizer')
+            .order_by(*public_speaker_profile_order())
             .first()
         )
 
@@ -298,7 +305,7 @@ class SpeakerRedirect(DetailView):
 
     def dispatch(self, request, **kwargs):
         speaker = self.get_object()
-        profile = speaker.profiles.filter(event=self.request.event).first()
+        profile = speaker.profiles.filter(event=self.request.event).order_by(*public_speaker_profile_order()).first()
         if profile and self.request.user.has_perm('base.view_speakerprofile', profile):
             return redirect(profile.urls.public.full())
         raise Http404()
@@ -313,7 +320,11 @@ class SpeakerTalksIcalView(PermissionRequired, DetailView):
         raise Http404()
 
     def get_object(self, queryset=None):
-        return SpeakerProfile.objects.filter(event=self.request.event, user__code__iexact=self.kwargs['code']).first()
+        return (
+            SpeakerProfile.objects.filter(event=self.request.event, user__code__iexact=self.kwargs['code'])
+            .order_by(*public_speaker_profile_order())
+            .first()
+        )
 
     def get(self, request, event, *args, **kwargs):
         speaker = self.get_object()
@@ -358,6 +369,7 @@ class SpeakerTalksExportView(EventPermissionRequired, View):
         speaker = (
             SpeakerProfile.objects.filter(event=request.event, user__code__iexact=self.kwargs['code'])
             .select_related('user')
+            .order_by(*public_speaker_profile_order())
             .first()
         )
         if not speaker:
@@ -466,6 +478,7 @@ class SpeakerTalksCalendarRedirectView(EventPermissionRequired, View):
         speaker = (
             SpeakerProfile.objects.filter(event=request.event, user__code__iexact=self.kwargs['code'])
             .select_related('user')
+            .order_by(*public_speaker_profile_order())
             .first()
         )
         if not speaker:
