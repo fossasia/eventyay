@@ -68,17 +68,17 @@
             {% endblocktranslate %}
         </p>
         <pre id="widget-head">
-&lt;script type="text/javascript" src="{{ request.event.urls.schedule_widget_script.full }}">&lt;/script></pre>
+&lt;script type="text/javascript" src="{{ request.event.urls.schedule_widget_script.full }}?v=2">&lt;/script></pre>
         <p>
             {% blocktranslate trimmed %}
                 Then copy this where the schedule should appear:
             {% endblocktranslate %}
         </p>
         <pre id="widget-body">
-&lt;pretalx-schedule event-url="{{ request.event.urls.base.full }}" locale="LOCALE" format="FORMAT" style="--pretalx-clr-primary: {{ request.event.visible_primary_color }}"FILTER_DAYS>&lt;/pretalx-schedule>
+&lt;eventyay-schedule event-url="{{ request.event.urls.base.full }}" locale="LOCALE" format="FORMAT" style="--pretalx-clr-primary: {{ request.event.visible_primary_color }}"FILTER_DAYS>&lt;/eventyay-schedule>
 &lt;noscript>
-   &lt;div class="pretalx-widget">
-        &lt;div class="pretalx-widget-info-message">
+   &lt;div class="eventyay-widget">
+        &lt;div class="eventyay-widget-info-message">
             JavaScript is disabled in your browser. To access our schedule without JavaScript,
             please &lt;a target="_blank" href="{{ request.event.urls.schedule.full }}">click here&lt;/a>.
         &lt;/div>
@@ -100,13 +100,13 @@
             {% endblocktranslate %}
         </p>
         <pre id="widget-body-markdown">
-&lt;script type="text/javascript" src="{{ request.event.urls.schedule_widget_script.full }}">&lt;/script&gt;
+&lt;script type="text/javascript" src="{{ request.event.urls.schedule_widget_script.full }}?v=2">&lt;/script&gt;
 
 &lt;div class="not-prose"&gt;
-&lt;pretalx-schedule event-url="{{ request.event.urls.base.full }}" locale="LOCALE" format="FORMAT" style="--pretalx-clr-primary: {{ request.event.visible_primary_color }}"FILTER_DAYS>&lt;/pretalx-schedule&gt;
+&lt;eventyay-schedule event-url="{{ request.event.urls.base.full }}" locale="LOCALE" format="FORMAT" style="--pretalx-clr-primary: {{ request.event.visible_primary_color }}"FILTER_DAYS>&lt;/eventyay-schedule&gt;
 &lt;noscript&gt;
-   &lt;div class="pretalx-widget"&gt;
-        &lt;div class="pretalx-widget-info-message"&gt;
+   &lt;div class="eventyay-widget"&gt;
+        &lt;div class="eventyay-widget-info-message"&gt;
             JavaScript is disabled in your browser. To access our schedule without JavaScript,
             please &lt;a target="_blank" href="{{ request.event.urls.schedule.full }}"&gt;click here&lt;/a&gt;.
         &lt;/div&gt;
@@ -133,12 +133,14 @@
                     This is roughly what your widget will look like if you choose the grid format:
                 {% endblocktranslate %}
             </p>
-            <pretalx-schedule event-url="{{ request.event.urls.base }}" locale="{{ request.event.locale }}" style="--pretalx-clr-primary: {{ request.event.visible_primary_color|default:'#2185d0' }}"></pretalx-schedule>
+            <eventyay-schedule event-url="{{ request.event.urls.base }}" locale="{{ request.event.locale }}" style="--pretalx-clr-primary: {{ request.event.visible_primary_color|default:'#2185d0' }}"></eventyay-schedule>
       </div>
-   {% vite_app_scripts 'schedule' 'src/main-wc.js' fallback=request.event.urls.schedule_widget_script %}
+   {% with preview_script=request.event.urls.schedule_widget_script|stringformat:'s'|add:'?v=2' %}
+       {% vite_app_scripts 'schedule' 'src/main-wc.js' fallback=preview_script %}
+   {% endwith %}
         <noscript>
-           <div class="pretalx-widget">
-                <div class="pretalx-widget-info-message">
+           <div class="eventyay-widget">
+                <div class="eventyay-widget-info-message">
                     JavaScript is disabled in your browser. To access our schedule without JavaScript,
                     please <a target="_blank" href="{{ request.event.urls.schedule.full }}">click here</a>.
                 </div>
