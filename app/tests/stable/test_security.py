@@ -25,6 +25,7 @@ from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 from rest_framework.test import APIClient
 
+from eventyay.api.documentation import postprocess_schema
 from eventyay.api.models import OAuthAccessToken, OAuthApplication, OAuthGrant, OAuthRefreshToken
 from eventyay.api.serializers.organizer import DeviceSerializer
 from eventyay.base.models import Device, Event, Organizer, Team, User
@@ -247,6 +248,37 @@ def test_user_edit_deactivation_revokes_oauth_credentials(admin_user, applicatio
 
 
 @pytest.mark.django_db
+def test_user_edit_deactivation_clears_rotation_link_and_preserves_revoked_at(admin_user, application):
+    app, _secret = application
+    access, refresh, grant = _make_credentials(admin_user, application)
+    access.source_refresh_token = refresh
+    access.save(update_fields=['source_refresh_token'])
+    original_revoked_at = now() - timedelta(days=2)
+    already_revoked = OAuthRefreshToken.objects.create(
+        user=admin_user,
+        application=app,
+        token='refresh-old-%s' % get_random_string(16),
+        revoked=original_revoked_at,
+    )
+
+    response = _submit_user_edit(
+        admin_user,
+        ['is_active'],
+        {'is_active': False},
+    )
+
+    assert response.status_code == 302
+    access.refresh_from_db()
+    assert access.expires < now()
+    assert access.source_refresh_token_id is None
+    refresh.refresh_from_db()
+    assert refresh.revoked is not None
+    already_revoked.refresh_from_db()
+    assert already_revoked.revoked == original_revoked_at
+    assert not OAuthGrant.objects.filter(pk=grant.pk).exists()
+
+
+@pytest.mark.django_db
 def test_user_edit_2fa_audit_is_logged_without_deactivation(admin_user):
     _submit_user_edit(
         admin_user,
@@ -335,6 +367,27 @@ def test_write_oauth_token_keeps_initialization_token(admin_user, organizer, app
     assert data['initialization_token'] == 'frkso3m2w58zuw70'
 
 
+def test_device_schema_marks_initialization_token_optional():
+    schema = {
+        'info': {},
+        'components': {
+            'schemas': {
+                'Device': {
+                    'type': 'object',
+                    'properties': {
+                        'device_id': {'type': 'integer'},
+                        'initialization_token': {'type': 'string'},
+                    },
+                    'required': ['device_id', 'initialization_token'],
+                }
+            }
+        },
+        'paths': {},
+    }
+    postprocess_schema(schema, generator=None, request=None, public=True)
+    assert schema['components']['schemas']['Device']['required'] == ['device_id']
+
+
 # ---------------------------------------------------------------------------
 # 9./10. Vouchers cannot reference a subevent belonging to another event.
 # ---------------------------------------------------------------------------
@@ -374,3 +427,43 @@ def test_clean_subevent_accepts_subevent_from_same_event(organizer):
 
     # A valid subevent of the same event must not raise.
     Voucher.clean_subevent({'subevent': subevent_a}, event_a)
+
+
+@pytest.mark.django_db
+def test_voucher_full_clean_rejects_subevent_from_other_event(organizer):
+    event_a = _make_event(organizer, 'a')
+    event_b = _make_event(organizer, 'b')
+    subevent_b = _make_subevent(event_b)
+
+    voucher = Voucher(event=event_a, code='CROSS-EVENT', subevent=subevent_b)
+    with scope(organizer=organizer):
+        with pytest.raises(ValidationError) as exc_info:
+            voucher.full_clean()
+    assert 'subevent' in exc_info.value.message_dict
+
+
+@pytest.mark.django_db
+def test_voucher_full_clean_accepts_subevent_from_same_event(organizer):
+    event_a = _make_event(organizer, 'a')
+    subevent_a = _make_subevent(event_a)
+
+    voucher = Voucher(event=event_a, code='SAME-EVENT', subevent=subevent_a)
+    with scope(organizer=organizer):
+        voucher.full_clean()
+
+
+@pytest.mark.django_db
+def test_voucher_full_clean_accepts_voucher_without_subevent(organizer):
+    with scopes_disabled():
+        non_series = Event.objects.create(
+            organizer=organizer,
+            name='single',
+            slug='single',
+            date_from=now(),
+            is_public=True,
+        )
+    series_event = _make_event(organizer, 'series')
+
+    with scope(organizer=organizer):
+        Voucher(event=non_series, code='NO-SUBEVENT-SINGLE').full_clean()
+        Voucher(event=series_event, code='NO-SUBEVENT-SERIES', block_quota=False).full_clean()

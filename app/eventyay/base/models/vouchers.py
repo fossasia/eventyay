@@ -304,6 +304,16 @@ class Voucher(LoggedModel):
                 'all_bundles_included': self.all_bundles_included,
             }
         )
+        try:
+            Voucher.clean_subevent(
+                {
+                    'block_quota': self.block_quota,
+                    'subevent': self.subevent,
+                },
+                self.event,
+            )
+        except ValidationError as exc:
+            raise ValidationError({'subevent': exc.messages}) from exc
 
     @staticmethod
     def clean_value_and_budget(data):

@@ -57,15 +57,23 @@ logger = logging.getLogger(__name__)
 
 def _revoke_oauth_credentials(user):
     """
-    Expire a user's OAuth access tokens, revoke their refresh tokens and delete
+    Revoke a user's OAuth refresh tokens, expire their access tokens and delete
     any outstanding authorization grants.
 
     Called when an account is disabled or anonymised so that previously issued
     OAuth credentials can no longer be used. Runs inside the caller's
     transaction so the revocation is atomic with the account change.
     """
-    OAuthAccessToken.objects.filter(user=user).update(expires=timezone.now() - timezone.timedelta(hours=1))
-    OAuthRefreshToken.objects.filter(user=user).update(revoked=timezone.now())
+    revoked_at = timezone.now()
+    # Revoke refresh tokens before updating access tokens to match
+    # django-oauth-toolkit's lock order and avoid deadlocks. Filtering
+    # revoked__isnull=True preserves existing revocation timestamps.
+    OAuthRefreshToken.objects.filter(user=user, revoked__isnull=True).update(revoked=revoked_at)
+    # Clear rotation links so a revoked refresh token cannot use the retry grace period.
+    OAuthAccessToken.objects.filter(user=user).update(
+        expires=revoked_at - timezone.timedelta(hours=1),
+        source_refresh_token=None,
+    )
     OAuthGrant.objects.filter(user=user).delete()
 
 
