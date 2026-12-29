@@ -227,11 +227,10 @@ def test_dashboard_keeps_scores_after_sorting(authenticated_client, dashboard_ev
         assert blank.has_attr('disabled')
 
 
-def test_firefox_reload_keeps_scores_when_another_reviewer_changes_the_order(
-    authenticated_client, dashboard_event, dashboard_scores, staff_user
-):
+@pytest.mark.parametrize('change', ['edit', 'reorder'])
+def test_firefox_reload_shows_saved_scores(authenticated_client, dashboard_event, dashboard_scores, staff_user, change):
     playwright = pytest.importorskip('playwright.sync_api')
-    track, _, expected = dashboard_scores
+    track, required, expected = dashboard_scores
     url = f'{dashboard_url(dashboard_event)}?track={track.pk}&review-count=0%2C2&sort=-count'
 
     def results_form():
@@ -241,11 +240,23 @@ def test_firefox_reload_keeps_scores_when_another_reviewer_changes_the_order(
 
     initial = results_form()
     with scope(event=dashboard_event):
-        proposal = dashboard_event.submissions.get(code='AAA')
-        review = Review.objects.create(submission=proposal, user=staff_user)
-        review.scores.add(dashboard_event.score_categories.first().scores.get(value=1))
-        review.save()
-    reordered = results_form()
+        category = dashboard_event.score_categories.first()
+        if change == 'edit':
+            # Save zeros on the proposal page while the dashboard is open in a separate tab.
+            url_to_edit = dashboard_event.submissions.get(code='BBB').orga_urls.reviews
+            zero = [str(cat.scores.get(value=0).pk) for cat in (category, required)]
+            response = authenticated_client.post(
+                url_to_edit,
+                {f'score_{category.pk}': zero[0], f'score_{required.pk}': zero[1], 'review_submit': 'save'},
+            )
+            assert response.status_code == 302
+            expected[url_to_edit] = zero
+        else:
+            proposal = dashboard_event.submissions.get(code='AAA')
+            review = Review.objects.create(submission=proposal, user=staff_user)
+            review.scores.add(category.scores.get(value=1))
+            review.save()
+    updated = results_form()
 
     # Replay the two rendered forms at the same URL, without scripts or Back navigation.
     with playwright.sync_playwright() as runner:
@@ -253,14 +264,14 @@ def test_firefox_reload_keeps_scores_when_another_reviewer_changes_the_order(
             pytest.skip('Playwright Firefox is not installed')
         with runner.firefox.launch() as browser:
             page = browser.new_page()
-            responses = iter([initial, reordered])
+            responses = iter([initial, updated])
             target = f'https://example.test{url}'
             page.route(target, lambda route: route.fulfill(content_type='text/html', body=next(responses)))
             page.goto(target)
             rows = page.locator('.review-table tbody tr')
             original_order = rows.locator('a').all_text_contents()
             page.reload()
-            assert rows.locator('a').all_text_contents() != original_order
+            assert (rows.locator('a').all_text_contents() != original_order) == (change == 'reorder')
             assert {
                 row.locator('a').first.get_attribute('href'): [
                     select.input_value() for select in row.locator('.review-score-select').all()
