@@ -387,8 +387,8 @@ def generate_session_views(event, input=None):
 
             ws.append(
                 [
-                    pretalx_uni18n(talk["title"]),
-                    (
+                    _safe_xlsx_cell(pretalx_uni18n(talk["title"])),
+                    _safe_xlsx_cell(
                         str(room_cache[talk["room"]].name)
                         if talk["room"] in room_cache and room_cache[talk["room"]].name
                         else "?"
@@ -454,12 +454,12 @@ def generate_views(event, input=None):
             v_end = _effective_view_end(v.start, v.end, reference_time=export_now)
             ws.append(
                 [
-                    str(v.room.name) if v.room and v.room.name else "",
+                    _safe_xlsx_cell(str(v.room.name) if v.room and v.room.name else ""),
                     f"{v.start.astimezone(tz):%d.%m.%Y %H:%M:%S}",
                     f"{v_end.astimezone(tz):%d.%m.%Y %H:%M:%S}",
-                    str(u.pk),
-                    u.token_id,
-                    u.profile.get("display_name"),
+                    _safe_xlsx_cell(str(u.pk)),
+                    _safe_xlsx_cell(u.token_id),
+                    _safe_xlsx_cell(u.profile.get("display_name")),
                 ]
             )
 
@@ -490,9 +490,9 @@ def generate_views(event, input=None):
                 [
                     f"{v.start.astimezone(tz):%d.%m.%Y %H:%M:%S}",
                     f"{v_end.astimezone(tz):%d.%m.%Y %H:%M:%S}",
-                    str(u.pk),
-                    u.token_id,
-                    u.profile.get("display_name"),
+                    _safe_xlsx_cell(str(u.pk)),
+                    _safe_xlsx_cell(u.token_id),
+                    _safe_xlsx_cell(u.profile.get("display_name")),
                 ]
             )
 
