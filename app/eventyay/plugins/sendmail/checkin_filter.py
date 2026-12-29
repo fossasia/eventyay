@@ -13,8 +13,6 @@ def position_matches_checkin_filter(
 
     if not_checked_in and not checkin_list_ids:
         return True
-    if list_id_set and (checkin_list_ids & list_id_set):
-        return True
-    if not not_checked_in:
-        return bool(checkin_list_ids)
-    return False
+    if list_id_set:
+        return bool(checkin_list_ids & list_id_set)
+    return not not_checked_in and bool(checkin_list_ids)
