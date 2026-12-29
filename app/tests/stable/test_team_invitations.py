@@ -33,7 +33,7 @@ def clear_periodic_cache():
 @pytest.fixture
 @scopes_disabled()
 def helpers_team(organizer, event):
-    team = Team.objects.create(organizer=organizer, name='Helpers', can_change_teams=True)
+    team = Team.objects.create(organizer=organizer, name='Helpers', all_events=True, can_change_teams=True)
     team.limit_events.add(event)
     return team
 
@@ -54,7 +54,7 @@ def invitation_organizer():
 @pytest.fixture
 @scopes_disabled()
 def api_team(organizer):
-    return Team.objects.create(organizer=organizer, name='Test-Team', can_change_teams=True)
+    return Team.objects.create(organizer=organizer, name='Test-Team', all_events=True, can_change_teams=True)
 
 
 @pytest.fixture

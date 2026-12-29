@@ -142,10 +142,16 @@ class OrganizerExportersViewSet(ExportersMixin, viewsets.ViewSet):
             .filter(organizer=self.request.organizer)
         )
         responses = register_multievent_data_exporters.send(self.request.organizer)
+        principal = self.request.auth or self.request.user
+        can_manage_gift_cards = principal.has_organizer_permission(
+            self.request.organizer, 'can_manage_gift_cards', request=self.request
+        )
         for ex in sorted(
             [response(events) for r, response in responses if response],
             key=lambda ex: str(ex.verbose_name),
         ):
+            if ex.identifier == 'giftcardlist' and not can_manage_gift_cards:
+                continue
             ex._serializer = JobRunSerializer(exporter=ex, events=events)
             exporters.append(ex)
         return exporters
