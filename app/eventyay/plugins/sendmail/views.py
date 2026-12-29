@@ -4,8 +4,9 @@ from urllib.parse import urlencode
 import nh3
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.postgres.expressions import ArraySubquery
 from django.db import transaction
-from django.db.models import CharField, OuterRef, Q, Subquery, Value
+from django.db.models import CharField, Count, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce, NullIf, Trim
 from django.http import Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -859,9 +860,14 @@ class OutboxListView(EventPermissionRequiredMixin, QueryFilterOrderingMixin, Lis
     template_name = 'pretixplugins/sendmail/outbox_list.html'
     permission_required = 'can_change_orders'
     paginate_by = 25
+    show_recipient_previews = True
+
+    @property
+    def is_ajax(self) -> bool:
+        return self.request.headers.get('X-Requested-With') == 'XMLHttpRequest'
 
     def get_template_names(self):
-        if self.request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        if self.is_ajax:
             return ['pretixplugins/sendmail/outbox_list_content.html']
         return super().get_template_names()
 
@@ -878,6 +884,9 @@ class OutboxListView(EventPermissionRequiredMixin, QueryFilterOrderingMixin, Lis
         ctx['current_ordering'] = ordering
         ctx['query'] = query
         ctx['pending_mail_count'] = ctx['paginator'].count
+
+        if not self.show_recipient_previews:
+            return ctx
 
         MAX_ERRORS_TO_SHOW = 2
         for mail in ctx['mails']:
@@ -908,23 +917,36 @@ class OutboxListView(EventPermissionRequiredMixin, QueryFilterOrderingMixin, Lis
 class DraftsListView(OutboxListView):
     template_name = 'pretixplugins/sendmail/draft_list.html'
 
-    def get_queryset(self):
-        first_recipient_email = EmailQueueToUser.objects.filter(
-            mail=OuterRef('pk')
-        ).order_by('id').values('email')[:1]
+    @property
+    def show_recipient_previews(self) -> bool:
+        return self.is_ajax
 
-        base_qs = self.model.objects.filter(
-            event=self.request.event,
-            sent_at__isnull=True,
-            is_draft=True
-        ).select_related('event', 'user').prefetch_related('recipients').annotate(
-            first_recipient_email=Subquery(first_recipient_email)
+    def get_queryset(self):
+        first_recipient_email = Subquery(
+            EmailQueueToUser.objects.filter(mail=OuterRef('pk')).order_by('id').values('email')[:1]
         )
+        base_qs = self.request.event.email_queue.filter(sent_at__isnull=True, is_draft=True)
+        if self.show_recipient_previews:
+            base_qs = base_qs.select_related('event', 'user').prefetch_related('recipients').annotate(
+                first_recipient_email=first_recipient_email
+            )
+        else:
+            base_qs = base_qs.alias(first_recipient_email=first_recipient_email)
 
         return self.get_filtered_queryset(base_qs)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        if not self.show_recipient_previews:
+            # Count outside the search join so matching one address still gives the full draft total.
+            counts = dict(
+                EmailQueueToUser.objects.filter(mail_id__in=[draft.pk for draft in ctx['mails']])
+                .values_list('mail_id')
+                .annotate(total=Count('*'))
+            )
+            for draft in ctx['mails']:
+                draft.recipient_total = counts.get(draft.pk, 0)
+
         ctx['pending_mail_count'] = self.request.event.email_queue.filter(
             sent_at__isnull=True, is_draft=True
         ).count()
@@ -1294,18 +1316,15 @@ class SentMailView(EventPermissionRequiredMixin, QueryFilterOrderingMixin, ListV
     paginate_by = 25
 
     def get_queryset(self):
-        first_recipient_email = EmailQueueToUser.objects.filter(
-            mail=OuterRef('pk')
-        ).order_by('pk').values('email')[:1]
-
-        base_qs = self.model.objects.filter(
-            event=self.request.event,
-            sent_at__isnull=False
-        ).select_related('event', 'user').prefetch_related('recipients').annotate(
-            first_recipient_email=Subquery(first_recipient_email)
-        )
-
-        return self.get_filtered_queryset(base_qs)
+        with scope(event=self.request.event):
+            recipient_emails = EmailQueueToUser.objects.filter(mail=OuterRef('pk')).order_by('pk').values('email')
+            base_qs = (
+                self.model.objects.filter(event=self.request.event, sent_at__isnull=False)
+                .select_related('event', 'user')
+                .alias(first_recipient_email=Subquery(recipient_emails[:1]))
+                .annotate(recipient_preview=ArraySubquery(recipient_emails[:3]))
+            )
+            return self.get_filtered_queryset(base_qs)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -1320,12 +1339,6 @@ class SentMailView(EventPermissionRequiredMixin, QueryFilterOrderingMixin, ListV
         ]
         ctx['current_ordering'] = ordering
         ctx['query'] = query
-
-        MAX_RECIPIENTS_TO_SHOW = 3
-        for mail in ctx['mails']:
-            users = EmailQueueToUser.objects.filter(mail=mail).order_by('pk')[:MAX_RECIPIENTS_TO_SHOW]
-            mail.recipient_preview = [u.email or u.user_display or u.order_code for u in users]
-            mail.recipient_total = EmailQueueToUser.objects.filter(mail=mail).count()
 
         return ctx
 

@@ -137,6 +137,26 @@
             color: {{ color }};
         }
 
+        .account-message {
+            padding-bottom: 24px;
+            text-align: {% if rtl %}right{% else %}left{% endif %};
+        }
+        .account-message p.section {
+            margin-bottom: 15px;
+        }
+        .account-message p.action {
+            text-align: center;
+        }
+        .account-message a.button {
+            margin: 5px 0;
+            border-color: {{ color }};
+            border-radius: 0;
+            -webkit-border-radius: 0;
+            -moz-border-radius: 0;
+            background-color: {{ color }};
+            color: #ffffff;
+        }
+
         .order-button {
             padding-top: 5px
         }

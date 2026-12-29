@@ -223,8 +223,6 @@
   }
 
   #page-wrapper .geodata-group .leaflet-container {
-    height: 180px;
-    width: 100%;
     margin-top: 0.5rem;
     border-radius: var(--size-border-radius, 4px);
   }

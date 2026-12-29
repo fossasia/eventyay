@@ -13,7 +13,8 @@ import multimdTable from 'markdown-it-multimd-table'
  */
 function multimdTableCompat (md, options) {
 	if (typeof md.utils.assign !== 'function') {
-		md.utils.assign = Object.assign
+		// md.utils may be frozen in newer markdown-it; replace it with an extended copy
+		md.utils = { ...md.utils, assign: Object.assign }
 	}
 	return multimdTable(md, options)
 }

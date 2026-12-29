@@ -19,12 +19,14 @@ body.auth-page nav.navbar .navbar-header > .navbar-brand {
 }
 
 .logo {
-    width: 200px;
+    width: auto;
+    max-width: 200px;
+    max-height: 150px;
+    object-fit: contain;
     margin: auto;
     display: block;
     margin-top: 1.5vh;
     height: auto;
-    max-width: 100%;
 }
 .form-signin {
 	@extend .well;

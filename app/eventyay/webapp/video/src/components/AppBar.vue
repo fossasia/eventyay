@@ -9,8 +9,8 @@
 		)
 			i.fa.fa-bars.fa-lg(aria-hidden="true")
 		a.navbar-brand(:href="platformHomeUrl", :class="{anonymous: isAnonymous}")
-			img(src="/eventyay-logo.svg", alt="eventyay")
-			span.brand-text eventyay
+			img.navbar-brand-icon(:src="platformIconUrl", :alt="platformName")
+			span.brand-text(dir="auto") {{ platformName }}
 		a.nav-view-event(
 			v-if="showDashboardLink",
 			:href="dashboardUrl",
@@ -229,6 +229,36 @@ const dashboardUrl = computed(() => {
 		return window.eventyay.dashboardUrl
 	}
 	return '/common/'
+})
+const platformName = computed(() => {
+	if (typeof window === 'undefined' || !window.eventyay) return 'eventyay'
+	const names = window.eventyay.platformNames
+	if (names && typeof names === 'object') {
+		const activeLocale = String(currentLanguage.value || '').toLowerCase()
+		const defaultLocale = String(window.eventyay.platformDefaultLocale || 'en').toLowerCase()
+		const candidates = []
+		for (const code of [activeLocale, defaultLocale]) {
+			if (!code) continue
+			candidates.push(code)
+			if (code.includes('-')) candidates.push(code.split('-')[0])
+			if (code.includes('_')) candidates.push(code.split('_')[0])
+		}
+		for (const key of candidates) {
+			if (names[key]) return String(names[key])
+		}
+		const firstConfigured = Object.values(names).find(Boolean)
+		if (firstConfigured) return String(firstConfigured)
+	}
+	if (window.eventyay.platformName) {
+		return String(window.eventyay.platformName)
+	}
+	return 'eventyay'
+})
+const platformIconUrl = computed(() => {
+	if (typeof window !== 'undefined' && window.eventyay?.platformIconUrl) {
+		return String(window.eventyay.platformIconUrl)
+	}
+	return '/eventyay-logo.svg'
 })
 
 const navAccountLabel = computed(() => {
@@ -789,14 +819,20 @@ onBeforeUnmount(() => {
 				vertical-align: middle
 				height: 30px
 				width: auto
+				max-width: 120px
+				object-fit: contain
 				margin-top: 0
-				margin-right: 0.2em
+				margin-inline-end: 0.2em
 			.brand-text
 				font-size: 20px
 				font-weight: 500
 				color: #f8f9fa
-				line-height: 1
+				line-height: 1.2
 				letter-spacing: normal
+				max-width: 220px
+				overflow: hidden
+				text-overflow: ellipsis
+				white-space: nowrap
 			&:hover, &:focus
 				color: #fff
 				text-decoration: none
@@ -1010,14 +1046,26 @@ onBeforeUnmount(() => {
 		padding: 0 8px 0 4px
 		.left
 			gap: 0
+			min-width: 0
+			flex: 1 1 auto
+			overflow: hidden
 			.navbar-brand
 				margin-right: 6px
 				margin-left: 0
 				padding: 0
+				min-width: 0
+				flex: 0 1 auto
+				overflow: hidden
 				img
 					height: 28px
+					max-width: 80px
+					flex-shrink: 0
+				.brand-text
+					min-width: 0
+					max-width: 110px
 		.nav-actions
 			gap: 2px
+			flex-shrink: 0
 		.language-toggle
 			padding: 0 6px
 			gap: 3px

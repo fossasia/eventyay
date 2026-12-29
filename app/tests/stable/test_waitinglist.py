@@ -19,7 +19,7 @@ from eventyay.api.views.waitinglist import WaitingListViewSet
 from eventyay.base.models import Event, Team, WaitingListEntry
 from eventyay.base.models.waitinglist import WaitingListException
 from eventyay.base.services.locking import LockReleaseException, LockTimeoutException, release_event
-from eventyay.base.services.waitinglist import assign_automatically
+from eventyay.base.services.waitinglist import assign_automatically, process_waitinglist
 from eventyay.control.views.waitinglist import EntryDelete
 
 
@@ -51,6 +51,66 @@ def api_user(mocker, request):
     """Isolate the user cache write in these committed database tests."""
     mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
     return request.getfixturevalue('user')
+
+
+@pytest.mark.parametrize('assigned', [False, True], ids=['empty', 'assigned-only'])
+def test_process_waitinglist_skips_idle_events(event, ticket, assigned, mocker, django_assert_num_queries):
+    event.settings.set('waiting_list_auto', True)
+    if assigned:
+        event.waitinglistentries.create(
+            product=ticket, email='guest@example.test', voucher=event.vouchers.create(product=ticket)
+        )
+    enqueue = mocker.patch.object(assign_automatically, 'apply_async')
+
+    with django_assert_num_queries(1):
+        process_waitinglist(sender=None)
+
+    enqueue.assert_not_called()
+
+
+@pytest.mark.parametrize('signups_enabled', [True, False])
+def test_process_waitinglist_queues_only_the_event_with_pending_entries(event, waiting_entry, signups_enabled, mocker):
+    event.settings.set('waiting_list_auto', True)
+    event.settings.set('waiting_list_enabled', signups_enabled)
+    idle = Event.objects.create(
+        organizer=event.organizer, name='Idle', slug='idle', date_from=event.date_from, live=True
+    )
+    with scope(event=idle):
+        idle.settings.set('waiting_list_auto', True)
+    enqueue = mocker.patch.object(assign_automatically, 'apply_async')
+
+    process_waitinglist(sender=None)
+
+    enqueue.assert_called_once_with(args=(event.pk,))
+
+
+def test_process_waitinglist_queues_once_across_subevents(event, ticket, mocker):
+    event.settings.set('waiting_list_auto', True)
+    event.has_subevents = True
+    event.presale_end = now() - timedelta(days=1)
+    event.save(update_fields=['has_subevents', 'presale_end'])
+    for index in range(2):
+        date = event.subevents.create(name=f'Date {index}', date_from=event.date_from + timedelta(days=index))
+        event.waitinglistentries.create(product=ticket, subevent=date, email=f'guest{index}@example.test')
+    enqueue = mocker.patch.object(assign_automatically, 'apply_async')
+
+    process_waitinglist(sender=None)
+
+    enqueue.assert_called_once_with(args=(event.pk,))
+
+
+@pytest.mark.parametrize('reason', ['not_live', 'auto_disabled', 'presale_ended'])
+def test_process_waitinglist_skips_ineligible_events(event, waiting_entry, reason, mocker):
+    event.settings.set('waiting_list_auto', reason != 'auto_disabled')
+    event.live = reason != 'not_live'
+    if reason == 'presale_ended':
+        event.presale_end = now() - timedelta(days=1)
+    event.save(update_fields=['live', 'presale_end'])
+    enqueue = mocker.patch.object(assign_automatically, 'apply_async')
+
+    process_waitinglist(sender=None)
+
+    enqueue.assert_not_called()
 
 
 def test_send_after_quota_becomes_unlimited(event, ticket, waiting_entry, voucher_mail):

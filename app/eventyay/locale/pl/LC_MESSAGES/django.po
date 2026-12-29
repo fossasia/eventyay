@@ -45746,3 +45746,98 @@ msgstr "Organizatorzy"
 
 #~ msgid "Already have a %(event_name)s account?"
 #~ msgstr "Masz już konto %(event_name)s?"
+
+#: eventyay/person/forms/profile.py:307
+msgid "Use default profile photo"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:308
+msgid "Copy your account photo to this event when you save."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:321
+msgid "Save these as my default profile"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:323
+msgid ""
+"Updates your account defaults for future events. Existing event profiles are "
+"not changed."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:333
+msgid "This speaker does not require an email"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:334
+msgid "No account or invitation email will be created for this speaker."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:423
+msgid ""
+"A user with this email address exists but is not associated with this event. "
+"For privacy reasons, you cannot directly add them. Please ask them to submit "
+"a proposal or register first."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:445
+msgid "Failed to process image."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:473 eventyay/person/forms/profile.py:529
+msgid "Your speaker profile was removed and can no longer be edited."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:494
+msgid "Your account profile photo is unavailable."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:498
+msgid "Please provide a speaker photo!"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:681
+msgid ""
+"Your other default profile details were saved, but your speaker photo could "
+"not be copied to your account defaults. Please try saving again."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:785
+msgid "The default profile photo could not be copied. Please try again."
+msgstr ""
+
+#: eventyay/person/forms/profile.py:807
+msgid "Speaker photo"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:808
+msgid "Speaker photo source"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:809
+msgid "Speaker photo license"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:945
+msgid "Readiness"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:947
+msgid "All states"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:950
+msgid "Missing biography"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:951
+msgid "Missing speaker photo"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:952
+msgid "Missing affiliation"
+msgstr ""
+
+#: eventyay/person/forms/profile.py:953
+msgid "Without session"
+msgstr ""

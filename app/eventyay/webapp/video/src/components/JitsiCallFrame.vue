@@ -142,10 +142,8 @@ export default {
 					...(config.interfaceConfigOverwrite || {})
 				}
 
-				const JitsiMeetExternalAPI = await this.loadJitsiExternalApi(config)
-				if (this.isDestroyed) return
-
 				await this.$nextTick()
+				if (this.isDestroyed) return
 				if (!this.$refs.jitsiContainer) {
 					throw new Error('Jitsi container not available')
 				}
@@ -176,6 +174,23 @@ export default {
 					jitsiOptions.jwt = config.jwt
 				}
 
+				// This Jitsi external_api build ignores serverURL and noSSL and always
+				// iframes https://<domain>. An HTTP server such as localhost:8002 then
+				// receives a TLS handshake and the meeting never loads.
+				if (scheme === 'http') {
+					this.mountDirectConference(this.directConferenceUrl(
+						serverUrl,
+						config.roomName,
+						config.jwt,
+						configOverwrite,
+						interfaceConfigOverwrite,
+						safeUserInfo
+					))
+					return
+				}
+
+				const JitsiMeetExternalAPI = await this.loadJitsiExternalApi(config)
+				if (this.isDestroyed) return
 				this.jitsiApi = new JitsiMeetExternalAPI(config.domain, jitsiOptions)
 
 				// Ensure iframe permissions are fully set
@@ -269,15 +284,59 @@ export default {
 				this.$emit('error', err)
 			}
 		},
-		toggleMic() {
-			if (this.jitsiApi) {
-				this.jitsiApi.executeCommand('toggleAudio')
+		directConferenceUrl(serverUrl, roomName, jwt, configOverwrite, interfaceConfigOverwrite, userInfo) {
+			const base = `${String(serverUrl).replace(/\/+$/, '')}/${encodeURIComponent(roomName)}`
+			const query = new URLSearchParams()
+			if (jwt) query.set('jwt', jwt)
+			const hash = []
+			const append = (prefix, value) => {
+				if (Array.isArray(value)) {
+					hash.push(`${prefix}=${encodeURIComponent(JSON.stringify(value))}`)
+					return
+				}
+				if (value && typeof value === 'object') {
+					Object.entries(value).forEach(([key, nested]) => append(`${prefix}.${key}`, nested))
+					return
+				}
+				if (value === undefined || value === null || value === '') return
+				// Jitsi parses each hash value as JSON and drops the key when that fails.
+				const encoded = typeof value === 'string' ? JSON.stringify(value) : String(value)
+				hash.push(`${prefix}=${encodeURIComponent(encoded)}`)
 			}
+			append('config', configOverwrite)
+			append('interfaceConfig', interfaceConfigOverwrite)
+			append('userInfo', userInfo)
+			const search = query.toString()
+			return `${base}${search ? `?${search}` : ''}${hash.length ? `#${hash.join('&')}` : ''}`
+		},
+		mountDirectConference(src) {
+			const iframe = document.createElement('iframe')
+			iframe.className = 'jitsi-direct-frame'
+			iframe.setAttribute('allow', 'camera *; microphone *; display-capture *; autoplay *; clipboard-write *; screen-wake-lock *; speaker-selection *')
+			iframe.setAttribute('allowfullscreen', 'true')
+			iframe.setAttribute('allowusermedia', 'true')
+			iframe.addEventListener('load', () => {
+				if (this.isDestroyed) return
+				this.loading = false
+				this.conferenceJoined = true
+				logOperational({action: 'jitsi.join', outcome: 'success', backend: 'jitsi'})
+				if (!this.hasEmittedConnected) {
+					this.hasEmittedConnected = true
+					this.$emit('connected')
+				}
+			})
+			iframe.src = src
+			this.$refs.jitsiContainer.appendChild(iframe)
+		},
+		toggleMic() {
+			if (!this.jitsiApi) return false
+			this.jitsiApi.executeCommand('toggleAudio')
+			return true
 		},
 		toggleCamera() {
-			if (this.jitsiApi) {
-				this.jitsiApi.executeCommand('toggleVideo')
-			}
+			if (!this.jitsiApi) return false
+			this.jitsiApi.executeCommand('toggleVideo')
+			return true
 		},
 		cleanupMedia() {
 			if (this.jitsiApi) {

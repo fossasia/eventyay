@@ -74,23 +74,28 @@ class CategoriesTest(ItemFormTest):
         with scopes_disabled():
             assert str(ItemCategory.objects.get(id=c.id).name) == 'T-Shirts'
 
+    @override_settings(SITE_URL='https://testserver', SITE_NETLOC='testserver')
     def test_sort(self):
         with scopes_disabled():
             c1 = ItemCategory.objects.create(event=self.event1, name='Entry tickets', position=0)
-            ItemCategory.objects.create(event=self.event1, name='T-Shirts', position=1)
+            c2 = ItemCategory.objects.create(event=self.event1, name='T-Shirts', position=1)
         doc = self.get_doc('/control/event/%s/%s/categories/' % (self.orga1.slug, self.event1.slug))
         self.assertIn('Entry tickets', doc.select('table > tbody > tr')[0].text)
         self.assertIn('T-Shirts', doc.select('table > tbody > tr')[1].text)
 
-        self.client.get('/control/event/%s/%s/categories/%s/down' % (self.orga1.slug, self.event1.slug, c1.id))
-        doc = self.get_doc('/control/event/%s/%s/categories/' % (self.orga1.slug, self.event1.slug))
-        self.assertIn('Entry tickets', doc.select('table > tbody > tr')[1].text)
-        self.assertIn('T-Shirts', doc.select('table > tbody > tr')[0].text)
-
-        self.client.get('/control/event/%s/%s/categories/%s/up' % (self.orga1.slug, self.event1.slug, c1.id))
-        doc = self.get_doc('/control/event/%s/%s/categories/' % (self.orga1.slug, self.event1.slug))
-        self.assertIn('Entry tickets', doc.select('table > tbody > tr')[0].text)
-        self.assertIn('T-Shirts', doc.select('table > tbody > tr')[1].text)
+        reorder_url = reverse(
+            'control:event.products.categories.reorder',
+            kwargs={'organizer': self.orga1.slug, 'event': self.event1.slug},
+        )
+        previous = [str(c1.pk), str(c2.pk)]
+        for expected in (previous[::-1], previous):
+            response = self.client.post(
+                reorder_url, {'previous': previous, 'ids': expected}, content_type='application/json'
+            )
+            assert response.status_code == 204
+            listing = self.get_doc('/control/event/%s/%s/categories/' % (self.orga1.slug, self.event1.slug))
+            assert [row['data-dnd-id'] for row in listing.select('table > tbody > tr')] == expected
+            previous = expected
 
     def test_delete(self):
         with scopes_disabled():

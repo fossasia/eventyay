@@ -41,6 +41,8 @@ export default {
 		async 'api::announcement.created_or_updated'({state}, announcement) {
 			const existingAnnouncement = state.rawAnnouncements.find(a => a.id === announcement.id)
 			if (existingAnnouncement) {
+				// Archived is final. Messages are sent after commit, so an older one can arrive late.
+				if (existingAnnouncement.state === 'archived' && announcement.state !== 'archived') return
 				for (let [key, value] of Object.entries(announcement)) {
 					if (key === 'show_until' && value) value = moment(value)
 					existingAnnouncement[key] = value

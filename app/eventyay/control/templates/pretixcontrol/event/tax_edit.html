@@ -53,10 +53,12 @@
 
                         <div class="formset tax-rules-formset" data-formset data-formset-prefix="{{ formset.prefix }}">
                             {{ formset.management_form }}
+                            {% include 'pretixcontrol/includes/reorder_version.html' %}
                             {% bootstrap_formset_errors formset %}
                             <script type="form-template" data-formset-empty-form>
                                 {% escapescript %}
-                                    <div class="row tax-rule-line" data-formset-form>
+                                    <div class="row tax-rule-line" data-formset-form data-dnd-id="">
+                                        {% include 'common/includes/drag_handle.html' %}
                                         <div class="sr-only">
                                             {{ formset.empty_form.id }}
                                             {% bootstrap_field formset.empty_form.DELETE form_group_class="" layout="inline" %}
@@ -72,10 +74,6 @@
                                             {% bootstrap_field formset.empty_form.action layout='inline' form_group_class="" %}
                                         </div>
                                         <div class="col-sm-6 col-md-3 col-lg-2 text-right flip">
-                                            <button type="button" class="btn btn-default" data-formset-move-up-button>
-                                                <i class="fa fa-arrow-up"></i></button>
-                                            <button type="button" class="btn btn-default" data-formset-move-down-button>
-                                                <i class="fa fa-arrow-down"></i></button>
                                             <button type="button" class="btn btn-delete btn-danger" data-formset-delete-button>
                                                 <i class="fa fa-trash"></i></button>
                                         </div>
@@ -88,10 +86,11 @@
                                     </div>
                                 {% endescapescript %}
                             </script>
-                            <div data-formset-body class="tax-rule-lines">
+                            <div data-formset-body{% if formset.is_bound %} data-dnd-bound{% endif %} data-dnd-url="{% if rule.pk and not formset.is_bound %}{% url 'control:event.settings.tax.reorder' organizer=request.event.organizer.slug event=request.event.slug rule=rule.pk %}{% endif %}" class="tax-rule-lines">
                                 {% for form in formset %}
-                                    {% bootstrap_form_errors form %}
-                                    <div class="row tax-rule-line" data-formset-form>
+                                    <div class="row tax-rule-line" data-formset-form data-dnd-id="{{ form.reorder_id|default:'' }}">
+                                        {% bootstrap_form_errors form %}
+                                        {% include 'common/includes/drag_handle.html' %}
                                         <div class="sr-only">
                                             {{ form.id }}
                                             {% bootstrap_field form.DELETE form_group_class="" layout="inline" %}
@@ -107,10 +106,6 @@
                                             {% bootstrap_field form.action layout='inline' form_group_class="" %}
                                         </div>
                                         <div class="col-sm-6 col-md-3 col-lg-2 text-right flip">
-                                            <button type="button" class="btn btn-default" data-formset-move-up-button>
-                                                <i class="fa fa-arrow-up"></i></button>
-                                            <button type="button" class="btn btn-default" data-formset-move-down-button>
-                                                <i class="fa fa-arrow-down"></i></button>
                                             <button type="button" class="btn btn-delete btn-danger" data-formset-delete-button>
                                                 <i class="fa fa-trash"></i></button>
                                         </div>

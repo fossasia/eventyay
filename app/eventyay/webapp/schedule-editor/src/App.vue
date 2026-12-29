@@ -59,6 +59,12 @@
 		)
 			i.fa(:class="isFullscreen ? 'fa-compress' : 'fa-arrows-alt'", aria-hidden="true")
 			span.ml-1.d-none.d-sm-inline {{ isFullscreen ? $t('Exit fullscreen') : $t('Fullscreen') }}
+		.schedule-action-toast(v-if="scheduleActionError", role="alert")
+			.action-toast-message
+				i.fa.fa-exclamation-circle(aria-hidden="true")
+				span {{ scheduleActionError }}
+			button.action-toast-dismiss(type="button", @click="scheduleActionError = ''", :aria-label="$t('Dismiss')")
+				i.fa.fa-times(aria-hidden="true")
 	template(v-if="schedule")
 		#main-wrapper
 			#unassigned.no-print(v-if="caps.canDrag", :class="{'is-sidebar-collapsed': isSidebarCollapsed, 'is-collapsed': isUnassignedCollapsed, 'is-unassign-target': isUnassigning && canDropToDismissOrUnassign, 'is-break-target': isUnassigning && canDropToDismissOrUnassign && !draggedSession?.code}", @pointerenter="onUnassignedEnter", @pointerleave="onUnassignedLeave")
@@ -141,10 +147,6 @@
 			)
 				i.fa(:class="isSidebarCollapsed ? 'fa-bars' : 'fa-chevron-left'", aria-hidden="true")
 			#schedule-wrapper
-				.schedule-action-toast(v-if="scheduleActionError", role="alert")
-					span {{ scheduleActionError }}
-					button.action-toast-dismiss(type="button", @click="scheduleActionError = ''", :aria-label="$t('Dismiss')")
-						i.fa.fa-times(aria-hidden="true")
 				.schedule-controls(:style="actionsControlsStyle")
 					.date-selector(v-if="days && days.length", role="tablist", :aria-label="$t('Select date')")
 						button.day-btn(
@@ -178,8 +180,8 @@
 					@deleteSession="caps.canDelete ? deleteSessionDirect($event) : null",
 					@assignMembers="caps.canAssignMembers ? openAssignModal($event) : null",
 					@unscheduleSession="caps.canDrag ? unscheduleSession($event) : null")
-			#session-editor-wrapper(v-if="editorSession && caps.canEdit", @click="editorCancel")
-				form#session-editor(@click.stop="", @submit.prevent="editorSave", @keydown.enter="editorSubmit")
+			#session-editor-wrapper(v-if="editorSession && caps.canEdit", @click="editorCancel", @pointerdown.stop="", @pointerup.stop="")
+				form#session-editor(@click.stop="", @pointerdown.stop="", @pointerup.stop="", @submit.prevent="editorSave", @keydown.enter="editorSubmit")
 					h3.session-editor-title(v-if="editorSession.code")
 						a(v-if="caps.showSubmissionLinks && organizerSlug && eventSlug", :href="`${api.getOrgaEventBase()}/submissions/${editorSession.code}/`") {{ getLocalizedString(editorSession.title) }}
 						span(v-else) {{ getLocalizedString(editorSession.title) }}
@@ -201,7 +203,7 @@
 							.col-md-9
 								.i18n-form-group
 									template(v-for="locale of locales")
-										input.form-control(v-model="editorSession.title[locale]", :required="true", :lang="locale", type="text")
+										input.form-control(v-model="editorSession.title[locale]", :required="!editorSession.code", :lang="locale", type="text", :disabled="editorSessionWaiting")
 						.data-row(v-if="editorSession.track && caps.showTracks").form-group.row
 							label.data-label.col-form-label.col-md-3 {{ $t('Track') }}
 							.col-md-9.data-value {{ getLocalizedString(editorSession.track.name) }}
@@ -214,20 +216,20 @@
 						.data-row.form-group.row
 							label.data-label.col-form-label.col-md-3 {{ $t('Duration') }}
 							.col-md-9.number.input-group
-								input.form-control(v-model="editorSession.duration", type="number", min="1", max="1440", step="1", :required="true")
+								input.form-control(v-model="editorSession.duration", type="number", min="1", max="1440", step="1", :required="true", :disabled="editorSessionWaiting")
 								.input-group-append
 									span.input-group-text {{ $t('minutes') }}
 						.data-row(v-if="caps.canEditRoles").form-group.row
 							label.data-label.col-form-label.col-md-3 {{ $t('Roles') }}
 							.col-md-9
 								.role-row(v-for="(r, index) in editorSession.roles" :key="index")
-									select.form-control.role-select(v-model="r.id", required)
+									select.form-control.role-select(v-model="r.id", :required="!(hasAutoRolePlaceholder && editorSession.roles?.length === 1 && r.id === undefined && r.capacity === 1)", :disabled="editorSessionWaiting")
 										option(:value="undefined" disabled) {{ $t('Select a role') }}
 										option(v-for="role in schedule?.roles", :key="role.id", :value="role.id") {{ getLocalizedString(role.name) }}
-									input.form-control.role-capacity(v-model.number="r.capacity", type="number", min="1", required, :title="$t('Capacity')")
-									a.text-danger(href="#", @click.prevent="editorSession.roles.splice(index, 1)")
+									input.form-control.role-capacity(v-model.number="r.capacity", type="number", min="1", required, :title="$t('Capacity')", :disabled="editorSessionWaiting")
+									a.text-danger(href="#", @click.prevent="removeEditorRole(index)")
 										i.fa.fa-trash
-								a(href="#", @click.prevent="editorSession.roles.push({id: undefined, capacity: 1})")
+								a(href="#", @click.prevent="addEditorRole")
 									i.fa.fa-plus
 									|  {{ $t('Add Role') }}
 
@@ -241,9 +243,13 @@
 									li(v-for="warning of warnings[editorSession.code]") {{ warning.message }}
 					.button-row
 						input(type="submit")
-						bunt-button#btn-delete(v-if="caps.canEditRoles ? editorSession.id : !editorSession.code", @click="editorDelete", :loading="editorSessionWaiting") {{ $t('Delete') }}
+						bunt-button#btn-delete(v-if="caps.canEditRoles ? editorSession.id : !editorSession.code", type="button", @click="editorDelete", :disabled="editorSessionWaiting") {{ $t('Delete') }}
 						bunt-button#btn-cancel(type="button", @click="editorCancel") {{ $t('Cancel') }}
-						bunt-button#btn-save(@click="editorSave", :loading="editorSessionWaiting") {{ $t('Save') }}
+						bunt-button#btn-save(type="button", @click="editorSave", :disabled="editorSessionWaiting")
+							span(v-if="editorSessionWaiting")
+								i.fa.fa-spinner.fa-spin(aria-hidden="true")
+								|  {{ $t('Saving…') }}
+							span(v-else) {{ $t('Save') }}
 			
 			#assign-modal-wrapper(v-if="assigningSession && caps.canAssignMembers", @click="closeAssignModal")
 				#session-editor(@click.stop="")
@@ -428,6 +434,14 @@ const draggedSession = ref<SessionData | null>(null)
 const editorSession = ref<SessionData | null>(null)
 const editorSessionWaiting = ref<boolean>(false)
 const editorSessionError = ref<string>('')
+const hasAutoRolePlaceholder = ref<boolean>(false)
+// A click that reaches the grid right after the editor closes must not open the session underneath.
+const EDITOR_REOPEN_GUARD_MS = 400
+let lastModalClosedAt = 0
+let editorDeleteConfirming = false
+// Saves outlive the modal, so a reopened editor must not start a second PATCH for the same record.
+const pendingSaveIds = new Set<string>()
+let scheduleRefreshSeq = 0
 const assigningSession = ref<SessionData | null>(null)
 const assigningWaiting = ref<boolean>(false)
 const assignModalError = ref<string>('')
@@ -1105,7 +1119,7 @@ async function fetchAdditionalScheduleData(): Promise<void> {
 }
 
 function changeDay(day: Moment): void {
-  const targetDay = day.clone().tz(eventTimezone.value ?? 'UTC').startOf('day')
+  const targetDay = day.clone().tz(currentTimezone.value || eventTimezone.value || 'UTC').startOf('day')
   if (currentDay.value && targetDay.isSame(currentDay.value, 'day')) return
   currentDay.value = targetDay
   window.location.hash = day.format('YYYY-MM-DD')
@@ -1119,7 +1133,7 @@ watch(currentDay, (newDay) => {
   })
 })
 
-async function saveTalk(session: Talk): Promise<void> {
+async function saveTalk(session: Talk): Promise<Talk | undefined> {
   const response: any = await api.saveTalk(session as any)
   if (response && schedule.value) {
     if (session.code && Array.isArray(response.warnings)) {
@@ -1132,10 +1146,12 @@ async function saveTalk(session: Talk): Promise<void> {
         end: response.end,
         room: response.room,
         updated: response.updated,
+        ...(Array.isArray(response.roles) ? { roles: response.roles } : {}),
       })
       schedule.value.talks = [...schedule.value.talks]
     }
   }
+  return response
 }
 
 interface RescheduleEvent {
@@ -1264,19 +1280,60 @@ async function createSession(e: CreateSessionEvent): Promise<void> {
   }
 }
 
+function closeEditorModal(): void {
+  lastModalClosedAt = Date.now()
+  editorSessionWaiting.value = false
+  editorSession.value = null
+  editorSessionError.value = ''
+  hasAutoRolePlaceholder.value = false
+}
+
+function addEditorRole(): void {
+  if (editorSessionWaiting.value || !editorSession.value) return
+  hasAutoRolePlaceholder.value = false
+  if (!editorSession.value.roles) {
+    editorSession.value.roles = []
+  }
+  editorSession.value.roles.push({ id: undefined, capacity: 1 })
+}
+
+function removeEditorRole(index: number): void {
+  if (editorSessionWaiting.value || !editorSession.value?.roles) return
+  hasAutoRolePlaceholder.value = false
+  editorSession.value.roles.splice(index, 1)
+}
+
+function applyEditorRoles(target: SessionData, roles: (RoleAssignment | EditorRoleEntry)[] | undefined): void {
+  if (!caps.canEditRoles) {
+    hasAutoRolePlaceholder.value = false
+    return
+  }
+  if (!roles || roles.length === 0) {
+    target.roles = [{ id: undefined, capacity: 1 }]
+    hasAutoRolePlaceholder.value = true
+  } else {
+    target.roles = roles.map((r) => ({ ...r }))
+    hasAutoRolePlaceholder.value = false
+  }
+}
+
 function editorStart(session: SessionData | Talk): void {
+  if (editorSession.value || Date.now() - lastModalClosedAt < EDITOR_REOPEN_GUARD_MS) return
+  if (String(session.id).startsWith('temp-')) return
+  editorSessionWaiting.value = pendingSaveIds.has(String(session.id))
   editorSessionError.value = ''
   const newEditorSession = { ...session } as SessionData
   if (newEditorSession.title && typeof newEditorSession.title === 'object') {
-    newEditorSession.title = { ...newEditorSession.title }
-  }
-  if (caps.canEditRoles) {
-    if (!newEditorSession.roles || newEditorSession.roles.length === 0) {
-      newEditorSession.roles = [{ id: undefined, capacity: 1 }]
-    } else {
-      newEditorSession.roles = newEditorSession.roles.map((r) => ({ ...r }))
+    const title: Record<string, string> = { ...newEditorSession.title }
+    if (!newEditorSession.code) {
+      const fallbackTitle = locales.value.map((locale) => title[locale]).find(Boolean) || Object.values(title).find(Boolean) || ''
+      for (const locale of locales.value) {
+        if (!title[locale]) title[locale] = fallbackTitle
+      }
     }
+    newEditorSession.title = title
   }
+  applyEditorRoles(newEditorSession, newEditorSession.roles)
   editorSession.value = newEditorSession
   void nextTick(() => {
     const form = document.getElementById('session-editor') as HTMLFormElement | null
@@ -1295,7 +1352,7 @@ function editorStart(session: SessionData | Talk): void {
 }
 
 function editorSubmit(event: KeyboardEvent): void {
-  if (event.isComposing || event.keyCode === 229) return
+  if (editorSessionWaiting.value || event.isComposing || event.keyCode === 229) return
 
   const target = event.target as HTMLElement | null
   if (
@@ -1315,79 +1372,141 @@ function editorSubmit(event: KeyboardEvent): void {
 }
 
 async function editorSave(): Promise<void> {
-  if (!editorSession.value || editorSessionWaiting.value) return
+  const activeEditor = editorSession.value
+  if (!activeEditor || editorSessionWaiting.value) return
+  const recordKey = String(activeEditor.id)
+  if (pendingSaveIds.has(recordKey)) return
 
+  const form = document.getElementById('session-editor') as HTMLFormElement | null
+  if (form && !form.checkValidity()) {
+    form.reportValidity()
+    return
+  }
+
+  pendingSaveIds.add(recordKey)
   editorSessionWaiting.value = true
-  if (editorSession.value.start) {
-    const startMoment = moment(editorSession.value.start)
-    editorSession.value.end = startMoment.clone().add(editorSession.value.duration ?? 0, 'minutes')
-  }
-  
-  const talk: Talk = {
-    id: editorSession.value.id,
-    code: editorSession.value.code,
-    title: typeof editorSession.value.title === 'string' 
-      ? { en: editorSession.value.title } 
-      : editorSession.value.title,
-    duration: editorSession.value.duration ?? 0,
-    start: typeof editorSession.value.start === 'string' ? editorSession.value.start : editorSession.value.start?.toISOString(),
-    end: typeof editorSession.value.end === 'string' ? editorSession.value.end : editorSession.value.end?.toISOString(),
-    room: typeof editorSession.value.room === 'object' && editorSession.value.room !== null ? (editorSession.value.room as any).id : editorSession.value.room,
-    speakers: editorSession.value.speakers?.map(s => 
-      typeof s === 'string' ? s : s.name
-    ) || [],
-    track: editorSession.value.track?.id,
-    abstract: editorSession.value.abstract,
-    state: editorSession.value.state
-  }
-
-  if (caps.canEditRoles) {
-    talk.roles = editorSession.value.roles?.filter((r) => r.id !== undefined)
-  }
 
   try {
-    await saveTalk(talk)
+    const duration = activeEditor.duration ?? 0
+    if (activeEditor.start) {
+      const startMoment = moment(activeEditor.start)
+      activeEditor.end = startMoment.clone().add(duration, 'minutes')
+    }
 
-    const sessionInSchedule = schedule.value?.talks.find((s) => s.id === editorSession.value?.id)
-    if (sessionInSchedule && editorSession.value) {
-      sessionInSchedule.end = typeof editorSession.value.end === 'string' ? editorSession.value.end : editorSession.value.end?.toISOString()
+    const normalizedTitle = typeof activeEditor.title === 'string'
+      ? { en: activeEditor.title }
+      : { ...activeEditor.title }
+
+    const talk: Talk = {
+      id: activeEditor.id,
+      code: activeEditor.code,
+      title: normalizedTitle,
+      duration,
+      start: typeof activeEditor.start === 'string' ? activeEditor.start : activeEditor.start?.toISOString(),
+      end: typeof activeEditor.end === 'string' ? activeEditor.end : activeEditor.end?.toISOString(),
+      room: typeof activeEditor.room === 'object' && activeEditor.room !== null ? (activeEditor.room as { id: string | number }).id : activeEditor.room,
+      speakers: activeEditor.speakers?.map(s =>
+        typeof s === 'string' ? s : s.name
+      ) || [],
+      track: activeEditor.track?.id,
+      abstract: activeEditor.abstract,
+      state: activeEditor.state,
+    }
+
+    if (caps.canEditRoles) {
+      talk.roles = activeEditor.roles?.filter((r): r is RoleAssignment => r.id !== undefined)
+    }
+
+    const savedResponse = await saveTalk(talk)
+
+    const sessionInSchedule = schedule.value?.talks.find((s) => String(s.id) === String(activeEditor.id))
+    const savedRoles: RoleAssignment[] | undefined = caps.canEditRoles
+      ? (Array.isArray(savedResponse?.roles)
+          ? savedResponse.roles.map((r) => ({ ...r }))
+          : (talk.roles ?? []).map((r) => {
+              const existingRole = sessionInSchedule?.roles?.find((er) => er.id === r.id)
+              const scheduleRole = schedule.value?.roles?.find((sr) => sr.id === r.id)
+              return {
+                id: r.id,
+                name: existingRole?.name ?? scheduleRole?.name ?? { en: '' },
+                capacity: r.capacity,
+                assigned: existingRole?.assigned ? [...existingRole.assigned] : [],
+                is_restricted: existingRole?.is_restricted ?? scheduleRole?.is_restricted ?? false,
+              }
+            }))
+      : undefined
+
+    if (sessionInSchedule) {
+      sessionInSchedule.end = talk.end
+      sessionInSchedule.duration = talk.duration
       if (!('submission' in sessionInSchedule)) {
-        sessionInSchedule.title = editorSession.value.title as Record<string, string>
+        sessionInSchedule.title = talk.title as Record<string, string>
+      }
+      if (caps.canEditRoles && savedRoles) {
+        sessionInSchedule.roles = savedRoles.map((r) => ({ ...r }))
       }
     }
-    editorSession.value = null
-
-    try {
-      if (caps.showRoles) {
-        schedule.value = await fetchSchedule()
+    // Invalidate any earlier refresh started before this save committed.
+    scheduleRefreshSeq += 1
+    const reopenedEditor = editorSession.value
+    if (reopenedEditor === activeEditor) {
+      closeEditorModal()
+    } else if (reopenedEditor && String(reopenedEditor.id) === recordKey) {
+      reopenedEditor.end = talk.end ? moment(talk.end) : undefined
+      reopenedEditor.duration = talk.duration
+      if (!reopenedEditor.code) reopenedEditor.title = { ...talk.title } as Record<string, string>
+      if (caps.canEditRoles) {
+        applyEditorRoles(reopenedEditor, savedRoles)
       }
-      await fetchAdditionalScheduleData()
-    } catch {
-      // fetchSchedule already records schedule.fetch via api.http
     }
   } catch {
-    editorSessionError.value = $t('Failed to save. Please try again.')
+    if (editorSession.value === activeEditor) {
+      editorSessionError.value = $t('Failed to save. Please try again.')
+    } else {
+      showScheduleActionError($t('Failed to save. Please try again.'))
+    }
+    return
   } finally {
-    editorSessionWaiting.value = false
+    pendingSaveIds.delete(recordKey)
+    if (editorSession.value && String(editorSession.value.id) === recordKey) {
+      editorSessionWaiting.value = false
+    }
+  }
+
+  const refreshSeq = ++scheduleRefreshSeq
+  try {
+    if (caps.showRoles) {
+      const refreshedSchedule = await fetchSchedule()
+      if (refreshSeq === scheduleRefreshSeq) {
+        schedule.value = refreshedSchedule
+      }
+    }
+    await fetchAdditionalScheduleData()
+  } catch (error) {
+    console.error('Failed to refresh schedule after save', error)
   }
 }
 
 function editorCancel(): void {
-  editorSession.value = null
-  editorSessionError.value = ''
+  closeEditorModal()
 }
 
 async function editorDelete(): Promise<void> {
-  if (!editorSession.value) return
+  const activeEditor = editorSession.value
+  if (!activeEditor || editorSessionWaiting.value || editorDeleteConfirming) return
+  const isShiftMode = mode === 'shifts' || mode === 'public-shifts'
+  if (!isShiftMode && activeEditor.code) return
+  editorDeleteConfirming = true
   let deleted: boolean
-  if (mode === 'shifts' || mode === 'public-shifts') {
-    deleted = await deleteShiftById(editorSession.value.id)
-  } else {
-    if (editorSession.value.code) return
-    deleted = await deleteTalkBreakById(editorSession.value.id)
+  try {
+    deleted = isShiftMode
+      ? await deleteShiftById(activeEditor.id)
+      : await deleteTalkBreakById(activeEditor.id)
+  } finally {
+    editorDeleteConfirming = false
   }
-  if (deleted) {
-    editorSession.value = null
+  if (deleted && editorSession.value === activeEditor) {
+    closeEditorModal()
   }
 }
 
@@ -1870,7 +1989,7 @@ const preventScrollOnDrag = (e: TouchEvent) => {
 }
 
 function onWindowKeydown(event: KeyboardEvent): void {
-  if (!editorSession.value) return
+  if (!editorSession.value || editorDeleteConfirming) return
   if (event.key === 'Escape') {
     editorCancel()
     return
@@ -3028,18 +3147,33 @@ html.rtl
 	align-items: center
 	justify-content: space-between
 	gap: 12px
+	position: fixed
+	top: 64px
+	left: 16px
+	right: 16px
+	width: fit-content
+	max-width: unquote("min(560px, calc(100vw - 32px))")
+	margin: 0 auto
 	background-color: #fee2e2
 	border: 1px solid #ef4444
 	color: #991b1b
 	padding: 8px 14px
-	margin: 8px 16px 0 16px
 	border-radius: 6px
 	font-size: 13px
 	font-weight: 500
-	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08)
+	white-space: normal
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14)
 	animation: dropZoneSlideDown 0.2s ease-out both
-	position: relative
-	z-index: 50
+	z-index: 1100
+	.action-toast-message
+		display: flex
+		align-items: center
+		gap: 8px
+		min-width: 0
+		i.fa
+			font-size: 14px
+			color: #dc2626
+			flex-shrink: 0
 	.action-toast-dismiss
 		background: none
 		border: none
@@ -3047,8 +3181,13 @@ html.rtl
 		cursor: pointer
 		padding: 2px 6px
 		border-radius: 4px
+		flex-shrink: 0
 		&:hover
 			background-color: rgba(239, 68, 68, 0.15)
+
+.schedule-editor-container.is-fullscreen .schedule-action-toast,
+.schedule-editor-container:fullscreen .schedule-action-toast
+	top: 16px
 
 .sidebar-divider-line
 	position: absolute

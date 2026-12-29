@@ -27,6 +27,7 @@
         </div>
         <div class="col-md-4">
             {% bootstrap_field form.geo_lon layout="inline" %}
+            {% if form.geo_zoom %}{{ form.geo_zoom }}{% endif %}
         </div>
         <div class="col-md-1">
         </div>

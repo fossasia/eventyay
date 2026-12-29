@@ -379,9 +379,9 @@
 .meetup-location-address p {
     margin-bottom: 0;
 }
+/* Size comes from the shared .geo-map-frame box (common/css/_geo_map.css). */
 .meetup-location-map {
     margin-top: 0.75rem;
-    height: 250px;
     border: 1px solid var(--color-border, #c1c7d1);
     border-radius: calc(var(--size-border-radius, 4px) * 2);
     overflow: hidden;

@@ -217,6 +217,31 @@ You can then use this file ID in the request you want to use it in. File IDs
 are valid for 24 hours, and can only be used by the user who uploaded them.
 
 
+Speaker photos
+--------------
+
+Upload a still JPEG, PNG or WebP (up to 10 MB and 40 megapixels) and send the
+returned file ID as ``avatar`` when updating a speaker. The shorter side must be
+at least 600 pixels. We recommend 1200 × 1200 pixels or larger.
+
+By default the server takes the largest centered square, keeping the entire
+image if it is square. To select a different square, include ``avatar_crop``
+with the upload ID in the same request. Use whole pixels from the top left
+of the original image after EXIF orientation correction.
+
+.. code-block:: json
+
+   {
+     "avatar": "file:12345678-1234-1234-1234-123456789012",
+     "avatar_crop": {"x": 80, "y": 120, "width": 740, "height": 740}
+   }
+
+The square must fit within the image and be at least 600 × 600 pixels.
+The server strips EXIF metadata and saves the selection at native resolution
+up to 1200 × 1200 pixels, without upscaling. Omit both fields to keep the
+existing photo.
+
+
 Errors
 ------
 

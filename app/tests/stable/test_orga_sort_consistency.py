@@ -737,7 +737,9 @@ def test_speaker_list_sorts_by_column(
     doc = BeautifulSoup(response.content, 'html.parser')
     tbody = doc.select_one('table tbody')
     assert tbody is not None
-    rendered_names = [link.get_text(strip=True) for link in tbody.select('td a[href*="/speakers/"]')]
+    rendered_names = [
+        link.get_text(strip=True) for link in tbody.select('td.speaker-list-name-cell a[href*="/speakers/"]')
+    ]
     assert rendered_names == expected_names
 
     active_links = _active_sort_links(response)

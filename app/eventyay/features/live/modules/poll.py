@@ -26,6 +26,17 @@ from eventyay.features.live.modules.base import BaseModule
 logger = logging.getLogger(__name__)
 
 
+def poll_module_is_active(module_config):
+    """A poll module stays on unless it is explicitly turned off.
+
+    Rooms created before the editor wrote ``active: true`` store an empty
+    config. Kiosk displays and the room sidebar still need those polls.
+    """
+    if not isinstance(module_config, dict):
+        return False
+    return module_config.get("active", True) is not False
+
+
 class PollModule(BaseModule):
     prefix = "poll"
 
@@ -41,7 +52,7 @@ class PollModule(BaseModule):
         permission_required=Permission.ROOM_POLL_MANAGE, module_required="poll"
     )
     async def create_poll(self, body):
-        if not self.module_config.get("active", False):
+        if not poll_module_is_active(self.module_config):
             await self.consumer.send_error("poll.inactive")
             return
 
@@ -70,7 +81,7 @@ class PollModule(BaseModule):
         module_required="poll",
     )
     async def update_poll(self, body):
-        if not self.module_config.get("active", False):
+        if not poll_module_is_active(self.module_config):
             await self.consumer.send_error("poll.inactive")
             return
 
@@ -121,7 +132,7 @@ class PollModule(BaseModule):
         module_required="poll",
     )
     async def delete_poll(self, body):
-        if not self.module_config.get("active", False):
+        if not poll_module_is_active(self.module_config):
             await self.consumer.send_error("poll.inactive")
             return
         old_poll = await get_poll(body.get("id"), self.room)
@@ -140,7 +151,7 @@ class PollModule(BaseModule):
     @command("vote")
     @room_action(permission_required=Permission.ROOM_POLL_VOTE, module_required="poll")
     async def vote(self, body):
-        if not self.module_config.get("active", False):
+        if not poll_module_is_active(self.module_config):
             await self.consumer.send_error("poll.inactive")
             return
 
@@ -190,7 +201,7 @@ class PollModule(BaseModule):
     @command("list")
     @room_action(permission_required=Permission.ROOM_POLL_READ, module_required="poll")
     async def list_polls(self, body):
-        if not self.module_config.get("active", False):
+        if not poll_module_is_active(self.module_config):
             await self.consumer.send_error("poll.inactive")
             return
 
