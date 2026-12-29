@@ -708,8 +708,9 @@ def test_orga_can_export_answers_csv(
         },
     )
     assert response.status_code == 200
+    assert response.content.startswith(b'\xef\xbb\xbf')
     assert (
-        response.text
+        response.content.decode('utf-8-sig')
         == f"ID,Proposal title,Speaker IDs,{answered_choice_question.question}\r\n{submission.code},{submission.title},{speaker.code},{answer}\r\n"
     )
 
@@ -733,6 +734,7 @@ def test_orga_can_export_answers_json(
         },
     )
     assert response.status_code == 200
+    assert not response.content.startswith(b'\xef\xbb\xbf')
     assert json.loads(response.text) == [
         {
             "ID": submission.code,
