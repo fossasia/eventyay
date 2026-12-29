@@ -43,7 +43,7 @@ export default defineConfig({
 		vue({
 			template: {
 				compilerOptions: {
-					isCustomElement: tag => tag === 'pretalx-schedule'
+					isCustomElement: tag => ['pretalx-schedule', 'eventyay-schedule'].includes(tag)
 				},
 			},
 			features: {
