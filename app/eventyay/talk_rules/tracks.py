@@ -41,13 +41,14 @@ def get_allowed_tracks(event, user, *, reviewers_only=False):
     if not teams:
         return None
 
-    if any(not team.limit_tracks.all() for team in teams):
-        return None
-
-    from eventyay.base.models import Track
-
-    team_pks = [team.pk for team in teams]
-    return set(Track.objects.filter(event=event, team__pk__in=team_pks).distinct())
+    allowed = set()
+    for team in teams:
+        tracks = team.limit_tracks.all()
+        if not tracks:
+            return None
+        # The prefetched limits can span several events in the same organizer.
+        allowed.update(track for track in tracks if track.event_id == event.pk)
+    return allowed
 
 
 def apply_team_track_limit(queryset, event, team, *, track_field='track'):

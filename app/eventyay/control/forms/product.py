@@ -41,7 +41,7 @@ from eventyay.base.models.product import ProductAddOn, ProductBundle, ProductMet
 from eventyay.base.signals import product_copy_data
 from eventyay.common.forms.other_choice import validate_allow_other_setting
 from eventyay.consts import SizeKey
-from eventyay.control.forms import ExtFileField, SplitDateTimeField, SplitDateTimePickerWidget
+from eventyay.control.forms import ExtFileField, ReorderableFormSetMixin, SplitDateTimeField, SplitDateTimePickerWidget
 from eventyay.control.forms.widgets import Select2
 from eventyay.helpers.image_optimize import optimize_uploaded_image
 from eventyay.helpers.models import modelcopy
@@ -972,7 +972,11 @@ class ProductUpdateForm(I18nModelForm):
         }
 
 
-class ProductVariationsFormSet(I18nFormSet):
+class ReorderableModelFormSet(ReorderableFormSetMixin, I18nFormSet):
+    pass
+
+
+class ProductVariationsFormSet(ReorderableModelFormSet):
     template = 'pretixcontrol/item/include_variations.html'
     title = _('Variations')
 
@@ -1126,7 +1130,7 @@ class ProductVariationForm(I18nModelForm):
         }
 
 
-class ProductAddOnsFormSet(I18nFormSet):
+class ProductAddOnsFormSet(ReorderableModelFormSet):
     title = _('Add-ons')
     template = 'pretixcontrol/item/include_addons.html'
 

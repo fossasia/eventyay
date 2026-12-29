@@ -1,8 +1,9 @@
 <!DOCTYPE html>
+{% set platform_branding = get_platform_branding() %}
 <html lang='{{ html_locale() }}'{% if is_rtl() %} dir='rtl' class='rtl'{% endif %}>
 <head>
   <meta charset='utf-8'>
-  <title>{% block head_title %}{% endblock head_title %} :: {{ settings.INSTANCE_NAME }}</title>
+  <title>{% block head_title %}{% endblock head_title %} :: {{ platform_branding.name }}</title>
   <meta name='viewport' content='width=device-width, initial-scale=1'>
   <meta name='theme-color' content='#2185d0'>
 
@@ -43,10 +44,10 @@
 <body>
   <div class='page-wrapper'>
     <nav class="navbar navbar-inverse navbar-static-top allauth-navbar" role="navigation">
-      <div class="navbar-header">
-        <a class="navbar-brand flex items-center w-auto px-4" href="{{ url_for('presale:index') }}">
-          <img src="{{ static_url('pretixbase/img/eventyay-icon.svg') }}" alt='{{ INSTANCE_NAME }} logo' />
-          {{ INSTANCE_NAME }}
+      <div class='navbar-header'>
+        <a class='navbar-brand flex items-center w-auto px-4' href="{{ url_for('presale:index') }}">
+          <img src='{{ platform_branding.icon_url }}' alt='' />
+          <span class='navbar-brand-text' dir='auto'>{{ platform_branding.name }}</span>
         </a>
       </div>
     </nav>

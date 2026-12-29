@@ -10,13 +10,25 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError, transaction
+from django.db.models.fields.files import FieldFile
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django_scopes import scope, scopes_disabled
 from PIL import Image
 
-from eventyay.base.models import Event, LogEntry, SpeakerProfile, Submission, SubmissionType, User
+from eventyay.base.models import (
+    Event,
+    LogEntry,
+    Room,
+    Schedule,
+    SpeakerProfile,
+    Submission,
+    SubmissionStates,
+    SubmissionType,
+    TalkSlot,
+    User,
+)
 from eventyay.base.models.profile import copy_image_file
 from eventyay.cfp.flow import CfPFlow
 from eventyay.cfp.views.user import ProfileView
@@ -25,9 +37,9 @@ from eventyay.person.forms.profile import SpeakerProfileForm
 from eventyay.person.tasks import process_user_profile_picture
 
 
-def _png_bytes(color='red'):
+def _png_bytes(color='red', side=600):
     buffer = io.BytesIO()
-    Image.new('RGB', (16, 16), color=color).save(buffer, format='PNG')
+    Image.new('RGB', (side, side), color=color).save(buffer, format='PNG')
     return buffer.getvalue()
 
 
@@ -74,7 +86,7 @@ def user_with_defaults(user):
     user.default_job_title = 'Staff Engineer'
     user.default_organization = 'Open Org'
     user.save()
-    user.profile_picture.save('default_pic.png', ContentFile(_png_bytes('green')), save=True)
+    user.profile_picture.save('default_pic.png', ContentFile(_png_bytes('green', side=600)), save=True)
     return user
 
 
@@ -132,6 +144,9 @@ def test_account_settings_saves_and_clears_default_speaker_profile(authenticated
     get_response = authenticated_client.get(url)
     assert get_response.status_code == 200
     doc = BeautifulSoup(get_response.content, 'lxml')
+    public_url = reverse('presale:speaker.public', kwargs={'code': user.code})
+    assert not doc.select_one('[name=public_speaker_page]').has_attr('checked')
+    assert authenticated_client.get(public_url).status_code == 404
     for field_name in ('profile_picture', 'default_job_title', 'default_organization', 'default_biography'):
         assert doc.find(attrs={'name': field_name}) is not None
 
@@ -140,6 +155,7 @@ def test_account_settings_saves_and_clears_default_speaker_profile(authenticated
         {
             'fullname': 'Ana Speaker',
             'speaker_defaults_snapshot': doc.find(attrs={'name': 'speaker_defaults_snapshot'})['value'],
+            'public_speaker_page': 'on',
             'default_job_title': 'Principal Engineer',
             'default_organization': 'FOSSASIA',
             'default_biography': '<p>Writes open source tools.</p>',
@@ -150,6 +166,9 @@ def test_account_settings_saves_and_clears_default_speaker_profile(authenticated
     )
     assert save_response.status_code == 200
     user.refresh_from_db()
+    assert user.public_speaker_page
+    assert public_url in save_response.content.decode()
+    assert authenticated_client.get(public_url).status_code == 200
     assert user.default_job_title == 'Principal Engineer'
     assert user.default_organization == 'FOSSASIA'
     assert user.default_biography == '<p>Writes open source tools.</p>'
@@ -178,6 +197,7 @@ def test_account_settings_saves_and_clears_default_speaker_profile(authenticated
     assert not user.default_job_title
     assert not user.default_organization
     assert not user.default_biography
+    assert authenticated_client.get(public_url).status_code == 404
 
 
 @pytest.mark.django_db
@@ -306,8 +326,9 @@ def test_new_event_form_prefills_from_defaults_and_copies_photo_file(
     assert profile.photo.name != user_with_defaults.profile_picture.name
     assert default_storage.exists(profile.photo.name)
     assert default_storage.exists(user_with_defaults.profile_picture.name)
-    with profile.photo.open('rb') as copied, user_with_defaults.profile_picture.open('rb') as original:
-        assert copied.read() == original.read()
+    with profile.photo.open('rb') as copied, Image.open(copied) as image:
+        assert image.format == 'WEBP'
+        assert image.size == (600, 600)
 
     # Re-opening the form previews the copied event photo rather than the account file.
     with scope(event=event):
@@ -338,8 +359,8 @@ def test_profile_picture_takes_precedence_over_legacy_avatar(user, event, profil
     profile = profile_for(user, event)
     assert profile.photo.name
     assert profile.photo.name != user.profile_picture.name
-    with profile.photo.open('rb') as fh:
-        assert fh.read() == default_bytes
+    with profile.photo.open('rb') as fh, Image.open(fh) as image:
+        assert image.convert('RGB').getpixel((0, 0)) == (0, 0, 255)
 
 
 @pytest.mark.django_db
@@ -396,7 +417,9 @@ def test_editing_one_event_without_checkbox_leaves_defaults_and_other_event_unch
                 'job_title': 'Keynote Speaker',
                 'organization': 'Event A Org',
             },
-            files={'avatar': SimpleUploadedFile('event_a.png', _png_bytes('purple'), content_type='image/png')},
+            files={
+                'avatar': SimpleUploadedFile('event_a.png', _png_bytes('purple', side=600), content_type='image/png'),
+            },
             event=event,
             user=user_with_defaults,
             with_email=False,
@@ -447,7 +470,9 @@ def test_editing_event_with_checkbox_updates_defaults_copies_photo_and_preserves
                 'organization': 'New Company',
                 'save_as_default': 'on',
             },
-            files={'avatar': SimpleUploadedFile('new_default.png', _png_bytes('orange'), content_type='image/png')},
+            files={
+                'avatar': SimpleUploadedFile('new_default.png', _png_bytes('orange', side=600), 'image/png'),
+            },
             event=event,
             user=user_with_defaults,
             with_email=False,
@@ -668,7 +693,7 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     other_profile = profile_for(user_with_defaults, other_event)
     other_photo_name = other_profile.photo.name
     account_photo_name = user_with_defaults.profile_picture.name
-    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
+    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self, **kwargs: None)
 
     url = f'{event.urls.user}?edit=1'
     base_data = {'form': 'profile', 'fullname': 'Ana Speaker', 'biography': '<p>Speaker bio</p>'}
@@ -682,13 +707,24 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     assert help_text == checkbox.parent.find_next_sibling('small')
     assert help_text.get_text(strip=True) == 'Copy your account photo to this event when you save.'
     controls = doc.select_one('[data-event-photo-controls]')
+    dialog = controls.select_one('dialog.speaker-crop')
+    assert dialog.find(id=dialog['aria-labelledby']).get_text(strip=True) == 'Crop Image'
+    assert dialog.select_one('.modal-header button[data-cancel][aria-label="Close"]')
+    assert dialog.select_one('.modal-footer .btn-secondary[data-cancel]')
+    assert dialog.select_one('.modal-footer .btn-primary[data-apply]')
+    assert dialog.select_one('.speaker-crop-preview')
+    zoom = dialog.select_one('input[type="range"]')
+    assert dialog.find('label', attrs={'for': zoom['id']}).get_text(strip=True) == 'Zoom'
+    assert controls.select_one('label[for="id_avatar"]')
+    assert controls.select_one('input[name="avatar_crop"]')
     assert controls.select_one('.eventyay-image-replace')
     assert controls.select_one('.eventyay-image-delete')
     assert doc.select_one('[data-default-photo-preview] img')['src'] == user_with_defaults.default_speaker_photo_url
 
     # A custom upload replaces the event photo when the checkbox is off.
     response = authenticated_client.post(
-        url, {**base_data, 'avatar': SimpleUploadedFile('custom.png', _png_bytes('red'), content_type='image/png')}
+        url,
+        {**base_data, 'avatar': SimpleUploadedFile('custom.png', _png_bytes('red', side=600), 'image/png')},
     )
     assert response.status_code == 302
     profile.refresh_from_db()
@@ -713,7 +749,8 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     assert profile.photo.name not in (account_photo_name, custom_name)
     assert user_with_defaults.profile_picture.name == account_photo_name
     with profile.photo.open('rb') as image, user_with_defaults.profile_picture.open('rb') as default:
-        assert image.read() == default.read()
+        assert Image.open(image).size == (600, 600)
+        assert default.read() == _png_bytes('green', side=600)
 
     # Delete affects the event copy only.
     response = authenticated_client.post(url, {**base_data, 'avatar-clear': 'on'})
@@ -723,6 +760,68 @@ def test_cfp_profile_can_copy_replace_and_delete_the_event_photo(
     assert not profile.photo
     assert other_profile.photo.name == other_photo_name
     assert default_storage.exists(account_photo_name)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+@pytest.mark.parametrize('size', [(16, 16), (900, 1600)])
+def test_cfp_account_photo_validation(authenticated_client, user_with_defaults, event, profile_for, size):
+    open_cfp(event)
+    profile = profile_for(user_with_defaults, event)
+    original = profile.photo.name
+    assert original
+    data = io.BytesIO()
+    Image.new('RGB', size, 'blue').save(data, 'PNG')
+    user_with_defaults.profile_picture.save('account.png', ContentFile(data.getvalue()))
+    account_name = user_with_defaults.profile_picture.name
+    url = reverse('cfp:event.user.view', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    response = authenticated_client.post(
+        url, {'form': 'profile', 'fullname': 'Ana Speaker', 'biography': 'Bio', 'use_default_profile_photo': 'on'}
+    )
+    profile.refresh_from_db()
+    user_with_defaults.refresh_from_db()
+    assert user_with_defaults.profile_picture.name == account_name
+    with user_with_defaults.profile_picture.open('rb') as account:
+        assert account.read() == data.getvalue()
+    if size == (16, 16):
+        assert '16 × 16' in response.content.decode()
+        assert profile.photo.name == original
+        assert default_storage.exists(original)
+    else:
+        assert response.status_code == 302
+        assert profile.photo.name not in (original, account_name)
+        with Image.open(profile.photo) as photo:
+            assert photo.size == (900, 900)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_cfp_wizard_keeps_selected_crop(authenticated_client, user_with_defaults, event):
+    url = start_wizard_submission(authenticated_client, event, open_cfp(event), 'Cropped photo')
+    data = {'fullname': 'Ana Speaker', 'biography': '<p>Bio</p>', 'action': 'submit'}
+    invalid = authenticated_client.post(
+        url, {**data, 'avatar': SimpleUploadedFile('small.png', _png_bytes(side=599))}
+    )
+    assert '599 \xd7 599' in invalid.content.decode()
+    portrait = Image.new('RGB', (900, 1600), 'red')
+    portrait.paste('blue', (100, 20, 840, 760))
+    image = io.BytesIO()
+    portrait.save(image, 'PNG')
+    response = authenticated_client.post(
+        url,
+        {
+            **data,
+            'avatar': SimpleUploadedFile('portrait.png', image.getvalue(), 'image/png'),
+            'avatar_crop': '{"x":100,"y":20,"width":740,"height":740}',
+        },
+        follow=True,
+    )
+    assert response.status_code == 200
+    with scope(event=event):
+        profile = SpeakerProfile.objects.get(user=user_with_defaults, event=event)
+        with Image.open(profile.photo) as photo:
+            assert photo.size == (740, 740)
+            assert photo.getextrema() == ((0, 0), (0, 0), (255, 255))
 
 
 @pytest.mark.django_db
@@ -738,7 +837,7 @@ def test_cfp_wizard_can_use_default_photo_for_a_required_speaker_photo(
     profile = profile_for(user_with_defaults, event)
     with scope(event=event):
         SpeakerProfile.objects.filter(pk=profile.pk).update(photo=None)
-    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self: None)
+    monkeypatch.setattr(SpeakerProfile, 'queue_photo_processing', lambda self, **kwargs: None)
 
     url = start_wizard_submission(authenticated_client, event, submission_type, 'Talk with the default photo')
     doc = BeautifulSoup(authenticated_client.get(url).content, 'lxml')
@@ -751,7 +850,10 @@ def test_cfp_wizard_can_use_default_photo_for_a_required_speaker_photo(
         'action': 'submit',
     }
     with monkeypatch.context() as patch:
-        patch.setattr('eventyay.person.forms.profile.copy_image_file', lambda source, target: False)
+        def fail_save(*args, **kwargs):
+            raise OSError
+
+        patch.setattr(profile.photo.storage, 'save', fail_save)
         failed = authenticated_client.post(url, data, follow=True)
     assert failed.redirect_chain[-1][0].endswith('/profile/')
     assert 'The default profile photo could not be copied.' in failed.content.decode()
@@ -767,7 +869,8 @@ def test_cfp_wizard_can_use_default_photo_for_a_required_speaker_photo(
     assert profile.photo.name and profile.photo.name != user_with_defaults.profile_picture.name
     assert profile.photo_source == 'The speaker'
     with profile.photo.open('rb') as image, user_with_defaults.profile_picture.open('rb') as default:
-        assert image.read() == default.read()
+        assert Image.open(image).size == (600, 600)
+        assert default.read() == _png_bytes('green', side=600)
 
 
 @pytest.mark.django_db
@@ -836,7 +939,7 @@ def test_save_default_profile_cleans_up_copied_photo_on_database_error(
                 'biography': '<p>Bio</p>',
                 'save_as_default': 'on',
             },
-            files={'avatar': SimpleUploadedFile('fail.png', _png_bytes('cyan'), content_type='image/png')},
+            files={'avatar': SimpleUploadedFile('fail.png', _png_bytes('cyan', side=600), content_type='image/png')},
             event=event,
             user=user_with_defaults,
             with_email=False,
@@ -865,7 +968,7 @@ def test_rollback_keeps_default_photo_copy_used_by_committed_account(user_with_d
     with scope(event=event):
         form = SpeakerProfileForm(
             data={'fullname': 'Ana Speaker', 'biography': '<p>Bio</p>', 'save_as_default': 'on'},
-            files={'avatar': SimpleUploadedFile('kept.png', _png_bytes('olive'), content_type='image/png')},
+            files={'avatar': SimpleUploadedFile('kept.png', _png_bytes('olive', side=600), content_type='image/png')},
             event=event,
             user=user_with_defaults,
             with_email=False,
@@ -894,16 +997,18 @@ def test_wizard_rollback_after_profile_step_removes_copied_default_photo(
     original_name = user_with_defaults.profile_picture.name
     copied = []
 
-    def recording_copy(source, target):
-        result = copy_image_file(source, target)
-        if result:
-            copied.append(target.name)
-        return result
+    target_field = 'photo' if use_account_photo else 'profile_picture'
+    save = FieldFile.save
+
+    def recording_save(field_file, *args, **kwargs):
+        save(field_file, *args, **kwargs)
+        if field_file.field.name == target_field:
+            copied.append(field_file.name)
 
     def fail_mails(self, person):
         raise RuntimeError('mail step failed')
 
-    monkeypatch.setattr('eventyay.person.forms.profile.copy_image_file', recording_copy)
+    monkeypatch.setattr(FieldFile, 'save', recording_save)
     monkeypatch.setattr(Submission, 'send_initial_mails', fail_mails)
 
     profile_url = start_wizard_submission(authenticated_client, event, submission_type, 'Rolled back talk')
@@ -911,7 +1016,7 @@ def test_wizard_rollback_after_profile_step_removes_copied_default_photo(
         {'use_default_profile_photo': 'on'}
         if use_account_photo
         else {
-            'avatar': SimpleUploadedFile('wizard.png', _png_bytes('navy'), content_type='image/png'),
+            'avatar': SimpleUploadedFile('wizard.png', _png_bytes('navy', side=600), content_type='image/png'),
             'save_as_default': 'on',
         }
     )
@@ -1063,7 +1168,7 @@ def test_profile_view_rollback_deletes_copied_default_photo_and_restores_previou
                 'form': 'profile',
                 'fullname': 'Rolled Back Name',
                 'biography': '<p>Rolled back bio</p>',
-                'avatar': SimpleUploadedFile('rollback.png', _png_bytes('magenta'), content_type='image/png'),
+                'avatar': SimpleUploadedFile('rollback.png', _png_bytes('magenta', side=600), content_type='image/png'),
                 'save_as_default': 'on',
             },
         )
@@ -1293,3 +1398,79 @@ def test_process_user_profile_picture_clears_stale_thumbnails_for_svg(user):
     assert not user.profile_picture_thumbnail
     assert not user.profile_picture_thumbnail_tiny
 
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_public_speaker_page_only_lists_released_public_sessions(client, user_with_defaults, event, other_event):
+    speaker = user_with_defaults
+    url = reverse('presale:speaker.public', kwargs={'code': speaker.code})
+    assert client.get(url).status_code == 404
+    speaker.public_speaker_page = True
+    speaker.save(update_fields=['public_speaker_page'])
+
+    for conference in (event, other_event):
+        submission_type = open_cfp(conference)
+        with scope(event=conference):
+            SpeakerProfile.objects.create(event=conference, user=speaker, biography='Event-only biography')
+            schedule = Schedule.objects.create(event=conference, version='v1', published=timezone.now())
+            room = Room.objects.create(event=conference, name='Main')
+            for visible in (True, False):
+                talk = Submission.objects.create(
+                    event=conference,
+                    title=f'{"Keynote" if visible else "Hidden"} at {conference.slug}',
+                    submission_type=submission_type,
+                    state=SubmissionStates.CONFIRMED,
+                    content_locale='en',
+                )
+                talk.speakers.add(speaker)
+                TalkSlot.objects.create(
+                    schedule=schedule,
+                    submission=talk,
+                    room=room,
+                    start=conference.date_from,
+                    end=conference.date_from + timedelta(hours=1),
+                    is_visible=visible,
+                )
+
+    response = client.get(url)
+    assert response.status_code == 200
+    page = BeautifulSoup(response.content, 'lxml')
+    for text in ('Ana Speaker', 'Default speaker biography', 'Staff Engineer', 'Open Org'):
+        assert text in page.get_text()
+    assert page.find('img', src=speaker.default_speaker_photo_url)
+    for conference in (event, other_event):
+        assert f'Keynote at {conference.slug}' in page.get_text()
+        assert page.find('a', href=lambda href: href and href.endswith(str(conference.urls.base)))
+    for private in ('Hidden at', 'Event-only biography', speaker.email):
+        assert private not in response.content.decode()
+
+    other_event.is_public = False
+    other_event.save(update_fields=['is_public'])
+    response = client.get(url)
+    assert b'Keynote at testevent' in response.content
+    assert b'Keynote at otherevent' not in response.content
+    other_event.is_public = True
+    other_event.save(update_fields=['is_public'])
+
+    with scope(event=event):
+        SpeakerProfile.objects.filter(user=speaker).update(removed_at=timezone.now())
+    with scope(event=other_event):
+        Schedule.objects.filter(version='v1').update(published=None)
+    response = client.get(url)
+    assert response.status_code == 200
+    for conference in (event, other_event):
+        assert str(conference.name) not in response.content.decode()
+        assert f'Keynote at {conference.slug}' not in response.content.decode()
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_soft_deleted_speaker_page_returns_404(client, user_with_defaults):
+    speaker = user_with_defaults
+    speaker.public_speaker_page = True
+    speaker.save(update_fields=['public_speaker_page'])
+    url = reverse('presale:speaker.public', kwargs={'code': speaker.code})
+    assert client.get(url).status_code == 200
+
+    speaker.soft_delete()
+    assert client.get(url).status_code == 404

@@ -65,6 +65,7 @@ jobs:
             echo "cache_bust=0" >> "$GITHUB_OUTPUT"
           fi
 
+      # Skip the costly BuildKit cache export. Only builds of the same PR can reuse it.
       - name: Build Docker image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
@@ -76,5 +77,3 @@ jobs:
             GITHUB_TOKEN=${{ secrets.EVENTYAY_TOKEN }}
             BUILD_MODE=${{ steps.build_mode.outputs.mode }}
             CACHE_BUST=${{ steps.build_mode.outputs.cache_bust }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max

@@ -18,6 +18,7 @@ from eventyay.control.views import (
     organizer_views,
     pages,
     pdf,
+    reordering,
     search,
     shredder,
     subevents,
@@ -247,6 +248,7 @@ urlpatterns = [
                 url(r'^settings/display', event.DisplaySettings.as_view(), name='event.settings.display'),
                 url(r'^settings/tax/$', event.TaxList.as_view(), name='event.settings.tax'),
                 url(r'^settings/tax/(?P<rule>\d+)/$', event.TaxUpdate.as_view(), name='event.settings.tax.edit'),
+                path('settings/tax/<int:rule>/reorder/', reordering.tax_rules, name='event.settings.tax.reorder'),
                 url(r'^settings/tax/add$', event.TaxCreate.as_view(), name='event.settings.tax.add'),
                 url(
                     r'^settings/tax/(?P<rule>\d+)/delete$', event.TaxDelete.as_view(), name='event.settings.tax.delete'
@@ -273,8 +275,19 @@ urlpatterns = [
                 url(r'^products/$', product.ProductList.as_view(), name='event.products'),
                 url(r'^products/add$', product.ProductCreate.as_view(), name='event.products.add'),
                 url(r'^products/(?P<product>\d+)/$', product.ProductUpdateGeneral.as_view(), name='event.product'),
-                url(r'^products/(?P<product>\d+)/up$', product.product_move_up, name='event.products.up'),
-                url(r'^products/(?P<product>\d+)/down$', product.product_move_down, name='event.products.down'),
+                path('products/reorder/<int:category>/', reordering.products, name='event.products.reorder'),
+                path(
+                    'products/<int:product>/variations/reorder/',
+                    reordering.product_rows,
+                    {'kind': 'variations'},
+                    name='event.products.variations.reorder',
+                ),
+                path(
+                    'products/<int:product>/addons/reorder/',
+                    reordering.product_rows,
+                    {'kind': 'addons'},
+                    name='event.products.addons.reorder',
+                ),
                 url(
                     r'^products/(?P<product>\d+)/delete$', product.ProductDelete.as_view(), name='event.products.delete'
                 ),
@@ -292,14 +305,7 @@ urlpatterns = [
                     product.CategoryDelete.as_view(),
                     name='event.products.categories.delete',
                 ),
-                url(
-                    r'^categories/(?P<category>\d+)/up$', product.category_move_up, name='event.products.categories.up'
-                ),
-                url(
-                    r'^categories/(?P<category>\d+)/down$',
-                    product.category_move_down,
-                    name='event.products.categories.down',
-                ),
+                path('categories/reorder/', reordering.categories, name='event.products.categories.reorder'),
                 url(
                     r'^categories/(?P<category>\d+)/$',
                     product.CategoryUpdate.as_view(),
@@ -338,6 +344,11 @@ urlpatterns = [
                     r'^questions/(?P<question>\d+)/change$',
                     product.QuestionUpdate.as_view(),
                     name='event.products.questions.edit',
+                ),
+                path(
+                    'questions/<int:question>/options/reorder/',
+                    reordering.options,
+                    name='event.products.questions.options.reorder',
                 ),
                 path('questions/<int:question>/options/', product.question_options_ajax, name='event.products.questions.options'),
                 url(r'^questions/add$', product.QuestionCreate.as_view(), name='event.products.questions.add'),

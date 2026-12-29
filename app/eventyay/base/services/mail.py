@@ -27,7 +27,7 @@ from django.core.mail import (
 )
 from django.core.mail.message import SafeMIMEText
 from django.db import transaction
-from django.template import TemplateDoesNotExist
+from django.template import TemplateDoesNotExist, TemplateSyntaxError
 from django.template.defaultfilters import linebreaksbr
 from django.template.loader import get_template
 from django.utils.html import escape
@@ -123,6 +123,7 @@ def mail(
     attach_cached_files: Sequence = None,
     sync_send: bool = False,
     require_current_order_email: bool = False,
+    html_template: str | None = None,
 ):
     """
     Sends out an email to a user. The mail will be sent synchronously or asynchronously depending on the installation.
@@ -165,6 +166,9 @@ def mail(
     :param user: The user this email is sent to
 
     :param attach_cached_files: A list of cached file to attach to this email.
+
+    :param html_template: The filename of a template for the HTML part. It is rendered with the same locale and context
+        as ``template``. If not set, the HTML part is generated from ``template``.
 
     :raises MailOrderException: on obvious, immediate failures. Not raising an exception does not necessarily mean
         that the email has been sent, just that it has been queued by the email backend.
@@ -310,16 +314,17 @@ def mail(
 
         with override(timezone):
             try:
+                content_html = render_mail(html_template, context) if html_template else content_plain
                 if 'position' in inspect.signature(renderer.render).parameters:
-                    body_html = renderer.render(content_plain, signature, raw_subject, order, position)
+                    body_html = renderer.render(content_html, signature, raw_subject, order, position)
                 else:
                     # Backwards compatibility
                     warnings.warn(
                         'E-mail renderer called without position argument because position argument is not supported.',
                         DeprecationWarning,
                     )
-                    body_html = renderer.render(content_plain, signature, raw_subject, order)
-            except (TemplateDoesNotExist, TypeError, ValueError):
+                    body_html = renderer.render(content_html, signature, raw_subject, order)
+            except (TemplateDoesNotExist, TemplateSyntaxError, TypeError, ValueError):
                 # Fall back to plain-text email if the HTML body can't be rendered.
                 logger.exception('Could not render HTML body')
                 log_event('mail', 'mail.template.render', OUTCOME_FAILURE, error_code='html_render', event_id=event.id if event else None, order_id=order.pk if order else None)

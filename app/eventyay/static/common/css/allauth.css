@@ -21,7 +21,17 @@
 }
 .allauth-navbar .navbar-brand img {
   height: 32px;
+  width: auto;
+  max-width: 120px;
+  object-fit: contain;
   margin-right: 10px;
+}
+.allauth-navbar .navbar-brand .navbar-brand-text {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Container styles */

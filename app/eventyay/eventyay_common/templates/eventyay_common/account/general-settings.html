@@ -51,6 +51,14 @@
         {% bootstrap_field form.default_job_title layout='horizontal' %}
         {% bootstrap_field form.default_organization layout='horizontal' %}
         {% bootstrap_field form.default_biography layout='horizontal' %}
+        {% bootstrap_field form.public_speaker_page layout='horizontal' %}
+        {% if request.user.public_speaker_page and request.user.code %}
+            <div class='form-group'>
+                <div class='col-md-offset-3 col-md-9'>
+                    <a href="{% url 'presale:speaker.public' code=request.user.code %}">{% trans 'View my public speaker page' %}</a>
+                </div>
+            </div>
+        {% endif %}
         {% bootstrap_field form.locale layout='horizontal' %}
         {% bootstrap_field form.timezone layout='horizontal' %}
         <div class='form-group'>

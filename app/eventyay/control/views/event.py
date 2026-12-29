@@ -109,6 +109,7 @@ from eventyay.control.forms.event import (
     can_change_run_keep_trash,
 )
 from eventyay.control.permissions import EventPermissionRequiredMixin
+from eventyay.control.views.reordering import formset_order_snapshot, tax_lines, validate_formset_order
 from eventyay.control.views.user import RecentAuthenticationRequiredMixin
 from eventyay.helpers.database import rolledback_transaction
 from eventyay.multidomain.urlreverse import get_event_domain
@@ -1782,10 +1783,14 @@ class TaxUpdate(EventSettingsViewMixin, EventPermissionRequiredMixin, UpdateView
         except TaxRule.DoesNotExist:
             raise Http404(_('The requested tax rule does not exist.'))
 
+    @transaction.atomic
     def post(self, request, *args, **kwargs):
-        self.object = self.get_object(self.get_queryset())
+        with scope(event=request.event):
+            self.object = get_object_or_404(request.event.tax_rules.select_for_update(), pk=kwargs['rule'])
         form = self.get_form()
-        if form.is_valid() and self.formset.is_valid():
+        if form.is_valid() and self.formset.is_valid() and validate_formset_order(
+            request, form, self.formset, tax_lines(self.object.custom_rules)
+        ):
             return self.form_valid(form)
         else:
             return self.form_invalid(form)
@@ -1800,6 +1805,11 @@ class TaxUpdate(EventSettingsViewMixin, EventPermissionRequiredMixin, UpdateView
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        lines = tax_lines(self.object.custom_rules)
+        self.formset.reorder_version = formset_order_snapshot(self.request, self.formset, lines)
+        if not self.formset.is_bound:
+            for form, key in zip(self.formset, lines, strict=True):
+                form.reorder_id = key
         ctx['formset'] = self.formset
         return ctx
 

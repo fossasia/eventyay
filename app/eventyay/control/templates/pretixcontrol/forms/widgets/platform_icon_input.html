@@ -1,0 +1,15 @@
+{% load i18n %}
+<div class='form-image-preview platform-icon-selected-preview d-none'>
+  <a data-lightbox='{{ widget.name }}' aria-label='{% translate "Preview Image" %}'>
+    <img class='img-thumbnail d-none' alt='{% translate "Selected platform icon preview" %}' />
+  </a>
+</div>
+<input type='{{ widget.type }}' name='{{ widget.name }}'{% include 'django/forms/widgets/attrs.html' %} />
+{% if widget.is_initial and not widget.required %}
+  <div class='checkbox form-image-clear platform-icon-clear-option'>
+    <label for='{{ widget.checkbox_id }}'>
+      <input type='checkbox' name='{{ widget.checkbox_name }}' id='{{ widget.checkbox_id }}'{% if widget.attrs.disabled %} disabled{% endif %}{% if widget.attrs.checked %} checked{% endif %} />
+      {{ widget.clear_checkbox_label }}
+    </label>
+  </div>
+{% endif %}

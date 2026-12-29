@@ -258,6 +258,8 @@
             <legend>{% trans "Display" %}</legend>
             {% bootstrap_field sform.show_date_to layout="control" %}
             {% bootstrap_field sform.show_times layout="control" %}
+            <h4 class="settings-sub-heading">{% trans "Announcements" %}</h4>
+            {% bootstrap_field sform.announcements_enabled layout="control" %}
         </fieldset>
         <fieldset id="email-settings-tab">
             <legend>{% trans "Email" %}</legend>

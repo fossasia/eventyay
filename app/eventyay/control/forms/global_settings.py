@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from collections import OrderedDict
@@ -8,12 +9,23 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
+from i18nfield.forms import I18nFormField, I18nTextInput
+from i18nfield.strings import LazyI18nString
 
 from eventyay.base.forms import SECRET_REDACTED, SecretKeySettingsField, SecretKeySettingsWidget, SettingsForm
 from eventyay.base.models.privacy import ConsentProvider
 from eventyay.base.settings import EVENT_SERIES_CREATION_ENABLED, MEETUP_CREATION_ENABLED, GlobalSettingsObject
 from eventyay.base.signals import register_global_settings
+from eventyay.common.branding import (
+    PLATFORM_ICON_EXTENSIONS,
+    PLATFORM_ICON_SETTING,
+    PLATFORM_NAME_SETTING,
+    coerce_platform_name_storage,
+    get_default_platform_name,
+    validate_platform_icon,
+)
 from eventyay.common.urls import get_file_url_path
 from eventyay.consts import SizeKey
 from eventyay.control.forms import ExtFileField
@@ -21,6 +33,37 @@ from eventyay.helpers.image_optimize import optimize_uploaded_image
 
 
 logger = logging.getLogger(__name__)
+
+PLATFORM_NAME_LOCALES_SETTING = 'platform_name_locales'
+DEFAULT_PLATFORM_LOCALE = 'en'
+
+
+def get_platform_name_locales(global_settings) -> list[str]:
+    """Return active locale codes for the Platform info language switcher."""
+    valid = {code for code, _name in settings.LANGUAGES}
+    default_locale = settings.LANGUAGE_CODE if settings.LANGUAGE_CODE in valid else DEFAULT_PLATFORM_LOCALE
+    if default_locale not in valid and settings.LANGUAGES:
+        default_locale = settings.LANGUAGES[0][0]
+
+    raw = global_settings.get(PLATFORM_NAME_LOCALES_SETTING)
+    if isinstance(raw, str):
+        try:
+            locales = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            locales = [default_locale]
+    elif isinstance(raw, (list, tuple)):
+        locales = list(raw)
+    else:
+        locales = [default_locale]
+
+    locales = [code for code in locales if code in valid] or [default_locale]
+
+    existing_data = coerce_platform_name_storage(global_settings.get(PLATFORM_NAME_SETTING))
+    if isinstance(existing_data, dict):
+        for lang, text in existing_data.items():
+            if text and lang in valid and lang not in locales:
+                locales.append(lang)
+    return locales
 
 
 class GlobalSettingsForm(SettingsForm):
@@ -35,6 +78,24 @@ class GlobalSettingsForm(SettingsForm):
         'seo_twitter_description',
         'seo_fallback_text',
     ]
+
+    platform_icon = ExtFileField(
+        label=_('Platform icon'),
+        ext_whitelist=PLATFORM_ICON_EXTENSIONS,
+        max_size=settings.MAX_SIZE_CONFIG[SizeKey.UPLOAD_SIZE_IMAGE],
+        required=False,
+        widget=forms.ClearableFileInput(
+            attrs={
+                'accept': '.png,.svg,.webp,image/png,image/svg+xml,image/webp',
+                'data-choose-file-label': _('Choose file'),
+            }
+        ),
+        help_text=_(
+            'Custom icon displayed next to the platform name in the top navigation bar. '
+            'Supports PNG, SVG, and WebP. Aspect ratio is preserved automatically.'
+        ),
+    )
+    platform_icon.widget.template_name = 'pretixcontrol/forms/widgets/platform_icon_input.html'
 
     seo_social_image = ExtFileField(
         label=_('Social preview image'),
@@ -71,11 +132,79 @@ class GlobalSettingsForm(SettingsForm):
         if global_settings.get('email_vendor') is None or global_settings.get('email_vendor') == '':
             self.obj.settings.set('email_vendor', 'smtp')
 
+    @staticmethod
+    def _submitted_platform_locales(args, kwargs) -> list[str]:
+        data = kwargs.get('data')
+        if data is None and args:
+            data = args[0]
+        if data is None:
+            return []
+        if hasattr(data, 'getlist'):
+            return [str(v).strip() for v in data.getlist(PLATFORM_NAME_LOCALES_SETTING) if str(v).strip()]
+        value = data.get(PLATFORM_NAME_LOCALES_SETTING)
+        if isinstance(value, (list, tuple)):
+            return [str(v).strip() for v in value if str(v).strip()]
+        return [str(value).strip()] if value else []
+
+    def _resolve_platform_locales(self, args, kwargs) -> list[str]:
+        valid_by_lower = {code.lower(): code for code, _label in settings.LANGUAGES}
+        locales: list[str] = []
+        # Use submitted locales when present so positional inputs (platform_name_0, ...)
+        # match the rendered form exactly; fall back to stored locales otherwise.
+        for lang in self._submitted_platform_locales(args, kwargs):
+            canonical = valid_by_lower.get(lang.lower())
+            if canonical and canonical not in locales:
+                locales.append(canonical)
+        if locales:
+            return locales
+        return get_platform_name_locales(self.obj.settings)
+
+    @property
+    def platform_locale_choices(self) -> list[tuple[str, str]]:
+        names = dict(settings.LANGUAGES)
+        return [(code, str(names.get(code, code))) for code in self._platform_locales]
+
+    @property
+    def available_platform_locale_choices(self) -> list[tuple[str, str]]:
+        return [
+            (code, str(name))
+            for code, name in settings.LANGUAGES
+            if code not in self._platform_locales
+        ]
+
     def __init__(self, *args, **kwargs):
         self.obj = GlobalSettingsObject()
         self._setting_default()
+        self._platform_locales = self._resolve_platform_locales(args, kwargs)
 
         super().__init__(*args, obj=self.obj, **kwargs)
+
+        platform_name_field = I18nFormField(
+            locales=self._platform_locales,
+            required=False,
+            label=_('Platform name'),
+            help_text=_(
+                'Name displayed in the top navigation bar across all components. '
+                'Leave blank to use the default ("{default}"). Supports Unicode and right-to-left scripts.'
+            ).format(default=get_default_platform_name()),
+            widget=I18nTextInput,
+            widget_kwargs={
+                'attrs': {
+                    'placeholder': get_default_platform_name(),
+                    'dir': 'auto',
+                    'autocomplete': 'off',
+                }
+            },
+        )
+        self.fields[PLATFORM_NAME_SETTING] = platform_name_field
+        self.fields[PLATFORM_NAME_LOCALES_SETTING] = forms.MultipleChoiceField(
+            choices=settings.LANGUAGES,
+            required=False,
+            widget=forms.MultipleHiddenInput,
+        )
+        self.initial[PLATFORM_NAME_LOCALES_SETTING] = self._platform_locales
+        if isinstance(self.fields[PLATFORM_ICON_SETTING].widget, forms.ClearableFileInput):
+            self.fields[PLATFORM_ICON_SETTING].widget.clear_checkbox_label = _('Reset to default icon')
 
         anti_abuse_providers = [
             ('disabled', _('Disabled')),
@@ -542,6 +671,10 @@ class GlobalSettingsForm(SettingsForm):
             )
 
         self.field_groups = [
+            ('platform-info', _('Platform info'), [
+                PLATFORM_NAME_SETTING,
+                PLATFORM_ICON_SETTING,
+            ]),
             ('meta-data', _('Meta data'), [
                 'seo_homepage_title',
                 'seo_homepage_description',
@@ -615,6 +748,8 @@ class GlobalSettingsForm(SettingsForm):
             self.fields['turnstile_secret_key']._required = True
 
         for name, field in self.fields.items():
+            if name == PLATFORM_ICON_SETTING:
+                continue
             if isinstance(field.widget, forms.ClearableFileInput):
                 field.widget.attrs['data-eventyay-file-wrapper'] = 'disabled'
                 field.widget.attrs['data-event-settings-image-tools'] = 'enabled'
@@ -676,27 +811,94 @@ class GlobalSettingsForm(SettingsForm):
 
         return data
 
-    def save(self):
-        image_field = 'seo_social_image'
-        current_value = self.obj.settings.get(image_field, as_type=str, default='') or ''
-        new_value = self.cleaned_data.get(image_field)
+    def clean_platform_icon(self):
+        uploaded = self.cleaned_data.get(PLATFORM_ICON_SETTING)
+        if isinstance(uploaded, UploadedFile):
+            validate_platform_icon(uploaded)
+        return uploaded
 
-        if isinstance(new_value, UploadedFile):
-            clean_name, ext = os.path.splitext(new_value.name or image_field)
-            new_filename = self.get_new_filename(clean_name)
-            base_path, _ = os.path.splitext(new_filename)
-            optimized_name = f'{base_path}{ext}'
-            try:
-                optimized_path = default_storage.save(optimized_name, new_value)
-                self.cleaned_data[image_field] = f"file://{optimized_path}"
+    def save(self):
+        self.failed_image_uploads = []
+        files_to_delete = []
+        newly_saved_files = []
+
+        # Persist active platform_name_locales (exact parity with Pages page_locales).
+        if PLATFORM_NAME_LOCALES_SETTING in self.cleaned_data:
+            submitted_locales = self.cleaned_data.get(PLATFORM_NAME_LOCALES_SETTING) or self._platform_locales
+            self.cleaned_data[PLATFORM_NAME_LOCALES_SETTING] = list(submitted_locales)
+
+        # Preserve any stored platform_name translations for locales omitted from this form
+        # (including locales disabled in settings.LANGUAGES or added concurrently in another tab).
+        if PLATFORM_NAME_SETTING in self.cleaned_data:
+            existing_data = coerce_platform_name_storage(
+                self.obj.settings.get(PLATFORM_NAME_SETTING, as_type=LazyI18nString)
+            )
+            if isinstance(existing_data, dict):
+                rendered_locales = set(self._platform_locales)
+                preserved_entries = {
+                    k: v for k, v in existing_data.items() if k not in rendered_locales and v
+                }
+                if preserved_entries:
+                    new_name = self.cleaned_data[PLATFORM_NAME_SETTING]
+                    if isinstance(new_name, LazyI18nString) and isinstance(new_name.data, dict):
+                        merged_data = {**preserved_entries, **new_name.data}
+                    elif isinstance(new_name, dict):
+                        merged_data = {**preserved_entries, **new_name}
+                    elif isinstance(new_name, str) and new_name:
+                        merged_data = {**preserved_entries, settings.LANGUAGE_CODE: new_name}
+                    else:
+                        merged_data = dict(preserved_entries)
+                    self.cleaned_data[PLATFORM_NAME_SETTING] = LazyI18nString(merged_data)
+
+        for image_field in ('seo_social_image', PLATFORM_ICON_SETTING):
+            current_value = self.obj.settings.get(image_field, as_type=str, default='') or ''
+            new_value = self.cleaned_data.get(image_field)
+
+            if isinstance(new_value, UploadedFile):
+                clean_name, ext = os.path.splitext(new_value.name or image_field)
+                new_filename = self.get_new_filename(clean_name)
+                base_path, _ = os.path.splitext(new_filename)
+                stored_name = f'{base_path}{ext.lower()}'
+                try:
+                    stored_path = default_storage.save(stored_name, new_value)
+                    self.cleaned_data[image_field] = f'file://{stored_path}'
+                    newly_saved_files.append(stored_path)
+                    current_file = get_file_url_path(current_value)
+                    if current_file:
+                        files_to_delete.append(current_file)
+                except OSError:
+                    logger.exception('Could not store original image for %s', image_field)
+                    self.cleaned_data[image_field] = current_value
+                    self.failed_image_uploads.append(image_field)
+            elif new_value is False:
                 current_file = get_file_url_path(current_value)
                 if current_file:
-                    default_storage.delete(current_file)
-            except OSError:
-                logger.exception('Could not store original image for %s', image_field)
-                self.cleaned_data[image_field] = current_value
+                    files_to_delete.append(current_file)
+                self.cleaned_data[image_field] = None if image_field == PLATFORM_ICON_SETTING else ''
 
-        return super().save()
+        saved = False
+        try:
+            with transaction.atomic():
+                result = super().save()
+            saved = True
+        finally:
+            # Drop the shared cache after commit or rollback so a leftover dirty
+            # marker cannot skip invalidation on the next save in this thread.
+            self.obj.settings.flush()
+            if not saved:
+                for stored_path in newly_saved_files:
+                    try:
+                        default_storage.delete(stored_path)
+                    except OSError:
+                        logger.exception('Could not clean up newly uploaded image %s', stored_path)
+
+        for old_path in files_to_delete:
+            try:
+                default_storage.delete(old_path)
+            except OSError:
+                logger.exception('Could not delete replaced image %s', old_path)
+
+        return result
 
 
 class GlobalTicketingSettingsForm(SettingsForm):

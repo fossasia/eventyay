@@ -129,6 +129,7 @@ export default {
 		hasActiveInterpretation() {
 			if (!this.room?.id) return false
 			return Boolean(this.$store.state.interpretationStreamsByRoom?.[this.room.id]?.url)
+				&& !this.$store.state.interpretationWaitingByRoom[this.room.id]
 		},
 		seekable() {
 			return this.isLive === false || config.seekableLiveStreams

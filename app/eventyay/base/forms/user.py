@@ -24,6 +24,7 @@ from eventyay.timezones import common_timezones
 
 
 SPEAKER_DEFAULT_FIELDS = ('default_job_title', 'default_organization', 'default_biography')
+SPEAKER_SETTINGS_FIELDS = (*SPEAKER_DEFAULT_FIELDS, 'public_speaker_page')
 
 
 class UserSettingsForm(forms.ModelForm):
@@ -82,7 +83,7 @@ class UserSettingsForm(forms.ModelForm):
             'fullname',
             'wikimedia_username',
             'profile_picture',
-            *SPEAKER_DEFAULT_FIELDS,
+            *SPEAKER_SETTINGS_FIELDS,
             'locale',
             'timezone',
             'email',
@@ -96,7 +97,7 @@ class UserSettingsForm(forms.ModelForm):
         self.user = kwargs.pop('user')
         self.requires_password_reset = kwargs.pop('require_password_reset', False)
         super().__init__(*args, **kwargs)
-        snapshot_values = [self.instance.pk, *(self.initial.get(field) or '' for field in SPEAKER_DEFAULT_FIELDS)]
+        snapshot_values = [self.instance.pk, *(self.initial.get(field) or '' for field in SPEAKER_SETTINGS_FIELDS)]
         self.initial['speaker_defaults_snapshot'] = salted_hmac(
             'eventyay.account.speaker_defaults', json.dumps(snapshot_values), algorithm='sha256'
         ).hexdigest()
@@ -213,12 +214,12 @@ class UserSettingsForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
-        if set(SPEAKER_DEFAULT_FIELDS).intersection(self.changed_data) and not constant_time_compare(
+        if set(SPEAKER_SETTINGS_FIELDS).intersection(self.changed_data) and not constant_time_compare(
             cleaned_data.get('speaker_defaults_snapshot', ''), self.initial['speaker_defaults_snapshot']
         ):
             # A retry from the error page should use the current saved values.
             data = self.data.copy()
-            for field in (*SPEAKER_DEFAULT_FIELDS, 'speaker_defaults_snapshot'):
+            for field in (*SPEAKER_SETTINGS_FIELDS, 'speaker_defaults_snapshot'):
                 data[self.add_prefix(field)] = self.initial.get(field) or ''
             self.data = data
             raise forms.ValidationError(

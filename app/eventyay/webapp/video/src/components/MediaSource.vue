@@ -47,7 +47,7 @@ import {logOperational} from 'lib/operationalLog';
 import { normalizeYoutubeVideoId } from 'lib/validators';
 import { isDomainBlocked, getUrlDomain } from 'lib/iframeConsent';
 import IframeBlocker from 'components/IframeBlocker';
-import { WhepClient } from 'lib/webrtc/whep';
+import { InterpretationAudio } from 'lib/webrtc/interpretation-audio';
 import {
 	getStagePlaybackMode,
 	PLAYBACK_MODE_SCHEDULE_DRIVEN,
@@ -128,7 +128,12 @@ let iframeInitInProgress = false;
 // WHEP audio client
 const whepAudioEl = ref(null);
 const translationIframeEl = ref(null);
-let whepClient = null;
+let interpretationAudio = null;
+let interpretationRoomId = null;
+// Whether the original was muted before interpretation muted it; null while interpretation leaves it alone.
+let originalWasMuted = null;
+// The mute state the YouTube player last reported.
+let youtubeReportedMuted = null;
 
 // Template refs
 const livestream = ref(null);
@@ -512,45 +517,18 @@ async function applyInterpretation(interpConfig) {
 		activeTranslationVideoId.value = null;
 		destroyIframe();
 		await initializeIframe(false);
+		if (updateToken !== interpretationUpdateToken) return;
 	}
 
 	if (audioSource) {
-		let isWhep = false;
-		try {
-			new URL(audioSource);
-			if (!normalizeYoutubeVideoId(audioSource)) {
-				isWhep = true;
-			}
-		} catch (e) {
-			isWhep = false;
-		}
-
-
-		if (isWhep) {
+		if (isWhepSource(audioSource)) {
 			languageIframeUrl.value = null;
-			const client = new WhepClient(audioSource, whepAudioEl.value);
-			whepClient = client;
-			try {
-				await client.connect();
-				applyInterpretationVolume(interpretationVolume.value);
-				if (updateToken !== interpretationUpdateToken) {
-					client.disconnect();
-					if (whepClient === client) whepClient = null;
-				} else if (!mainPlayerPaused.value) {
-					// Autoplay often fails for async srcObject assignments. Force play.
-					resumeTranslationAudio();
-				}
-			} catch (err) {
-				console.error('Failed to connect to WHEP interpretation source', err);
-				client.disconnect();
-				if (whepClient === client) whepClient = null;
-			}
+			playWhepInterpretation(audioSource);
 		} else {
 			// Create hidden interpretation audio iframe for YouTube audio translation
 			languageIframeUrl.value = getLanguageIframeUrl(audioSource);
+			takeOriginalSound();
 		}
-
-		muteMainPlayer();
 
 		if (mainPlayerPaused.value) {
 			setTimeout(() => {
@@ -562,14 +540,81 @@ async function applyInterpretation(interpConfig) {
 		languageIframeUrl.value = null;
 		setTimeout(() => {
 			if (updateToken !== interpretationUpdateToken) return;
-			const streamType = isScheduleDrivenStage.value ? props.room?.currentStream?.stream_type : null;
-			const isYouTube = streamType === STREAM_TYPE_YOUTUBE || module.value?.type === 'livestream.youtube';
-			const isVimeo = streamType === STREAM_TYPE_VIMEO || module.value?.type === 'livestream.vimeo';
-			if (isYouTube && getYoutubeConfig().startMuted) return;
-			if (isVimeo && getVimeoConfig().startMuted) return;
-			unmuteMainPlayer();
+			restoreOriginalSound();
 		}, 100);
 	}
+}
+
+// The original sound plays until the interpreter is heard, and again whenever the interpreter goes off air.
+function playWhepInterpretation(url) {
+	disconnectWhepTranslation();
+	const roomId = interpretationRoomId = props.room.id;
+	interpretationAudio = new InterpretationAudio(url, whepAudioEl.value, {
+		onWaiting: () => {
+			store.commit('setInterpretationWaiting', { roomId, waiting: true });
+			restoreOriginalSound();
+		},
+		onPlaying: () => {
+			store.commit('setInterpretationWaiting', { roomId, waiting: false });
+			takeOriginalSound();
+			applyInterpretationVolume(interpretationVolume.value);
+			if (mainPlayerPaused.value) {
+				pauseTranslationAudio();
+			} else {
+				// Autoplay often fails for async srcObject assignments. Force play.
+				resumeTranslationAudio();
+			}
+		},
+	});
+	// The stream can start playing before the interpreter is heard.
+	applyInterpretationVolume(interpretationVolume.value);
+	interpretationAudio.start();
+}
+
+function isWhepSource(source) {
+	try {
+		new URL(source);
+	} catch {
+		return false;
+	}
+	return !normalizeYoutubeVideoId(source);
+}
+
+// A YouTube audio interpretation replaces the original at once, a WHEP interpreter only while heard.
+function interpretationMutesOriginal() {
+	if (!hasAudioOnlyInterpretation()) return false;
+	return !isWhepSource(activeInterpretation.value.url) || Boolean(interpretationAudio?.isPlaying);
+}
+
+function takeOriginalSound() {
+	if (originalWasMuted === null) originalWasMuted = isOriginalMuted();
+	muteMainPlayer();
+}
+
+// Give the original back as the attendee left it.
+function restoreOriginalSound() {
+	if (originalWasMuted === null) return;
+	const wasMuted = originalWasMuted;
+	originalWasMuted = null;
+	if (wasMuted) return;
+	youtubeReportedMuted = false;
+	unmuteMainPlayer();
+}
+
+function isOriginalMuted() {
+	if (!iframeEl.value) {
+		const videoEl = livestream.value?.$refs?.video || livestream.value?.$el?.querySelector?.('video');
+		return Boolean(videoEl?.muted);
+	}
+	const streamType = isScheduleDrivenStage.value ? props.room?.currentStream?.stream_type : null;
+	if (streamType === STREAM_TYPE_YOUTUBE || module.value?.type === 'livestream.youtube') {
+		return youtubeReportedMuted ?? Boolean(getYoutubeConfig().startMuted);
+	}
+	if (streamType === STREAM_TYPE_VIMEO || module.value?.type === 'livestream.vimeo') {
+		// The Vimeo player does not report its mute state here, so assume the start setting.
+		return Boolean(getVimeoConfig().startMuted);
+	}
+	return false;
 }
 
 onMounted(async () => {
@@ -588,9 +633,7 @@ onBeforeUnmount(() => {
 	stageSizeObserver?.disconnect();
 	stageSizeObserver = null;
 	window.removeEventListener('message', onWindowMessage);
-	if (whepClient) {
-		disconnectWhepTranslation();
-	}
+	disconnectWhepTranslation();
 	iframeEl.value?.remove();
 	if (api.socketState !== 'open') return;
 	// TODO move to store?
@@ -788,9 +831,10 @@ function getYoutubeEmbedUrl(videoIdOrUrl, options = {}) {
 }
 
 function disconnectWhepTranslation() {
-	if (!whepClient) return;
-	whepClient.disconnect();
-	whepClient = null;
+	if (!interpretationAudio) return;
+	interpretationAudio.stop();
+	interpretationAudio = null;
+	store.commit('setInterpretationWaiting', { roomId: interpretationRoomId, waiting: false });
 }
 
 function unmuteYouTubePlayer() {
@@ -952,6 +996,10 @@ function onWindowMessage(event) {
 		return;
 	}
 
+	if (data.event === 'infoDelivery' && typeof data.info?.muted === 'boolean' && originalWasMuted === null) {
+		youtubeReportedMuted = data.info.muted;
+	}
+
 	let playerState = null;
 	if (data.event === 'onStateChange' && typeof data.info === 'number') {
 		playerState = data.info;
@@ -1042,8 +1090,10 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 					break;
 				}
 				const config = getVimeoConfig();
+				const isMutedForInterpretation = interpretationMutesOriginal();
+				originalWasMuted = isMutedForInterpretation ? Boolean(mute || config.startMuted) : null;
 				const shouldStartMuted = Boolean(
-					mute || config.startMuted || hasAudioOnlyInterpretation()
+					mute || config.startMuted || isMutedForInterpretation
 				);
 				const shouldAutoplay = config.autoStart !== false;
 				iframeUrl = getVimeoEmbedUrl(vimeoUrl, {
@@ -1086,8 +1136,11 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 					break;
 				}
 				const config = getYoutubeConfig();
+				const isMutedForInterpretation = interpretationMutesOriginal();
+				originalWasMuted = isMutedForInterpretation ? Boolean(mute || config.startMuted) : null;
+				youtubeReportedMuted = null;
 				const shouldStartMuted = Boolean(
-					mute || config.startMuted || hasAudioOnlyInterpretation()
+					mute || config.startMuted || isMutedForInterpretation
 				);
 				const shouldAutoplay = Boolean(config.autoStart !== false && !config.hideControls);
 				iframeUrl = getYoutubeEmbedUrl(ytid, {
@@ -1160,7 +1213,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 			iframe.onload = () => {
 				placeStageIframe();
 				subscribeToYouTubePlayerEvents();
-				if (getYoutubeConfig().startMuted || mute || hasAudioOnlyInterpretation()) {
+				if (getYoutubeConfig().startMuted || mute || originalWasMuted !== null) {
 					muteYouTubePlayer();
 				}
 			};
