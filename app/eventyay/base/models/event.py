@@ -174,8 +174,13 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
             'quotas__subevent',
             'variations__quotas__event',
             'variations__quotas__subevent',
+            'bundles__bundled_product__event',
             'bundles__bundled_product__quotas__event',
             'bundles__bundled_product__quotas__subevent',
+            'bundles__bundled_product__variations__quotas__event',
+            'bundles__bundled_product__variations__quotas__subevent',
+            'bundles__bundled_variation__product__event',
+            'bundles__bundled_variation__product__variations',
             'bundles__bundled_variation__quotas__event',
             'bundles__bundled_variation__quotas__subevent',
         )
@@ -229,13 +234,27 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
                         all_quotas.append(q)
                         variation_quotas_by_subevent[(variation.pk, q.subevent_id)].append(q)
         for bundle in product.bundles.all():
-            if bundle.count <= 0:
-                continue
             if bundle.bundled_variation_id:
-                for q in bundle.bundled_variation.quotas.all():
-                    if _is_valid_quota_for_event(q, product.event):
-                        all_quotas.append(q)
-            elif bundle.bundled_product_id:
+                bvar = bundle.bundled_variation
+                bproduct = bundle.bundled_product
+                if bundle.count > 0:
+                    for q in bvar.quotas.all():
+                        if _is_valid_quota_for_event(q, product.event):
+                            all_quotas.append(q)
+                if (
+                    bproduct
+                    and bvar.product_id == bproduct.pk
+                    and bvar.available_from
+                    and bvar.available_from > now_dt
+                    and bproduct.start_next_variation_on_sellout
+                ):
+                    for sib in bproduct.variations.all():
+                        if sib.active:
+                            for q in sib.quotas.all():
+                                if _is_valid_quota_for_event(q, product.event):
+                                    all_quotas.append(q)
+                                    variation_quotas_by_subevent[(sib.pk, q.subevent_id)].append(q)
+            elif bundle.bundled_product_id and bundle.count > 0:
                 for q in bundle.bundled_product.quotas.all():
                     if _is_valid_quota_for_event(q, product.event):
                         all_quotas.append(q)
@@ -276,29 +295,70 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
             by_subevent[q.subevent_id].append(q)
         return by_subevent
 
+    def _is_variation_available(variation, product_obj, sub_obj) -> bool:
+        needs_sellout_check = bool(
+            variation.available_from
+            and variation.available_from > now_dt
+            and product_obj.start_next_variation_on_sellout
+        )
+        previous = variation._previous_active_variation() if needs_sellout_check else None
+        if previous is not None:
+            sub_id = sub_obj.pk if sub_obj is not None else None
+            previous._subevent_quotas = variation_quotas_by_subevent.get((previous.pk, sub_id), ())
+            try:
+                return variation.is_available(
+                    now_dt=now_dt, subevent=sub_obj, _quota_cache=quota_availability_cache
+                )
+            finally:
+                del previous._subevent_quotas
+        return variation.is_available(
+            now_dt=now_dt, subevent=sub_obj, _quota_cache=quota_availability_cache
+        )
+
     def _candidate_subevents(quotas_iter, event_obj, product_obj, variation_id=None):
         by_subevent = _group_quotas_by_subevent(quotas_iter, event_obj)
-        bundles = list(product_obj.bundles.all())
-        bundled_items_with_quotas = [
-            (
-                bundle.count,
-                _group_quotas_by_subevent(
-                    (bundle.bundled_variation or bundle.bundled_product).quotas.all(),
-                    event_obj,
-                ),
+        bundled_items = []
+        for bundle in product_obj.bundles.all():
+            if not bundle.bundled_product_id:
+                return
+            bproduct = bundle.bundled_product
+            bvar = bundle.bundled_variation if bundle.bundled_variation_id else None
+            if (
+                bproduct.event_id != event_obj.pk
+                or not bproduct.is_available(now_dt=now_dt)
+                or 'web' not in bproduct.sales_channels
+            ):
+                return
+            if bvar is not None:
+                if bvar.product_id != bproduct.pk or not bvar.active:
+                    return
+            elif bproduct.variations.all():
+                return
+            bundled_items.append(
+                (
+                    bundle.count,
+                    bproduct,
+                    bvar,
+                    _group_quotas_by_subevent((bvar or bproduct).quotas.all(), event_obj),
+                )
             )
-            for bundle in bundles
-            if bundle.bundled_variation_id or bundle.bundled_product_id
-        ]
 
-        def _date_is_eligible(subevent_id):
+        def _date_is_eligible(sub_obj):
+            subevent_id = sub_obj.pk if sub_obj is not None else None
             own_quotas = by_subevent.get(subevent_id, ())
             if not own_quotas:
                 return None
             quotacounter = Counter()
             for q in own_quotas:
                 quotacounter[q] += 1
-            for count, bundled_by_subevent in bundled_items_with_quotas:
+            for count, bproduct, bvar, bundled_by_subevent in bundled_items:
+                if subevent_id is not None:
+                    if (subevent_id, bproduct.pk) in disabled_products:
+                        return None
+                    if bvar is not None and (subevent_id, bvar.pk) in disabled_variations:
+                        return None
+                if bvar is not None and not _is_variation_available(bvar, bproduct, sub_obj):
+                    return None
                 bundled_quotas = bundled_by_subevent.get(subevent_id, ())
                 if not bundled_quotas:
                     return None
@@ -317,7 +377,7 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
                 continue
             if variation_id is not None and (se.pk, variation_id) in disabled_variations:
                 continue
-            quotacounter = _date_is_eligible(se.pk)
+            quotacounter = _date_is_eligible(se)
             if quotacounter is not None:
                 yield se, quotacounter
 
@@ -461,29 +521,10 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
                 for variation in variations:
                     if not variation.active:
                         continue
-                    needs_sellout_check = bool(
-                        variation.available_from
-                        and variation.available_from > now_dt
-                        and product.start_next_variation_on_sellout
-                    )
-                    previous = variation._previous_active_variation() if needs_sellout_check else None
                     for sub_obj, quotacounter in _candidate_subevents(
                         variation.quotas.all(), event_obj, product, variation.pk
                     ):
-                        if previous is not None:
-                            sub_id = sub_obj.pk if sub_obj is not None else None
-                            previous._subevent_quotas = variation_quotas_by_subevent.get((previous.pk, sub_id), ())
-                            try:
-                                available = variation.is_available(
-                                    now_dt=now_dt, subevent=sub_obj, _quota_cache=quota_availability_cache
-                                )
-                            finally:
-                                del previous._subevent_quotas
-                        else:
-                            available = variation.is_available(
-                                now_dt=now_dt, subevent=sub_obj, _quota_cache=quota_availability_cache
-                            )
-                        if not available:
+                        if not _is_variation_available(variation, product, sub_obj):
                             continue
                         candidate = _subevent_sales_window_state(event_obj, sub_obj, now_dt)
                         if _record_candidate(candidate, quotacounter):

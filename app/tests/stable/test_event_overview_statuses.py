@@ -34,6 +34,7 @@ from eventyay.base.models.event import (
     _subevent_sales_window_state,
     evaluate_ticket_availability_for_events,
 )
+from eventyay.base.services.cart import CartError, CartManager
 from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.control.forms.filter import EventFilterForm
 from eventyay.eventyay_common.utils import EventCreatedFor
@@ -1134,7 +1135,10 @@ def test_overview_statuses_do_not_mutate_inactive_date_quotas(organizer):
         p_bundled_var_host = Product.objects.create(
             event=series, name='Bundled Var Host', default_price=Decimal('20.00')
         )
-        v_bundled = ProductVariation.objects.create(product=p_bundled, value='BV', position=1, active=True)
+        p_bundled_var_product = Product.objects.create(
+            event=series, name='Bundled Var Product', default_price=Decimal('5.00'), require_bundling=True
+        )
+        v_bundled = ProductVariation.objects.create(product=p_bundled_var_product, value='BV', position=1, active=True)
         q_bundled_var_inactive = Quota.objects.create(
             event=series,
             subevent=se_inactive,
@@ -1145,7 +1149,10 @@ def test_overview_statuses_do_not_mutate_inactive_date_quotas(organizer):
         )
         q_bundled_var_inactive.variations.add(v_bundled)
         ProductBundle.objects.create(
-            base_product=p_bundled_var_host, bundled_product=p_bundled, bundled_variation=v_bundled, count=1
+            base_product=p_bundled_var_host,
+            bundled_product=p_bundled_var_product,
+            bundled_variation=v_bundled,
+            count=1,
         )
 
     with scope(organizer=organizer, event=single):
@@ -1694,3 +1701,139 @@ def test_overview_statuses_min_per_order_zero_count_bundle(organizer, user):
 
         assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
         assert _status_filter_slugs(organizer, user, ['on_sale']) == {'min-order-zero-bundle-event'}
+
+
+def _assert_cart_rejected(event, product, *, variation=None, subevent=None):
+    cm = CartManager(event=event, cart_id=f'test-cart-{event.slug}', sales_channel='web')
+    item = {'product': product.pk, 'variation': variation.pk if variation else None, 'count': 1}
+    if subevent is not None:
+        item['subevent'] = subevent.pk
+    with pytest.raises(CartError):
+        cm.add_new_products([item])
+        cm.commit()
+
+
+def _assert_cart_accepted(event, product, *, variation=None, subevent=None):
+    cm = CartManager(event=event, cart_id=f'test-cart-ok-{event.slug}', sales_channel='web')
+    item = {'product': product.pk, 'variation': variation.pk if variation else None, 'count': 1}
+    if subevent is not None:
+        item['subevent'] = subevent.pk
+    cm.add_new_products([item])
+    cm.commit()
+
+
+@pytest.mark.django_db
+def test_overview_statuses_required_bundle_eligibility_matches_checkout(organizer, user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Bundle Eligibility Event',
+            slug='bundle-eligibility-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+
+    with scope(organizer=organizer, event=event):
+        p_main = Product.objects.create(event=event, name='Main Ticket', default_price=Decimal('20.00'))
+        p_bundled = Product.objects.create(
+            event=event,
+            name='Bundled Item',
+            default_price=Decimal('5.00'),
+            require_bundling=True,
+            active=False,
+        )
+        q_main = Quota.objects.create(event=event, name='QMain', size=10)
+        q_main.products.add(p_main)
+        q_bundled = Quota.objects.create(event=event, name='QBundled', size=10)
+        q_bundled.products.add(p_bundled)
+        ProductBundle.objects.create(base_product=p_main, bundled_product=p_bundled, count=1)
+
+        # 1. Bundled product is inactive -> overview, filter, and checkout agree: not on sale.
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+        _assert_cart_rejected(event, p_main)
+
+        # 2. Bundled product sale starts next week -> overview, filter, and checkout agree: not on sale.
+        p_bundled.active = True
+        p_bundled.available_from = now_dt + timedelta(days=7)
+        p_bundled.save()
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+        _assert_cart_rejected(event, p_main)
+
+        # 3. Bundled product is not available on the web sales channel -> not on sale.
+        p_bundled.available_from = None
+        p_bundled.sales_channels = ['pretixpos']
+        p_bundled.save()
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+        _assert_cart_rejected(event, p_main)
+
+        # 4. Control: bundled product is enabled and available on web -> on sale everywhere.
+        p_bundled.sales_channels = ['web']
+        p_bundled.save()
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == {'bundle-eligibility-event'}
+        _assert_cart_accepted(event, p_main)
+
+
+@pytest.mark.django_db
+def test_overview_statuses_series_required_bundle_date_disabled_matches_checkout(organizer, user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        series = Event.objects.create(
+            organizer=organizer,
+            name='Series Bundle Event',
+            slug='series-bundle-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            has_subevents=True,
+            live=True,
+            tickets_published=True,
+        )
+
+    with scope(organizer=organizer, event=series):
+        se = series.subevents.create(
+            name='Only Active Date',
+            date_from=now_dt + timedelta(days=5),
+            active=True,
+        )
+        p_main = Product.objects.create(event=series, name='Main Ticket', default_price=Decimal('20.00'))
+        p_bundled = Product.objects.create(
+            event=series,
+            name='Bundled Item',
+            default_price=Decimal('5.00'),
+            require_bundling=True,
+        )
+        q_main = Quota.objects.create(event=series, subevent=se, name='QMain', size=10)
+        q_main.products.add(p_main)
+        q_bundled = Quota.objects.create(event=series, subevent=se, name='QBundled', size=10)
+        q_bundled.products.add(p_bundled)
+        bundle = ProductBundle.objects.create(base_product=p_main, bundled_product=p_bundled, count=1)
+
+        # 1. Bundled product disabled for the only active date -> not on sale.
+        sep = SubEventProduct.objects.create(subevent=se, product=p_bundled, disabled=True)
+        assert [b['key'] for b in series.get_overview_statuses(now_dt=now_dt)] == ['published']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+        _assert_cart_rejected(series, p_main, subevent=se)
+
+        # 2. Re-enable bundled product, disable bundled variation for the only active date -> not on sale.
+        sep.delete()
+        v_bundled = ProductVariation.objects.create(product=p_bundled, value='Standard', active=True)
+        q_bundled.products.clear()
+        q_bundled.variations.add(v_bundled)
+        bundle.bundled_variation = v_bundled
+        bundle.save()
+        sep_var = SubEventProductVariation.objects.create(subevent=se, variation=v_bundled, disabled=True)
+        assert [b['key'] for b in series.get_overview_statuses(now_dt=now_dt)] == ['published']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+        _assert_cart_rejected(series, p_main, subevent=se)
+
+        # 3. Control: re-enable bundled variation for the active date -> on sale everywhere.
+        sep_var.delete()
+        assert [b['key'] for b in series.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == {'series-bundle-event'}
+        _assert_cart_accepted(series, p_main, subevent=se)
