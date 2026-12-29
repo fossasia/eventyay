@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from bs4 import BeautifulSoup
 from django.urls import reverse
@@ -181,7 +183,8 @@ def test_dashboard_preserves_scores_and_review_access(
     assert list(filtered.context['submissions']) == [outside]
 
 
-def test_dashboard_keeps_scores_with_their_proposal_after_sorting(authenticated_client, dashboard_event, user, team):
+@pytest.fixture
+def dashboard_scores(dashboard_event, user, team):
     event = dashboard_event
     team.is_reviewer = True
     team.save(update_fields=['is_reviewer'])
@@ -201,14 +204,18 @@ def test_dashboard_keeps_scores_with_their_proposal_after_sorting(authenticated_
                 review.scores.set(scores)
                 review.save()
             expected[proposal.orga_urls.reviews] = [str(score.pk) for score in scores] or ['', '']
+    return track, required, expected
 
+
+def test_dashboard_keeps_scores_after_sorting(authenticated_client, dashboard_event, dashboard_scores):
+    track, required, expected = dashboard_scores
     for sort in ('-count', 'count'):
         response = authenticated_client.get(
-            dashboard_url(event), {'track': track.pk, 'review-count': '0,2', 'sort': sort}
+            dashboard_url(dashboard_event), {'track': track.pk, 'review-count': '0,2', 'sort': sort}
         )
         assert response.status_code == 200
         table = BeautifulSoup(response.content, 'html.parser').select_one('.review-table')
-        # Browsers can restore unnamed selects by position when returning to a reordered list.
+        # Browsers can restore unnamed selects by position on reload or Back.
         assert table.find_parent('form').get('autocomplete') == 'off'
         assert {
             row.select_one('a')['href']: [
@@ -218,6 +225,48 @@ def test_dashboard_keeps_scores_with_their_proposal_after_sorting(authenticated_
         } == expected
         blank = table.select_one(f'select[data-category="{required.pk}"] option[value=""][selected]')
         assert blank.has_attr('disabled')
+
+
+def test_firefox_reload_keeps_scores_when_another_reviewer_changes_the_order(
+    authenticated_client, dashboard_event, dashboard_scores, staff_user
+):
+    playwright = pytest.importorskip('playwright.sync_api')
+    track, _, expected = dashboard_scores
+    url = f'{dashboard_url(dashboard_event)}?track={track.pk}&review-count=0%2C2&sort=-count'
+
+    def results_form():
+        response = authenticated_client.get(url)
+        assert response.status_code == 200
+        return str(BeautifulSoup(response.content, 'html.parser').select_one('.review-table').find_parent('form'))
+
+    initial = results_form()
+    with scope(event=dashboard_event):
+        proposal = dashboard_event.submissions.get(code='AAA')
+        review = Review.objects.create(submission=proposal, user=staff_user)
+        review.scores.add(dashboard_event.score_categories.first().scores.get(value=1))
+        review.save()
+    reordered = results_form()
+
+    # Replay the two rendered forms at the same URL, without scripts or Back navigation.
+    with playwright.sync_playwright() as runner:
+        if not Path(runner.firefox.executable_path).is_file():
+            pytest.skip('Playwright Firefox is not installed')
+        with runner.firefox.launch() as browser:
+            page = browser.new_page()
+            responses = iter([initial, reordered])
+            target = f'https://example.test{url}'
+            page.route(target, lambda route: route.fulfill(content_type='text/html', body=next(responses)))
+            page.goto(target)
+            rows = page.locator('.review-table tbody tr')
+            original_order = rows.locator('a').all_text_contents()
+            page.reload()
+            assert rows.locator('a').all_text_contents() != original_order
+            assert {
+                row.locator('a').first.get_attribute('href'): [
+                    select.input_value() for select in row.locator('.review-score-select').all()
+                ]
+                for row in rows.all()
+            } == expected
 
 
 def test_review_count_sort_groups_checkmark_rows(organizer_client, dashboard_event, user):

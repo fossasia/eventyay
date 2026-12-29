@@ -55,7 +55,7 @@
     {% include "orga/includes/review_filter_form.html" %}
 
     <div data-ajax-results-region>
-    {# Prevent browsers from restoring score selections by row position after proposals move. #}
+    {# On reload or Back, browsers can restore old scores by row position over the saved selections. #}
     <form method="post" autocomplete="off">
         {% csrf_token %}
         <div class="table-responsive-sm">
