@@ -6,6 +6,8 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 
+from django_scopes import scope
+
 from eventyay.base.models import CachedFile, Order, OrderPosition, Team
 from eventyay.base.models.event import SubEvent
 
@@ -94,30 +96,27 @@ def calculate_attendee_recipient_count(event, qmf):
     not_checked_in = bool(qmf.not_checked_in)
     checkin_list_ids = qmf.checkin_lists or []
     unique_emails = set()
-    for order in orders.prefetch_related('all_positions__product', 'all_positions__checkins'):
-        order_fallback_needed = False
-        attendee_found = False
-        for pos in order.all_positions.all():
-            if pos.canceled:
-                continue
-            if not position_matches_checkin_filter(
-                pos,
-                enabled=checkin_enabled,
-                not_checked_in=not_checked_in,
-                list_ids=checkin_list_ids,
-            ):
-                continue
-            if pos.attendee_email:
-                attendee_found = True
-                unique_emails.add(pos.attendee_email.strip().lower())
-            else:
-                order_fallback_needed = True
-
-        if order_fallback_needed and not attendee_found and recipients_mode == "attendees" and order.email:
-            unique_emails.add(order.email.strip().lower())
-        if recipients_mode in ("both", "orders") and order.email:
-            unique_emails.add(order.email.strip().lower())
-
+    with scope(event=event):
+        for order in orders.prefetch_related('all_positions__product', 'all_positions__checkins'):
+            order_fallback_needed = False
+            for pos in order.all_positions.all():
+                if pos.canceled:
+                    continue
+                if not position_matches_checkin_filter(
+                    pos,
+                    enabled=checkin_enabled,
+                    not_checked_in=not_checked_in,
+                    list_ids=checkin_list_ids,
+                ):
+                    continue
+                if pos.attendee_email:
+                    unique_emails.add(pos.attendee_email.strip().lower())
+                else:
+                    order_fallback_needed = True
+            if order_fallback_needed and recipients_mode == "attendees" and order.email:
+                unique_emails.add(order.email.strip().lower())
+            if recipients_mode in ("both", "orders") and order.email:
+                unique_emails.add(order.email.strip().lower())
     return len(unique_emails)
 
 
