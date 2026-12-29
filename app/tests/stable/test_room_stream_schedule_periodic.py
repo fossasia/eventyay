@@ -36,6 +36,7 @@ def test_broadcast_stream_change_uses_the_room_event_name():
 
     assert sent['group'] == 'room.7'
     assert sent['message']['type'] == 'room.stream.change'
+    assert sent['message']['room'] == '7'
     assert sent['message']['stream'] is None
     assert sent['message']['reload'] is True
 
@@ -53,6 +54,7 @@ def test_broadcast_upcoming_stream_uses_the_room_event_name():
 
     assert sent['group'] == 'room.7'
     assert sent['message']['type'] == 'room.stream.will_change'
+    assert sent['message']['room'] == '7'
     assert sent['message']['stream'] is None
     assert sent['message']['starts_at'] is None
 

@@ -545,6 +545,7 @@ async def broadcast_stream_change(room_id, stream_schedule, reload=False):
         GROUP_ROOM.format(id=room_id),
         {
             'type': 'room.stream.change',
+            'room': str(room_id),
             'stream': stream,
             'reload': reload,
         },
@@ -558,6 +559,7 @@ async def broadcast_upcoming_stream(room_id, stream_schedule):
         GROUP_ROOM.format(id=room_id),
         {
             'type': 'room.stream.will_change',
+            'room': str(room_id),
             'stream': data,
             'starts_at': data.get('start_time') if data else None,
         },

@@ -1,4 +1,5 @@
 import api from 'lib/api'
+import {isActiveRoom, roomListAction} from './roomData.js'
 
 export default {
 	namespaced: true,
@@ -11,13 +12,7 @@ export default {
 		}
 	},
 	actions: {
-		async changeRoom({state}, room) {
-			state.polls = null
-			if (!room) return
-			if (room.modules.some(module => module.type === 'poll')) {
-				state.polls = await api.call('poll.list', {room: room.id})
-			}
-		},
+		changeRoom: roomListAction('poll', 'polls'),
 		createPoll({state, rootState}, {content, options}) {
 			// enumerate poll options order attributes
 			options.forEach((option, index) => option.order = index + 1)
@@ -83,7 +78,8 @@ export default {
 		unpinAllPolls({state, rootState}) {
 			return api.call('poll.unpin', {room: rootState.activeRoom.id})
 		},
-		'api::poll.created_or_updated'({state}, {poll}) {
+		'api::poll.created_or_updated'({state, rootState}, {poll}) {
+			if (!state.polls || !isActiveRoom(rootState, poll.room_id)) return
 			const existingPoll = state.polls.find(q => q.id === poll.id)
 			if (existingPoll) {
 				for (const [key, value] of Object.entries(poll)) {
@@ -93,20 +89,22 @@ export default {
 				state.polls.push(poll)
 			}
 		},
-		'api::poll.deleted'({state}, {id}) {
+		'api::poll.deleted'({state, rootState}, {room, id}) {
+			if (!state.polls || !isActiveRoom(rootState, room)) return
 			const pollIndex = state.polls.findIndex(q => q.id === id)
 			if (pollIndex > -1) {
 				state.polls.splice(pollIndex, 1)
 			}
 		},
-		'api::poll.pinned'({state}, {id}) {
+		'api::poll.pinned'({state, rootState}, {room, id}) {
+			if (!state.polls || !isActiveRoom(rootState, room)) return
 			for (const poll of state.polls) {
 				// unpin all other polls
 				poll.is_pinned = poll.id === id
 			}
 		},
-		'api::poll.unpinned'({state}) {
-			// TODO check room
+		'api::poll.unpinned'({state, rootState}, {room}) {
+			if (!state.polls || !isActiveRoom(rootState, room)) return
 			for (const poll of state.polls) {
 				// unpin all polls
 				poll.is_pinned = false

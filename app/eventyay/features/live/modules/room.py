@@ -426,6 +426,7 @@ class RoomModule(BaseModule):
             GROUP_ROOM_QUESTION_MODERATE,
             GROUP_ROOM_QUESTION_READ,
             GROUP_ROOM_POLL_MANAGE,
+            GROUP_ROOM_POLL_ALL_RESULTS,
             GROUP_ROOM_POLL_READ,
             GROUP_ROOM_VIEWERS,
         ]
@@ -650,11 +651,7 @@ class RoomModule(BaseModule):
         await self.consumer.send_json(
             [
                 body["type"],
-                {
-                    k: v
-                    for k, v in body.items()
-                    if k != "type" and not k.startswith("_")
-                },
+                {"room": body["_room"], "user": body["user"]},
             ]
         )
 
@@ -676,11 +673,7 @@ class RoomModule(BaseModule):
         await self.consumer.send_json(
             [
                 body["type"],
-                {
-                    k: v
-                    for k, v in body.items()
-                    if k != "type" and not k.startswith("_")
-                },
+                {"room": body["_room"], "user_id": body["user_id"]},
             ]
         )
 
@@ -690,6 +683,7 @@ class RoomModule(BaseModule):
             [
                 'room.stream.change',
                 {
+                    'room': body.get('room'),
                     'stream': body.get('stream'),
                     'reload': body.get('reload', False)
                 }
@@ -702,6 +696,7 @@ class RoomModule(BaseModule):
             [
                 'room.stream.will_change',
                 {
+                    'room': body.get('room'),
                     'stream': body.get('stream'),
                     'starts_at': body.get('starts_at')
                 }

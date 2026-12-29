@@ -7,6 +7,7 @@ import announcement from './announcement'
 import chat from './chat'
 import question from './question'
 import poll from './poll'
+import {isActiveRoom} from './roomData.js'
 import schedule from './schedule'
 import notifications from './notifications'
 import offlineInput from './offlineInput'
@@ -70,6 +71,7 @@ export default new Vuex.Store({
 		roomViewers: null,
 		permissions: null,
 		activeRoom: null,
+		roomVisit: 0,
 		reactions: null,
 		reactionBurst: null,
 		mediaSourcePlaceholderRect: null,
@@ -385,7 +387,8 @@ export default new Vuex.Store({
 			state.user = Object.assign({}, state.user, {show_publicly: newValue})
 		},
 		async fetchCurrentStream({state, getters, commit, dispatch}, roomId) {
-			if (!roomId) return
+			if (!isActiveRoom(state, roomId)) return
+			const visit = state.roomVisit
 			const room = state.rooms?.find(r => r.id === roomId)
 			if (!room) return
 
@@ -407,6 +410,7 @@ export default new Vuex.Store({
 			}
 
 			let currentStream = response.status === 404 ? null : await response.json()
+			if (visit !== state.roomVisit) return
 			const nowMs = moment.now()
 			if (currentStream && !streamIsActive(currentStream, nowMs)) {
 				currentStream = null
@@ -438,11 +442,12 @@ export default new Vuex.Store({
 			dispatch('scheduleStreamBoundary', roomId)
 		},
 		scheduleStreamBoundary({state, commit, dispatch}, roomId) {
+			if (!isActiveRoom(state, roomId)) return
+			const visit = state.roomVisit
 			if (state.streamBoundaryTimer) {
 				clearTimeout(state.streamBoundaryTimer)
 				commit('setStreamBoundaryTimer', null)
 			}
-			if (!roomId || state.activeRoom?.id !== roomId) return
 			const room = state.rooms?.find(r => r.id === roomId)
 			const nowMs = moment.now()
 			const at = earliestFutureMs([
@@ -452,12 +457,13 @@ export default new Vuex.Store({
 			if (at == null) return
 			const delay = Math.min(Math.max(at - nowMs + 250, 250), 2147483647)
 			commit('setStreamBoundaryTimer', setTimeout(() => {
-				dispatch('applyStreamBoundary', roomId)
+				if (visit === state.roomVisit) dispatch('applyStreamBoundary', roomId)
 			}, delay))
 		},
 		async applyStreamBoundary({state, commit, dispatch}, roomId) {
+			if (!isActiveRoom(state, roomId)) return
+			const visit = state.roomVisit
 			commit('setStreamBoundaryTimer', null)
-			if (!state.activeRoom || state.activeRoom.id !== roomId) return
 			const room = state.rooms?.find(r => r.id === roomId)
 			if (!room) return
 			const nowMs = moment.now()
@@ -469,6 +475,7 @@ export default new Vuex.Store({
 			try {
 				await dispatch('fetchCurrentStream', roomId)
 			} catch (error) {
+				if (visit !== state.roomVisit) return
 				logOperational({
 					action: 'stream.poll',
 					outcome: 'failure',
@@ -487,6 +494,7 @@ export default new Vuex.Store({
 		startStreamPolling({state, commit, dispatch}, roomId) {
 			dispatch('stopStreamPolling')
 
+			const isCurrent = () => state.streamVisibilityHandler === onVisibilityChange && isActiveRoom(state, roomId)
 			const scheduleNext = (delay) => {
 				commit('setStreamPollInterval', setTimeout(tick, delay))
 			}
@@ -525,20 +533,18 @@ export default new Vuex.Store({
 			}
 
 			const tick = async () => {
-				if (!state.activeRoom || state.activeRoom.id !== roomId) {
-					dispatch('stopStreamPolling')
-					return
-				}
+				if (!isCurrent()) return
 				
 				let shouldFetch = !document.hidden && usesHttpStreamFallback(state.connected);
 				
 				if (shouldFetch) {
 					try {
 						await dispatch('fetchCurrentStream', roomId)
+						if (!isCurrent()) return
 						commit('resetStreamPollingBackoff')
 						scheduleNext(streamPollJitter(STREAM_POLL_BASE_DELAY))
 					} catch (error) {
-						handlePollError(error)
+						if (isCurrent()) handlePollError(error)
 					}
 				} else {
 					scheduleNext(STREAM_POLL_BASE_DELAY)
@@ -553,7 +559,9 @@ export default new Vuex.Store({
 			}
 			// The socket does not carry the current slot on join, so load it once.
 			const retryConnectedFetch = () => {
+				if (!isCurrent()) return
 				dispatch('fetchCurrentStream', roomId).catch((error) => {
+					if (!isCurrent()) return
 					logOperational({action: 'stream.poll', outcome: 'failure', backend: 'live', error_code: isPermanentStreamPollError(error) ? 'permanent' : 'transient', status: typeof error?.status === 'number' ? error.status : undefined})
 					if (isPermanentStreamPollError(error)) return
 					commit('incrementStreamPollingErrorCount')
@@ -588,28 +596,32 @@ export default new Vuex.Store({
 			return await api.call('room.create', room)
 		},
 		async changeRoom({state, dispatch}, room) {
+			// A room ID alone cannot distinguish two visits to the same room.
+			const visit = ++state.roomVisit
 			state.activeRoom = room
 			state.reactions = null
 			state.roomViewers = null
-			if (room && state.roomFatalErrors?.[room.id]) {
-				// preserve the last fatal error for the room without attempting to reconnect immediately
-				return
-			}
-			if (room) {
-				try {
-					const { viewers } = await api.call('room.enter', {room: room.id})
-					state.roomViewers = viewers || []
-					if (state.roomFatalErrors?.[room.id]) {
-						const {[room.id]: _removed, ...rest} = state.roomFatalErrors
-						state.roomFatalErrors = rest
-					}
-				} catch {
-					// room.enter failures are non-critical, continue with room change
-					state.roomViewers = []
+			state.question.questions = null
+			state.poll.polls = null
+			if (!room || state.roomFatalErrors?.[room.id]) return
+
+			try {
+				const {viewers} = await api.call('room.enter', {room: room.id})
+				if (visit !== state.roomVisit) return
+				state.roomViewers = viewers || []
+				if (state.roomFatalErrors?.[room.id]) {
+					const {[room.id]: _removed, ...rest} = state.roomFatalErrors
+					state.roomFatalErrors = rest
 				}
+			} catch (error) {
+				if (visit !== state.roomVisit) return
+				console.warn('Failed to enter room', room.id, error?.apiError?.code ?? error?.name)
+				state.roomViewers = []
 			}
-			dispatch('question/changeRoom', room)
-			dispatch('poll/changeRoom', room)
+			await Promise.all([
+				dispatch('question/changeRoom', room),
+				dispatch('poll/changeRoom', room)
+			])
 		},
 		async addReaction({state, commit}, reaction) {
 			if (!state.activeRoom || !state.connected) return
@@ -719,8 +731,8 @@ export default new Vuex.Store({
 			state.user = Object.assign({}, state.user, effectiveUpdate)
 			dispatch('chat/updateUser', {id: state.user.id, update: effectiveUpdate})
 		},
-		'api::room.viewer.added'({state}, {user}) {
-			if (!state.roomViewers) return
+		'api::room.viewer.added'({state}, {room, user}) {
+			if (!state.roomViewers || !isActiveRoom(state, room)) return
 			// overwrite existing user
 			const index = state.roomViewers.findIndex(u => u.id === user.id)
 			if (index >= 0) {
@@ -729,15 +741,15 @@ export default new Vuex.Store({
 				state.roomViewers.push(user)
 			}
 		},
-		'api::room.viewer.removed'({state}, {user_id: userId}) {
-			if (!state.roomViewers) return
+		'api::room.viewer.removed'({state}, {room, user_id: userId}) {
+			if (!state.roomViewers || !isActiveRoom(state, room)) return
 			const index = state.roomViewers.findIndex(u => u.id === userId)
 			if (index >= 0) {
 				state.roomViewers.splice(index, 1)
 			}
 		},
-		'api::room.stream.change'({state, commit, dispatch}, {stream, reload}) {
-			if (!state.activeRoom) return
+		'api::room.stream.change'({state, commit, dispatch}, {room: roomId, stream, reload}) {
+			if (!isActiveRoom(state, roomId ?? stream?.room)) return
 			const room = state.rooms.find(r => r.id === state.activeRoom.id)
 			if (!room) return
 			const nowMs = moment.now()
@@ -768,8 +780,8 @@ export default new Vuex.Store({
 				})
 			}
 		},
-		'api::room.stream.will_change'({state, commit, dispatch}, {stream, starts_at}) {
-			if (!state.activeRoom) return
+		'api::room.stream.will_change'({state, commit, dispatch}, {room: roomId, stream, starts_at}) {
+			if (!isActiveRoom(state, roomId ?? stream?.room)) return
 			const room = state.rooms.find(r => r.id === state.activeRoom.id)
 			if (!room) return
 			commit('setRoomUpcomingStream', {
