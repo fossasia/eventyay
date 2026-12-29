@@ -2900,7 +2900,8 @@ html.rtl #page-content:has(.pretalx-schedule) #schedule-action-wrapper details.d
   margin-right: 8px;
 }
 
-#page-content .orga-widget-preview pretalx-schedule {
+#page-content .orga-widget-preview pretalx-schedule,
+#page-content .orga-widget-preview eventyay-schedule {
   --pretalx-sticky-top-offset: -18px;
 }
 
