@@ -85,7 +85,7 @@
             </div>
         {% else %}
 
-            <div id="app" data-gettext="{{ gettext_language }}"></div>
+            <div id="app" data-csrf-token="{{ csrf_token }}" data-gettext="{{ gettext_language }}"></div>
 
         {% endif %}
     </div>
