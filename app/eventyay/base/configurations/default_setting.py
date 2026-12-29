@@ -1014,7 +1014,8 @@ DEFAULT_SETTINGS = {
             label=_('Enable announcements'),
             help_text=_(
                 'Allow organizers to publish announcements across public event pages and send browser '
-                'notifications to registered attendees who have enabled notifications.'
+                'notifications to registered attendees who have enabled notifications and have the event '
+                'open in their browser.'
             ),
         ),
     },

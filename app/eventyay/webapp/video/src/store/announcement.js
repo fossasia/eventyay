@@ -2,11 +2,19 @@
 
 import moment from 'moment'
 
-// Same limit and localStorage key as static/common/js/announcements.js on the public event pages.
+// Same limit and localStorage keys as static/common/js/announcements.js on the public event pages.
 const MAX_VISIBLE = 3
 
 function loadDismissed() {
 	return localStorage.dismissedAnnouncements ? JSON.parse(localStorage.dismissedAnnouncements) : []
+}
+
+// Remember ids as shown to the attendee, for all tabs. Returns the ones that are new.
+function markKnown(ids) {
+	const known = localStorage.knownAnnouncements ? JSON.parse(localStorage.knownAnnouncements) : []
+	const added = ids.filter(id => !known.includes(id))
+	if (added.length) localStorage.setItem('knownAnnouncements', JSON.stringify([...known, ...added]))
+	return added
 }
 
 export default {
@@ -37,6 +45,8 @@ export default {
 				if (announcement.show_until) announcement.show_until = moment(announcement.show_until)
 			}
 			state.rawAnnouncements = announcements
+			// In a background tab the attendee has not seen them, so another tab may still notify.
+			if (document.hasFocus()) markKnown(announcements.map(announcement => announcement.id))
 		}
 	},
 	actions: {
@@ -46,7 +56,19 @@ export default {
 			state.dismissedAnnouncements = [...new Set([...state.dismissedAnnouncements, ...loadDismissed(), announcement.id])]
 			localStorage.setItem('dismissedAnnouncements', JSON.stringify(state.dismissedAnnouncements))
 		},
-		async 'api::announcement.created_or_updated'({state}, announcement) {
+		// The server sets notify only for registered attendees and only when an announcement gets activated.
+		async notifyAboutNew({ rootState, dispatch }, { id, text }) {
+			// Another tab of the event may have the focus. Let it mark the announcement as known first.
+			if (!document.hasFocus()) await new Promise(resolve => setTimeout(resolve, 1000))
+			if (!markKnown([id]).length) return
+			// Does nothing while this tab has the focus: the announcement is on the page already.
+			return dispatch('notifications/createDesktopNotification', {
+				title: rootState.world.title,
+				body: text,
+				tag: `announcement-${id}`
+			}, { root: true })
+		},
+		async 'api::announcement.created_or_updated'({state, dispatch}, {notify, ...announcement}) {
 			const existingAnnouncement = state.rawAnnouncements.find(a => a.id === announcement.id)
 			if (existingAnnouncement) {
 				// Archived is final. Messages are sent after commit, so an older one can arrive late.
@@ -58,6 +80,7 @@ export default {
 			} else {
 				state.rawAnnouncements.unshift(announcement)
 			}
+			if (notify) await dispatch('notifyAboutNew', announcement)
 		}
 	}
 }

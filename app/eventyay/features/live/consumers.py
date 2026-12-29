@@ -48,6 +48,7 @@ class MainConsumer(AsyncJsonWebsocketConsumer):
         self.platform_user_id = None
         self.session_key = None
         self.platform_auth_checked = False
+        self.is_registered_attendee = False
         self.socket_id = str(uuid.uuid4())
         self.event = None
         self.room_cache = {}

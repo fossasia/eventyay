@@ -183,6 +183,6 @@ class AnnouncementStateChange(AnnouncementViewMixin, View):
         request.event.log_action(action_type, user=request.user, data=announcement_log_data(announcement))
         # Clients only care if it was or becomes visible.
         if was_visible or announcement.is_visible:
-            broadcast_announcement(announcement)
+            broadcast_announcement(announcement, is_new=new_state == Announcement.States.ACTIVE)
         messages.success(request, message)
         return redirect(self.edit_url(announcement))

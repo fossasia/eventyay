@@ -245,6 +245,11 @@ event_patterns = [
     ),
     path('auth/', eventyay.presale.views.event.EventAuth.as_view(), name='event.auth'),
     path(
+        'announcements/',
+        eventyay.presale.views.event.EventAnnouncements.as_view(),
+        name='event.announcements',
+    ),
+    path(
         'contact/',
         eventyay.presale.views.contact.ContactOrganizerView.as_view(),
         name='event.contact',

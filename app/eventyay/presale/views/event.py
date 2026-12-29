@@ -29,7 +29,7 @@ from django.db.models import (
     prefetch_related_objects,
 )
 from django.db.models.expressions import OrderBy
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.decorators import method_decorator
@@ -38,6 +38,7 @@ from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import pgettext_lazy
 from django.views import View
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import TemplateView
 from django_scopes import scope
@@ -66,6 +67,7 @@ from eventyay.base.models.product import (
     SubEventProduct,
     SubEventProductVariation,
 )
+from eventyay.base.services.announcement import can_get_notifications, visible_announcements
 from eventyay.base.services.geo import resolve_venue_map_coordinates
 from eventyay.base.services.quotas import QuotaAvailability
 from eventyay.common.views.helpers import login_redirect_with_next, redirect_or_json_redirect
@@ -1201,6 +1203,16 @@ class EventIcalDownload(EventViewMixin, View):
             subevent.pk if subevent else '0',
         )
         return resp
+
+
+@method_decorator(never_cache, 'dispatch')
+class EventAnnouncements(EventViewMixin, View):
+    """Polled by announcements.js to notify registered attendees about new announcements."""
+
+    def get(self, request, *args, **kwargs):
+        event = request.event
+        announcements = visible_announcements(event) if can_get_notifications(request.user, event) else []
+        return JsonResponse({'announcements': [announcement.serialize_public() for announcement in announcements]})
 
 
 class EventAuth(View):

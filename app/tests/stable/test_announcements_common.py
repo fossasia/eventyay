@@ -1,4 +1,5 @@
 import datetime as dt
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -10,11 +11,12 @@ from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
 
 from eventyay.base.meetup import EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE
-from eventyay.base.models import Announcement, Event, LogEntry, Team, User
+from eventyay.base.models import Announcement, Event, LogEntry, Order, OrderPosition, Product, Team, User
 from eventyay.base.services.announcement import (
     broadcast_announcement,
     get_announcements,
     is_announcements_enabled_fresh,
+    is_registered_attendee,
 )
 from eventyay.base.services.event import _config_serializer, get_event_config_for_user
 from eventyay.features.live.modules.announcement import AnnouncementModule
@@ -488,7 +490,10 @@ def test_login_payload_follows_the_setting_not_the_legacy_flag(event, enabled):
 
     consumer = MagicMock()
     consumer.event = event
-    consumer.scope = {'query_string': b''}
+    attendee = User.objects.create_user(email=ATTENDEE, password='pw')
+    buy_ticket(event)
+    consumer.is_registered_attendee = False
+    consumer.scope = {'query_string': b'', 'user': attendee}
     consumer.send_json = AsyncMock()
     consumer.channel_layer.group_add = AsyncMock()
     redis = MagicMock()
@@ -502,6 +507,7 @@ def test_login_payload_follows_the_setting_not_the_legacy_flag(event, enabled):
         patch(f'{auth}.register_user_connection', AsyncMock()),
         patch(f'{auth}.ChatService.enforce_forced_joins', AsyncMock()),
         patch.object(Event, 'has_permission_async', AsyncMock(return_value=True)),
+        patch('channels.db.close_old_connections'),  # would close the connection of the test transaction
     ):
         async_to_sync(AuthModule(consumer).login)({'client_id': 'abc'})
 
@@ -509,6 +515,7 @@ def test_login_payload_follows_the_setting_not_the_legacy_flag(event, enabled):
     assert message == 'authenticated'
     assert payload['event.config']['world']['live_features']['announcements'] is enabled
     assert [a['id'] for a in payload['announcements']] == ([str(active.pk)] if enabled else [])
+    assert consumer.is_registered_attendee is True
 
 
 def announce(event, text, state=Announcement.States.ACTIVE, **kwargs):
@@ -576,3 +583,157 @@ def test_connected_video_attendee_gets_announcements_when_the_feature_is_enabled
     message, payload = consumer.send_json.await_args.args[0]
     assert message == 'event.updated'
     assert [a['id'] for a in payload.get('announcements', [])] == ([str(active.pk)] if enabled else [])
+
+
+ATTENDEE = 'attendee@example.com'
+
+
+@pytest.fixture
+def attendee(client):
+    user = User.objects.create_user(email=ATTENDEE, password='pw')
+    client.force_login(user)
+    return user
+
+
+def buy_ticket(event, email=ATTENDEE, price=0, status=Order.STATUS_PAID, attendee_email=None, **position):
+    with scope(organizer=event.organizer, event=event):
+        product = Product.objects.create(event=event, name='Ticket', default_price=price, admission=True)
+        order = Order.objects.create(
+            event=event,
+            email=email,
+            status=status,
+            datetime=now(),
+            expires=now() + dt.timedelta(days=1),
+            total=price,
+        )
+        return OrderPosition.objects.create(
+            order=order, product=product, price=Decimal(price), attendee_email=attendee_email, **position
+        )
+
+
+def poll_url(event):
+    return reverse('presale:event.announcements', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+
+
+def polled_texts(client, event):
+    response = client.get(poll_url(event))
+    assert response.status_code == 200
+    assert 'no-store' in response['Cache-Control']
+    return [announcement['text'] for announcement in response.json()['announcements']]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'ticket',
+    [
+        {'price': 0},
+        {'price': 25},
+        {'email': 'Attendee@Example.com'},
+        {'email': 'colleague@example.com', 'attendee_email': ATTENDEE},
+    ],
+    ids=['free', 'paid', 'other-case', 'bought-by-someone-else'],
+)
+def test_ticket_holder_is_notified_once_the_organizer_activates(
+    organizer_client, django_user_model, enabled_event, draft, ticket
+):
+    buy_ticket(enabled_event, **ticket)
+    attendee_client = type(organizer_client)()
+    attendee_client.force_login(django_user_model.objects.create_user(email=ATTENDEE, password='pw'))
+    # No announcement is active yet, but the open page already looks for new ones.
+    assert poll_url(enabled_event) in public_page(attendee_client, enabled_event, 'presale:event.index')
+    assert polled_texts(attendee_client, enabled_event) == []
+
+    state_url = url(enabled_event, 'event.announcements.state', announcement=draft.pk)
+    organizer_client.post(state_url, {'state': 'active'})
+    assert polled_texts(attendee_client, enabled_event) == [draft.text]
+    organizer_client.post(state_url, {'state': 'archived'})
+    assert polled_texts(attendee_client, enabled_event) == []
+
+
+def no_ticket(event, user):
+    pass
+
+
+def unpaid_order(event, user):
+    buy_ticket(event, price=25, status=Order.STATUS_PENDING)
+
+
+def canceled_ticket(event, user):
+    buy_ticket(event, canceled=True)
+
+
+def notifications_off_in_the_account(event, user):
+    buy_ticket(event)
+    user.desktop_notifications_enabled = False
+    user.save()
+
+
+def feature_off(event, user):
+    buy_ticket(event)
+    event.settings.announcements_enabled = False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'arrange', [no_ticket, unpaid_order, canceled_ticket, notifications_off_in_the_account, feature_off]
+)
+def test_user_is_not_notified(client, attendee, enabled_event, arrange):
+    announce(enabled_event, 'Live')
+    arrange(enabled_event, attendee)
+    assert poll_url(enabled_event) not in public_page(client, enabled_event, 'presale:event.index')
+    assert polled_texts(client, enabled_event) == []
+
+
+@pytest.mark.django_db
+def test_visitor_without_an_account_is_not_notified(client, enabled_event):
+    announce(enabled_event, 'Live')
+    buy_ticket(enabled_event)
+    assert poll_url(enabled_event) not in public_page(client, enabled_event, 'presale:event.index')
+    assert polled_texts(client, enabled_event) == []
+
+
+@pytest.mark.django_db
+def test_ticket_of_another_event_does_not_count(client, attendee, enabled_event):
+    announce(enabled_event, 'Live')
+    other = Event.objects.create(
+        organizer=enabled_event.organizer,
+        name='Other',
+        slug='other',
+        date_from=now(),
+        date_to=now() + dt.timedelta(days=1),
+    )
+    buy_ticket(other)
+    assert polled_texts(client, enabled_event) == []
+
+
+@pytest.mark.django_db
+def test_ticket_holder_is_not_notified_about_expired_or_draft_announcements(client, attendee, enabled_event, draft):
+    buy_ticket(enabled_event)
+    announce(enabled_event, 'Expired one', show_until=now() - dt.timedelta(minutes=1))
+    assert polled_texts(client, enabled_event) == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('has_ticket', [True, False])
+def test_connected_video_user_is_notified_only_with_a_ticket_and_only_on_activation(
+    organizer_client, enabled_event, draft, has_ticket, django_capture_on_commit_callbacks
+):
+    user = User.objects.create_user(email=ATTENDEE, password='pw')
+    if has_ticket:
+        buy_ticket(enabled_event)
+    consumer = SimpleNamespace(
+        send_json=AsyncMock(), is_registered_attendee=is_registered_attendee(user, enabled_event)
+    )
+    layer = MagicMock()
+    layer.group_send = AsyncMock()
+    state_url = url(enabled_event, 'event.announcements.state', announcement=draft.pk)
+    with patch('eventyay.base.services.announcement.get_channel_layer', return_value=layer):
+        for state in ('active', 'archived'):
+            with django_capture_on_commit_callbacks(execute=True):
+                organizer_client.post(state_url, {'state': state})
+            message = layer.group_send.await_args.args[1]
+            async_to_sync(AnnouncementModule(consumer).dispatch_event)(message)
+
+    activated, archived = (call.args[0][1] for call in consumer.send_json.await_args_list)
+    assert (activated['state'], activated.get('notify', False)) == ('active', has_ticket)
+    assert (archived['state'], archived.get('notify', False)) == ('archived', False)

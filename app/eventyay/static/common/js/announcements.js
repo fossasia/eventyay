@@ -1,23 +1,63 @@
-// Same limit and localStorage key as webapp/video/src/store/announcement.js in the video area.
+// Same limit and localStorage keys as webapp/video/src/store/announcement.js in the video area.
 const MAX_VISIBLE = 3
-const STORAGE_KEY = 'dismissedAnnouncements'
+const POLL_INTERVAL = 60000
 
-// Also kept in memory, so closing works on this page when the browser blocks localStorage.
-const dismissed = new Set()
+// Ids in localStorage. Also kept in memory, so this page still works when the browser blocks localStorage.
+class IdList {
+    ids = new Set()
 
-function loadDismissed() {
-    try {
-        for (const id of JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? []) dismissed.add(id)
-    } catch (error) {
-        console.warn('Could not read the dismissed announcements', error)
+    constructor(key) {
+        this.key = key
+    }
+
+    load() {
+        try {
+            for (const id of JSON.parse(localStorage.getItem(this.key)) ?? []) this.ids.add(id)
+        } catch (error) {
+            console.warn('Could not read', this.key, error)
+        }
+    }
+
+    has(id) {
+        return this.ids.has(id)
+    }
+
+    add(...ids) {
+        this.load()
+        for (const id of ids) this.ids.add(id)
+        try {
+            localStorage.setItem(this.key, JSON.stringify([...this.ids]))
+        } catch (error) {
+            console.warn('Could not save', this.key, error)
+        }
     }
 }
 
-function saveDismissed() {
+const dismissed = new IdList('dismissedAnnouncements')
+// Shown on a page or in a notification before, in any tab.
+const known = new IdList('knownAnnouncements')
+
+// The account setting is checked on the server. This is the choice made in this browser before accounts had one.
+function isTurnedOffInBrowser() {
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify([...dismissed]))
+        return JSON.parse(localStorage.getItem('notificationSettings'))?.notify === false
     } catch (error) {
-        console.warn('Could not save the dismissed announcements', error)
+        console.warn('Could not read the notification settings', error)
+        return false
+    }
+}
+
+function showNotification(title, { id, text }) {
+    try {
+        // Two tabs can get here at the same time. With the same tag the browser shows only one.
+        const notification = new Notification(title, { body: text, tag: `announcement-${id}` })
+        notification.addEventListener('click', () => {
+            window.focus()
+            notification.close()
+        })
+    } catch (error) {
+        // Chrome on Android has the Notification API but does not let pages use it.
+        console.warn('Could not show the notification', error)
     }
 }
 
@@ -29,11 +69,18 @@ class EventAnnouncements extends HTMLElement {
         window.addEventListener('storage', this)
         window.addEventListener('pageshow', this)
         this.render()
+        // Schedule pages of an event with its own domain are on the main domain and cannot reach the URL.
+        const { pollUrl } = this.dataset
+        if (pollUrl && 'Notification' in window && new URL(pollUrl, location.href).origin === location.origin) {
+            known.add(...[...this.querySelectorAll('[data-announcement-id]')].map(item => item.dataset.announcementId))
+            this.poll = setInterval(() => this.notifyAboutNew(), POLL_INTERVAL)
+        }
     }
 
     disconnectedCallback() {
         window.removeEventListener('storage', this)
         window.removeEventListener('pageshow', this)
+        clearInterval(this.poll)
     }
 
     handleEvent(event) {
@@ -41,22 +88,53 @@ class EventAnnouncements extends HTMLElement {
             this.render()
             return
         }
-        loadDismissed()
         dismissed.add(event.currentTarget.parentElement.dataset.announcementId)
-        saveDismissed()
         this.render()
         // Keep keyboard users in the list instead of losing the focus with the closed item.
         this.querySelector('[data-announcement-id]:not([hidden]) button')?.focus()
     }
 
     render() {
-        loadDismissed()
+        dismissed.load()
         let visible = 0
         for (const item of this.querySelectorAll('[data-announcement-id]')) {
             item.hidden = dismissed.has(item.dataset.announcementId) || visible >= MAX_VISIBLE
             if (!item.hidden) visible += 1
         }
         this.hidden = !visible
+    }
+
+    async notifyAboutNew() {
+        if (Notification.permission !== 'granted' || document.hasFocus() || isTurnedOffInBrowser()) return
+        let announcements
+        try {
+            const response = await fetch(this.dataset.pollUrl)
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            announcements = (await response.json()).announcements
+        } catch (error) {
+            console.warn('Could not check for new announcements', error)
+            return
+        }
+        if (document.hasFocus()) return
+        known.load()
+        dismissed.load()
+        // Oldest first, so the newest one ends up on top.
+        for (const announcement of announcements.reverse()) {
+            if (!this.querySelector(`[data-announcement-id="${announcement.id}"]`)) this.addItem(announcement)
+            if (known.has(announcement.id) || dismissed.has(announcement.id)) continue
+            known.add(announcement.id)
+            showNotification(this.dataset.eventName, announcement)
+        }
+        this.render()
+    }
+
+    // So that the text is on the page when the attendee clicks the notification.
+    addItem({ id, text }) {
+        const item = this.querySelector('template').content.firstElementChild.cloneNode(true)
+        item.dataset.announcementId = id
+        item.querySelector('.flash-message-text').textContent = text
+        item.querySelector('button').addEventListener('click', this)
+        this.prepend(item)
     }
 }
 

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 globalThis.localStorage = Object.create({ setItem(key, value) { this[key] = value } })
 const { default: store } = await import('./announcement.js')
 
-const rootState = { now: new Date(), world: { live_features: { announcements: true } } }
+const rootState = { now: new Date(), world: { title: 'Demo', live_features: { announcements: true } } }
 let state
 
 function announce(...ids) {
@@ -18,6 +18,8 @@ function visible() {
 
 beforeEach(() => {
 	delete localStorage.dismissedAnnouncements
+	delete localStorage.knownAnnouncements
+	globalThis.document = { hasFocus: () => false }
 	state = { rawAnnouncements: [], dismissedAnnouncements: [] }
 	store.mutations.setAnnouncements(state, announce('five', 'four', 'three', 'two', 'one'))
 })
@@ -38,4 +40,42 @@ test('keeps what a public event page dismissed in another tab', () => {
 	store.actions.dismissAnnouncement({ state }, { id: 'four' })
 	assert.deepEqual(JSON.parse(localStorage.dismissedAnnouncements).sort(), ['five', 'four'])
 	assert.deepEqual(visible(), ['three', 'two', 'one'])
+})
+
+async function activateInTab({ focused, notify = true }) {
+	const sent = []
+	const context = {
+		state,
+		rootState,
+		dispatch: (type, payload) => type === 'notifyAboutNew'
+			? store.actions.notifyAboutNew(context, payload)
+			: sent.push(payload)
+	}
+	globalThis.document = { hasFocus: () => focused }
+	globalThis.setTimeout = (callback) => callback()
+	const [announcement] = announce('six')
+	await store.actions['api::announcement.created_or_updated'](context, { ...announcement, notify })
+	return sent
+}
+
+test('several open tabs create one browser notification', async() => {
+	assert.deepEqual(await activateInTab({ focused: false }), [{ title: 'Demo', body: 'six', tag: 'announcement-six' }])
+	assert.deepEqual(await activateInTab({ focused: false }), [])
+	assert.equal(state.rawAnnouncements[0].notify, undefined)
+})
+
+test('no notification from a second tab when the attendee looks at the first one', async() => {
+	await activateInTab({ focused: true })
+	assert.deepEqual(await activateInTab({ focused: false }), [])
+})
+
+test('no notification for an announcement that was read when the video area opened', async() => {
+	globalThis.document = { hasFocus: () => true }
+	store.mutations.setAnnouncements(state, announce('six'))
+	assert.deepEqual(await activateInTab({ focused: false }), [])
+})
+
+test('no notification when the server does not ask for one', async() => {
+	assert.deepEqual(await activateInTab({ focused: false, notify: false }), [])
+	assert.deepEqual(visible(), ['six', 'five', 'four'])
 })
