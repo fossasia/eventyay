@@ -17,7 +17,7 @@ import pycountry
 from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
-from django.db import models, transaction
+from django.db import DatabaseError, models, transaction
 from django.db.models import (
     Case,
     Exists,
@@ -2098,11 +2098,12 @@ class OrderPayment(models.Model):
             ) or 0 < invoices <= cancellations
             if gen_invoice:
                 try:
-                    invoice = generate_invoice(
-                        self.order,
-                        trigger_pdf=not send_mail or not self.order.event.settings.invoice_email_attachment,
-                    )
-                except (OSError, ValueError, RuntimeError):
+                    with transaction.atomic():
+                        invoice = generate_invoice(
+                            self.order,
+                            trigger_pdf=not send_mail or not self.order.event.settings.invoice_email_attachment,
+                        )
+                except (OSError, ValueError, RuntimeError, DatabaseError):
                     logger.exception('Failed to generate invoice for order %s after payment confirm', self.order.code)
                     invoice = None
 
