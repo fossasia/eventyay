@@ -43,6 +43,14 @@ REMOVED_SPEAKER_NAME = _('Removed speaker')
 SPEAKER_NAME_NOT_PROVIDED = _('Speaker name not provided')
 
 
+def clean_speaker_name(name, email) -> str:
+    """``name`` without extra spaces, or an empty string when it is only the account's email."""
+    name = (name or '').strip()
+    if email and name.casefold() == email.casefold():
+        return ''
+    return name
+
+
 def safe_path_part(value, fallback='speaker'):
     """Keep only characters that are safe in a single path segment."""
     return re.sub(r'[^A-Za-z0-9_-]', '', value or '') or fallback
@@ -393,8 +401,10 @@ class SpeakerProfile(PretalxModel):
         if self.removed_at:
             return str(REMOVED_SPEAKER_NAME)
         name = (self.display_name or '').strip()
-        if not name and self.user_id:
-            name = (self.user.fullname or '').strip()
+        # Only load the account when it is needed, so lists do not run one query per speaker.
+        if self.user_id and (not name or '@' in name):
+            email = self.user.email
+            name = clean_speaker_name(name, email) or clean_speaker_name(self.user.fullname, email)
         return name or None
 
     @property

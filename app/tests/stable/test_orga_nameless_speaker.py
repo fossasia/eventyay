@@ -96,6 +96,76 @@ def test_name_with_only_spaces_counts_as_missing(event, speaker, submission, acc
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('account_name', 'event_name'),
+    [
+        (SPEAKER_EMAIL, ''),
+        ('', SPEAKER_EMAIL),
+        ('Nameless@Example.org', f' {SPEAKER_EMAIL} '),
+    ],
+)
+def test_email_saved_as_the_name_counts_as_missing(event, speaker, submission, account_name, event_name):
+    speaker.fullname = account_name
+    speaker.save(update_fields=['fullname'])
+    with scope(event=event):
+        SpeakerProfile.objects.filter(event=event, user=speaker).update(display_name=event_name)
+    client = client_in_team(event, is_reviewer=True, force_hide_speaker_emails=True)
+
+    page = get_page(client, submission.orga_urls.speakers)
+    card = page.select_one('.speaker-detail-card')
+
+    assert SPEAKER_EMAIL not in str(page).lower()
+    assert heading_speaker(page) == NO_NAME
+    assert card.select_one('.card-title').get_text(strip=True) == NO_NAME
+    assert INCOMPLETE_NOTE in card.get_text()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('tab', 'emails_hidden', 'email_fields'),
+    [
+        ('base', True, []),
+        ('base', False, []),
+        ('speakers', True, []),
+        ('speakers', False, [SPEAKER_EMAIL]),
+        ('reviews', True, []),
+        ('reviews', False, [SPEAKER_EMAIL]),
+    ],
+)
+def test_email_saved_as_the_name_only_shows_as_a_permitted_field(
+    event, speaker, submission, tab, emails_hidden, email_fields
+):
+    speaker.fullname = SPEAKER_EMAIL
+    speaker.save(update_fields=['fullname'])
+    with scope(event=event):
+        SpeakerProfile.objects.filter(event=event, user=speaker).update(display_name=SPEAKER_EMAIL)
+    client = client_in_team(event, is_reviewer=True, force_hide_speaker_emails=emails_hidden)
+
+    page = get_page(client, getattr(submission.orga_urls, tab))
+
+    assert heading_speaker(page) == NO_NAME
+    values = [value.get_text(strip=True) for value in page.select('.submission-detail-value')]
+    assert [value for value in values if value == SPEAKER_EMAIL] == email_fields
+    assert str(page).count(SPEAKER_EMAIL) == len(email_fields)
+
+
+@pytest.mark.django_db
+def test_speaker_added_with_the_email_as_the_name_shows_the_placeholder(event, submission):
+    invited_email = 'invited@example.org'
+    client = client_in_team(event, can_change_submissions=True, force_hide_speaker_emails=True)
+
+    response = client.post(submission.orga_urls.speakers, {'email': invited_email, 'name': invited_email})
+
+    assert response.status_code == 302
+    with scope(event=event):
+        assert submission.speakers.filter(email=invited_email, fullname=invited_email).exists()
+    page = get_page(client, submission.orga_urls.speakers)
+    assert invited_email not in str(page)
+    names = [link.get_text(strip=True) for link in page.select('.speaker-detail-card .card-title a')]
+    assert names == [NO_NAME, NO_NAME]
+
+
+@pytest.mark.django_db
 def test_reviews_tab_explains_a_missing_name(event, submission):
     client = client_in_team(event, is_reviewer=True, force_hide_speaker_emails=True)
 
@@ -128,6 +198,7 @@ def test_organiser_sees_the_email_as_a_labelled_field(event, submission):
         ('', 'Ana at A', 'Ana at A'),
         ('Ana Account', 'Ana at A', 'Ana at A'),
         ('Ana Account', '   ', 'Ana Account'),
+        ('Ana Account', SPEAKER_EMAIL, 'Ana Account'),
     ],
 )
 def test_speaker_with_a_name_is_shown_without_the_note(event, speaker, submission, account_name, event_name, shown):
@@ -143,6 +214,16 @@ def test_speaker_with_a_name_is_shown_without_the_note(event, speaker, submissio
     assert heading_speaker(page) == shown
     assert card.select_one('.card-title').get_text(strip=True) == shown
     assert INCOMPLETE_NOTE not in card.get_text()
+
+
+@pytest.mark.django_db
+def test_reading_an_event_name_does_not_load_the_account(event, speaker, django_assert_num_queries):
+    with scope(event=event):
+        SpeakerProfile.objects.create(event=event, user=speaker, display_name='Ana at A')
+        profile = SpeakerProfile.objects.get(event=event, user=speaker)
+
+    with django_assert_num_queries(0):
+        assert profile.public_name == 'Ana at A'
 
 
 @pytest.mark.django_db

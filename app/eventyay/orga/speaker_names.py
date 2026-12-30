@@ -13,7 +13,7 @@ from django.db.models import Case, CharField, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Cast, Coalesce, Concat, Lower, NullIf, Trim
 
 from eventyay.base.models import SpeakerProfile
-from eventyay.base.models.profile import REMOVED_SPEAKER_NAME, SPEAKER_NAME_NOT_PROVIDED
+from eventyay.base.models.profile import REMOVED_SPEAKER_NAME, SPEAKER_NAME_NOT_PROVIDED, clean_speaker_name
 from eventyay.base.models.submission import load_speaker_event_names
 
 
@@ -40,7 +40,7 @@ def prime_event_speaker_names(request, user_ids):
 def account_name(user, *, name_only=False) -> str:
     """The account's name, or with ``name_only`` a placeholder instead of the email."""
     if name_only:
-        return (user.fullname or '').strip() or str(SPEAKER_NAME_NOT_PROVIDED)
+        return clean_speaker_name(user.fullname, user.email) or str(SPEAKER_NAME_NOT_PROVIDED)
     return user.get_display_name()
 
 
@@ -59,8 +59,10 @@ def speaker_name_for_request(request, user, *, name_only=False) -> str:
     if cache is None or user.pk not in cache:
         prime_event_speaker_names(request, [user.pk])
         cache = request._event_speaker_names
-    name = cache.get(user.pk)
-    return str(name) if name else account_name(user, name_only=name_only)
+    name = str(cache.get(user.pk) or '')
+    if name_only:
+        name = clean_speaker_name(name, user.email)
+    return name or account_name(user, name_only=name_only)
 
 
 def event_speaker_sort_key(event, *, user_id_field='pk', account_prefix=''):
