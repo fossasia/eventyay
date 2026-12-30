@@ -1168,6 +1168,8 @@ class Event(
             smtp_host = self.settings.smtp_host
             connection_host = pick_smtp_connection_target(smtp_host, self.settings.smtp_port)
             if not connection_host:
+                if force_custom:
+                    raise ConnectionError('Event SMTP server is not public or not reachable')
                 return get_connection(fail_silently=False, timeout=timeout)
             return CustomSMTPBackend(
                 host=smtp_host,

@@ -4,6 +4,8 @@ import io
 import logging
 import os
 import secrets
+import smtplib
+import socket
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -158,6 +160,27 @@ class CustomSMTPBackend(EmailBackend):
         self.connection_host = connection_host
         super().__init__(*args, **kwargs)
 
+    def _connect_via_vetted_target(self, target: str) -> smtplib.SMTP:
+        local_hostname = DNS_NAME.get_fqdn()
+        sock = socket.create_connection((target, self.port), timeout=self.timeout)
+        if self.use_ssl:
+            sock = self.ssl_context.wrap_socket(sock, server_hostname=self.host)
+            client = smtplib.SMTP_SSL(local_hostname=local_hostname, timeout=self.timeout, context=self.ssl_context)
+            client.sock = sock
+            client.file = sock.makefile('rb')
+        else:
+            client = smtplib.SMTP(local_hostname=local_hostname, timeout=self.timeout)
+            client.sock = sock
+            client.file = sock.makefile('rb')
+        client.host = self.host
+        client.ehlo_or_helo_if_needed()
+        if not self.use_ssl and self.use_tls:
+            client.starttls(context=self.ssl_context)
+            client.ehlo_or_helo_if_needed()
+        if self.username and self.password:
+            client.login(self.username, self.password)
+        return client
+
     def open(self):
         if not self.connection_host or self.connection_host == self.host:
             return super().open()
@@ -169,19 +192,21 @@ class CustomSMTPBackend(EmailBackend):
             self._close_connection(self._partial_connection)
             self._partial_connection = None
 
-        connection_params = {'local_hostname': DNS_NAME.get_fqdn()}
-        if self.timeout is not None:
-            connection_params['timeout'] = self.timeout
-        if self.use_ssl:
-            connection_params['context'] = self.ssl_context
+        from eventyay.helpers.http import resolve_smtp_host
+
+        targets = resolve_smtp_host(self.host, self.port) or (self.connection_host,)
         try:
-            self._partial_connection = self.connection_class(
-                self.connection_host, self.port, **connection_params
-            )
-            if not self.use_ssl and self.use_tls:
-                self._partial_connection.starttls(context=self.ssl_context, server_hostname=self.host)
-            if self.username and self.password:
-                self._partial_connection.login(self.username, self.password)
+            last_error: OSError | None = None
+            for target in targets:
+                try:
+                    self._partial_connection = self._connect_via_vetted_target(target)
+                    break
+                except OSError as exc:
+                    last_error = exc
+            else:
+                if last_error is not None:
+                    raise last_error
+                raise OSError('No vetted SMTP targets available')
             self.connection = self._partial_connection
             self._partial_connection = None
             return True
