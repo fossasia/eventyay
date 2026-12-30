@@ -2,6 +2,7 @@ from pathlib import Path
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils.functional import cached_property
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
 from drf_spectacular.utils import extend_schema_field
@@ -31,8 +32,10 @@ from eventyay.person.photos import PHOTO_HELP, prepare_speaker_photo
 from eventyay.talk_rules.orga import is_reviewer_only_for_event
 from eventyay.talk_rules.submission import (
     are_featured_speakers_visible,
+    can_list_submissions,
     can_see_stored_featured_speaker_flags,
     get_request_team,
+    submissions_for_user,
 )
 
 
@@ -159,9 +162,35 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
         if obj.has_photo and obj.photo_license:
             return obj.photo_license
 
+    @cached_property
+    def extra_flex_field_config(self):
+        config = super().extra_flex_field_config
+        expanded, nested = config['expand']
+        # Wildcard expansion covered submissions while it was a regular flex-fields expansion.
+        if self._contains_wildcard_value(expanded) and 'submissions' not in expanded:
+            config['expand'] = ([*expanded, 'submissions'], nested)
+        return config
+
+    @cached_property
+    def team_token_submissions(self):
+        """Submissions a privileged team API token may expand, or None for every other caller."""
+        request = self.context.get('request')
+        team = get_request_team(request) if request else None
+        if not self.event or team is None or team.force_hide_speaker_names:
+            return None
+        if not can_list_submissions(request, self.event):
+            return None
+        return submissions_for_user(self.event, request.user, request.eventpermset, team).select_related('event')
+
     @extend_schema_field(list[str])
     def get_submissions(self, obj):
         submissions = self.context.get('submissions')
+        if (
+            submissions is not None
+            and 'submissions' in self.extra_flex_field_config['expand'][0]
+            and self.team_token_submissions is not None
+        ):
+            submissions = self.team_token_submissions
         if not submissions:
             return []
         submissions = submissions.filter(speakers__in=[obj.user])

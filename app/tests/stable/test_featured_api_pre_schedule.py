@@ -10,9 +10,14 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now
 from django_scopes import scope
-from rest_framework.test import APIRequestFactory
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory, force_authenticate
 
-from eventyay.api.serializers.legacy import LegacySubmitterSerializer
+from eventyay.api.serializers.legacy import (
+    LegacySubmissionReviewerSerializer,
+    LegacySubmitterOrgaSerializer,
+    LegacySubmitterSerializer,
+)
 from eventyay.api.versions import LEGACY
 from eventyay.base.models import (
     Event,
@@ -1418,3 +1423,134 @@ def test_private_talk_testmode_blocks_always_featured_api(client, organizer_clie
             f'{event.api_urls.speakers}{user1.code}/', headers=headers, follow=True
         )
         assert orga_spk_detail.status_code == 200
+
+
+def add_private_proposal(event, submission, speaker):
+    with scope(event=event):
+        proposal = Submission.objects.create(
+            event=event,
+            submission_type=submission.submission_type,
+            title='Private Proposal',
+            state=SubmissionStates.SUBMITTED,
+        )
+        proposal.speakers.add(speaker)
+    return proposal
+
+
+@pytest.mark.django_db
+def test_legacy_submitter_serializers_enforce_hidden_names(featured_setup):
+    """Hidden speaker names stay hidden even when a caller enables can_view_speakers."""
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    sub1 = featured_setup['sub1']
+    reviewer = User.objects.create_user(email='guard@example.com', password='pass', fullname='Guard Reviewer')
+    with scope(event=event):
+        team = event.organizer.teams.create(
+            name='Guarded Reviewers', all_events=True, is_reviewer=True, force_hide_speaker_names=True
+        )
+        team.members.add(reviewer)
+        event = Event.objects.get(pk=event.pk)
+        django_request = APIRequestFactory().get('/')
+        force_authenticate(django_request, user=reviewer)
+        request = Request(django_request)
+        context = {'request': request}
+
+        speaker = LegacySubmitterOrgaSerializer(user1, event=event, context=context).data
+        submission = LegacySubmissionReviewerSerializer(sub1, event=event, context=context, can_view_speakers=True).data
+
+    assert dict(speaker) == {'code': user1.code}
+    assert submission['speakers'] == []
+
+
+@pytest.mark.django_db
+def test_organizer_can_expand_speaker_submissions(organizer_client, featured_setup, team):
+    team.can_change_submissions = True
+    team.save()
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    sub1 = featured_setup['sub1']
+    proposal = add_private_proposal(event, sub1, user1)
+    detail_url = f'{event.api_urls.speakers}{user1.code}/?expand=submissions'
+
+    listed = organizer_client.get(f'{event.api_urls.speakers}?expand=submissions', follow=True)
+    assert listed.status_code == 200
+    speaker = next(item for item in listed.json()['results'] if item['code'] == user1.code)
+    assert 'email' in speaker
+    assert {sub['code']: sub['title'] for sub in speaker['submissions']} == {
+        sub1.code: sub1.title,
+        proposal.code: proposal.title,
+    }
+
+    detail = organizer_client.get(detail_url, follow=True)
+    assert detail.status_code == 200
+    assert {sub['code'] for sub in detail.json()['submissions']} == {sub1.code, proposal.code}
+
+    patched = organizer_client.patch(
+        detail_url, data=json.dumps({'biography': 'Updated.'}), content_type='application/json'
+    )
+    assert patched.status_code == 200
+    assert {sub['code'] for sub in patched.json()['submissions']} == {sub1.code, proposal.code}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('expand', ['submissions', '*', '~all'])
+def test_expanded_speaker_submissions_after_schedule_release(client, featured_setup, expand):
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    sub1 = featured_setup['sub1']
+    add_private_proposal(event, sub1, user1)
+    _release_featured_schedule(event, (sub1,))
+
+    response = client.get(f'{event.api_urls.speakers}{user1.code}/', {'expand': expand}, follow=True)
+    assert response.status_code == 200
+    assert [(sub['code'], sub['title']) for sub in response.json()['submissions']] == [(sub1.code, sub1.title)]
+
+
+@pytest.mark.django_db
+def test_nested_expansion_options_do_not_leak_between_requests(client, featured_setup):
+    event = featured_setup['event']
+    sub1 = featured_setup['sub1']
+    url = f'{event.api_urls.speakers}{featured_setup["user1"].code}/'
+
+    nested = client.get(url, {'expand': 'submissions.submission_type', 'omit': 'submissions.title'}, follow=True)
+    assert nested.status_code == 200
+    [submission] = nested.json()['submissions']
+    assert submission['submission_type']['id'] == sub1.submission_type_id
+    assert 'title' not in submission
+
+    plain = client.get(url, {'expand': 'submissions'}, follow=True)
+    assert plain.status_code == 200
+    [submission] = plain.json()['submissions']
+    assert submission['submission_type'] == sub1.submission_type_id
+    assert submission['title'] == sub1.title
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('team_fields', 'sees_private'),
+    [
+        ({'can_change_submissions': True}, True),
+        ({'can_change_submissions': True, 'force_hide_speaker_names': True}, False),
+        ({'can_change_submissions': False}, False),
+    ],
+)
+def test_team_token_expanded_speaker_submissions(client, featured_setup, team_fields, sees_private):
+    event = featured_setup['event']
+    user1 = featured_setup['user1']
+    sub1 = featured_setup['sub1']
+    proposal = add_private_proposal(event, sub1, user1)
+    _release_featured_schedule(event, (sub1,))
+    with scope(event=event):
+        team = event.organizer.teams.create(name='Expansion API', **team_fields)
+        team.limit_events.add(event)
+        token = TeamAPIToken.objects.create(team=team, name='Expansion API')
+    headers = {'Authorization': f'Token {token.token}'}
+    url = f'{event.api_urls.speakers}{user1.code}/'
+
+    plain = client.get(url, headers=headers, follow=True)
+    assert plain.json()['submissions'] == [sub1.code]
+
+    expanded = client.get(url, {'expand': 'submissions'}, headers=headers, follow=True)
+    assert expanded.status_code == 200
+    expected = {sub1.code, proposal.code} if sees_private else {sub1.code}
+    assert {sub['code'] for sub in expanded.json()['submissions']} == expected

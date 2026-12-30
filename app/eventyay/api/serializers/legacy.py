@@ -145,8 +145,13 @@ class LegacySubmitterOrgaSerializer(LegacySubmitterSerializer):
         data = super().to_representation(instance)
         request = self.context.get('request')
         event = self.event or getattr(instance, 'event', None)
-        _, hide_emails = reviewer_speaker_privacy(request, event)
-        if hide_emails:
+        hide_names, hide_emails = reviewer_speaker_privacy(request, event)
+        if hide_names:
+            data.pop('name', None)
+            data.pop('email', None)
+            data.pop('biography', None)
+            data.pop('avatar', None)
+        elif hide_emails:
             data.pop('email', None)
         return data
 
@@ -403,14 +408,15 @@ class LegacySubmissionSerializer(I18nAwareModelSerializer):
             and user.has_perm('base.orga_list_submission', event)
             and reviewer_speaker_privacy(request, event)[0]
         )
+        if hide_speaker_names_for_reviewer:
+            return []
         is_featured_visible = (
-            not hide_speaker_names_for_reviewer
-            and event
+            event
             and self.featured_sessions_public(user, event)
             and obj.is_featured
             and obj.state in SubmissionStates.accepted_states
         )
-        if (has_slots and not hide_speaker_names_for_reviewer) or self.can_view_speakers or is_featured_visible:
+        if has_slots or self.can_view_speakers or is_featured_visible:
             speakers = self.speaker_serializer_class(
                 obj.speakers.all(),
                 many=True,

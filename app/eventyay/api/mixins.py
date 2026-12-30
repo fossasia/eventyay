@@ -198,6 +198,8 @@ class PretalxSerializer(ModelSerializer):
     def get_extra_flex_field(self, extra_field, *args, **kwargs):
         if extra_field in self.extra_flex_field_config["expand"][0]:
             klass, settings = self.Meta.extra_expandable_fields[extra_field]
+            # Meta settings are shared by the whole process; keep this request's options out of them.
+            settings = dict(settings)
             serializer_class = self._get_serializer_class_from_lazy_string(klass)
             settings["context"] = self.context
             settings["parent"] = self
