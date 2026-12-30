@@ -8,7 +8,8 @@ import pytest
 from celery.exceptions import TimeoutError as CeleryTimeoutError
 from django.core.cache.backends.locmem import LocMemCache
 from django.db import connection, transaction
-from django.test import Client
+from django.contrib.sessions.backends.cache import SessionStore
+from django.test import Client, RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now
 from django_scopes import scope
@@ -20,6 +21,7 @@ from eventyay.base.payment import GiftCardPayment
 from eventyay.base.services.cart import set_cart_addons
 from eventyay.base.services.invoices import generate_invoice
 from eventyay.base.services.orders import perform_order
+from eventyay.helpers.security import CHECKOUT_TASK_OWNER_SESSION_KEY, checkout_task_owner
 from eventyay.presale.views import checkout
 from eventyay.presale.views.cart import generate_cart_id
 
@@ -133,13 +135,30 @@ def location(response):
 def test_confirmation_poll_survives_session_key_rotation(client, event, shop, ticket, tasks, user):
     poll_url = start_confirmation(client, shop, ticket)
     (task,) = tasks.values()
-    assert checkout.CHECKOUT_TASK_OWNER_SESSION_KEY in client.session
+    assert CHECKOUT_TASK_OWNER_SESSION_KEY in client.session
     client.force_login(user)
 
     task.finish()
     order = event.orders.get()
     order_path = f'{shop}order/{order.code}/{order.secret}/'
     assert location(client.get(poll_url, secure=True)) == order_path
+
+
+def test_checkout_task_owner_survives_overlapping_session_writes():
+    session = SessionStore()
+    session['marker'] = 'kept'
+    session.save()
+    overlapping = SessionStore(session.session_key)
+    overlapping['last_seen'] = 1
+
+    req = RequestFactory().get('/')
+    req.session = session
+    owner = checkout_task_owner(req)
+    overlapping.save()
+
+    req2 = RequestFactory().get('/')
+    req2.session = SessionStore(session.session_key)
+    assert checkout_task_owner(req2) == owner
 
 
 def test_genuine_confirmation_poll_reaches_order(client, event, shop, ticket, tasks):

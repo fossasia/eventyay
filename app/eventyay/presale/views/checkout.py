@@ -1,7 +1,6 @@
 import hashlib
 import json
 import logging
-import secrets
 from functools import partial
 from urllib.parse import quote
 
@@ -16,6 +15,7 @@ from django.utils.translation import gettext_lazy as _
 from django.views.generic import View
 
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.helpers.security import CHECKOUT_TASK_OWNER_SESSION_KEY, checkout_task_owner
 from eventyay.base.services.cart import CartError
 from eventyay.base.signals import validate_cart
 from eventyay.base.views.tasks import AsyncAction
@@ -33,18 +33,6 @@ logger = logging.getLogger(__name__)
 
 # Matches Celery's default result expiry.
 CHECKOUT_TASK_TIMEOUT = 24 * 60 * 60
-CHECKOUT_TASK_OWNER_SESSION_KEY = '_checkout_task_owner'
-
-
-def checkout_task_owner(request: HttpRequest) -> str:
-    owner = request.session.get(CHECKOUT_TASK_OWNER_SESSION_KEY)
-    if not owner:
-        if not request.session.session_key:
-            request.session.create()
-        owner = secrets.token_hex(16)
-        request.session[CHECKOUT_TASK_OWNER_SESSION_KEY] = owner
-        request.session.modified = True
-    return owner
 
 
 def checkout_task_cache_key(request: HttpRequest, cart_namespace: str, step: str, task_id: str) -> str:
