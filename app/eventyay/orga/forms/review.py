@@ -144,6 +144,17 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         """Return what this form shows, for the page to post back with the form."""
         return {name: self._shown_value(name, self[name].initial) for name in self.fields}
 
+    def full_clean(self):
+        super().full_clean()
+        if self.shown_values is None or not self.is_bound:
+            return
+        # A field the reviewer did not change on the page is not saved, so its posted
+        # value does not have to be valid, e.g. a score option deleted since the page
+        # was loaded.
+        for name in list(self._errors):
+            if name in self.fields and name not in self.changed_data:
+                del self._errors[name]
+
     @cached_property
     def changed_data(self):
         if self.shown_values is None:

@@ -311,6 +311,69 @@ def test_bulk_page_shown_after_an_error_lists_only_the_proposals_it_had(authenti
     assert not [name for name in page_form_data(response) if name.startswith('LATE-')]
 
 
+def test_bulk_save_ignores_an_untouched_score_option_that_was_deleted(authenticated_client, review_setup, user):
+    event, overall, _, (first, second) = review_setup
+    with scope(event=event):
+        low, high = low_and_high(overall)
+        review = Review.objects.create(submission=first, user=user, text='First thoughts')
+        review.scores.add(low)
+        review.save()
+    url = bulk_url(event)
+    data = page_form_data(authenticated_client.get(url))
+    with scope(event=event):
+        # The option the page shows for FIRST is deleted, and FIRST gets a new score in another tab.
+        low.delete()
+        review.scores.set([high])
+        review.save()
+
+    # The bulk page only reviews SECOND; it still posts the deleted option for FIRST.
+    data[f'SECOND-score_{overall.id}'] = str(high.id)
+    response = authenticated_client.post(url, data)
+
+    assert response.status_code == 302
+    with scope(event=event):
+        assert list(review.scores.all()) == [high]
+        assert list(Review.objects.get(submission=second, user=user).scores.all()) == [high]
+
+
+def test_bulk_retry_after_an_error_keeps_a_score_saved_elsewhere(authenticated_client, review_setup, user):
+    event, overall, _, (first, second) = review_setup
+    with scope(event=event):
+        deleted, valid, replacement = list(overall.scores.order_by('value'))[:3]
+        review = Review.objects.create(submission=first, user=user, text='First thoughts')
+        review.scores.add(deleted)
+        review.save()
+    url = bulk_url(event)
+    data = page_form_data(authenticated_client.get(url))
+    with scope(event=event):
+        # The option the page shows for FIRST is deleted, and FIRST gets a replacement in another tab.
+        deleted_id = deleted.id
+        deleted.delete()
+        review.scores.set([replacement])
+        review.save()
+
+    # The reviewer picks the deleted option for SECOND, so the save fails.
+    data[f'SECOND-score_{overall.id}'] = str(deleted_id)
+    response = authenticated_client.post(url, data)
+
+    assert response.status_code == 200
+    retry = page_form_data(response)
+    # The page shown again has FIRST's stored score, and nothing was saved yet.
+    assert retry[f'FIRST-score_{overall.id}'] == str(replacement.id)
+    with scope(event=event):
+        assert list(review.scores.all()) == [replacement]
+        assert not Review.objects.filter(submission=second, user=user).exists()
+
+    # The reviewer picks a valid option for SECOND and saves again.
+    retry[f'SECOND-score_{overall.id}'] = str(valid.id)
+    response = authenticated_client.post(url, retry)
+
+    assert response.status_code == 302
+    with scope(event=event):
+        assert list(review.scores.all()) == [replacement]
+        assert list(Review.objects.get(submission=second, user=user).scores.all()) == [valid]
+
+
 @pytest.mark.parametrize('shown_values', [None, 'not json', '{"FIRST": "not a dict"}'])
 def test_bulk_save_without_usable_shown_values_saves_nothing(authenticated_client, review_setup, user, shown_values):
     event, overall, _, (first, second) = review_setup
