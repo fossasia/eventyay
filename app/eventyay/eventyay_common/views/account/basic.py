@@ -219,6 +219,7 @@ class DesktopNotificationSettingsView(LoginRequiredMixin, AccountMenuMixIn, Temp
         saved = self.request.user.desktop_notification_settings()
         settings_values = saved or {'notify': True, 'playSounds': False}
         ctx['desktop_notifications_saved'] = saved is not None
+        ctx['desktop_notification_scope'] = self.request.user.desktop_notification_scope()
         ctx['desktop_notifications_enabled'] = settings_values['notify']
         ctx['desktop_notification_sounds'] = settings_values['playSounds']
         return ctx

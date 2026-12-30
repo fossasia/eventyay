@@ -22,7 +22,7 @@
 {% block content %}
   <h1>{{ _('Notifications') }}</h1>
   <noscript><p class='alert alert-warning'>{{ _('Please enable JavaScript to manage browser notification permission.') }}</p></noscript>
-  <form id='desktop-notifications-form' method='post' data-saved='{% if desktop_notifications_saved %}true{% else %}false{% endif %}'>
+  <form id='desktop-notifications-form' method='post' data-saved='{% if desktop_notifications_saved %}true{% else %}false{% endif %}' data-scope='{{ desktop_notification_scope }}'>
     {% csrf_token %}
     <fieldset>
       <legend>{{ _('Desktop notifications') }}</legend>

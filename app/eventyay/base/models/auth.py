@@ -640,6 +640,11 @@ class User(
             'playSounds': False if sounds is None else bool(sounds),
         }
 
+    def desktop_notification_scope(self) -> str:
+        """Opaque, stable account identifier that keeps browser caches of these settings apart."""
+        key_salt = 'eventyay.base.models.User.desktop_notification_scope'
+        return salted_hmac(key_salt, str(self.pk), algorithm='sha256').hexdigest()[:20]
+
     def get_full_name(self) -> str:
         """
         Returns the first of the following user properties that is found to exist:
@@ -1485,6 +1490,9 @@ the eventyay team"""
             )
             if desktop_settings is not None:
                 d["desktop_notification_settings"] = desktop_settings
+            account = platform_user if self.event_id else self
+            if account is not None:
+                d["desktop_notification_scope"] = account.desktop_notification_scope()
         return d
 
     @property

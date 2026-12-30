@@ -1,4 +1,6 @@
+import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -6,13 +8,14 @@ import pytest
 from bs4 import BeautifulSoup
 from django.contrib.auth.models import AnonymousUser
 from django.urls import resolve, reverse
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 
 from eventyay.base.models.auth import User
 from eventyay.base.services.user import schedule_account_desktop_notification_refresh
 from eventyay.eventyay_common.navigation import get_account_navigation
 from eventyay.eventyay_common.utils import encode_email
 from eventyay.features.live.channels import GROUP_USER
+from eventyay.multidomain.views import VideoSPAView
 
 REPO_APP = Path(__file__).resolve().parents[2] / 'eventyay'
 
@@ -157,7 +160,43 @@ def test_desktop_notification_save_notifies_connected_video_personas(
         'notify': False,
         'playSounds': True,
     }
+    assert persona_messages[0]['data']['desktop_notification_scope'] == user.desktop_notification_scope()
     assert 'desktop_notification_settings' not in persona.serialize_public()
+    assert 'desktop_notification_scope' not in persona.serialize_public()
+
+
+def video_config(rf, event, user):
+    request = rf.get(f'/{event.organizer.slug}/{event.slug}/video/')
+    request.user = user
+    request.session = SimpleNamespace(session_key=None)
+    with scope(event=event):
+        response = VideoSPAView.as_view()(request, organizer=event.organizer.slug, event=event.slug)
+    assert response.status_code == 200
+    payload = response.content.decode('utf-8').split('<script>window.eventyay=', 1)[1].split('</script>', 1)[0]
+    return json.loads(payload)
+
+
+@pytest.mark.django_db
+def test_desktop_notification_scope_is_shared_per_account(rf, authenticated_client, user, staff_user, event):
+    account_scope = user.desktop_notification_scope()
+    assert account_scope == User.objects.get(pk=user.pk).desktop_notification_scope()
+    assert account_scope != staff_user.desktop_notification_scope()
+
+    response = authenticated_client.get(reverse('eventyay_common:account.notifications'))
+    doc = BeautifulSoup(response.content, 'lxml')
+    assert doc.select_one('#desktop-notifications-form')['data-scope'] == account_scope
+
+    assert video_config(rf, event, user)['notificationScope'] == account_scope
+    assert video_config(rf, event, staff_user)['notificationScope'] == staff_user.desktop_notification_scope()
+    assert video_config(rf, event, AnonymousUser())['notificationScope'] == ''
+
+    with scope(event=event):
+        linked = User.objects.create(event=event, token_id=encode_email(user.email))
+        unlinked = User.objects.create(event=event, client_id='anonymous-client')
+        personal = linked.serialize_public(include_personal_data=True)
+        assert personal['desktop_notification_scope'] == account_scope
+        assert 'desktop_notification_settings' not in personal
+        assert 'desktop_notification_scope' not in unlinked.serialize_public(include_personal_data=True)
 
 
 @pytest.mark.django_db
@@ -283,6 +322,7 @@ def test_desktop_notifications_stay_wired_where_video_sends_them():
     assert 'Open notification settings' in preferences
     assert 'btn-enable-desktop-notifications' in preferences
     assert "dispatch('notifications/applyAccountSettings'" in store
+    assert store.count("dispatch('notifications/setAccountScope'") == 2
     assert 'accountSettingsOverrideCache' in notifications
     assert 'event.preventDefault()' not in account_js
     assert "form.addEventListener('submit', () => {" in account_js

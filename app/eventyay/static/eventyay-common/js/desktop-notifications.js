@@ -5,11 +5,12 @@ const permissionButton = document.getElementById('notifications-permission');
 const saved = document.getElementById('notifications-saved');
 const errorMessage = document.getElementById('notifications-error');
 const supported = typeof Notification !== 'undefined' && window.isSecureContext;
-const STORAGE_KEY = 'notificationSettings';
+const BROWSER_STORAGE_KEY = 'notificationSettings';
+const STORAGE_KEY = form.dataset.scope ? `${BROWSER_STORAGE_KEY}:${form.dataset.scope}` : BROWSER_STORAGE_KEY;
 
-function readStoredSettings() {
+function readStoredSettings(key = STORAGE_KEY) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
@@ -47,7 +48,8 @@ function updatePermission() {
 }
 
 if (form.dataset.saved !== 'true') {
-  const stored = readStoredSettings();
+  // Keep the choice made in this browser before settings were stored per account.
+  const stored = readStoredSettings() || readStoredSettings(BROWSER_STORAGE_KEY);
   if (stored) showSettings(stored);
 } else {
   try {

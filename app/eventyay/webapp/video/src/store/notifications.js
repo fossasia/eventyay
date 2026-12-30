@@ -16,9 +16,16 @@ const normalizeSettings = function(settings) {
 	}
 }
 
-const readStoredSettings = function() {
+const BROWSER_STORAGE_KEY = 'notificationSettings'
+let accountScope = (typeof window !== 'undefined' && window.eventyay?.notificationScope) || ''
+
+const storageKey = function() {
+	return accountScope ? `${BROWSER_STORAGE_KEY}:${accountScope}` : BROWSER_STORAGE_KEY
+}
+
+const readStoredSettings = function(key = storageKey()) {
 	try {
-		const raw = localStorage.getItem('notificationSettings')
+		const raw = localStorage.getItem(key)
 		if (!raw) return null
 		return normalizeSettings(JSON.parse(raw))
 	} catch (error) {
@@ -29,7 +36,7 @@ const readStoredSettings = function() {
 
 const writeStoredSettings = function(settings) {
 	try {
-		localStorage.setItem('notificationSettings', JSON.stringify(settings))
+		localStorage.setItem(storageKey(), JSON.stringify(settings))
 		return true
 	} catch (error) {
 		console.error('Could not save desktop notification settings.', error)
@@ -47,8 +54,13 @@ const accountSettings = function() {
 	)
 }
 
+// The shared browser key is only a fallback for accounts without saved settings.
+const readFallbackSettings = function() {
+	return readStoredSettings() || (accountScope ? readStoredSettings(BROWSER_STORAGE_KEY) : null)
+}
+
 const loadSettings = function() {
-	return accountSettings() || readStoredSettings()
+	return accountSettings() || readFallbackSettings()
 }
 
 const isPermissionPromptDismissed = function() {
@@ -176,6 +188,16 @@ export default {
 			}
 			dispatch('pollExternals')
 		},
+		// A ticket link can join as a different account than the one signed in on the site.
+		setAccountScope({state}, scope) {
+			if (!scope || scope === accountScope) return
+			accountScope = scope
+			accountSettingsOverrideCache = false
+			if (typeof window !== 'undefined' && window.eventyay) {
+				window.eventyay.notificationSettings = null
+			}
+			state.settings = loadSettings() || DEFAULT_SETTINGS()
+		},
 		applyAccountSettings({state}, settings) {
 			const normalized = normalizeSettings(settings)
 			if (!normalized) return
@@ -191,8 +213,8 @@ export default {
 			try {
 				state.permission = notificationsSupported && Notification.permission
 				state.permissionPromptDismissed = isPermissionPromptDismissed()
-				const settings = readStoredSettings()
 				const fromAccount = accountSettings()
+				const settings = fromAccount ? readStoredSettings() : readFallbackSettings()
 				if (accountSettingsOverrideCache && fromAccount) {
 					if (storedSettingsMatch(settings, fromAccount)) {
 						accountSettingsOverrideCache = false
