@@ -1,4 +1,5 @@
 import base64
+import binascii
 import hmac
 
 from django.conf import settings
@@ -25,11 +26,15 @@ def serve_metrics(request):
     if 'Authorization' not in request.headers:
         return unauthed_response()
 
-    method, credentials = request.headers['Authorization'].split(' ', 1)
-    if method.lower() != 'basic':
-        return unauthed_response()
+    try:
+        method, credentials = request.headers['Authorization'].split(' ', 1)
+        if method.lower() != 'basic':
+            return unauthed_response()
 
-    user, passphrase = base64.b64decode(credentials.strip()).decode().split(':', 1)
+        decoded_credentials = base64.b64decode(credentials.strip(), validate=True).decode()
+        user, passphrase = decoded_credentials.split(':', 1)
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return unauthed_response()
 
     if not hmac.compare_digest(user, settings.METRICS_USER):
         return unauthed_response()
@@ -42,7 +47,7 @@ def serve_metrics(request):
     output = []
     for metric, sub in m.items():
         for label, value in sub.items():
-            output.append('{}{} {}'.format(metric, label, str(value)))
+            output.append(f'{metric}{label} {value}')
 
     content = '\n'.join(output) + '\n'
 
