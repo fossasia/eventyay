@@ -1860,9 +1860,9 @@ def unblock_user(event, blocking_user: User, blocked_user_id) -> bool:
     return True
 
 
-def _chat_contacts_q(user):
+def _chat_contacts_q(user, event=None):
     """Match people visible in chats the requester can still read."""
-    event = user.event
+    event = event or user.event
     with scope(event=event):
         readable_room_ids = []
         legacy_member_room_ids = []
@@ -1935,6 +1935,7 @@ def list_users(
     include_admin_info=False,
     include_private=False,
     requesting_user=None,
+    event=None,
 ) -> object:
     qs = (
         User.objects.filter(
@@ -1948,7 +1949,7 @@ def list_users(
     if not include_private:
         visible = Q(show_publicly=True)
         if requesting_user:
-            visible |= _chat_contacts_q(requesting_user)
+            visible |= _chat_contacts_q(requesting_user, event=event)
         qs = qs.filter(visible)
     if not include_banned:
         qs = qs.exclude(moderation_state=User.ModerationState.BANNED)

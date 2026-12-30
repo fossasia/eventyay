@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from channels.db import database_sync_to_async
 from django.apps import apps
 from django.db import connection, connections, transaction
 from django_scopes import scope
@@ -232,3 +233,62 @@ async def test_short_user_search_returns_minimum_without_running_query():
         await module.user_list({'search_term': 'a', 'page': 1})
     fetch.assert_not_called()
     consumer.send_success.assert_awaited_once_with({'results': [], 'isLastPage': True, 'minimumSearchChars': 3})
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+async def test_disabling_dm_with_refreshed_consumer_event_hides_dm_contact_for_same_user(event, monkeypatch, mocker):
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
+
+    def setup_data():
+        with scope(event=event):
+            event.config = {'live_features': {'direct_messaging': True}}
+            event.save(update_fields=['config'])
+            requester = make_user(event, 'Requester')
+            dm_only = make_user(event, 'DM only')
+            room_contact = make_user(event, 'Room contact')
+            direct = Channel.objects.create(event=event)
+            for participant in (requester, dm_only):
+                member(direct, participant)
+            chat = make_room_channel(event, 'Readable')
+            message(chat, room_contact, 1)
+
+            same_user = User.objects.get(pk=requester.pk)
+            assert same_user.event.config['live_features']['direct_messaging'] is True
+            return same_user, Event.objects.get(pk=event.pk), dm_only, room_contact
+
+    def disable_dm():
+        Event.objects.filter(pk=event.pk).update(config={'live_features': {'direct_messaging': False}})
+        return Event.objects.get(pk=event.pk)
+
+    monkeypatch.setattr(
+        Event,
+        'has_permission',
+        lambda self, *, user, permission, room=None: permission == Permission.ROOM_CHAT_READ,
+    )
+    monkeypatch.setattr(Event, 'has_permission_async', AsyncMock(return_value=False))
+    monkeypatch.setattr(Event, 'has_organizer_role_async', AsyncMock(return_value=False))
+
+    try:
+        same_user, initial_event, dm_only, room_contact = await database_sync_to_async(setup_data)()
+        consumer = SimpleNamespace(
+            user=same_user,
+            event=initial_event,
+            send_success=AsyncMock(),
+        )
+        module = AuthModule(consumer)
+
+        await module.user_list({'search_term': '', 'page': 1})
+        first_ids = {u['id'] for u in consumer.send_success.call_args.args[0]['results']}
+        assert first_ids == {str(dm_only.pk), str(room_contact.pk)}
+
+        consumer.event = await database_sync_to_async(disable_dm)()
+        assert consumer.user.event.config['live_features']['direct_messaging'] is True
+
+        consumer.send_success.reset_mock()
+        await module.user_list({'search_term': '', 'page': 1})
+        second_ids = {u['id'] for u in consumer.send_success.call_args.args[0]['results']}
+        assert second_ids == {str(room_contact.pk)}
+    finally:
+        await database_sync_to_async(connections.close_all)()
+

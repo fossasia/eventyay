@@ -711,6 +711,7 @@ class AuthModule(BaseModule):
                     user=self.consumer.user,
                 ),
                 requesting_user=self.consumer.user,
+                event=self.consumer.event,
             )
         await self.consumer.send_success(result)
 
