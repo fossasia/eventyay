@@ -44,7 +44,9 @@ def get_questions(room, add_by_user=None, for_user=None, **kwargs):
     ]
 
 
-ALLOWED_QUESTION_UPDATE_FIELDS = frozenset({"content", "state", "is_pinned"})
+ALLOWED_QUESTION_UPDATE_FIELDS = frozenset(
+    {"content", "state", "answered", "is_pinned"}
+)
 
 
 @database_sync_to_async
