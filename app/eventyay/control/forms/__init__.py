@@ -10,6 +10,8 @@ from django.core.files.uploadedfile import UploadedFile
 from django.forms.formsets import ORDERING_FIELD_NAME
 from django.forms.utils import from_current_timezone
 from django.urls import reverse
+from django.utils.html import format_html
+from django.utils.safestring import SafeData
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 
@@ -206,6 +208,15 @@ class CachedFileInput(forms.ClearableFileInput):
         return ctx
 
 
+def append_help_text(help_text, addition):
+    """Append a sentence to help text, keeping already safe HTML marked as safe."""
+    if not help_text:
+        return addition
+    if isinstance(help_text, SafeData):
+        return format_html('{} {}', help_text, addition)
+    return f'{help_text} {addition}'.strip()
+
+
 class SizeFileField(forms.FileField):
     def __init__(self, *args, **kwargs):
         self.max_size = kwargs.pop('max_size', None)
@@ -219,7 +230,7 @@ class SizeFileField(forms.FileField):
             self.widget.attrs['data-sizewarning'] = size_warning
 
             if size_warning not in (self.help_text or ''):
-                self.help_text = f'{self.help_text} {size_warning}'.strip() if self.help_text else size_warning
+                self.help_text = append_help_text(self.help_text, size_warning)
 
     @staticmethod
     def _sizeof_fmt(num, suffix='B'):
@@ -255,7 +266,7 @@ class ExtFileField(SizeFileField):
             extension_help = _('Supported formats: {formats}').format(formats=supported_formats)
 
             if extension_help not in (self.help_text or ''):
-                self.help_text = f'{self.help_text} {extension_help}'.strip() if self.help_text else extension_help
+                self.help_text = append_help_text(self.help_text, extension_help)
 
     def clean(self, *args, **kwargs):
         data = super().clean(*args, **kwargs)
