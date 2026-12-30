@@ -130,6 +130,18 @@ def location(response):
     return urlsplit(response.url).path
 
 
+def test_confirmation_poll_survives_session_key_rotation(client, event, shop, ticket, tasks, user):
+    poll_url = start_confirmation(client, shop, ticket)
+    (task,) = tasks.values()
+    assert checkout.CHECKOUT_TASK_OWNER_SESSION_KEY in client.session
+    client.force_login(user)
+
+    task.finish()
+    order = event.orders.get()
+    order_path = f'{shop}order/{order.code}/{order.secret}/'
+    assert location(client.get(poll_url, secure=True)) == order_path
+
+
 def test_genuine_confirmation_poll_reaches_order(client, event, shop, ticket, tasks):
     poll_url = start_confirmation(client, shop, ticket)
     (task,) = tasks.values()

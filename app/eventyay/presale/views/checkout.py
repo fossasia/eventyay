@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import secrets
 from functools import partial
 from urllib.parse import quote
 
@@ -32,10 +33,22 @@ logger = logging.getLogger(__name__)
 
 # Matches Celery's default result expiry.
 CHECKOUT_TASK_TIMEOUT = 24 * 60 * 60
+CHECKOUT_TASK_OWNER_SESSION_KEY = '_checkout_task_owner'
+
+
+def checkout_task_owner(request: HttpRequest) -> str:
+    owner = request.session.get(CHECKOUT_TASK_OWNER_SESSION_KEY)
+    if not owner:
+        if not request.session.session_key:
+            request.session.create()
+        owner = secrets.token_hex(16)
+        request.session[CHECKOUT_TASK_OWNER_SESSION_KEY] = owner
+        request.session.modified = True
+    return owner
 
 
 def checkout_task_cache_key(request: HttpRequest, cart_namespace: str, step: str, task_id: str) -> str:
-    owner = json.dumps([request.session.session_key, request.event.pk, cart_namespace, step, task_id])
+    owner = json.dumps([checkout_task_owner(request), request.event.pk, cart_namespace, step, task_id])
     return f'checkout_task:{hashlib.sha256(owner.encode()).hexdigest()}'
 
 
@@ -44,9 +57,7 @@ def remember_checkout_task(request: HttpRequest, cart_namespace: str, step: str,
     # and the cart session is replaced as soon as the order succeeds.
     if not settings.HAS_CELERY:
         return
-    if not request.session.session_key:
-        request.session.create()
-        request.session.modified = True
+    checkout_task_owner(request)
     cache.set(checkout_task_cache_key(request, cart_namespace, step, task_id), True, CHECKOUT_TASK_TIMEOUT)
 
 
@@ -57,7 +68,6 @@ def is_checkout_task(request: HttpRequest, cart_namespace: str, step: str | None
         and settings.HAS_CELERY
         and bool(step)
         and 0 < len(task_id) <= 64
-        and bool(request.session.session_key)
         and cache.get(checkout_task_cache_key(request, cart_namespace, step, task_id)) is True
     )
 

@@ -59,6 +59,7 @@ from eventyay.base.services.pricing import get_price
 from eventyay.base.settings import COUNTRIES_WITH_STATE_IN_ADDRESS
 from eventyay.base.signals import register_ticket_outputs
 from eventyay.consts import SizeKey
+from eventyay.helpers.database import OF_SELF
 from eventyay.multidomain.urlreverse import build_absolute_uri
 from eventyay.plugins.badges.utils import (
     get_badge_bundle_option_choices,
@@ -1350,7 +1351,9 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
             if voucher_pks:
                 event = self.context['event']
                 with scope(event=event, organizer=event.organizer):
-                    locked_vouchers = Voucher.objects.select_for_update().order_by('pk').in_bulk(voucher_pks)
+                    locked_vouchers = (
+                        Voucher.objects.select_for_update(of=OF_SELF).order_by('pk').in_bulk(voucher_pks)
+                    )
 
             for i, pos_data in enumerate(positions_data):
                 if pos_data.get('voucher'):
