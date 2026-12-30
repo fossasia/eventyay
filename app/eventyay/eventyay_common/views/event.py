@@ -35,7 +35,7 @@ from rest_framework import views
 from django.views import View
 from django.apps import apps
 
-from eventyay.helpers.http import redirect_to_local_url
+from eventyay.helpers.http import redirect_to_local_url, resolve_smtp_host
 from eventyay.timezones import localize_datetime
 
 from eventyay.base.i18n import language
@@ -91,7 +91,7 @@ from eventyay.eventyay_common.utils import (
     EventCreatedFor,
     check_create_permission,
 )
-from eventyay.orga.forms.email import CentralMailSettingsForm
+from eventyay.orga.forms.email import SMTP_HOST_NOT_PUBLIC, CentralMailSettingsForm
 from eventyay.orga.forms.event import EventFooterLinkFormset, EventHeaderLinkFormset
 from eventyay.helpers.plugin_enable import is_video_enabled
 from eventyay.multidomain.urlreverse import build_absolute_uri
@@ -860,8 +860,8 @@ class EventUpdate(
 
         test_email = self.email_form.cleaned_data.get('test_email')
         to_addrs = [a.strip() for a in test_email.split(',') if a.strip()] if test_email else None
-        backend = event.get_mail_backend(force_custom=True, timeout=10)
         try:
+            backend = event.get_mail_backend(force_custom=True, timeout=10)
             backend.test(event.settings.mail_from, to_addrs=to_addrs)
         except UnicodeEncodeError:
             logger.warning('Central email test failed — non-ASCII characters (event=%s)', event.slug)
@@ -890,6 +890,11 @@ class EventUpdate(
         except (smtplib.SMTPException, OSError):
             log_event('mail', 'mail.send', OUTCOME_FAILURE, error_code='test_failed', event_id=event.pk, backend='smtp')
             logger.exception('Central SMTP test failed for event %s', event.pk)
+            if vendor not in ('sendgrid', 'gmail_api') and not resolve_smtp_host(
+                event.settings.smtp_host, event.settings.smtp_port
+            ):
+                messages.error(self.request, SMTP_HOST_NOT_PUBLIC)
+                return
             messages.warning(
                 self.request,
                 _('Test email could not be delivered. Check the SMTP host, port, and credentials and try again.'),

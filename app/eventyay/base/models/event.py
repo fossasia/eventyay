@@ -1154,7 +1154,11 @@ class Event(
                     return backend
             if self.settings.email_vendor == 'sendgrid':
                 return SendGridEmail(api_key=self.settings.send_grid_api_key)
-            if not force_custom and not smtp_reachable(self.settings.smtp_host, self.settings.smtp_port, timeout=timeout):
+            if force_custom:
+                # Test exactly what delivery would use, and never connect to a non-public host.
+                if not smtp_reachable(self.settings.smtp_host, self.settings.smtp_port, timeout=timeout, refresh=True):
+                    raise ConnectionError('Event SMTP server is not public or not reachable')
+            elif not smtp_reachable(self.settings.smtp_host, self.settings.smtp_port, timeout=timeout):
                 logger.warning(
                     'Event SMTP %s:%s is not reachable, falling back to system email backend',
                     self.settings.smtp_host,
@@ -1178,7 +1182,7 @@ class Event(
                     return backend
             if gs.settings.email_vendor == 'sendgrid':
                 return SendGridEmail(api_key=gs.settings.send_grid_api_key)
-            if not smtp_reachable(gs.settings.smtp_host, gs.settings.smtp_port, timeout=timeout):
+            if not smtp_reachable(gs.settings.smtp_host, gs.settings.smtp_port, timeout=timeout, allow_private=True):
                 logger.warning(
                     'Global SMTP %s:%s is not reachable, falling back to system email backend',
                     gs.settings.smtp_host,

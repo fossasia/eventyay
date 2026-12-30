@@ -1,10 +1,7 @@
-import ipaddress
 import mimetypes
-import socket
+import os
 import uuid
 from collections.abc import Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import NamedTuple
 from urllib.parse import urljoin, urlparse, urlunparse
 
@@ -12,6 +9,7 @@ import requests
 from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
 from requests.cookies import extract_cookies_to_jar
+from requests.utils import get_environ_proxies, select_proxy
 from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from django.conf import settings
@@ -21,6 +19,7 @@ from django.utils.timezone import now
 from eventyay.base.models.storage_model import StoredFile
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.consts import SizeKey
+from eventyay.helpers.http import DNS_TIMEOUT, resolve_public_host
 
 
 def get_extension_from_response(response):
@@ -72,28 +71,9 @@ def store_image(response, event):  # TODO deduplicate
 
 
 MAX_PREVIEW_REDIRECTS = 3
-PREVIEW_DNS_TIMEOUT = 5  # seconds
+MAX_OUTBOUND_REDIRECTS = 5
+PREVIEW_DNS_TIMEOUT = DNS_TIMEOUT
 PREVIEW_HTTP_TIMEOUT = 10  # seconds
-# Well-known NAT64 prefix (RFC 6052). Python treats it as global, but on networks with
-# NAT64 it reaches the embedded IPv4 address, which can be private.
-NAT64_NETWORK = ipaddress.ip_network('64:ff9b::/96')
-
-# getaddrinfo() has no timeout of its own, so it runs in a small pool to bound how long
-# a slow resolver can block the worker.
-dns_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix='preview-dns')
-
-
-def is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(address, ipaddress.IPv6Address):
-        if address.ipv4_mapped:
-            address = address.ipv4_mapped
-        elif address in NAT64_NETWORK:
-            address = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
-        elif address.sixtofour is not None:  # 2002::/16, reported as global before Python 3.12.4
-            return False
-        elif address.is_site_local:  # Deprecated fec0::/10, still reported as global by Python
-            return False
-    return address.is_global and not address.is_multicast
 
 
 def resolve_public_addresses(url: str) -> tuple[str, ...]:
@@ -110,30 +90,11 @@ def resolve_public_addresses(url: str) -> tuple[str, ...]:
         return ()
     if parsed.scheme not in ('http', 'https') or not parsed.hostname:
         return ()
-    future = dns_executor.submit(
-        socket.getaddrinfo,
+    return resolve_public_host(
         parsed.hostname,
         port or (443 if parsed.scheme == 'https' else 80),
-        type=socket.SOCK_STREAM,
+        timeout=PREVIEW_DNS_TIMEOUT,
     )
-    try:
-        infos = future.result(timeout=PREVIEW_DNS_TIMEOUT)
-    except FuturesTimeoutError:
-        future.cancel()
-        return ()
-    except (socket.gaierror, UnicodeError):
-        return ()
-    addresses = []
-    for info in infos:
-        try:
-            address = ipaddress.ip_address(info[4][0])
-        except ValueError:
-            return ()
-        if not is_public_address(address):
-            return ()
-        if str(address) not in addresses:
-            addresses.append(str(address))
-    return tuple(addresses)
 
 
 class PinnedAddressAdapter(HTTPAdapter):
@@ -146,6 +107,14 @@ class PinnedAddressAdapter(HTTPAdapter):
     def __init__(self, address: str):
         self.address = address
         super().__init__(max_retries=0)
+
+    def proxy_manager_for(self, proxy, **proxy_kwargs):
+        # Keep the TLS hostname checks when the validated address is reached through a proxy.
+        manager = super().proxy_manager_for(proxy, **proxy_kwargs)
+        for key in ('server_hostname', 'assert_hostname'):
+            if key in self.poolmanager.connection_pool_kw:
+                manager.connection_pool_kw[key] = self.poolmanager.connection_pool_kw[key]
+        return manager
 
     def send(self, request, **kwargs):
         parsed = urlparse(request.url)
@@ -188,7 +157,9 @@ def send_pinned(
     session: requests.Session,
     request: requests.PreparedRequest,
     addresses: Sequence[str],
-    timeout: float,
+    timeout: float | tuple[float, float],
+    verify: bool | str = True,
+    proxies: Mapping[str, str] | None = None,
 ) -> requests.Response:
     """
     Send ``request`` to the validated addresses, trying the next one if a connection fails.
@@ -207,7 +178,7 @@ def send_pinned(
         session.mount('http://', adapter)
         session.mount('https://', adapter)
         try:
-            response = adapter.send(request, stream=True, timeout=timeout)
+            response = adapter.send(request, stream=True, timeout=timeout, verify=verify, proxies=proxies)
         except requests.ConnectionError as error:
             # A POST may already have been processed if the connection broke after it was
             # sent, so it is only sent to the next address if it never left this one.
@@ -224,6 +195,53 @@ def fetch_pinned(session: requests.Session, url: str, addresses: Sequence[str]) 
     """Request ``url`` with GET at the validated addresses (see ``send_pinned``)."""
     request = session.prepare_request(requests.Request('GET', url))  # TODO: user agent
     return send_pinned(session, request, addresses, PREVIEW_HTTP_TIMEOUT)
+
+
+def safe_outbound_request(
+    method: str,
+    url: str,
+    *,
+    timeout: float | tuple[float, float],
+    json: Mapping | None = None,
+    verify: bool = True,
+    allow_redirects: bool = False,
+) -> requests.Response:
+    """
+    Send a request to a user-supplied URL and return the response with its body loaded.
+
+    Every hop, including redirects, is checked with ``resolve_public_addresses`` and
+    requested at exactly the validated addresses. A proxy configured in the environment
+    is asked for that same address, so it cannot resolve the hostname to another one.
+    Raises ``requests.RequestException`` if a hop is refused.
+    """
+    if verify is True:
+        verify = os.environ.get('REQUESTS_CA_BUNDLE') or os.environ.get('CURL_CA_BUNDLE') or verify
+    with requests.Session() as session:
+        session.trust_env = False
+        for _ in range(MAX_OUTBOUND_REDIRECTS + 1):
+            url = normalize_url(url)
+            addresses = resolve_public_addresses(url) if url else ()
+            if not addresses:
+                raise requests.RequestException('Blocked outbound target: host is not public or cannot be resolved')
+            request = session.prepare_request(requests.Request(method, url, json=json))
+            # Selected for the original URL, so that NO_PROXY entries match the hostname.
+            proxy = select_proxy(url, get_environ_proxies(url))
+            proxies = {'all': proxy} if proxy else None
+            with send_pinned(session, request, addresses, timeout, verify=verify, proxies=proxies) as response:
+                if not (allow_redirects and response.is_redirect):
+                    # Load the body now: the connections are closed when leaving the session.
+                    response.content
+                    return response
+                try:
+                    url = urljoin(url, session.get_redirect_target(response))
+                except ValueError as error:
+                    raise requests.RequestException(
+                        'Blocked outbound target: host is not public or cannot be resolved'
+                    ) from error
+                session.rebuild_method(request, response)
+                if request.method != method.upper():
+                    method, json = request.method, None
+    raise requests.TooManyRedirects(f'Exceeded {MAX_OUTBOUND_REDIRECTS} redirects')
 
 
 class PreviewResponse(NamedTuple):

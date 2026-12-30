@@ -3,7 +3,6 @@ import logging
 import time
 from collections import OrderedDict
 
-import requests
 from celery.exceptions import MaxRetriesExceededError
 from django.db.models import Exists, OuterRef, Q
 from django.conf import settings
@@ -21,9 +20,11 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, 
 from eventyay.base.services.tasks import ProfiledTask, TransactionAwareTask
 from eventyay.celery_app import app
 from eventyay.consts import SizeKey
+from eventyay.storage.external import safe_outbound_request
 
 logger = logging.getLogger(__name__)
 _ALL_EVENTS = None
+WEBHOOK_TIMEOUT = (10, 60)  # (connect, read) seconds
 
 
 class WebhookEvent:
@@ -325,9 +326,9 @@ def send_webhook(self, logentry_id: int, action_type: str, webhook_id: int):
 
         try:
             try:
-                from eventyay.helpers.http import safe_outbound_request
-
-                resp = safe_outbound_request('POST', webhook.target_url, json=payload, allow_redirects=False)
+                resp = safe_outbound_request(
+                    'POST', webhook.target_url, json=payload, timeout=WEBHOOK_TIMEOUT, allow_redirects=False
+                )
                 WebHookCall.objects.create(
                     webhook=webhook,
                     action_type=logentry.action_type,

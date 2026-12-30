@@ -80,6 +80,19 @@ General Settings
     An empty array clears that default. Development still adds the standard
     local and emulator origins.
 
+``trust_cloudflare``
+    Whether to take the client IP address from the ``X-Forwarded-For`` entry added by
+    Cloudflare when a request reaches your reverse proxy from a Cloudflare address.
+    Default: ``true``. Set it to ``false`` if your installation is not behind Cloudflare.
+    Restrict direct access to your server to Cloudflare, because these addresses are
+    shared by all Cloudflare customers.
+
+``trusted_proxies``
+    A list of IP addresses or networks of other proxies or load balancers in front of
+    your reverse proxy. Their ``X-Forwarded-For`` entries are skipped to find the client
+    IP address. Pass a JSON array in the environment, such as
+    ``EVY_TRUSTED_PROXIES='["10.0.0.0/8"]'``. Default: empty.
+
 Database Settings
 ~~~~~~~~~~~~~~~~~
 

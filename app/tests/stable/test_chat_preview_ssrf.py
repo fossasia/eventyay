@@ -41,7 +41,7 @@ def fake_response(status_code=200, location=None, body=b'<html></html>', headers
 @pytest.fixture
 def dns(monkeypatch):
     mapping = {'public.example': [PUBLIC_IP]}
-    monkeypatch.setattr(external.socket, 'getaddrinfo', resolve_to(mapping))
+    monkeypatch.setattr(socket, 'getaddrinfo', resolve_to(mapping))
     return mapping
 
 
@@ -104,7 +104,7 @@ def test_slow_dns_is_refused(monkeypatch):
         time.sleep(1)
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (PUBLIC_IP, 80))]
 
-    monkeypatch.setattr(external.socket, 'getaddrinfo', slow_getaddrinfo)
+    monkeypatch.setattr(socket, 'getaddrinfo', slow_getaddrinfo)
     monkeypatch.setattr(external, 'PREVIEW_DNS_TIMEOUT', 0.05)
     assert resolve_public_addresses('http://slow.example/') == ()
 

@@ -36,7 +36,7 @@ def test_webhooks_check_entitlement_at_enqueue_and_delivery(monkeypatch):
     enqueue = Mock()
     monkeypatch.setattr(webhooks.send_webhook, 'apply_async', enqueue)
     post = Mock(return_value=SimpleNamespace(status_code=200, text='ok'))
-    monkeypatch.setattr(webhooks.requests, 'post', post)
+    monkeypatch.setattr(webhooks, 'safe_outbound_request', post)
 
     webhooks.notify_webhooks([log.pk])
     enqueue.assert_not_called()

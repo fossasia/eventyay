@@ -5,6 +5,7 @@ from django.utils.translation import gettext_lazy as _
 from i18nfield.forms import I18nFormField, I18nTextarea
 
 from eventyay.base.forms import SecretKeySettingsField, SecretKeySettingsWidget, SettingsForm
+from eventyay.helpers.http import resolve_smtp_host
 
 
 def multimail_validate(val):
@@ -19,6 +20,11 @@ SMTP_VENDOR_CHOICES = (
     ('smtp', _('SMTP server')),
     ('sendgrid', _('SendGrid')),
     ('gmail_api', _('Gmail / Google Workspace API')),
+)
+
+SMTP_HOST_NOT_PUBLIC = _(
+    'This SMTP hostname could not be found or points to a private or local network. '
+    'Enter the hostname of a publicly reachable SMTP server.'
 )
 
 
@@ -226,9 +232,22 @@ class CentralMailSettingsForm(SettingsForm):
                         _('You can activate either SSL or STARTTLS, but not both at the same time.')
                     ),
                 )
+            host, port = data.get('smtp_host'), data.get('smtp_port')
+            # This form is submitted with every save of the event settings. Only check a new or
+            # changed server, so a stored one or a DNS outage cannot block unrelated changes.
+            # Delivery and the test email enforce the same restriction in any case.
+            server_changed = (
+                not self.initial.get('smtp_use_custom')
+                or (self.initial.get('email_vendor') or 'smtp') != 'smtp'
+                or host != self.initial.get('smtp_host')
+                or port != self.initial.get('smtp_port')
+            )
             uses_encryption = data.get('smtp_use_tls') or data.get('smtp_use_ssl')
+            # Only reachable for unchanged servers stored before local hosts were refused.
             localhost_names = {'127.0.0.1', '::1', '[::1]', 'localhost', 'localhost.localdomain'}
-            if not uses_encryption and data.get('smtp_host') not in localhost_names:
+            if host and port and server_changed and not resolve_smtp_host(host, port):
+                self.add_error('smtp_host', ValidationError(SMTP_HOST_NOT_PUBLIC))
+            elif not uses_encryption and host not in localhost_names:
                 self.add_error(
                     'smtp_host',
                     ValidationError(

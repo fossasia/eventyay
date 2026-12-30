@@ -1,24 +1,28 @@
 import ipaddress
 import random
 import socket
-import sys
-from urllib.parse import urljoin, urlparse
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 
-import requests
 from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpResponsePermanentRedirect, HttpResponseRedirect, StreamingHttpResponse
 from django.utils.http import url_has_allowed_host_and_scheme
-from requests.adapters import HTTPAdapter
-from urllib3.connection import HTTPConnection, HTTPSConnection
-from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
-from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
-from urllib3.util import connection as urllib3_connection
+
+from eventyay.consts import CLOUDFLARE_NETWORKS
 
 
 SMTP_REACHABLE_CACHE_TTL_BASE = 300
 SMTP_REACHABLE_CACHE_TTL_JITTER = 30
-_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+CLOUDFLARE_PROXIES = tuple(ipaddress.ip_network(network) for network in CLOUDFLARE_NETWORKS)
+DNS_TIMEOUT = 5  # seconds
+# Well-known NAT64 prefix (RFC 6052). Python treats it as global, but on networks with
+# NAT64 it reaches the embedded IPv4 address, which can be private.
+NAT64_NETWORK = ipaddress.ip_network('64:ff9b::/96')
+
+# getaddrinfo() has no timeout of its own, so it runs in a small pool to bound how long
+# a slow resolver can block the worker.
+dns_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix='outbound-dns')
 
 
 class ChunkBasedFileResponse(StreamingHttpResponse):
@@ -31,158 +35,91 @@ class ChunkBasedFileResponse(StreamingHttpResponse):
         self['Content-Length'] = filelike.size
 
 
+def parse_ip_address(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        return address.ipv4_mapped
+    return address
+
+
 def get_client_ip(request):
+    """
+    Return the client IP address.
+
+    The rightmost X-Forwarded-For hop is the one added by our own reverse proxy. Earlier
+    hops can be forged by the client, so they are only used when every hop to their right
+    is a trusted proxy.
+    """
     ip = request.META.get('REMOTE_ADDR')
     if settings.TRUST_X_FORWARDED_FOR:
         x_forwarded_for = request.headers.get('x-forwarded-for')
         if x_forwarded_for:
-            ip = x_forwarded_for.split(',')[-1].strip()
+            hops = [hop.strip() for hop in x_forwarded_for.split(',')]
+            ip = hops.pop()
+            passed_cloudflare = False
+            while hops and (address := parse_ip_address(ip)):
+                if not any(address in network for network in settings.TRUSTED_PROXIES):
+                    # Cloudflare appends a single hop. A second Cloudflare address is the
+                    # client itself, e.g. a Worker, whose own entries cannot be trusted.
+                    if (
+                        not settings.TRUST_CLOUDFLARE
+                        or passed_cloudflare
+                        or not any(address in network for network in CLOUDFLARE_PROXIES)
+                    ):
+                        break
+                    passed_cloudflare = True
+                ip = hops.pop()
     return ip
 
 
-def _is_public_ip(ip_str: str) -> bool:
+def is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped:
+            address = address.ipv4_mapped
+        elif address in NAT64_NETWORK:
+            address = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+        elif address.sixtofour is not None:  # 2002::/16, reported as global before Python 3.12.4
+            return False
+        elif address.is_site_local:  # Deprecated fec0::/10, still reported as global by Python
+            return False
+    # is_global also excludes shared address space (100.64.0.0/10), which is_private does not cover.
+    # is_reserved excludes unassigned IPv6 space such as IPv4-compatible addresses (::/96).
+    return address.is_global and not address.is_multicast and not address.is_reserved
+
+
+def resolve_public_host(host: str, port: int, timeout: float | None = DNS_TIMEOUT) -> tuple[str, ...]:
+    """
+    Resolve ``host`` and return the addresses to connect to.
+
+    Returns an empty tuple unless the host resolves exclusively to public addresses (SSRF).
+    With ``timeout=None`` the lookup waits as long as the system resolver does.
+    """
     try:
-        addr = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return False
-    return not (
-        addr.is_private
-        or addr.is_loopback
-        or addr.is_link_local
-        or addr.is_reserved
-        or addr.is_multicast
-        or addr.is_unspecified
-    )
-
-
-def resolve_public_host(host: str | None, port: int | None = None) -> list[str]:
-    if not host:
-        return []
-    try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except OSError:
-        return []
-    vetted: list[str] = []
-    for info in infos:
-        ip_str = info[4][0]
-        if not _is_public_ip(ip_str):
-            return []
-        if ip_str not in vetted:
-            vetted.append(ip_str)
-    return vetted
-
-
-def is_public_host(host: str | None) -> bool:
-    return bool(resolve_public_host(host))
-
-
-def is_public_url(url: str | None) -> bool:
-    if not url:
-        return False
-    parsed = urlparse(url)
-    if parsed.scheme not in ('http', 'https'):
-        return False
-    return is_public_host(parsed.hostname)
-
-
-class _PinnedPublicConnectionMixin:
-    def _new_conn(self) -> socket.socket:
-        vetted_ips = resolve_public_host(self._dns_host, self.port)
-        if not vetted_ips:
-            raise NewConnectionError(self, f'Blocked non-public outbound target: {self._dns_host}')
-
-        last_error: OSError | None = None
-        for ip in vetted_ips:
+        if timeout is None:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        else:
+            future = dns_executor.submit(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM)
             try:
-                sock = urllib3_connection.create_connection(
-                    (ip, self.port),
-                    self.timeout,
-                    source_address=self.source_address,
-                    socket_options=self.socket_options,
-                )
-                sys.audit('http.client.connect', self, self.host, self.port)
-                return sock
-            except socket.timeout as e:
-                raise ConnectTimeoutError(
-                    self,
-                    f'Connection to {self.host} timed out. (connect timeout={self.timeout})',
-                ) from e
-            except OSError as e:
-                last_error = e
-
-        raise NewConnectionError(self, f'Failed to establish a new connection: {last_error}')
-
-
-class _SafeHTTPConnection(_PinnedPublicConnectionMixin, HTTPConnection):
-    pass
-
-
-class _SafeHTTPSConnection(_PinnedPublicConnectionMixin, HTTPSConnection):
-    pass
-
-
-class _SafeHTTPConnectionPool(HTTPConnectionPool):
-    ConnectionCls = _SafeHTTPConnection
-
-
-class _SafeHTTPSConnectionPool(HTTPSConnectionPool):
-    ConnectionCls = _SafeHTTPSConnection
-
-
-class _SafeOutboundHTTPAdapter(HTTPAdapter):
-    def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
-        super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
-        self.poolmanager.pool_classes_by_scheme = {
-            'http': _SafeHTTPConnectionPool,
-            'https': _SafeHTTPSConnectionPool,
-        }
-
-
-def safe_outbound_request(
-    method: str,
-    url: str,
-    *,
-    allow_redirects: bool = False,
-    max_redirects: int = 5,
-    **kwargs,
-) -> requests.Response:
-    current_url = url
-    current_method = method.upper()
-    request_kwargs = dict(kwargs)
-
-    with requests.Session() as session:
-        adapter = _SafeOutboundHTTPAdapter()
-        session.mount('http://', adapter)
-        session.mount('https://', adapter)
-
-        for hop in range(max_redirects + 1):
-            parsed = urlparse(current_url)
-            if parsed.scheme not in ('http', 'https') or not parsed.hostname:
-                raise requests.RequestException('Blocked non-public outbound target')
-            if not resolve_public_host(parsed.hostname, parsed.port):
-                raise requests.RequestException('Blocked non-public outbound target')
-
-            response = session.request(current_method, current_url, allow_redirects=False, **request_kwargs)
-            if not allow_redirects or response.status_code not in _REDIRECT_STATUSES:
-                return response
-
-            location = response.headers.get('location')
-            if not location:
-                return response
-            if hop >= max_redirects:
-                response.close()
-                raise requests.TooManyRedirects(f'Exceeded {max_redirects} redirects', response=response)
-
-            response.close()
-            current_url = urljoin(current_url, location)
-            if response.status_code == 303 or (
-                response.status_code in (301, 302) and current_method not in ('GET', 'HEAD')
-            ):
-                current_method = 'GET'
-                request_kwargs.pop('data', None)
-                request_kwargs.pop('json', None)
-
-        raise requests.TooManyRedirects(f'Exceeded {max_redirects} redirects')
+                infos = future.result(timeout=timeout)
+            except FuturesTimeoutError:
+                future.cancel()
+                return ()
+    except (OSError, TypeError, ValueError):
+        return ()
+    addresses = []
+    for info in infos:
+        try:
+            address = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return ()
+        if not is_public_address(address):
+            return ()
+        if str(address) not in addresses:
+            addresses.append(str(address))
+    return tuple(addresses)
 
 
 def redirect_to_url(to, permanent=False):
@@ -204,25 +141,42 @@ def redirect_to_local_url(
     return HttpResponseRedirect(target)
 
 
-def smtp_reachable(host: str | None, port: int | None, timeout: int | float | None = None) -> bool:
-    """Check SMTP TCP reachability and cache the result for ~5 minutes with jitter."""
+def resolve_smtp_host(host: str, port: int) -> tuple[str, ...]:
+    """Public addresses of an SMTP server. A slow lookup must not disable mail delivery."""
+    return resolve_public_host(host, port, timeout=None)
+
+
+def smtp_reachable(
+    host: str | None,
+    port: int | None,
+    timeout: int | float | None = None,
+    *,
+    allow_private: bool = False,
+    refresh: bool = False,
+) -> bool:
+    """
+    Check SMTP TCP reachability and cache the result for ~5 minutes with jitter.
+
+    Hosts on non-public addresses count as unreachable unless ``allow_private`` is set,
+    which is only meant for the SMTP server configured by platform administrators.
+    ``refresh`` ignores a cached result and replaces it.
+    """
     if not host or not port:
         return False
 
     connect_timeout = timeout if timeout is not None else 5
     cache_key = f'smtp_reachable:{host}:{port}'
-    cached_value = cache.get(cache_key)
+    if allow_private:
+        # A separate key, so a trusted result never lets an untrusted caller reach the same host.
+        cache_key = f'{cache_key}:allow_private'
+    cached_value = None if refresh else cache.get(cache_key)
     if cached_value is not None:
         return cached_value
 
-    vetted_ips = resolve_public_host(host, port)
-    if not vetted_ips:
-        return False
-
     reachable = False
-    for ip in vetted_ips:
+    for target in (host,) if allow_private else resolve_smtp_host(host, port):
         try:
-            with socket.create_connection((ip, port), connect_timeout):
+            with socket.create_connection((target, port), connect_timeout):
                 reachable = True
                 break
         except (OSError, TypeError, ValueError):

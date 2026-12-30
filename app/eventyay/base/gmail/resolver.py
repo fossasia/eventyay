@@ -51,7 +51,7 @@ def get_fallback_mail_backend(*, event=None, timeout=None, exclude_vendor=None):
         if vendor == 'sendgrid' and gs.settings.send_grid_api_key:
             return SendGridEmail(api_key=gs.settings.send_grid_api_key)
         if vendor == 'smtp' and gs.settings.smtp_host and gs.settings.smtp_port:
-            if smtp_reachable(gs.settings.smtp_host, gs.settings.smtp_port, timeout=timeout):
+            if smtp_reachable(gs.settings.smtp_host, gs.settings.smtp_port, timeout=timeout, allow_private=True):
                 return _build_smtp_backend(
                     host=gs.settings.smtp_host,
                     port=gs.settings.smtp_port,
