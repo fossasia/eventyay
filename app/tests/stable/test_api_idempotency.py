@@ -4,7 +4,7 @@ from django.http import JsonResponse
 from eventyay.api.middleware import IdempotencyMiddleware
 
 
-@pytest.mark.parametrize('status', [409, 429, 500, 502, 503])
+@pytest.mark.parametrize('status', [409, 429, 503])
 def test_retryable_responses_do_not_poison_idempotency_key(db, rf, status):
     responses = iter([JsonResponse({}, status=status), JsonResponse({'id': 1}, status=201)])
     middleware = IdempotencyMiddleware(lambda request: next(responses))
@@ -15,6 +15,25 @@ def test_retryable_responses_do_not_poison_idempotency_key(db, rf, status):
     replay = middleware(request)
     assert replay.status_code == 201
     assert replay.content == success.content
+
+
+@pytest.mark.parametrize('status', [500, 502, 504])
+def test_other_server_errors_are_replayed_not_reexecuted(db, rf, status):
+    attempts = {'count': 0}
+
+    def handler(request):
+        attempts['count'] += 1
+        return JsonResponse({'detail': 'failure'}, status=status)
+
+    middleware = IdempotencyMiddleware(handler)
+    headers = {'X-Idempotency-Key': 'server-error', 'Authorization': 'Token test'}
+    first = middleware(rf.post('/api/orders/', headers=headers))
+    assert first.status_code == status
+    assert attempts['count'] == 1
+    second = middleware(rf.post('/api/orders/', headers=headers))
+    assert second.status_code == status
+    assert attempts['count'] == 1
+    assert second.content == first.content
 
 
 def test_in_flight_request_conflicts_then_replays_original_response(db, rf):

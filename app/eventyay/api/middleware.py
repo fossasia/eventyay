@@ -51,7 +51,7 @@ class IdempotencyMiddleware:
         if created:
             resp = self.get_response(request)
             with transaction.atomic():
-                if resp.status_code in (409, 429) or 500 <= resp.status_code < 600:
+                if resp.status_code in (409, 429, 503):
                     # This is the exception: These calls are *meant* to be retried!
                     call.delete()
                 else:

@@ -483,6 +483,7 @@ _OURS_MIDDLEWARES = (
     'eventyay.base.middleware.SecurityMiddleware',
     'eventyay.presale.middleware.EventMiddleware',
     'oauth2_provider.middleware.OAuth2TokenMiddleware',
+    'eventyay.api.middleware.IdempotencyMiddleware',
     'eventyay.api.middleware.ApiScopeMiddleware',
 )
 
