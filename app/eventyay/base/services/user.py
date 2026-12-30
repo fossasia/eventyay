@@ -1,7 +1,7 @@
 import logging
 import operator
 from collections import namedtuple
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import reduce
 from typing import Any, TypedDict
 
@@ -11,12 +11,27 @@ from channels.exceptions import ChannelFull
 from channels.layers import get_channel_layer
 from django.core.cache import cache
 from django.core.paginator import InvalidPage, Paginator
-from django.db.models import Case, CharField, Exists, F, Func, OuterRef, Q, TextField, Value, When
+from django.db.models import (
+    BooleanField,
+    Case,
+    CharField,
+    Exists,
+    F,
+    Func,
+    JSONField,
+    OuterRef,
+    Q,
+    Subquery,
+    TextField,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim, Upper
 from django.db.models.lookups import Exact
 from django.db.transaction import atomic, on_commit
-from django.utils.timezone import now
+from django.utils.dateparse import parse_datetime
+from django.utils.timezone import is_aware, now
 from django_scopes import scopes_disabled
 from redis.exceptions import RedisError
 
@@ -127,8 +142,9 @@ def _account_hash_cache_key(token_hash):
 
 
 def _set_hash_cache_values(keys, value, ttl=_EMAIL_HASH_CACHE_TTL):
-    for key in keys:
-        cache.set(key, value, ttl)
+    entries = dict.fromkeys(keys, value)
+    if entries:
+        cache.set_many(entries, ttl)
 
 
 def _add_hash_cache_misses(keys, ttl=_ACCOUNT_HASH_MISS_TTL):
@@ -182,10 +198,11 @@ def refresh_account_hash_cache(email, wikimedia_username=''):
 
 
 def _unresolved_hash_tokens(token_ids, ticket_by_token):
+    resolved = {token.upper() for token in ticket_by_token}
     return [
         t
         for t in token_ids
-        if t and _is_email_hash_uid_token(t) and not _ticket_lookup(ticket_by_token, t)
+        if t and _is_email_hash_uid_token(t) and t.upper() not in resolved
     ]
 
 
@@ -335,8 +352,9 @@ def resolve_account_fields_by_token_ids(token_ids):
     wanted = {t.upper() for t in hash_tokens}
     result = {}
     uncached = set()
+    cached = cache.get_many([_account_hash_cache_key(h) for h in wanted])
     for h in wanted:
-        val = cache.get(_account_hash_cache_key(h))
+        val = cached.get(_account_hash_cache_key(h))
         if val is None:
             uncached.add(h)
         elif val and val != _EMAIL_HASH_CACHE_MISS:
@@ -458,19 +476,21 @@ def latest_paid_ticket_rows_by_email(event_id, emails):
     return result
 
 
-def build_admin_ticket_rows_by_token(event_id, token_ids):
+def build_admin_ticket_rows_by_token(event_id, token_ids, match_pseudonyms=True):
     """
     Map a video user's JWT ``uid`` (stored as ``User.token_id``) to Pretix order data.
 
     Tokens are either ``OrderPosition.pseudonymization_id`` or ``encode_email(order.email)``
-    (seven hex characters) as used by presale video join links.
+    (seven hex characters) as used by presale video join links. ``match_pseudonyms=False``
+    looks up only the latter, for callers that match many tokens at once.
     """
     uniq = list(dict.fromkeys(t for t in token_ids if t))
     if not uniq:
         return {}
     result = {}
+    pseudonyms = uniq if match_pseudonyms else []
     pseudonym_q = reduce(
-        operator.or_, (Q(pseudonymization_id__iexact=t) for t in uniq), Q()
+        operator.or_, (Q(pseudonymization_id__iexact=t) for t in pseudonyms), Q(pk__in=[])
     )
     with scopes_disabled():
         for row in OrderPosition.objects.filter(
@@ -505,8 +525,9 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
         # Each entry is small (one email string) and stable — a token_id derived
         # from encode_email(email) never changes for a given address.
         uncached = set()
+        cached = cache.get_many([_email_hash_cache_key(event_id, h) for h in need_hash_upper])
         for h in need_hash_upper:
-            val = cache.get(_email_hash_cache_key(event_id, h))
+            val = cached.get(_email_hash_cache_key(event_id, h))
             if val is not None:
                 if val and val != _EMAIL_HASH_CACHE_MISS:
                     hash_to_email[h] = val
@@ -516,6 +537,7 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
 
         # Stream DB only for tokens that were not in cache.
         if uncached:
+            unresolved = need_hash_upper.difference(hash_to_email)
             with scopes_disabled():
                 for email in (
                     Order.objects.filter(event_id=event_id)
@@ -525,23 +547,18 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
                     .values_list('email', flat=True)
                     .iterator(chunk_size=2000)
                 ):
-                    matched_hash = None
-                    for h in _order_email_hash_keys(email):
-                        if h in uncached and h not in hash_to_email:
-                            matched_hash = h
-                            break
-                    if matched_hash:
-                        hash_to_email[matched_hash] = email
+                    # Two spellings of one address can both be wanted. The hits cached
+                    # here also replace an older miss, so that spelling counts as well.
+                    matched_hashes = unresolved.intersection(_order_email_hash_keys(email))
+                    if matched_hashes:
+                        hash_to_email.update(dict.fromkeys(matched_hashes, email))
                         _cache_email_hash_hits(event_id, email)
-                        uncached.discard(matched_hash)
+                        unresolved.difference_update(matched_hashes)
+                        uncached.difference_update(matched_hashes)
                         if not uncached:
                             break
         _set_hash_cache_values(
-            (
-                _email_hash_cache_key(event_id, h)
-                for h in need_hash_upper
-                if h not in hash_to_email
-            ),
+            (_email_hash_cache_key(event_id, h) for h in uncached),
             _EMAIL_HASH_CACHE_MISS,
         )
 
@@ -563,26 +580,32 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
     return result
 
 
-def build_admin_ticket_lookups(event_id, token_ids):
+def build_admin_ticket_lookups(event_id, token_ids, match_pseudonyms=True):
     """Return ticket and account lookup maps for admin user list fields."""
     uniq = list(dict.fromkeys(t for t in token_ids if t))
-    ticket_by_token = build_admin_ticket_rows_by_token(event_id, uniq)
+    ticket_by_token = build_admin_ticket_rows_by_token(event_id, uniq, match_pseudonyms)
     unresolved = _unresolved_hash_tokens(uniq, ticket_by_token)
     account_by_token = (
         resolve_account_fields_by_token_ids(unresolved) if unresolved else {}
     )
     email_by_token = {
-        token: (_ticket_lookup(account_by_token, token).get("email") or "").strip()
+        token: (account_by_token.get(token, {}).get("email") or "").strip()
         for token in unresolved
     }
     rows_by_email = latest_paid_ticket_rows_by_email(
         event_id, list(dict.fromkeys(e for e in email_by_token.values() if e))
     )
-    for token, email in email_by_token.items():
+    # As above: the cached hits cover every spelling, so the returned rows do too.
+    row_by_hash = {}
+    for email in dict.fromkeys(email_by_token.values()):
         row = rows_by_email.get(email.lower())
         if row:
-            ticket_by_token[token] = dict(row)
+            row_by_hash.update(dict.fromkeys(_order_email_hash_keys(email), row))
             _cache_email_hash_hits(event_id, email)
+    for token in unresolved:
+        row = row_by_hash.get(token.upper())
+        if row:
+            ticket_by_token[token] = dict(row)
     return ticket_by_token, account_by_token
 
 
@@ -1661,6 +1684,13 @@ def end_view(view: EventView, delete=False):
         view.save()
 
 
+def reopen_view(view: EventView):
+    # ``start_view`` also ends the views of sessions that are still connected. When another session of the
+    # user leaves, each session that is still connected reopens its own view, so the user keeps an open view
+    # while connected. ``end_view`` sets the real end when that session leaves, as before.
+    EventView.objects.filter(pk=view.pk, end__isnull=False).update(end=None)
+
+
 LoginResult = namedtuple(
     "LoginResult",
     "user event_config chat_channels chat_notification_counts view",
@@ -2008,11 +2038,21 @@ USER_TABLE_ORDER_FIELDS = {
     "id": F("id"),
     "name": Lower("name_text"),
     "organization": Lower("organization"),
-    # No "email": rows can show a ticket or account email that is resolved
-    # only after paging, so sorting by the stored email would misplace them.
+    # Older users show a ticket or account email until it is stored on their
+    # profile, see the backfill_video_contact_emails command.
+    "email": F("contact_email"),
+    "currently_active": F("is_online"),
     "last_active": F("last_login"),
+    "ticket": F("ticket_code"),
     "moderation_state": F("moderation_state"),
 }
+USER_TABLE_MODERATION_FILTERS = {
+    "normal": User.ModerationState.NONE,
+    "silenced": User.ModerationState.SILENCED,
+    "banned": User.ModerationState.BANNED,
+}
+# Same pattern as ``_is_email_hash_uid_token``.
+_EMAIL_HASH_TOKEN_REGEX = r"^[0-9A-Fa-f]{7}$"
 
 
 def _buyer_email_spellings(event_id, emails):
@@ -2128,6 +2168,98 @@ def stored_contact_email():
     )
 
 
+def table_ticket_code(event_id, users):
+    """The ticket code a row shows, so the table can sort ``users`` by it before paging.
+
+    The ticket whose pseudonym is the token comes first. The buyer behind an
+    email-hash token cannot be found in SQL, so these tokens go through the same
+    lookup as the rows. The stored contact email can name somebody else.
+    """
+    with scopes_disabled():
+        tickets = OrderPosition.objects.filter(
+            order__event_id=event_id,
+            order__status=Order.STATUS_PAID,
+            addon_to__isnull=True,
+            canceled=False,
+        )
+        # Pseudonyms are stored in upper case, except meetup ones (lower case
+        # hex). Exact matches keep the unique index usable.
+        by_pseudonym = tickets.filter(
+            Q(pseudonymization_id=OuterRef("token_id"))
+            | Q(pseudonymization_id=Upper(OuterRef("token_id")))
+            | Q(pseudonymization_id=Lower(OuterRef("token_id")))
+        )
+    email_hash_tokens = {
+        token.upper()
+        for token in users.filter(token_id__regex=_EMAIL_HASH_TOKEN_REGEX).values_list("token_id", flat=True)
+    }
+    ticket_by_token, _ = build_admin_ticket_lookups(event_id, email_hash_tokens, match_pseudonyms=False)
+    code_by_token = {token: ticket["ticket_code"] for token, ticket in ticket_by_token.items()}
+    return Coalesce(
+        Subquery(by_pseudonym.values("secret")[:1]),
+        Func(
+            Cast(Value(code_by_token, output_field=JSONField()), JSONField()),
+            Upper("token_id"),
+            template="(%(expressions)s)",
+            arg_joiner=" ->> ",
+            output_field=TextField(),
+        ),
+        output_field=TextField(),
+    )
+
+
+def _users_table_queryset(event_id, *, include_banned, include_private, track_event_views):
+    """Users of the organizer users table, with the values it sorts by."""
+    if track_event_views:
+        # An open event view means the user is connected right now.
+        is_online = Exists(EventView.objects.filter(user=OuterRef("pk"), end__isnull=True))
+    else:
+        is_online = Value(None, output_field=BooleanField())
+    qs = (
+        User.objects.filter(
+            event_id=event_id,
+            deleted=False,
+            type=User.UserType.PERSON,
+        )
+        .annotate(
+            name_text=profile_text("display_name"),
+            organization=profile_text("fields", "company"),
+            contact_email=Lower(stored_contact_email()),
+            is_online=is_online,
+        )
+    )
+    if not include_private:
+        qs = qs.filter(show_publicly=True)
+    if not include_banned:
+        qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
+    return qs
+
+
+def parse_aware_datetime(value: str) -> datetime | None:
+    try:
+        parsed = parse_datetime(value)
+    except ValueError:
+        return None
+    return parsed if parsed and is_aware(parsed) else None
+
+
+def user_table_filter_lookups(filters: object, track_event_views: bool) -> dict[str, object]:
+    """Lookups on the annotated table queryset. Unknown and malformed values do not filter."""
+    items = filters.items() if isinstance(filters, dict) else ()
+    values = {key: value.strip() for key, value in items if isinstance(value, str)}
+    lookups = {
+        "last_login__gte": parse_aware_datetime(values.get("last_active_from", "")),
+        "last_login__lt": parse_aware_datetime(values.get("last_active_before", "")),
+        "moderation_state": USER_TABLE_MODERATION_FILTERS.get(values.get("moderation_state")),
+        "organization__icontains": values.get("organization") or None,
+        "ticket_code__isnull": {"with": False, "without": True}.get(values.get("ticket")),
+    }
+    # Without event views nobody has an activity status to filter by.
+    if track_event_views:
+        lookups["is_online"] = {"active": True, "inactive": False}.get(values.get("activity"))
+    return {lookup: value for lookup, value in lookups.items() if value is not None}
+
+
 @database_sync_to_async
 def list_users_table(
     event_id,
@@ -2136,9 +2268,11 @@ def list_users_table(
     search="",
     order_by=USER_TABLE_DEFAULT_ORDER_BY,
     order="desc",
+    filters=None,
     trait_badges_map=None,
     include_banned=False,
     include_private=False,
+    track_event_views=True,
 ) -> UserTableResult:
     """One page of the organizer users table, including users without a display name."""
     if page_size not in USER_TABLE_PAGE_SIZES:
@@ -2146,19 +2280,12 @@ def list_users_table(
     if not isinstance(order_by, str) or order_by not in USER_TABLE_ORDER_FIELDS:
         order_by = USER_TABLE_DEFAULT_ORDER_BY
 
-    qs = User.objects.filter(
-        event_id=event_id,
-        deleted=False,
-        type=User.UserType.PERSON,
-    ).annotate(
-        name_text=profile_text("display_name"),
-        organization=profile_text("fields", "company"),
-        contact_email=Lower(stored_contact_email()),
+    qs = _users_table_queryset(
+        event_id,
+        include_banned=include_banned,
+        include_private=include_private,
+        track_event_views=track_event_views,
     )
-    if not include_private:
-        qs = qs.filter(show_publicly=True)
-    if not include_banned:
-        qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
 
     if search:
         qs = qs.annotate(
@@ -2172,6 +2299,14 @@ def list_users_table(
             | account_email_search_q(search)
         )
 
+    lookups = user_table_filter_lookups(filters, track_event_views)
+    without_ticket = lookups.pop("ticket_code__isnull", None)
+    qs = qs.filter(**lookups)
+    # Resolving tickets is the slowest part, so only the users left are looked up.
+    if order_by == "ticket" or without_ticket is not None:
+        qs = qs.annotate(ticket_code=table_ticket_code(event_id, qs))
+    if without_ticket is not None:
+        qs = qs.filter(ticket_code__isnull=without_ticket)
     ordering = USER_TABLE_ORDER_FIELDS[order_by]
     if order == "asc":
         qs = qs.order_by(ordering.asc(nulls_last=True), "id")
@@ -2189,6 +2324,7 @@ def list_users_table(
             "email",
             "wikimedia_username",
             "organization",
+            "is_online",
         ),
         page_size,
     )
@@ -2207,6 +2343,7 @@ def list_users_table(
                 "profile": public_profile(u["profile"]) or {},
                 "organization": u["organization"],
                 "last_login": u["last_login"].isoformat() if u["last_login"] else None,
+                "is_online": u["is_online"],
                 "badges": sorted(
                     {
                         badge
@@ -2222,6 +2359,47 @@ def list_users_table(
         "page": current.number,
         "total_pages": paginator.num_pages,
         "page_size": page_size,
+    }
+
+
+_MAX_BIGINT = 2**63 - 1
+
+
+@database_sync_to_async
+def list_users_table_activity(
+    event_id,
+    ids,
+    include_banned=False,
+    include_private=False,
+    track_event_views=True,
+):
+    """Last active and Currently active of rows the table shows, to refresh them in place."""
+    # Numbers past the bigint range are not valid ids and would fail in the query.
+    user_ids = [
+        int(value)
+        for value in map(str, ids if isinstance(ids, list) else [])
+        # The length check comes first: int() refuses very long digit strings.
+        if value.isascii() and value.isdigit() and len(value) <= 19 and int(value) <= _MAX_BIGINT
+    ]
+    rows = (
+        _users_table_queryset(
+            event_id,
+            include_banned=include_banned,
+            include_private=include_private,
+            track_event_views=track_event_views,
+        )
+        .filter(id__in=user_ids[: max(USER_TABLE_PAGE_SIZES)])
+        .values("id", "last_login", "is_online")
+    )
+    return {
+        "results": [
+            {
+                "id": str(row["id"]),
+                "last_login": row["last_login"].isoformat() if row["last_login"] else None,
+                "is_online": row["is_online"],
+            }
+            for row in rows
+        ]
     }
 
 

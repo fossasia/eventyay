@@ -5,6 +5,55 @@
 		organiser-module-nav
 		.header-filters
 			bunt-input.search(name="search", :placeholder="$t('Search users')", icon="search", v-model="search")
+			.filter-actions
+				button.btn-filter(
+					v-if="activeFilterCount > 0",
+					type="button",
+					:title="$t('Reset all filters')",
+					:aria-label="$t('Reset all filters')",
+					@click="clearFilters"
+				)
+					i.fa.fa-eraser(aria-hidden="true")
+				button.btn-filter(
+					ref="filterToggle",
+					type="button",
+					aria-controls="users-filter-panel",
+					:aria-expanded="showFilters",
+					@click="showFilters = !showFilters"
+				)
+					i.fa.fa-sliders(aria-hidden="true")
+					| {{ $t('Filters') }}
+					span.filter-count(v-if="activeFilterCount > 0") {{ activeFilterCount }}
+
+	#users-filter-panel.filter-panel(v-show="showFilters", role="group", :aria-label="$t('Filters')")
+		label.filter-field(v-if="tracksActivity")
+			span {{ $t('Activity status') }}
+			select(v-model="activity", name="activity", @change="loadFirstPage")
+				option(value="") {{ $t('All') }}
+				option(value="active") {{ $t('Currently active') }}
+				option(value="inactive") {{ $t('Inactive') }}
+		label.filter-field
+			span {{ $t('Last active from') }}
+			input(v-model="lastActiveFrom", name="last_active_from", type="date", :max="lastActiveTo || '9999-12-31'", @input="reloadAfterTyping")
+		label.filter-field
+			span {{ $t('Last active to') }}
+			input(v-model="lastActiveTo", name="last_active_to", type="date", :min="lastActiveFrom", max="9999-12-31", @input="reloadAfterTyping")
+		label.filter-field
+			span {{ $t('Moderation state') }}
+			select(v-model="moderationState", name="moderation_state", @change="loadFirstPage")
+				option(value="") {{ $t('All') }}
+				option(value="normal") {{ $t('Normal') }}
+				option(value="silenced") {{ $t('Silenced') }}
+				option(v-if="canManage", value="banned") {{ $t('Banned') }}
+		label.filter-field
+			span {{ $t('Ticket status') }}
+			select(v-model="ticketStatus", name="ticket", @change="loadFirstPage")
+				option(value="") {{ $t('All') }}
+				option(value="with") {{ $t('With ticket') }}
+				option(value="without") {{ $t('Without ticket') }}
+		label.filter-field
+			span {{ $t('Organization') }}
+			input(v-model="organization", name="organization", type="text", autocomplete="off", @input="reloadAfterTyping")
 
 	.users-list
 		.header
@@ -27,7 +76,7 @@
 			p {{ $t('Failed to load users') }}
 			bunt-button.btn-retry(:loading="loading", @click="loadUsers") {{ $t('Retry') }}
 		.empty-state(v-else-if="users.length === 0")
-			p {{ search.trim() ? $t('No users match your search') : $t('No users yet') }}
+			p {{ search.trim() || activeFilterCount > 0 ? $t('No users match your search or filters') : $t('No users yet') }}
 		RecycleScroller.tbody.bunt-scrollbar(v-else, ref="scroller", :class="{'is-loading': loading}", :items="users", :item-size="48", v-scrollbar.y="")
 			template(#default="{item: user}")
 				.user.table-row(
@@ -46,6 +95,9 @@
 						.ui-badge(v-for="badge in user.badges", :key="badge") {{ badge }}
 					.organization(:title="user.organization || ''") {{ user.organization || '–' }}
 					.email(:title="user.email || ''") {{ user.email || '–' }}
+					.currently_active
+						span.activity(v-if="typeof user.is_online === 'boolean'", :class="{'is-active': user.is_online}") {{ user.is_online ? $t('Active') : $t('Inactive') }}
+						template(v-else) –
 					.last_active {{ user.last_login ? moment(user.last_login).format('L LT') : '–' }}
 					.ticket
 						template(v-if="user.order_code && eventRouting.organizer && eventRouting.event")
@@ -134,9 +186,22 @@ import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import PaginationBar from 'components/PaginationBar'
 import debounce from 'lodash/debounce'
 
+const ACTIVITY_REFRESH_INTERVAL = 20000
+
+const noFilters = {
+	activity: '',
+	lastActiveFrom: '',
+	lastActiveTo: '',
+	moderationState: '',
+	ticketStatus: '',
+	organization: ''
+}
+
 // Survives leaving the page, so coming back from a user's details restores the same view.
 const savedView = {
 	search: '',
+	...noFilters,
+	showFilters: false,
 	page: 1,
 	pageSize: 25,
 	orderBy: 'last_active',
@@ -159,6 +224,7 @@ export default {
 			_isUnmounted: false,
 			debouncedSearch: null,
 			currentSearchRequestId: 0,
+			activityRefreshTimeout: null,
 			selectedUser: null,
 			userAction: null
 		}
@@ -175,9 +241,10 @@ export default {
 				{ key: 'id', label: this.$t('ID'), sortable: true },
 				{ key: 'name', label: this.$t('Name'), sortable: true },
 				{ key: 'organization', label: this.$t('Organization'), sortable: true },
-				{ key: 'email', label: this.$t('Email') },
+				{ key: 'email', label: this.$t('Email'), sortable: true },
+				{ key: 'currently_active', label: this.$t('Currently active'), sortable: this.tracksActivity },
 				{ key: 'last_active', label: this.$t('Last active'), sortable: true },
-				{ key: 'ticket', label: this.$t('Ticket code') },
+				{ key: 'ticket', label: this.$t('Ticket code'), sortable: true },
 				{ key: 'moderation_state', label: this.$t('Moderation state'), sortable: true },
 				{ key: 'actions', label: this.$t('Actions') }
 			]
@@ -195,26 +262,41 @@ export default {
 		},
 		canManage() {
 			return this.hasPermission('world:users.manage')
+		},
+		activeFilterCount() {
+			return [
+				this.activity,
+				this.lastActiveFrom || this.lastActiveTo,
+				this.moderationState,
+				this.ticketStatus,
+				this.organization.trim()
+			].filter(Boolean).length
+		},
+		tracksActivity() {
+			// Who is connected comes from the event views, which events can turn off.
+			return this.world?.track_event_views !== false
 		}
 	},
 	watch: {
-		search() {
-			// A response to the old search must not bring back its page number.
-			this.currentSearchRequestId++
-			this.page = 1
-			this.debouncedSearch()
+		search: 'reloadAfterTyping',
+		tracksActivity() {
+			// Tracking can be turned off while the page is open.
+			if (this.dropActivityOptions()) this.loadFirstPage()
 		}
 	},
 	async created() {
 		this.debouncedSearch = debounce(this.loadFirstPage, 300)
+		this.dropActivityOptions()
 		await this.loadUsers()
 		if (!this.users) {
 			this.watchConnectedForLoad()
 		}
+		this.scheduleActivityRefresh()
 	},
 	beforeUnmount() {
 		this._isUnmounted = true
 		this.clearConnectedWatcher()
+		window.clearTimeout(this.activityRefreshTimeout)
 		this.debouncedSearch.cancel()
 		this.currentSearchRequestId++
 		for (const key of Object.keys(savedView)) {
@@ -222,6 +304,16 @@ export default {
 		}
 	},
 	methods: {
+		dropActivityOptions() {
+			// Sorting and filtering by Currently active are not offered without activity tracking.
+			if (this.tracksActivity || (this.orderBy !== 'currently_active' && !this.activity)) return false
+			this.activity = ''
+			if (this.orderBy === 'currently_active') {
+				this.orderBy = 'last_active'
+				this.order = 'desc'
+			}
+			return true
+		},
 		clearConnectedWatcher() {
 			if (!this._unwatchConnected) return
 			this._unwatchConnected()
@@ -238,6 +330,29 @@ export default {
 				}
 			)
 		},
+		reloadAfterTyping() {
+			// A response to the old search or filters must not bring back its page number.
+			this.currentSearchRequestId++
+			this.page = 1
+			this.debouncedSearch()
+		},
+		async clearFilters() {
+			Object.assign(this, noFilters)
+			// The reset button goes away, so keyboard focus moves to the one next to it.
+			this.$refs.filterToggle.focus()
+			await this.loadFirstPage()
+		},
+		filterParams() {
+			// Days start and end in the timezone the Last active column is shown in.
+			return {
+				activity: this.activity,
+				last_active_from: this.lastActiveFrom && moment(this.lastActiveFrom).toISOString(),
+				last_active_before: this.lastActiveTo && moment(this.lastActiveTo).add(1, 'day').toISOString(),
+				moderation_state: this.moderationState,
+				ticket: this.ticketStatus,
+				organization: this.organization.trim()
+			}
+		},
 		async loadFirstPage() {
 			this.debouncedSearch.cancel()
 			this.page = 1
@@ -252,7 +367,8 @@ export default {
 					page: this.page,
 					page_size: this.pageSize,
 					order_by: this.orderBy,
-					order: this.order
+					order: this.order,
+					filters: this.filterParams()
 				})
 				if (this.currentSearchRequestId !== requestId) return
 				this.users = response.results
@@ -271,6 +387,32 @@ export default {
 					this.loading = false
 				}
 			}
+		},
+		scheduleActivityRefresh() {
+			if (this._isUnmounted) return
+			this.activityRefreshTimeout = window.setTimeout(this.refreshActivity, ACTIVITY_REFRESH_INTERVAL)
+		},
+		async refreshActivity() {
+			// Updates the rows in place: reloading the page could move rows away from the organizer.
+			const ids = (this.users || []).map(user => user.id)
+			if (ids.length && this.connected) {
+				const requestId = this.currentSearchRequestId
+				try {
+					const {results} = await api.call('user.list.table', {ids})
+					// Rows loaded meanwhile already have newer values.
+					const current = this.currentSearchRequestId === requestId
+					for (const activity of current ? results : []) {
+						const row = this.users?.find(user => user.id === activity.id)
+						if (row) {
+							row.last_login = activity.last_login
+							row.is_online = activity.is_online
+						}
+					}
+				} catch (e) {
+					console.error('Failed to refresh user activity', e)
+				}
+			}
+			this.scheduleActivityRefresh()
 		},
 		async goToPage(page) {
 			this.debouncedSearch.cancel()
@@ -366,9 +508,81 @@ export default {
 	width: 100%
 	box-sizing: border-box
 	background-color: $clr-white
+	+below('m')
+		overflow-y: auto
+
+	.filter-actions
+		display: flex
+		gap: 8px
+		+below('m')
+			order: 3
+	.btn-filter
+		appearance: none
+		display: inline-flex
+		align-items: center
+		gap: 6px
+		height: 34px
+		padding: 0 12px
+		border: 1px solid #cccccc
+		border-radius: 4px
+		background-color: #ffffff
+		color: #333333
+		font-size: 14px
+		cursor: pointer
+		&:hover
+			background-color: #e6e6e6
+		&:focus-visible
+			outline: 2px solid $clr-primary
+			outline-offset: 1px
+	.filter-count
+		min-width: 18px
+		padding: 0 5px
+		border-radius: 9px
+		box-sizing: border-box
+		background-color: #666666
+		color: #ffffff
+		font-size: 12px
+		line-height: 18px
+		text-align: center
+
+	.filter-panel
+		flex: none
+		display: grid
+		grid-template-columns: repeat(auto-fit, minmax(150px, 1fr))
+		gap: 12px 16px
+		margin: 0 44px 12px
+		padding: 12px
+		border: 1px solid #dddddd
+		border-radius: 4px
+		background-color: #fafafa
+		+below('m')
+			grid-template-columns: repeat(auto-fit, minmax(130px, 1fr))
+			margin: 0 16px 12px
+	.filter-field
+		font-size: 13px
+		> span
+			display: block
+			margin-bottom: 4px
+			font-weight: 700
+		input, select
+			width: 100%
+			height: 34px
+			padding: 0 8px
+			border: 1px solid #cccccc
+			border-radius: 4px
+			box-sizing: border-box
+			background-color: #ffffff
+			color: inherit
+			font-family: inherit
+			font-size: 14px
+			&:focus-visible
+				outline: 2px solid $clr-primary
 
 	.users-list
 		flex-table()
+		// Keeps rows visible when the open filters fill a small screen.
+		+below('m')
+			flex: 1 0 280px
 		font-size: 13px
 		min-height: 0
 		overflow-x: auto
@@ -376,9 +590,10 @@ export default {
 		-webkit-overflow-scrolling: touch
 		> .header, .tbody
 			width: 100%
-			min-width: 0
+			// The narrowest columns that keep every heading word in one piece.
+			min-width: 932px
 			+below('m')
-				min-width: 940px
+				min-width: 1050px
 		.tbody
 			overflow-x: hidden
 		> .header > *, .tbody .table-row > *
@@ -430,17 +645,28 @@ export default {
 				border-radius: 2px
 
 		> .header > .id, .tbody .table-row > .id
-			flex: 0 0 64px
+			flex: 0 1 64px
+			min-width: 58px
+			padding-left: 8px
+		> .header > .name, .tbody .table-row > .name
+			min-width: 90px
 		> .header > .name, .tbody .table-row > .name, > .header > .organization, .tbody .table-row > .organization
 			flex-grow: 1.2
 		> .header > .organization, .tbody .table-row > .organization
 			min-width: 126px
 		> .header > .email, .tbody .table-row > .email
 			flex-grow: 1.4
+			min-width: 78px
+		> .header > .ticket, .tbody .table-row > .ticket
+			min-width: 84px
+		> .header > .currently_active, .tbody .table-row > .currently_active
+			flex: 0 1 110px
+			min-width: 104px
 		> .header > .last_active, .tbody .table-row > .last_active
 			flex: 0 0 136px
 		> .header > .moderation_state, .tbody .table-row > .moderation_state
-			flex: 0 0 156px
+			flex: 0 1 156px
+			min-width: 120px
 		> .header > .actions, .tbody .table-row > .actions
 			flex: 0 0 136px
 
@@ -451,6 +677,8 @@ export default {
 			.avatar
 				flex: none
 			.identity
+				display: flex
+				flex-direction: column
 				min-width: 0
 				line-height: 1.3
 			.display-name, .account-name
@@ -474,6 +702,26 @@ export default {
 				font-family: ui-monospace, monospace
 				font-size: 11px
 				ellipsis()
+
+		.tbody .currently_active
+			display: flex
+			align-items: center
+		.activity
+			display: inline-flex
+			align-items: center
+			gap: 6px
+			color: $clr-secondary-text-light
+			&::before
+				content: ''
+				flex: none
+				width: 8px
+				height: 8px
+				border-radius: 50%
+				background-color: $clr-disabled-text-light
+			&.is-active
+				color: inherit
+				&::before
+					background-color: $clr-success
 
 		.state-pill
 			padding: 3px 8px
