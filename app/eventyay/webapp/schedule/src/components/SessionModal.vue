@@ -1,5 +1,12 @@
 <template lang="pug">
-dialog.pretalx-modal#session-modal(ref="modal", @click.stop="close()")
+dialog.pretalx-modal#session-modal(
+	ref="modal",
+	@pointerdown="onBackdropPointerDown",
+	@pointerup="onBackdropPointerUp",
+	@pointercancel="resetBackdropPointer",
+	@click.stop="onBackdropClick",
+	@close="resetBackdropPointer"
+)
 	.dialog-inner(@click.stop="")
 		button.close-button(@click="close()") ✕
 		template(v-if="modalContent && modalContent.contentType === 'session'")
@@ -153,6 +160,7 @@ dialog.pretalx-modal#session-modal(ref="modal", @click.stop="close()")
 
 <script>
 import { getLocalizedString, getSessionTime, getIconByFileEnding, buildExportMenuItems, computeSpeakerExporters, parseBooleanAnswer, buildQrcodesUrl, getVideoEmbedUrl, resolveAbsoluteUrl } from '../utils'
+import { createDialogBackdropTracker } from '../utils/dialogBackdrop'
 import { renderEventyayRichText } from '../utils/eventyayRichText'
 import FavButton from './FavButton.vue'
 import Session from './Session.vue'
@@ -189,6 +197,7 @@ export default {
 			getSessionTime,
 			getIconByFileEnding,
 			parseBooleanAnswer,
+			backdropTracker: createDialogBackdropTracker(),
 		}
 	},
 	computed: {
@@ -346,10 +355,26 @@ export default {
 			return renderEventyayRichText(text || '')
 		},
 		showModal () {
+			this.resetBackdropPointer()
 			this.$refs.modal?.showModal()
 		},
 		close () {
+			this.resetBackdropPointer()
 			this.$refs.modal?.close()
+		},
+		onBackdropPointerDown (event) {
+			this.backdropTracker.onPointerDown(event, this.$refs.modal)
+		},
+		onBackdropPointerUp (event) {
+			this.backdropTracker.onPointerUp(event, this.$refs.modal)
+		},
+		onBackdropClick (event) {
+			if (this.backdropTracker.shouldCloseOnClick(event, this.$refs.modal)) {
+				this.close()
+			}
+		},
+		resetBackdropPointer () {
+			this.backdropTracker.reset()
 		},
 		getAbsoluteResourceUrl (resource) {
 			if (!resource) return ''
