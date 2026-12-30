@@ -482,6 +482,40 @@ def test_rules_scan_number(position, clist):
 
 
 @pytest.mark.django_db
+def test_rules_scan_number_lte(position, clist):
+    # Ticket is valid while entries_number <= 3 (four entries total)
+    clist.allow_multiple_entries = True
+    clist.rules = {'<=': [{'var': 'entries_number'}, 3]}
+    clist.save()
+    for _ in range(3):
+        assert OrderPosition.objects.filter(SQLLogic(clist).apply(clist.rules), pk=position.pk).exists()
+        perform_checkin(position, clist, {})
+    # At the boundary (entries_number == 3), <= 3 must still match
+    assert OrderPosition.objects.filter(SQLLogic(clist).apply(clist.rules), pk=position.pk).exists()
+    perform_checkin(position, clist, {})
+    assert not OrderPosition.objects.filter(SQLLogic(clist).apply(clist.rules), pk=position.pk).exists()
+    with pytest.raises(CheckInError) as excinfo:
+        perform_checkin(position, clist, {})
+    assert excinfo.value.code == 'rules'
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'operator,sql_operator',
+    [
+        ('<=', '<='),
+        ('<', '<'),
+        ('>', '>'),
+        ('>=', '>='),
+        ('==', '='),
+    ],
+)
+def test_rules_comparison_sql_operators(clist, operator, sql_operator):
+    qs = OrderPosition.objects.filter(SQLLogic(clist).apply({operator: [3, 3]}))
+    assert f'(3 {sql_operator} 3)' in str(qs.query)
+
+
+@pytest.mark.django_db
 def test_rules_scan_today(event, position, clist):
     # Ticket is valid three times per day
     event.settings.timezone = 'Europe/Berlin'
