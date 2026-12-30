@@ -427,7 +427,8 @@ export default {
 		-webkit-overflow-scrolling: touch
 		> .header, .tbody
 			width: 100%
-			min-width: 0
+			// The narrowest columns that keep every heading word in one piece.
+			min-width: 932px
 			+below('m')
 				min-width: 1050px
 		.tbody
@@ -481,19 +482,28 @@ export default {
 				border-radius: 2px
 
 		> .header > .id, .tbody .table-row > .id
-			flex: 0 0 64px
+			flex: 0 1 64px
+			min-width: 58px
+			padding-left: 8px
+		> .header > .name, .tbody .table-row > .name
+			min-width: 90px
 		> .header > .name, .tbody .table-row > .name, > .header > .organization, .tbody .table-row > .organization
 			flex-grow: 1.2
 		> .header > .organization, .tbody .table-row > .organization
 			min-width: 126px
 		> .header > .email, .tbody .table-row > .email
 			flex-grow: 1.4
+			min-width: 78px
+		> .header > .ticket, .tbody .table-row > .ticket
+			min-width: 84px
 		> .header > .currently_active, .tbody .table-row > .currently_active
-			flex: 0 0 110px
+			flex: 0 1 110px
+			min-width: 104px
 		> .header > .last_active, .tbody .table-row > .last_active
 			flex: 0 0 136px
 		> .header > .moderation_state, .tbody .table-row > .moderation_state
-			flex: 0 0 156px
+			flex: 0 1 156px
+			min-width: 120px
 		> .header > .actions, .tbody .table-row > .actions
 			flex: 0 0 136px
 
@@ -504,6 +514,8 @@ export default {
 			.avatar
 				flex: none
 			.identity
+				display: flex
+				flex-direction: column
 				min-width: 0
 				line-height: 1.3
 			.display-name, .account-name
@@ -528,6 +540,9 @@ export default {
 				font-size: 11px
 				ellipsis()
 
+		.tbody .currently_active
+			display: flex
+			align-items: center
 		.activity
 			display: inline-flex
 			align-items: center
