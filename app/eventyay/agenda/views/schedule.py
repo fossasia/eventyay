@@ -47,8 +47,9 @@ from eventyay.schedule.exporters import ScheduleData
 from eventyay.talk_rules.agenda import (
     accepted_sessions_publicly_visible,
     can_view_private_testmode_schedule,
-    schedule_exposes_slot_times,
+    can_view_private_testmode_speaker_names,
     require_wip_schedule_access,
+    schedule_exposes_slot_times,
 )
 from eventyay.talk_rules.submission import are_featured_submissions_visible, can_use_featured_exports
 
@@ -294,6 +295,17 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
             preview=self.version == 'wip',
         )
         if not slots_public:
+            return super().get(request, **kwargs)
+
+        # Plain-text and calendar exports render speaker names directly (they
+        # bypass the widget redaction pipeline), so restricted viewers in
+        # private test mode must receive the redacted HTML schedule instead.
+        if (
+            request.event.private_testmode_talks_enabled
+            and not can_view_private_testmode_speaker_names(
+                request.user, request.event, request=request
+            )
+        ):
             return super().get(request, **kwargs)
 
         if not accept_header or request.accepts('text/plain'):

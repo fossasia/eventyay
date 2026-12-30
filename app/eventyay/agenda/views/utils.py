@@ -598,7 +598,6 @@ def hide_private_speaker_names(data):
 def redact_private_speaker_names(data, *, event, user, request=None):
     if (
         event.private_testmode_talks_enabled
-        and can_view_private_testmode_schedule(user, event, request=request)
         and not can_view_private_testmode_speaker_names(user, event, request=request)
     ):
         return hide_private_speaker_names(data)
@@ -1736,9 +1735,9 @@ def build_speakers_list_schedule_json(request: HttpRequest) -> str:
     user = request.user
     if not can_list_released_schedule_speakers(user, event, request=request):
         return ''
-    schedule = event.current_schedule
     featured = include_public_featured_speaker_metadata(user, event)
     with scope(event=event):
+        schedule = event.current_schedule
         data = schedule.build_data(
             all_talks=not schedule.version,
             include_featured_speaker_metadata=featured,

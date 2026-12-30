@@ -460,3 +460,30 @@ def test_private_schedule_navigation_requires_a_current_schedule(client, event, 
     response = client.get(event.urls.base)
     assert response.status_code == 200
     assert _schedule_nav_url(event) not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_restricted_viewer_accept_text_plain_receives_redacted_html(
+    client, event, room, user
+):
+    speaker, _ = _create_private_schedule(event, room)
+    _grant_private_talk_access(
+        event, user, force_hide_speaker_names=True, is_reviewer=True
+    )
+    client.force_login(user)
+
+    plain = client.get(event.urls.schedule, HTTP_ACCEPT='text/plain')
+    assert plain.status_code == 200
+    assert plain.get('Content-Type', '').startswith('text/html')
+    assert 'Private Test Talk' in plain.content.decode()
+    assert speaker.fullname not in plain.content.decode()
+
+
+@pytest.mark.django_db
+def test_anonymous_private_landing_does_not_expose_speaker_names(event, room):
+    speaker, _ = _create_private_schedule(event, room)
+    anonymous = Client()
+    landing = anonymous.get(event.urls.base)
+    assert landing.status_code == 200
+    assert speaker.fullname not in landing.content.decode()
+    assert 'Private Speaker Identity' not in landing.content.decode()
