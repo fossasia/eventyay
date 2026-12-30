@@ -84,6 +84,13 @@ def test_templates_load_unsaved_changes_guard_and_drop_are_you_sure(client, owne
         content = response.content.decode()
         assert 'jquery.are-you-sure.js' not in content
         assert 'danger-zone-navigation.js' not in content
+    for template_path in (
+        REPO_APP_DIR / 'eventyay/common/templates/common/fragment_language_switch.html',
+        REPO_APP_DIR / 'eventyay/common/templates/common/fragment_header_user.html',
+    ):
+        template_source = template_path.read_text(encoding='utf-8')
+        assert 'action="{% url \'eventyay_common:account.locale\' %}"' in template_source
+        assert 'data-unsaved-ignore' in template_source
 
 
 @pytest.mark.django_db
@@ -408,6 +415,8 @@ globalThis.history = { replaceState() {}, pushState() {} };
 globalThis.lightbox = { init() { mainLightboxInitCalls += 1; } };
 globalThis.moment = { locale() {} };
 globalThis.questions_toggle_dependent = () => {};
+globalThis.setup_collapsible_details = () => {};
+globalThis.alert = () => {};
 
 const makeJq = (sel) => {
     if (typeof sel === 'function') {
@@ -2178,6 +2187,7 @@ globalThis.document = {
 globalThis.CustomEvent = class {
     constructor(type) { this.type = type; }
 };
+globalThis.lightbox = { init() {} };
 
 const mod = await import(pathToFileURL(unsavedPath).href);
 await new Promise((resolve) => setTimeout(resolve, 0));
@@ -2267,6 +2277,922 @@ assert.deepEqual(submitted[1].fields.find(([k]) => k === 'locale'), ['locale', '
             node_script,
             str(REPO_APP_DIR / 'eventyay/static/common/js/unsavedChanges.js'),
             str(REPO_APP_DIR / 'eventyay/static/control/js/admin-pages-language-switcher.js'),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, f'{result.stdout}\n{result.stderr}'
+
+
+def test_ajax_filter_sort_search_and_next_inputs_preserve_dirty_state_in_node():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to verify ajax-filter.js and unsavedChanges.js behavior.'
+
+    node_script = r"""
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+
+const [unsavedPath, ajaxFilterPath] = process.argv.slice(1);
+
+const docListeners = {};
+const fetchCalls = [];
+const modalCalls = [];
+const navAssigns = [];
+const pushStateCalls = [];
+let nextModalResult = false;
+let currentUrl = 'http://testserver/control/event/org/evt/orders/';
+
+class FakeEl {
+    constructor(tag, attrs = {}) {
+        this.tagName = tag.toUpperCase();
+        this.attrs = { ...attrs };
+        this.name = attrs.name || '';
+        this.id = attrs.id || '';
+        this.type = attrs.type || '';
+        this.value = attrs.value ?? '';
+        this.defaultValue = attrs.defaultValue ?? this.value;
+        this.href = attrs.href || '';
+        this.style = {};
+        this.children = [];
+        this.parentElement = null;
+        this.form = null;
+        this.dataset = {};
+        this.textContent = '';
+        this._listeners = {};
+        this._classes = new Set(attrs.class ? String(attrs.class).split(/\s+/).filter(Boolean) : []);
+        this.classList = {
+            contains: (cls) => this._classes.has(cls),
+            add: (cls) => this._classes.add(cls),
+            remove: (cls) => this._classes.delete(cls),
+        };
+    }
+    get elements() {
+        const out = [];
+        const walk = (node) => {
+            node.children.forEach((child) => {
+                if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(child.tagName)) out.push(child);
+                walk(child);
+            });
+        };
+        walk(this);
+        return out;
+    }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    getAttribute(k) { return this.hasAttribute(k) ? String(this.attrs[k]) : null; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    removeAttribute(k) { delete this.attrs[k]; }
+    appendChild(child) {
+        child.parentElement = this;
+        const ownerForm = this.tagName === 'FORM' ? this : this.closest('form');
+        if (ownerForm) child.form = ownerForm;
+        this.children.push(child);
+        return child;
+    }
+    insertBefore(newNode, refNode) {
+        newNode.parentElement = this;
+        const idx = this.children.indexOf(refNode);
+        if (idx === -1) this.children.push(newNode);
+        else this.children.splice(idx, 0, newNode);
+        return newNode;
+    }
+    get nextSibling() {
+        if (!this.parentElement) return null;
+        const idx = this.parentElement.children.indexOf(this);
+        return idx >= 0 ? this.parentElement.children[idx + 1] || null : null;
+    }
+    get nextElementSibling() { return this.nextSibling; }
+    matches(sel) {
+        if (sel === '[data-ajax-loading-status]') return this.hasAttribute('data-ajax-loading-status');
+        return false;
+    }
+    contains(el) {
+        let cur = el;
+        while (cur) {
+            if (cur === this) return true;
+            cur = cur.parentElement;
+        }
+        return false;
+    }
+    replaceWith(newEl) {
+        if (!this.parentElement) return;
+        const idx = this.parentElement.children.indexOf(this);
+        if (idx !== -1) {
+            newEl.parentElement = this.parentElement;
+            this.parentElement.children.splice(idx, 1, newEl);
+            this.parentElement = null;
+        }
+    }
+    closest(sel) {
+        let cur = this;
+        while (cur) {
+            if (sel === 'form' && cur.tagName === 'FORM') return cur;
+            if (sel === '.tab-pane' && cur.classList.contains('tab-pane')) return cur;
+            if (sel.includes('a[href]') && cur.tagName === 'A' && cur.hasAttribute('href')) {
+                if (
+                    cur.hasAttribute('data-ajax-sort-link') ||
+                    cur.parentElement?.classList.contains('table-sort') ||
+                    cur.closest('thead')
+                ) {
+                    return cur;
+                }
+            }
+            if (sel === 'a[href]' && cur.tagName === 'A' && cur.hasAttribute('href')) return cur;
+            cur = cur.parentElement;
+        }
+        return null;
+    }
+    querySelectorAll(sel) {
+        const out = [];
+        const walk = (node) => {
+            node.children.forEach((child) => {
+                if (sel === 'input[name="next"]' && child.tagName === 'INPUT' && child.name === 'next') out.push(child);
+                walk(child);
+            });
+        };
+        walk(this);
+        return out;
+    }
+    querySelector() { return null; }
+    dispatchEvent() { return true; }
+    addEventListener(t, fn) { (this._listeners[t] = this._listeners[t] || []).push(fn); }
+    removeEventListener() {}
+}
+
+const rootEl = new FakeEl('div');
+const filterForm = new FakeEl('form', {
+    method: 'get',
+    class: 'filter-form',
+    action: '/control/event/org/evt/orders/',
+});
+const queryInput = new FakeEl('input', { type: 'search', name: 'q', value: '' });
+filterForm.appendChild(queryInput);
+
+let resultsRegion = new FakeEl('div', { 'data-ajax-results-region': '' });
+const sortLink = new FakeEl('a', { href: '?ordering=-code', 'data-ajax-sort-link': '' });
+resultsRegion.appendChild(sortLink);
+
+const uneditedForm = new FakeEl('form', { method: 'post', id: 'unedited-form' });
+const uneditedNext = new FakeEl('input', {
+    type: 'hidden',
+    name: 'next',
+    value: '/control/event/org/evt/orders/',
+    defaultValue: '/control/event/org/evt/orders/',
+});
+const uneditedNote = new FakeEl('input', { type: 'text', name: 'note', value: 'Init', defaultValue: 'Init' });
+uneditedForm.appendChild(uneditedNext);
+uneditedForm.appendChild(uneditedNote);
+
+const editedForm = new FakeEl('form', { method: 'post', id: 'edited-form' });
+const editedNext = new FakeEl('input', {
+    type: 'hidden',
+    name: 'next',
+    value: '/control/event/org/evt/orders/',
+    defaultValue: '/control/event/org/evt/orders/',
+});
+const editedNote = new FakeEl('input', { type: 'text', name: 'note', value: 'A', defaultValue: 'A' });
+editedForm.appendChild(editedNext);
+editedForm.appendChild(editedNote);
+
+const navLink = new FakeEl('a', { href: 'http://testserver/control/event/org/evt/settings/' });
+
+rootEl.appendChild(filterForm);
+rootEl.appendChild(resultsRegion);
+rootEl.appendChild(uneditedForm);
+rootEl.appendChild(editedForm);
+
+const pageLocation = {
+    get href() { return currentUrl; },
+    get origin() { return 'http://testserver'; },
+    get pathname() { return new URL(currentUrl).pathname; },
+    get search() { return new URL(currentUrl).search; },
+    assign(u) { navAssigns.push(u); },
+};
+
+const dispatch = (type, payload) => {
+    const evt = {
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        ...payload,
+    };
+    const handlers = (docListeners[type] || []).slice().sort((a, b) => Number(b.cap) - Number(a.cap));
+    handlers.forEach((entry) => entry.fn(evt));
+    return evt;
+};
+
+globalThis.window = {
+    location: pageLocation,
+    addEventListener() {},
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame(fn) { fn(); },
+    gettext: (s) => s,
+    showConfirmDialog(opts) {
+        modalCalls.push(opts);
+        return Promise.resolve(nextModalResult);
+    },
+};
+globalThis.document = {
+    readyState: 'complete',
+    activeElement: null,
+    location: pageLocation,
+    addEventListener(t, fn, cap) {
+        docListeners[t] = docListeners[t] || [];
+        docListeners[t].push({ fn, cap: Boolean(cap) });
+    },
+    removeEventListener() {},
+    createElement: (tag) => new FakeEl(tag),
+    querySelectorAll(sel) {
+        if (sel === 'form') return [filterForm, uneditedForm, editedForm];
+        if (sel === 'input[name="next"]') return [uneditedNext, editedNext];
+        return [];
+    },
+    querySelector(sel) {
+        if (sel === '[data-ajax-results-region]') return resultsRegion;
+        return null;
+    },
+    getElementById: () => null,
+};
+globalThis.history = {
+    pushState(_s, _t, u) {
+        currentUrl = new URL(u, currentUrl).href;
+        pushStateCalls.push(currentUrl);
+    },
+};
+globalThis.CustomEvent = class {
+    constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+    }
+};
+globalThis.FormData = class {
+    constructor(form) {
+        this.entries = form.elements.filter((el) => el.name).map((el) => [el.name, el.value]);
+    }
+    [Symbol.iterator]() { return this.entries[Symbol.iterator](); }
+};
+globalThis.DOMParser = class {
+    parseFromString() {
+        const freshRegion = new FakeEl('div', { 'data-ajax-results-region': '' });
+        return {
+            querySelector: (sel) => (sel === '[data-ajax-results-region]' ? freshRegion : null),
+            querySelectorAll: () => [],
+        };
+    }
+};
+globalThis.fetch = async (url) => {
+    fetchCalls.push(url);
+    return {
+        ok: true,
+        status: 200,
+        text: async () => '<html><body><div data-ajax-results-region></div></body></html>',
+    };
+};
+
+const mod = await import(pathToFileURL(unsavedPath).href);
+await new Promise((resolve) => setTimeout(resolve, 0));
+vm.runInThisContext(fs.readFileSync(ajaxFilterPath, 'utf8'), { filename: ajaxFilterPath });
+
+// Non-primary or modified sort click must be ignored by dev's handleSortClick guard.
+const ctrlSortClick = dispatch('click', { button: 0, ctrlKey: true, target: sortLink });
+assert.equal(ctrlSortClick.defaultPrevented, false);
+assert.equal(fetchCalls.length, 0);
+
+// Primary click on [data-ajax-sort-link] triggers AJAX sort and updates next inputs.
+const primarySortClick = dispatch('click', { button: 0, target: sortLink });
+assert.equal(primarySortClick.defaultPrevented, true);
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.equal(fetchCalls.length, 1);
+assert.equal(uneditedNext.value, '/control/event/org/evt/orders/?ordering=-code');
+assert.equal(mod.isDirty(uneditedForm), false, 'AJAX sort must not mark unedited forms dirty');
+assert.equal(mod.isDirty(editedForm), false);
+
+// Announcement element was updated after sort.
+const statusRegion = rootEl.children.find((el) => el.hasAttribute('data-ajax-loading-status'));
+assert.equal(statusRegion.textContent, 'Results updated.');
+
+// Navigating after AJAX sort does not trigger the unsaved-changes prompt.
+const cleanNavClick = dispatch('click', { button: 0, target: navLink });
+assert.equal(cleanNavClick.defaultPrevented, false);
+assert.equal(modalCalls.length, 0);
+
+// Now make a real user edit on editedForm, then confirm an AJAX search submit.
+filterForm.requestSubmit = () => dispatch('submit', { target: filterForm });
+editedNote.value = 'User Edit';
+dispatch('input', { target: editedNote, isTrusted: true });
+assert.equal(mod.isDirty(editedForm), true);
+
+nextModalResult = true;
+queryInput.value = 'alice';
+const searchSubmit = dispatch('submit', { target: filterForm });
+assert.equal(searchSubmit.defaultPrevented, true);
+await new Promise((resolve) => setTimeout(resolve, 20));
+assert.equal(modalCalls.length, 1, 'search submit with another dirty form prompts first');
+assert.equal(fetchCalls.length, 2);
+assert.equal(editedNext.value, '/control/event/org/evt/orders/?q=alice');
+assert.equal(uneditedNext.value, '/control/event/org/evt/orders/?q=alice');
+assert.equal(mod.isDirty(uneditedForm), false, 'unedited form remains clean after AJAX search');
+assert.equal(mod.isDirty(editedForm), true, 'updateNextInputs must not hide real user edits');
+
+const dirtyNavClick = dispatch('click', { button: 0, target: navLink });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(dirtyNavClick.defaultPrevented, true, 'navigating after search still prompts for genuine edit');
+assert.equal(modalCalls.length, 2);
+"""
+    result = subprocess.run(
+        [
+            node,
+            '--input-type=module',
+            '-e',
+            node_script,
+            str(REPO_APP_DIR / 'eventyay/static/common/js/unsavedChanges.js'),
+            str(REPO_APP_DIR / 'eventyay/static/eventyay-common/js/ajax-filter.js'),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, f'{result.stdout}\n{result.stderr}'
+
+
+def test_should_ignore_link_toggles_and_single_gettext_in_node():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to verify shouldIgnoreLink and single gettext behavior.'
+
+    node_script = r"""
+import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
+
+const [unsavedPath] = process.argv.slice(1);
+const docListeners = {};
+const dialogEl = {
+    open: false,
+    attrs: {},
+    children: [],
+    setAttribute(k, v) { this.attrs[k] = v; },
+    append() {},
+    appendChild(c) { this.children.push(c); },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    addEventListener() {},
+    removeEventListener() {},
+};
+const createdTextEls = {};
+const makeBtn = (role) => ({
+    role,
+    textContent: '',
+    className: '',
+    type: '',
+    listeners: {},
+    append() {},
+    setAttribute() {},
+    addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); },
+    removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); },
+    click() { (this.listeners.click || []).forEach((fn) => fn({ target: this })); },
+    focus() {},
+});
+
+class FakeEl {
+    constructor(tag, attrs = {}) {
+        this.tagName = tag.toUpperCase();
+        this.attrs = { ...attrs };
+        this.name = attrs.name || '';
+        this.id = attrs.id || '';
+        this.type = attrs.type || '';
+        this.value = attrs.value ?? '';
+        this.defaultValue = attrs.defaultValue ?? this.value;
+        this.href = attrs.href || '';
+        this.elements = [];
+        this.form = null;
+    }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    getAttribute(k) { return this.hasAttribute(k) ? String(this.attrs[k]) : null; }
+    closest(sel) {
+        if (sel === 'a[href]') return this.tagName === 'A' ? this : null;
+        if (sel === 'form') return this.tagName === 'FORM' ? this : this.form || null;
+        return null;
+    }
+}
+
+const form = new FakeEl('form', { method: 'post', id: 'dirty-form' });
+const input = new FakeEl('input', { type: 'text', name: 'title', value: 'A', defaultValue: 'A' });
+input.form = form;
+form.elements.push(input);
+
+const dialogNodes = {
+    'unsaved-changes-dialog': null,
+    'unsaved-changes-dialog-title': makeBtn('title'),
+    'unsaved-changes-dialog-message': makeBtn('message'),
+    'unsaved-changes-dialog-confirm': makeBtn('confirm'),
+    'unsaved-changes-dialog-cancel': makeBtn('cancel'),
+};
+const navAssigns = [];
+
+globalThis.window = {
+    location: { href: 'http://testserver/orga/event/', assign(u) { navAssigns.push(u); } },
+    addEventListener() {},
+    setTimeout,
+    clearTimeout,
+    gettext: (msgid) => `T:${msgid}`,
+};
+globalThis.document = {
+    readyState: 'complete',
+    body: {
+        append(el) {
+            if (el === dialogEl) dialogNodes['unsaved-changes-dialog'] = el;
+        },
+        appendChild(el) {
+            if (el === dialogEl) dialogNodes['unsaved-changes-dialog'] = el;
+        },
+    },
+    location: globalThis.window.location,
+    addEventListener(t, fn, cap) {
+        docListeners[t] = docListeners[t] || [];
+        docListeners[t].push({ fn, cap: Boolean(cap) });
+    },
+    removeEventListener() {},
+    querySelectorAll: (sel) => (sel === 'form' ? [form] : []),
+    querySelector: () => null,
+    getElementById: (id) => dialogNodes[id] || null,
+    createElement(tag) {
+        if (tag === 'dialog') return dialogEl;
+        const n = makeBtn(tag);
+        createdTextEls[tag] = createdTextEls[tag] || [];
+        createdTextEls[tag].push(n);
+        return n;
+    },
+};
+
+const dispatch = (type, payload) => {
+    const evt = {
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        ...payload,
+    };
+    (docListeners[type] || []).forEach((entry) => entry.fn(evt));
+    return evt;
+};
+
+const mod = await import(pathToFileURL(unsavedPath).href);
+await new Promise((resolve) => setTimeout(resolve, 0));
+
+input.value = 'Edited';
+dispatch('input', { target: input, isTrusted: true });
+assert.equal(mod.isDirty(form), true);
+
+// Widget toggles must be ignored and NOT prompt.
+for (const [attr, val] of [
+    ['data-toggle', 'modal'],
+    ['data-bs-toggle', 'tab'],
+    ['data-toggle', 'pill'],
+    ['data-toggle', 'dropdown'],
+    ['data-bs-toggle', 'collapse'],
+    ['data-bs-toggle', 'offcanvas'],
+]) {
+    const link = new FakeEl('a', { href: 'http://testserver/orga/event/other', [attr]: val });
+    const click = dispatch('click', { button: 0, target: link });
+    assert.equal(click.defaultPrevented, false, `${attr}=${val} should not prompt`);
+    assert.equal(dialogEl.open, false);
+}
+
+// Tooltip and popover links MUST stay guarded and use single gettext().
+for (const [attr, val] of [
+    ['data-toggle', 'tooltip'],
+    ['data-bs-toggle', 'tooltip'],
+    ['data-toggle', 'popover'],
+    ['data-bs-toggle', 'popover'],
+]) {
+    const link = new FakeEl('a', { href: 'http://testserver/orga/event/edit/', [attr]: val });
+    const click = dispatch('click', { button: 0, target: link });
+    assert.equal(click.defaultPrevented, true, `${attr}=${val} link must stay guarded`);
+    assert.equal(dialogEl.open, true);
+    assert.equal(dialogNodes['unsaved-changes-dialog-title'].textContent, 'T:Unsaved changes');
+    assert.equal(dialogNodes['unsaved-changes-dialog-message'].textContent, 'T:You have unsaved changes!');
+    assert.equal(dialogNodes['unsaved-changes-dialog-confirm'].textContent, 'T:Leave page');
+    assert.equal(dialogNodes['unsaved-changes-dialog-cancel'].textContent, 'T:Stay on page');
+    dialogNodes['unsaved-changes-dialog-cancel'].click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(dialogEl.open, false);
+}
+assert.equal(navAssigns.length, 0);
+"""
+    result = subprocess.run(
+        [
+            node,
+            '--input-type=module',
+            '-e',
+            node_script,
+            str(REPO_APP_DIR / 'eventyay/static/common/js/unsavedChanges.js'),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, f'{result.stdout}\n{result.stderr}'
+
+
+def test_task_management_asynctask_validation_and_subevent_choice_in_node():
+    node = shutil.which('node')
+    assert node, 'Node.js is required to verify task_management, asynctask validation, and subevent choice.'
+
+    node_script = r"""
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+
+const [unsavedPath, taskMgmtPath, baseAsynctaskPath, mainPath] = process.argv.slice(1);
+
+const docListeners = {};
+const jqBodyHandlers = [];
+let jqReadyCallbacks = [];
+const modalCalls = [];
+let nextModalResult = false;
+let taskFormValid = true;
+
+class FakeEl {
+    constructor(tag, attrs = {}) {
+        this.tagName = tag.toUpperCase();
+        this.attrs = { ...attrs };
+        this.name = attrs.name || '';
+        this.id = attrs.id || '';
+        this.type = attrs.type || '';
+        this.value = attrs.value ?? '';
+        this.defaultValue = attrs.defaultValue ?? this.value;
+        this.checked = Boolean(attrs.checked);
+        this.disabled = Boolean(attrs.disabled);
+        this.noValidate = false;
+        this.children = [];
+        this.parentElement = null;
+        this.form = null;
+        this.dataset = {};
+        this._listeners = {};
+        this._classes = new Set(attrs.class ? String(attrs.class).split(/\s+/).filter(Boolean) : []);
+        this.classList = {
+            contains: (cls) => this._classes.has(cls),
+            add: (cls) => this._classes.add(cls),
+            remove: (cls) => this._classes.delete(cls),
+        };
+    }
+    get elements() {
+        const out = [];
+        const walk = (node) => {
+            node.children.forEach((child) => {
+                if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(child.tagName)) out.push(child);
+                walk(child);
+            });
+        };
+        walk(this);
+        return out;
+    }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    getAttribute(k) { return this.hasAttribute(k) ? String(this.attrs[k]) : null; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    appendChild(child) {
+        child.parentElement = this;
+        const ownerForm = this.tagName === 'FORM' ? this : this.closest('form');
+        if (ownerForm) child.form = ownerForm;
+        this.children.push(child);
+        return child;
+    }
+    addEventListener(t, fn, options = false) {
+        const once = typeof options === 'object' ? Boolean(options && options.once) : false;
+        const cap = typeof options === 'object' ? Boolean(options && options.capture) : Boolean(options);
+        (this._listeners[t] = this._listeners[t] || []).push({ fn, once, cap });
+    }
+    removeEventListener(t, fn, options = false) {
+        const cap = typeof options === 'object' ? Boolean(options && options.capture) : Boolean(options);
+        this._listeners[t] = (this._listeners[t] || []).filter((e) => e.fn !== fn || e.cap !== cap);
+    }
+    dispatchEvent(evt) {
+        (this._listeners[evt.type] || []).slice().forEach((entry) => {
+            if (entry.once) {
+                this._listeners[evt.type] = (this._listeners[evt.type] || []).filter((e) => e !== entry);
+            }
+            entry.fn.call(this, evt);
+        });
+        return true;
+    }
+    closest(sel) {
+        let cur = this;
+        while (cur) {
+            if (sel === 'form' && cur.tagName === 'FORM') return cur;
+            if (sel.startsWith('.') && cur.classList.contains(sel.slice(1))) return cur;
+            cur = cur.parentElement;
+        }
+        return null;
+    }
+}
+
+const dispatchDoc = (type, payload) => {
+    const evt = {
+        defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        ...payload,
+    };
+    const handlers = (docListeners[type] || []).slice().sort((a, b) => Number(b.cap) - Number(a.cap));
+    handlers.forEach((entry) => entry.fn(evt));
+    return evt;
+};
+
+// 1. task_management.js checkbox & dirty form
+const dirtyForm = new FakeEl('form', { method: 'post', id: 'dirty-form' });
+const dirtyInput = new FakeEl('input', { type: 'text', name: 'note', value: 'Orig', defaultValue: 'Orig' });
+dirtyForm.appendChild(dirtyInput);
+
+const taskForm = new FakeEl('form', { method: 'post', class: 'task-form', id: 'task-form' });
+const taskCheckbox = new FakeEl('input', { type: 'checkbox', class: 'task-checkbox', checked: true });
+taskForm.appendChild(taskCheckbox);
+taskForm.checkValidity = () => taskFormValid;
+taskForm.requestSubmit = () => {
+    if (!taskForm.checkValidity()) {
+        taskForm.dispatchEvent({ type: 'invalid', target: taskCheckbox });
+        return;
+    }
+    dispatchDoc('submit', { target: taskForm });
+};
+
+// 2. async validation replacement form & body state
+let asyncForm = new FakeEl('form', {
+    method: 'post',
+    id: 'invoice-form',
+    action: '/control/settings/',
+    'data-asynctask': '',
+});
+let asyncCsrf = new FakeEl('input', { type: 'hidden', name: 'csrfmiddlewaretoken', value: 'tok1' });
+let asyncTitle = new FakeEl('input', {
+    type: 'text',
+    name: 'title',
+    value: 'Saved Title',
+    defaultValue: 'Saved Title',
+});
+asyncForm.appendChild(asyncCsrf);
+asyncForm.appendChild(asyncTitle);
+
+// 3. simple-subevent-choice in main.js
+const subeventForm = new FakeEl('form', { method: 'get', id: 'subevent-form' });
+const subeventSelect = new FakeEl('select', { name: 'subevent', class: 'simple-subevent-choice', value: '10' });
+subeventForm.appendChild(subeventSelect);
+let subeventSubmits = 0;
+subeventForm.requestSubmit = () => {
+    const evt = dispatchDoc('submit', { target: subeventForm });
+    if (!evt.defaultPrevented) subeventSubmits += 1;
+};
+const select2Triggers = [];
+const subeventChangeHandlers = [];
+
+let replacementHtml = '';
+let pageForms = [dirtyForm, taskForm, asyncForm, subeventForm];
+
+function makeJqEmpty() {
+    const empty = {
+        length: 0,
+        is: () => false,
+        attr: () => '',
+        data: () => false,
+        find: () => empty,
+        filter: () => empty,
+        first: () => empty,
+        closest: () => empty,
+        fadeOut: () => empty,
+        on: () => empty,
+        off: () => empty,
+        bind: () => empty,
+        click: () => empty,
+        change: () => empty,
+        each: () => empty,
+        append: () => empty,
+        appendTo: () => empty,
+        text: () => empty,
+        html: () => empty,
+        show: () => empty,
+        hide: () => empty,
+        toggle: () => empty,
+        addClass: () => empty,
+        removeClass: () => empty,
+        toggleClass: () => empty,
+        prop: () => false,
+        val: () => '',
+        trigger: () => empty,
+        formset: () => empty,
+        collapse: () => empty,
+        tooltip: () => empty,
+        select2: () => empty,
+        colorpicker: () => empty,
+        qrcode: () => empty,
+        ajaxError: () => empty,
+        get: () => undefined,
+    };
+    return empty;
+}
+
+const makeSubSelectJq = () => ({
+    length: 1,
+    0: subeventSelect,
+    each(fn) { fn.call(subeventSelect); return this; },
+    closest: () => ({ length: 1, 0: subeventForm, get: () => subeventForm }),
+    val(v) {
+        if (v === undefined) return subeventSelect.value;
+        subeventSelect.value = v;
+        return this;
+    },
+    trigger(evName) { select2Triggers.push(evName); return this; },
+    change(fn) { subeventChangeHandlers.push(fn); return this; },
+});
+
+const makeJq = (sel) => {
+    if (typeof sel === 'function') {
+        jqReadyCallbacks.push(sel);
+        return;
+    }
+    if (sel === subeventSelect) return makeSubSelectJq();
+    if (sel === 'body' || sel === '#page-wrapper') {
+        return {
+            length: sel === 'body' ? 1 : 0,
+            on(evt, selector, fn) {
+                if (typeof selector === 'string' && typeof fn === 'function') {
+                    jqBodyHandlers.push({ evt, selector, fn });
+                }
+                return this;
+            },
+            data: () => false,
+            html(newHtml) {
+                if (newHtml === undefined) return '';
+                replacementHtml = newHtml;
+                asyncForm = new FakeEl('form', {
+                    method: 'post',
+                    id: 'invoice-form',
+                    action: '/control/settings/',
+                    'data-asynctask': '',
+                });
+                asyncCsrf = new FakeEl('input', { type: 'hidden', name: 'csrfmiddlewaretoken', value: 'tok2' });
+                asyncTitle = new FakeEl('input', {
+                    type: 'text',
+                    name: 'title',
+                    value: 'Invalid Title',
+                    defaultValue: 'Invalid Title',
+                });
+                asyncForm.appendChild(asyncCsrf);
+                asyncForm.appendChild(asyncTitle);
+                pageForms = [dirtyForm, taskForm, asyncForm, subeventForm];
+                return this;
+            },
+            find: (q) => {
+                if (q === 'form') return Object.assign([asyncForm], { length: 1 });
+                if (q === '.simple-subevent-choice') return makeSubSelectJq();
+                return makeJqEmpty();
+            },
+            attr: () => '',
+            addClass: () => makeJqEmpty(),
+            removeClass: () => makeJqEmpty(),
+            is: () => false,
+        };
+    }
+    if (sel && sel.tagName === 'DIV' && sel.isFakeRoot) {
+        return Object.assign(makeJqEmpty(), {
+            find(q) {
+                if (q === '.simple-subevent-choice') return makeSubSelectJq();
+                return makeJqEmpty();
+            },
+        });
+    }
+    if (typeof sel === 'string' && sel.includes('<html')) {
+        return {
+            filter(q) {
+                if (q === 'form' || q === '.alert-danger') return { length: 1 };
+                if (q === '#page-wrapper') return { length: 0 };
+                return { length: 0 };
+            },
+        };
+    }
+    if (sel && sel.tagName === 'FORM') {
+        return {
+            is: (q) => q === '[data-asynctask]' || q.startsWith('[') && sel.hasAttribute(q.slice(1, -1)),
+            attr: (k) => sel.getAttribute(k),
+            find: () => makeJqEmpty(),
+            serialize: () => 'title=Invalid+Title',
+        };
+    }
+    return makeJqEmpty();
+};
+makeJq.ajax = () => {};
+makeJq.trim = (s) => (s || '').trim();
+makeJq.fn = {};
+
+globalThis.$ = makeJq;
+globalThis.jQuery = makeJq;
+globalThis.location = { href: 'http://testserver/control/settings/' };
+globalThis.gettext = (s) => s;
+globalThis.ngettext = (_s, p) => p;
+globalThis.history = { replaceState() {}, pushState() {} };
+globalThis.moment = { locale() {} };
+globalThis.questions_toggle_dependent = () => {};
+globalThis.setup_collapsible_details = () => {};
+globalThis.alert = () => {};
+globalThis.window = {
+    location: globalThis.location,
+    addEventListener() {},
+    setTimeout,
+    clearTimeout,
+    showConfirmDialog(opts) {
+        modalCalls.push(opts);
+        return Promise.resolve(nextModalResult);
+    },
+};
+globalThis.document = {
+    readyState: 'complete',
+    documentElement: { dataset: {} },
+    location: globalThis.location,
+    addEventListener(t, fn, cap) {
+        docListeners[t] = docListeners[t] || [];
+        docListeners[t].push({ fn, cap: Boolean(cap) });
+    },
+    removeEventListener() {},
+    dispatchEvent() { return true; },
+    querySelectorAll(sel) {
+        if (sel === 'form') return pageForms;
+        if (sel === '.task-checkbox') return [taskCheckbox];
+        return [];
+    },
+    querySelector: () => null,
+    getElementById: () => null,
+};
+globalThis.CustomEvent = class {
+    constructor(type) { this.type = type; }
+};
+globalThis.lightbox = { init() {} };
+
+const mod = await import(pathToFileURL(unsavedPath).href);
+await new Promise((resolve) => setTimeout(resolve, 0));
+
+vm.runInThisContext(fs.readFileSync(taskMgmtPath, 'utf8'), { filename: taskMgmtPath });
+docListeners.DOMContentLoaded.forEach((e) => e.fn());
+
+vm.runInThisContext(fs.readFileSync(baseAsynctaskPath, 'utf8'), { filename: baseAsynctaskPath });
+vm.runInThisContext(fs.readFileSync(mainPath, 'utf8'), { filename: mainPath });
+jqReadyCallbacks.forEach((cb) => cb());
+
+// Item 4a: task_management restores checkbox on unsavedchanges:stay.
+dirtyInput.value = 'Edited';
+dispatchDoc('input', { target: dirtyInput, isTrusted: true });
+assert.equal(mod.isDirty(dirtyForm), true);
+taskCheckbox.checked = false;
+taskCheckbox.dispatchEvent({ type: 'change', target: taskCheckbox });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(modalCalls.length, 1);
+assert.equal(taskCheckbox.disabled, false, 'unsavedchanges:stay re-enables task checkbox');
+assert.equal(taskCheckbox.checked, true, 'unsavedchanges:stay restores task checkbox checked state');
+
+// Item 4b: task_management restores checkbox when form validation blocks requestSubmit.
+taskFormValid = false;
+taskCheckbox.checked = false;
+taskCheckbox.dispatchEvent({ type: 'change', target: taskCheckbox });
+assert.equal(taskCheckbox.disabled, false, 'blocked validation re-enables task checkbox');
+assert.equal(taskCheckbox.checked, true, 'blocked validation restores task checkbox checked state');
+
+// Item 8: .simple-subevent-choice reverts on unsavedchanges:stay and triggers change.select2.
+subeventSelect.value = '20';
+assert.equal(subeventChangeHandlers.length, 1);
+subeventChangeHandlers[0].call(subeventSelect);
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(modalCalls.length, 2);
+assert.equal(subeventSubmits, 0);
+assert.equal(subeventSelect.value, '10', 'simple-subevent-choice reverts value on unsavedchanges:stay');
+assert.deepEqual(select2Triggers, ['change.select2']);
+
+// Item 7: asynctask validation error restores saved baseline ('Saved Title'), not submitted ('Invalid Title').
+const origTitleBeforeSubmit = asyncTitle.value;
+assert.equal(origTitleBeforeSubmit, 'Saved Title');
+asyncTitle.value = 'Invalid Title';
+dispatchDoc('input', { target: asyncTitle, isTrusted: true });
+assert.equal(mod.isDirty(asyncForm), true);
+
+const asyncSubmitHandler = jqBodyHandlers.find((h) => h.evt === 'submit' && h.selector === 'form[data-asynctask]');
+assert.ok(asyncSubmitHandler);
+asyncSubmitHandler.fn.call(asyncForm, { preventDefault() {} });
+const bodyPayload =
+    '<!DOCTYPE html><html><body><form id="invoice-form">' +
+    '<div class="alert-danger">err</div></form></body></html>';
+globalThis.async_task_error({ responseText: bodyPayload, status: 400 }, 'error');
+assert.ok(replacementHtml.includes('invoice-form'));
+assert.equal(mod.isDirty(asyncForm), true, 'new form after validation failure stays dirty against saved baseline');
+
+asyncTitle.value = 'Saved Title';
+dispatchDoc('input', { target: asyncTitle, isTrusted: true });
+assert.equal(mod.isDirty(asyncForm), false, 'reverting back to saved baseline returns clean even with rotated CSRF');
+"""
+    result = subprocess.run(
+        [
+            node,
+            '--input-type=module',
+            '-e',
+            node_script,
+            str(REPO_APP_DIR / 'eventyay/static/common/js/unsavedChanges.js'),
+            str(REPO_APP_DIR / 'eventyay/static/task_management/js/task_management.js'),
+            str(REPO_APP_DIR / 'eventyay/static/pretixbase/js/asynctask.js'),
+            str(REPO_APP_DIR / 'eventyay/static/pretixcontrol/js/ui/main.js'),
         ],
         check=False,
         capture_output=True,

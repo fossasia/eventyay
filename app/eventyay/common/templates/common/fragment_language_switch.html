@@ -3,7 +3,7 @@
 {% translate "Language" as language_label %}
 
 <li class="nav-item">
-    <form method="post" action="{% url 'eventyay_common:account.locale' %}" class="language-form">
+    <form method="post" action="{% url 'eventyay_common:account.locale' %}" class="language-form" data-unsaved-ignore>
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ request.get_full_path }}">
 

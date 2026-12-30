@@ -27,6 +27,7 @@ const QUEUE_KEY = '__eventyayUnsavedChangesQueue'
 const DIALOG_ID = 'unsaved-changes-dialog'
 const IGNORED_FIELD_TAGS = new Set(['BUTTON', 'FIELDSET', 'OBJECT', 'OUTPUT'])
 const IGNORED_INPUT_TYPES = new Set(['submit', 'button', 'reset', 'image'])
+const IGNORED_LINK_TOGGLES = new Set(['modal', 'tab', 'pill', 'dropdown', 'collapse', 'offcanvas'])
 
 const baselines = new WeakMap()
 const userEditedForms = new WeakSet()
@@ -40,21 +41,11 @@ let baselinesSettled = false
 let activeDialogPromise = null
 let pendingGuardAction = null
 
-const translate = (msgid) => {
-    if (typeof window !== 'undefined' && typeof window.gettext === 'function') {
-        return window.gettext(msgid)
-    }
-    if (typeof globalThis !== 'undefined' && typeof globalThis.gettext === 'function') {
-        return globalThis.gettext(msgid)
-    }
-    return msgid
-}
-
 // Literal gettext() calls so makemessages -d djangojs can extract the new UI strings.
-const unsavedChangesTitle = () => translate(gettext('Unsaved changes'))
-const unsavedChangesMessage = () => translate(gettext('You have unsaved changes!'))
-const unsavedChangesLeaveLabel = () => translate(gettext('Leave page'))
-const unsavedChangesStayLabel = () => translate(gettext('Stay on page'))
+const unsavedChangesTitle = () => gettext('Unsaved changes')
+const unsavedChangesMessage = () => gettext('You have unsaved changes!')
+const unsavedChangesLeaveLabel = () => gettext('Leave page')
+const unsavedChangesStayLabel = () => gettext('Stay on page')
 
 const isFormElement = (node) => Boolean(node && node.tagName && node.tagName.toUpperCase() === 'FORM')
 
@@ -325,9 +316,19 @@ const resetBaseline = (form, nextBaseline = null) => {
         return
     }
     baselines.set(form, Array.isArray(nextBaseline) ? nextBaseline : snapshotForm(form))
-    if (!evaluateForm(form)) {
+    if (evaluateForm(form)) {
+        userEditedForms.add(form)
+    } else {
         userEditedForms.delete(form)
     }
+}
+
+const getBaseline = (form) => {
+    if (!isFormElement(form)) {
+        return null
+    }
+    const baseline = baselines.get(form)
+    return Array.isArray(baseline) ? baseline.map((entry) => entry.slice()) : null
 }
 
 const snapshot = (form) => {
@@ -419,9 +420,11 @@ const shouldIgnoreLink = (link) => {
     if (link.hasAttribute('download') || link.hasAttribute('data-unsaved-allow')) {
         return true
     }
+    const toggle = (link.getAttribute('data-toggle') || '').trim().toLowerCase()
+    const bsToggle = (link.getAttribute('data-bs-toggle') || '').trim().toLowerCase()
     if (
-        link.hasAttribute('data-toggle') ||
-        link.hasAttribute('data-bs-toggle') ||
+        IGNORED_LINK_TOGGLES.has(toggle) ||
+        IGNORED_LINK_TOGGLES.has(bsToggle) ||
         link.hasAttribute('data-dismiss') ||
         link.hasAttribute('data-bs-dismiss') ||
         link.hasAttribute('data-dialog-target') ||
@@ -848,6 +851,7 @@ const api = {
     unregister,
     markClean,
     resetBaseline,
+    getBaseline,
     snapshot,
     isDirty,
     hasOtherDirty,
@@ -884,6 +888,7 @@ initUnsavedChanges()
 
 export {
     confirmLeave,
+    getBaseline,
     hasOtherDirty,
     initUnsavedChanges,
     isAnyDirty,

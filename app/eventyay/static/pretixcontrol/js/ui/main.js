@@ -806,13 +806,31 @@ var form_handlers = function (el) {
         });
     });
 
-    el.find(".simple-subevent-choice").change(function () {
-        var form = $(this).closest("form").get(0);
-        if (form && typeof form.requestSubmit === "function") {
-            form.requestSubmit();
-        } else if (form) {
-            form.submit();
+    el.find(".simple-subevent-choice").each(function () {
+        var $select = $(this);
+        var form = $select.closest("form").get(0);
+        var committedValue = $select.val();
+        var reverting = false;
+        if (form) {
+            form.addEventListener("unsavedchanges:stay", function () {
+                reverting = true;
+                try {
+                    $select.val(committedValue).trigger("change.select2");
+                } finally {
+                    reverting = false;
+                }
+            });
         }
+        $select.change(function () {
+            if (reverting) {
+                return;
+            }
+            if (form && typeof form.requestSubmit === "function") {
+                form.requestSubmit();
+            } else if (form) {
+                form.submit();
+            }
+        });
     });
 
     el.find("input[name=basics-slug]").bind("keyup keydown change", function () {

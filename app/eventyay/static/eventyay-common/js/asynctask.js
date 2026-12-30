@@ -15,8 +15,36 @@ let isLong = false
 let isSubmitting = false
 let activeForm = null
 let activeFormSnapshot = null
+let activeFormSavedBaseline = null
 
 const snapshotForm = (form) => window.eventyayUnsavedChanges?.snapshot?.(form) || null
+const getFormSavedBaseline = (form) => window.eventyayUnsavedChanges?.getBaseline?.(form) || null
+
+const restoreValidationBaseline = (container, formId, formAction, savedBaseline) => {
+    const api = window.eventyayUnsavedChanges
+    if (!savedBaseline || !api || typeof api.resetBaseline !== 'function') {
+        return
+    }
+    const forms = Array.from(container?.querySelectorAll?.('form') || document.querySelectorAll('form') || [])
+    const newForm =
+        (formId && forms.find((f) => f.id === formId)) ||
+        (formAction && forms.find((f) => f.getAttribute?.('action') === formAction)) ||
+        forms.find((f) => f.hasAttribute?.('data-import-task')) ||
+        forms[0]
+    if (!newForm) {
+        return
+    }
+    const restored = savedBaseline.map((entry) => entry.slice())
+    const liveSnap = api.snapshot?.(newForm) || []
+    const liveCsrf = liveSnap.find((entry) => typeof entry[0] === 'string' && entry[0].endsWith(':csrfmiddlewaretoken'))
+    if (liveCsrf) {
+        const idx = restored.findIndex((entry) => typeof entry[0] === 'string' && entry[0].endsWith(':csrfmiddlewaretoken'))
+        if (idx !== -1) {
+            restored[idx][1] = liveCsrf[1]
+        }
+    }
+    api.resetBaseline(newForm, restored)
+}
 
 const markSubmittedFormClean = (form, submittedSnapshot) => {
     if (!form) {
@@ -199,6 +227,9 @@ const submit = (form) => {
     isSubmitting = true
     activeForm = form
     activeFormSnapshot = snapshotForm(form)
+    activeFormSavedBaseline = getFormSavedBaseline(form)
+    const activeFormId = form.id || null
+    const activeFormAction = form.getAttribute ? form.getAttribute('action') : null
 
     const headline = form.dataset.importTaskHeadline || gettext('We are processing your request …')
     isLong = form.hasAttribute('data-import-task-long')
@@ -225,9 +256,11 @@ const submit = (form) => {
                 } else {
                     document.documentElement.replaceWith(newDoc.documentElement)
                 }
+                restoreValidationBaseline(newWrapper || document, activeFormId, activeFormAction, activeFormSavedBaseline)
                 hide()
                 activeForm = null
                 activeFormSnapshot = null
+                activeFormSavedBaseline = null
                 return null
             }
             if (!r.ok) {
@@ -245,6 +278,7 @@ const submit = (form) => {
                 }
                 activeForm = null
                 activeFormSnapshot = null
+                activeFormSavedBaseline = null
                 hide()
                 redirectWithUnsavedGuard(data.redirect, data.success === false ? null : submittedForm)
                 return
@@ -272,6 +306,7 @@ const submit = (form) => {
         .catch(() => {
             activeForm = null
             activeFormSnapshot = null
+            activeFormSavedBaseline = null
             hide()
             alert(gettext('An error occurred. Please try again.'))
         })
