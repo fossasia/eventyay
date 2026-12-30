@@ -52,7 +52,7 @@ dependencies = [
     #cron is pinned due to compatibility layer missing in this release.
     "cron-descriptor==1.4.5",
     "cryptography>=50.0.0",
-    "css-inline>=0.21.1",
+    "css-inline>=1.0.0",
     "csscompressor>=0.9.5",
     "cssutils>=2.15.0",
     "cycler>=0.12.1",

@@ -21,7 +21,7 @@ from django.contrib.auth import (
 )
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
+from django.db import DataError, transaction
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -403,7 +403,7 @@ class Recover(TemplateView):
             return redirect(get_safe_next(request))
         try:
             user = User.objects.get(id=self.request.GET.get('id'), auth_backend='native')
-        except User.DoesNotExist:
+        except (User.DoesNotExist, ValueError):
             return self.invalid('unknownuser')
         if not default_token_generator.check_token(user, self.request.GET.get('token')):
             return self.invalid('invalid')
@@ -417,7 +417,7 @@ class Recover(TemplateView):
         if self.form.is_valid():
             try:
                 user = User.objects.get(id=self.request.GET.get('id'), auth_backend='native')
-            except User.DoesNotExist:
+            except (User.DoesNotExist, ValueError):
                 return self.invalid('unknownuser')
             if not default_token_generator.check_token(user, self.request.GET.get('token')):
                 return self.invalid('invalid')
@@ -495,11 +495,14 @@ class Login2FAView(TemplateView):
         if 'webauthn_challenge' in self.request.session and token.startswith('{'):
             challenge = self.request.session['webauthn_challenge']
 
-            resp = json.loads(self.request.POST.get('token'))
             try:
+                resp = json.loads(self.request.POST.get('token'))
                 devices = [WebAuthnDevice.objects.get(user=self.user, credential_id=resp.get('id'))]
             except WebAuthnDevice.DoesNotExist:
                 devices = U2FDevice.objects.filter(user=self.user)
+            except (ValueError, RecursionError, DataError, WebAuthnDevice.MultipleObjectsReturned):
+                # The response can't be read or matched to one key, so treat it as a failed key.
+                devices = []
 
             for d in devices:
                 credential_current_sign_count = d.sign_count if isinstance(d, WebAuthnDevice) else 0
