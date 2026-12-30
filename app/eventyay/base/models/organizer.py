@@ -869,10 +869,9 @@ class TeamAPIToken(models.Model):
         """
         if self.team.organizer != organizer:
             return set()
-        perms = self.team.permission_set()
         if not self.team.all_events:
-            perms -= ALL_EVENTS_ONLY_TOKEN_PERMISSIONS
-        return perms
+            return set()
+        return self.team.permission_set()
 
     def has_event_permission(self, organizer, event, perm_name=None, request=None) -> bool:
         """
@@ -904,12 +903,18 @@ class TeamAPIToken(models.Model):
         """
         if organizer != self.team.organizer:
             return False
+        if not self.team.all_events:
+            if not perm_name:
+                return False
+            if isinstance(perm_name, (tuple, list)):
+                return any(self.has_organizer_level_permission(p) for p in perm_name)
+            return self.has_organizer_level_permission(perm_name)
         if isinstance(perm_name, (tuple, list)):
             return any(self.has_organizer_level_permission(p) for p in perm_name)
         return not perm_name or self.has_organizer_level_permission(perm_name)
 
     def has_organizer_level_permission(self, perm_name: str) -> bool:
-        if not self.team.all_events and perm_name in ALL_EVENTS_ONLY_TOKEN_PERMISSIONS:
+        if not self.team.all_events:
             return False
         return self.team.has_permission(perm_name)
 

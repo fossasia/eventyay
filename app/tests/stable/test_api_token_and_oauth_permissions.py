@@ -46,15 +46,15 @@ def limited_team(organizer, event):
     return team
 
 
-def test_event_limited_token_blocks_can_change_teams_but_keeps_non_admin_org_perms(organizer, event, limited_team):
+def test_event_limited_token_has_no_organizer_permissions(organizer, event, limited_team):
     token = limited_team.tokens.create(name='Test')
 
-    assert token.get_organizer_permission_set(organizer) == {'can_view_orders', 'can_manage_gift_cards'}
+    assert token.get_organizer_permission_set(organizer) == set()
     assert token.has_organizer_permission(organizer, 'can_change_teams') is False
     assert token.has_organizer_permission(organizer, ('can_change_teams',)) is False
-    assert token.has_organizer_permission(organizer, ('can_change_teams', 'can_view_orders')) is True
-    assert token.has_organizer_permission(organizer, 'can_view_orders') is True
-    assert token.has_organizer_permission(organizer) is True
+    assert token.has_organizer_permission(organizer, ('can_change_teams', 'can_view_orders')) is False
+    assert token.has_organizer_permission(organizer, 'can_view_orders') is False
+    assert token.has_organizer_permission(organizer) is False
     assert 'can_view_orders' in token.get_event_permission_set(organizer, event)
 
     other = Organizer.objects.create(name='Other', slug='other')
@@ -88,9 +88,14 @@ def test_event_limited_token_cannot_widen_its_own_scope(organizer, limited_team)
     assert limited_team.all_events is False
 
 
-@pytest.mark.parametrize('path', ['events/', 'giftcards/', 'exporters/'])
-def test_event_limited_token_keeps_other_organizer_endpoints(organizer, limited_team, path):
+@pytest.mark.parametrize('path', ['events/'])
+def test_event_limited_token_keeps_event_listing_endpoint(organizer, limited_team, path):
     assert token_client(limited_team).get(organizer_api_url(organizer, path)).status_code == 200
+
+
+@pytest.mark.parametrize('path', ['giftcards/', 'exporters/'])
+def test_event_limited_token_blocks_organizer_level_endpoints(organizer, limited_team, path):
+    assert token_client(limited_team).get(organizer_api_url(organizer, path)).status_code == 403
 
 
 # OAuth
