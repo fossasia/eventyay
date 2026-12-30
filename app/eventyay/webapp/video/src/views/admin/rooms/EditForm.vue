@@ -162,7 +162,9 @@ export default {
 		}
 	},
 	async created() {
-		await this.loadInterpretationLanguageStreams()
+		if (this.supportsInterpretationStreams) {
+			await this.loadInterpretationLanguageStreams()
+		}
 	},
 	computed: {
 		...mapGetters(['hasPermission', 'isAdminMode']),
@@ -195,6 +197,9 @@ export default {
 		},
 		inferredType() {
 			return inferType(this.config)
+		},
+		supportsInterpretationStreams() {
+			return this.inferredType?.id === 'stage'
 		},
 		isChat() {
 			return isChatChannel(this.config)
@@ -230,6 +235,7 @@ export default {
 				this.config?.interpretation_use_plugin_streams
 			)
 			const streamsPending = Boolean(
+				this.supportsInterpretationStreams &&
 				!this.creating &&
 				usesPluginStreams &&
 				this.config?.id &&
@@ -256,14 +262,21 @@ export default {
 	watch: {
 		'$store.state.world': {
 			handler(newWorld) {
-				if (newWorld && (!this.interpretationAdmin.loaded || this.interpretationAdmin.streamsLoadFailed)) {
+				if (newWorld && this.supportsInterpretationStreams && (!this.interpretationAdmin.loaded || this.interpretationAdmin.streamsLoadFailed)) {
 					this.loadInterpretationLanguageStreams()
 				}
 			}
 		},
 		'config.id': {
 			handler(newId) {
-				if (newId) {
+				if (newId && this.supportsInterpretationStreams) {
+					this.loadInterpretationLanguageStreams()
+				}
+			}
+		},
+		'inferredType.id': {
+			handler(newTypeId, oldTypeId) {
+				if (newTypeId === 'stage' && oldTypeId !== 'stage' && !this.creating && this.config?.id) {
 					this.loadInterpretationLanguageStreams()
 				}
 			}
@@ -271,7 +284,11 @@ export default {
 	},
 	methods: {
 		async loadInterpretationLanguageStreams() {
-			if (this.creating || !this.config?.id) return
+			if (this.creating || !this.config?.id || !this.supportsInterpretationStreams) {
+				this.interpretationAdmin.loading = false
+				this.interpretationAdmin.streamsLoadFailed = false
+				return
+			}
 			const seq = ++this._loadStreamsSeq
 			const targetRoomId = this.config.id
 			this.interpretationAdmin.loading = true
@@ -333,7 +350,7 @@ export default {
 				this.interpretationAdmin?.usePluginStreams ||
 				this.config?.interpretation_use_plugin_streams
 			)
-			if (!this.creating && usesPluginStreams && roomId && !this.interpretationAdmin.unsupported) {
+			if (this.supportsInterpretationStreams && !this.creating && usesPluginStreams && roomId && !this.interpretationAdmin.unsupported) {
 				if (this.interpretationAdmin.loading || !this.interpretationAdmin.loaded) {
 					this.error = this.$t('Interpretation channels are still loading. Please wait before saving.')
 					return
@@ -391,6 +408,7 @@ export default {
 				}
 
 				if (
+					this.supportsInterpretationStreams &&
 					!this.creating &&
 					usesPluginStreams &&
 					saveRoomId &&
