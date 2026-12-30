@@ -40,7 +40,7 @@ def prime_event_speaker_names(request, user_ids):
 def account_name(user, *, name_only=False) -> str:
     """The account's name, or with ``name_only`` a placeholder instead of the email."""
     if name_only:
-        return user.fullname or str(SPEAKER_NAME_NOT_PROVIDED)
+        return (user.fullname or '').strip() or str(SPEAKER_NAME_NOT_PROVIDED)
     return user.get_display_name()
 
 

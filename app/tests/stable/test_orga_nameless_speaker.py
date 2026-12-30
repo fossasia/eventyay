@@ -53,8 +53,8 @@ def get_page(client, url):
     return BeautifulSoup(response.content, 'html.parser')
 
 
-def page_heading(page):
-    return page.select_one('#event-nav h2').get_text(' ', strip=True)
+def heading_speaker(page):
+    return page.select_one('#event-nav h2 .speaker-name-list').get_text(' ', strip=True)
 
 
 @pytest.mark.django_db
@@ -65,7 +65,7 @@ def test_hidden_email_does_not_appear_as_the_name(event, submission, tab):
     page = get_page(client, getattr(submission.orga_urls, tab))
 
     assert SPEAKER_EMAIL not in str(page)
-    assert NO_NAME in page_heading(page)
+    assert heading_speaker(page) == NO_NAME
 
 
 @pytest.mark.django_db
@@ -74,6 +74,23 @@ def test_speakers_tab_explains_a_missing_name(event, submission):
 
     card = get_page(client, submission.orga_urls.speakers).select_one('.speaker-detail-card')
 
+    assert card.select_one('.card-title').get_text(strip=True) == NO_NAME
+    assert INCOMPLETE_NOTE in card.get_text()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(('account_name', 'event_name'), [('   ', ''), ('', '   ')])
+def test_name_with_only_spaces_counts_as_missing(event, speaker, submission, account_name, event_name):
+    speaker.fullname = account_name
+    speaker.save(update_fields=['fullname'])
+    with scope(event=event):
+        SpeakerProfile.objects.filter(event=event, user=speaker).update(display_name=event_name)
+    client = client_in_team(event, is_reviewer=True, force_hide_speaker_emails=True)
+
+    page = get_page(client, submission.orga_urls.speakers)
+    card = page.select_one('.speaker-detail-card')
+
+    assert heading_speaker(page) == NO_NAME
     assert card.select_one('.card-title').get_text(strip=True) == NO_NAME
     assert INCOMPLETE_NOTE in card.get_text()
 
@@ -110,6 +127,7 @@ def test_organiser_sees_the_email_as_a_labelled_field(event, submission):
         ('Ana Account', '', 'Ana Account'),
         ('', 'Ana at A', 'Ana at A'),
         ('Ana Account', 'Ana at A', 'Ana at A'),
+        ('Ana Account', '   ', 'Ana Account'),
     ],
 )
 def test_speaker_with_a_name_is_shown_without_the_note(event, speaker, submission, account_name, event_name, shown):
@@ -122,7 +140,7 @@ def test_speaker_with_a_name_is_shown_without_the_note(event, speaker, submissio
     page = get_page(client, submission.orga_urls.speakers)
     card = page.select_one('.speaker-detail-card')
 
-    assert shown in page_heading(page)
+    assert heading_speaker(page) == shown
     assert card.select_one('.card-title').get_text(strip=True) == shown
     assert INCOMPLETE_NOTE not in card.get_text()
 
@@ -136,6 +154,6 @@ def test_removed_speaker_keeps_the_removed_label(event, speaker, submission):
     page = get_page(client, submission.orga_urls.speakers)
     card = page.select_one('.speaker-detail-card')
 
-    assert 'Removed speaker' in page_heading(page)
+    assert heading_speaker(page) == 'Removed speaker'
     assert card.select_one('.card-title').get_text(strip=True) == 'Removed speaker'
     assert INCOMPLETE_NOTE not in card.get_text()

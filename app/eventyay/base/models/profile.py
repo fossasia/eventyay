@@ -392,11 +392,10 @@ class SpeakerProfile(PretalxModel):
         """The public event name, with a placeholder for removed speakers."""
         if self.removed_at:
             return str(REMOVED_SPEAKER_NAME)
-        if self.display_name:
-            return self.display_name
-        if self.user_id and self.user.fullname:
-            return self.user.fullname
-        return None
+        name = (self.display_name or '').strip()
+        if not name and self.user_id:
+            name = (self.user.fullname or '').strip()
+        return name or None
 
     @property
     def has_own_photo(self) -> bool:
