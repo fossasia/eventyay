@@ -15,10 +15,12 @@ from django.urls import reverse
 from django_scopes import scope
 
 from eventyay.base.models import CachedFile, OrganizerRequest, SpeakerProfile, SubmissionType, User
+from eventyay.base.services import talkimport as talkimport_service
 from eventyay.base.services.email_claims import acquire_email_claim_lock
 from eventyay.base.services.organizer_requests import review_request
 from eventyay.base.services.talkimport import (
     ImportExecutionError,
+    _import_speaker_row,
     _import_submission_row,
     _upsert_session_speaker,
     import_speakers,
@@ -863,6 +865,74 @@ def test_import_submission_row_late_owner_after_prescan_avoids_deadlock_on_postg
     assert 'currently being updated' in str(exc_info.value)
     assert User.objects.filter(email='late-owner@example.com').count() == 1
     assert User.objects.filter(pk=late_owner_id).exists()
+
+
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+@pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row locks.')
+def test_import_speaker_row_refreshes_locked_user_before_email_write(event, mocker):
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
+    speaker = User.objects.create_user(
+        email=None,
+        password='test-password-123!',
+        fullname='Stale Speaker',
+        code='SPK-STALE',
+    )
+    importer = _create_user('importer@example.com', verified=True)
+
+    before_lock = threading.Event()
+    concurrent_updated = threading.Event()
+    orig_is_empty = talkimport_service.is_empty_rich_text
+
+    def pause_before_lock(value):
+        if not before_lock.is_set():
+            before_lock.set()
+            assert concurrent_updated.wait(timeout=10)
+        return orig_is_empty(value)
+
+    mocker.patch(
+        'eventyay.base.services.talkimport.is_empty_rich_text',
+        side_effect=pause_before_lock,
+    )
+
+    def concurrent_email_update():
+        try:
+            assert before_lock.wait(timeout=10)
+            with transaction.atomic():
+                User.objects.filter(pk=speaker.pk).update(email='concurrent@example.com')
+            concurrent_updated.set()
+        finally:
+            connections.close_all()
+
+    def run_import():
+        try:
+            with scope(event=event, organizer=event.organizer):
+                return _import_speaker_row(
+                    event,
+                    {
+                        'email': 'csv:email',
+                        'full_name': 'csv:name',
+                        'biography': 'csv:biography',
+                        'identifier': 'csv:identifier',
+                    },
+                    {
+                        'email': 'import@example.com',
+                        'name': 'Stale Speaker',
+                        'biography': 'Speaker bio',
+                        'identifier': 'SPK-STALE',
+                    },
+                    importer,
+                )
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        update_future = executor.submit(concurrent_email_update)
+        import_future = executor.submit(run_import)
+        import_future.result(timeout=15)
+        update_future.result(timeout=15)
+
+    speaker.refresh_from_db()
+    assert speaker.email == 'concurrent@example.com'
 
 
 def test_login_info_form_save_reloads_locked_user_and_preserves_concurrent_changes():

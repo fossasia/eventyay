@@ -880,6 +880,7 @@ def _upsert_session_speaker(
                 locked_user = _lock_user_nowait_or_raise(user.pk)
             if locked_user is not None:
                 locked_user_id = locked_user.pk
+                user.refresh_from_db()
             else:
                 user = None
         if normalized_email:
@@ -890,6 +891,8 @@ def _upsert_session_speaker(
                 locked_user = _lock_user_nowait_or_raise(user.pk)
                 if locked_user is None:
                     user = None
+                else:
+                    user.refresh_from_db()
         if user:
             update_fields = []
             if (
@@ -1360,6 +1363,7 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
                 locked_user = User.objects.select_for_update().only('pk').filter(pk=user.pk).first()
                 if locked_user is not None:
                     locked_user_id = locked_user.pk
+                    user.refresh_from_db()
                 else:
                     user = None
             if normalized_email:
@@ -1370,6 +1374,8 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
                     locked_user = _lock_user_nowait_or_raise(user.pk)
                     if locked_user is None:
                         user = None
+                    else:
+                        user.refresh_from_db()
             if user:
                 # The imported name belongs to this event. An account only takes its first one.
                 give_account_first_name(user, name)
