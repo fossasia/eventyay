@@ -536,6 +536,7 @@ def build_admin_ticket_rows_by_token(event_id, token_ids, match_pseudonyms=True)
 
         # Stream DB only for tokens that were not in cache.
         if uncached:
+            unresolved = need_hash_upper.difference(hash_to_email)
             with scopes_disabled():
                 for email in (
                     Order.objects.filter(event_id=event_id)
@@ -545,11 +546,13 @@ def build_admin_ticket_rows_by_token(event_id, token_ids, match_pseudonyms=True)
                     .values_list('email', flat=True)
                     .iterator(chunk_size=2000)
                 ):
-                    # Two spellings of one address can both be wanted.
-                    matched_hashes = uncached.intersection(_order_email_hash_keys(email))
+                    # Two spellings of one address can both be wanted. The hits cached
+                    # here also replace an older miss, so that spelling counts as well.
+                    matched_hashes = unresolved.intersection(_order_email_hash_keys(email))
                     if matched_hashes:
                         hash_to_email.update(dict.fromkeys(matched_hashes, email))
                         _cache_email_hash_hits(event_id, email)
+                        unresolved.difference_update(matched_hashes)
                         uncached.difference_update(matched_hashes)
                         if not uncached:
                             break
@@ -591,11 +594,17 @@ def build_admin_ticket_lookups(event_id, token_ids, match_pseudonyms=True):
     rows_by_email = latest_paid_ticket_rows_by_email(
         event_id, list(dict.fromkeys(e for e in email_by_token.values() if e))
     )
-    for token, email in email_by_token.items():
+    # As above: the cached hits cover every spelling, so the returned rows do too.
+    row_by_hash = {}
+    for email in dict.fromkeys(email_by_token.values()):
         row = rows_by_email.get(email.lower())
         if row:
-            ticket_by_token[token] = dict(row)
+            row_by_hash.update(dict.fromkeys(_order_email_hash_keys(email), row))
             _cache_email_hash_hits(event_id, email)
+    for token in unresolved:
+        row = row_by_hash.get(token.upper())
+        if row:
+            ticket_by_token[token] = dict(row)
     return ticket_by_token, account_by_token
 
 

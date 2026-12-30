@@ -15,6 +15,8 @@ from django_scopes import scopes_disabled
 
 from eventyay.base.models import Event, EventView, Order, OrderPosition, Product, User
 from eventyay.base.services.user import (
+    _account_hash_cache_key,
+    _email_hash_cache_key,
     latest_paid_ticket_rows_by_email,
     list_users,
     list_users_table,
@@ -38,6 +40,21 @@ def no_scopes():
     cache.clear()
     with scopes_disabled():
         yield
+
+
+@pytest.fixture
+def working_cache(settings):
+    """The test settings use a cache that stores nothing."""
+    settings.CACHES = {
+        **settings.CACHES,
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'video-users-table',
+        },
+    }
+    cache.clear()
+    yield
+    cache.clear()
 
 
 def make_video_user(event, name=None, *, company=None, email=None, **kwargs):
@@ -200,7 +217,7 @@ def test_ticket_sort_finds_tickets_of_older_users_without_a_stored_email(event):
 
 
 @pytest.mark.django_db
-def test_ticket_sort_finds_the_ticket_for_both_spellings_of_the_buyer_email(event):
+def test_ticket_sort_finds_the_ticket_for_both_spellings_of_the_buyer_email(event, working_cache):
     set_ticket_code(make_paid_ticket(event, 'Ann@example.invalid', 'ANN1'), 'aaa')
     for spelling in ('Ann@example.invalid', 'ann@example.invalid'):
         make_video_user(event, spelling, token_id=encode_email(spelling))
@@ -209,6 +226,34 @@ def test_ticket_sort_finds_the_ticket_for_both_spellings_of_the_buyer_email(even
     for _ in range(2):
         rows = table(event, order_by='ticket', order='asc')['results']
         assert [row['ticket_code'] for row in rows] == ['aaa', 'aaa']
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('source', ['order', 'account'])
+@pytest.mark.parametrize('stale', ['Ann@example.invalid', 'ann@example.invalid'])
+def test_ticket_sort_is_right_when_one_spelling_has_an_old_cached_miss(event, working_cache, source, stale):
+    """The row is looked up after the sort, so both have to see the ticket in the same request."""
+    spellings = ('Ann@example.invalid', 'ann@example.invalid')
+    bob = make_paid_ticket(event, 'bob@example.invalid', 'BOB1')
+    set_ticket_code(bob, 'bbb')
+    make_video_user(event, 'Bob', token_id=bob.pseudonymization_id)
+    for spelling in spellings:
+        make_video_user(event, spelling, token_id=encode_email(spelling))
+    if source == 'order':
+        set_ticket_code(make_paid_ticket(event, 'Ann@example.invalid', 'ANN1'), 'aaa')
+        cache.set(_email_hash_cache_key(event.id, encode_email(stale)), '-')
+    else:
+        # Only the account links these tokens to the ticket, while the order lookup still has old misses.
+        set_ticket_code(make_paid_ticket(event, 'ann@example.invalid', 'ANN1'), 'aaa')
+        account = User.objects.create_user(email='ann@example.invalid', password='x')
+        User.objects.filter(pk=account.pk).update(email='Ann@example.invalid')
+        cache.clear()
+        for spelling in spellings:
+            cache.set(_email_hash_cache_key(event.id, encode_email(spelling)), '-')
+        cache.set(_account_hash_cache_key(encode_email(stale)), '-')
+
+    rows = table(event, order_by='ticket', order='asc')['results']
+    assert [row['ticket_code'] for row in rows] == ['aaa', 'aaa', 'bbb']
 
 
 @pytest.mark.django_db
