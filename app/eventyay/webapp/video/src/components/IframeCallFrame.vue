@@ -154,7 +154,7 @@ export default {
 			} catch (err) {
 				this.embedReady = false
 				this.error = err
-				this.errorMsg = this.$t('Meeting server is currently unavailable.')
+				this.errorMsg = err?.apiError?.message || this.$t('Meeting server is currently unavailable.')
 				logOperational({
 					action: `${provider}.join`,
 					outcome: 'failure',

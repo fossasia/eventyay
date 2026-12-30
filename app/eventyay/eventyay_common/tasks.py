@@ -7,12 +7,10 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Tuple
 
 from zoneinfo import ZoneInfo
-import requests
 from celery import shared_task
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.utils import timezone
-from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError
 from django.db.models import Q
@@ -31,7 +29,6 @@ from ..base.models import BillingInvoice, Event, Order, Organizer
 from ..base.models.organizer import OrganizerBillingModel
 from ..base.services.mail import mail_send_task
 from ..consts import EVENTYAY_EMAIL_NONE_VALUE
-from ..helpers.jwt_generate import generate_sso_token
 from .billing_invoice import InvoicePDFGenerator
 from .schemas.billing import CollectBillingResponse
 
@@ -45,57 +42,6 @@ MONTHLY_INVOICE_TEXT = (
     'Best regards,\n'
     'EventYay Team'
 )
-
-
-@shared_task(bind=True, max_retries=5, default_retry_delay=60)  # Retries up to 5 times with a 60-second delay
-def send_team_webhook(self, user_id, team):
-    # Define the payload to send to the webhook
-    payload = {
-        'organiser_slug': team.get('organiser_slug'),
-        'name': team.get('name'),
-        'old_name': team.get('old_name'),
-        'all_events': team.get('all_events'),
-        'can_create_events': team.get('can_create_events'),
-        'can_change_teams': team.get('can_change_teams'),
-        'can_change_organiser_settings': team.get('can_change_organizer_settings'),
-        'can_change_event_settings': team.get('can_change_event_settings'),
-        'action': team.get('action'),
-    }
-    headers = get_header_token(user_id)
-
-    try:
-        # Send the POST request with the payload and the headers
-        from django.urls import reverse
-        webhook_url = reverse('eventyay_common:webhook.team')
-        response = requests.post(
-            webhook_url,
-            json=payload,
-            headers=headers,
-        )
-        response.raise_for_status()  # Raise exception for bad status codes
-    except requests.RequestException as e:
-        log_event('core', 'connection.post', OUTCOME_FAILURE, error_code='request_error', backend='talk_webhook')
-        logger.error('Error sending webhook to talk component: %s', e)
-        # Retry the task if an exception occurs (with exponential backoff by default)
-        try:
-            self.retry(exc=e)
-        except self.MaxRetriesExceededError:
-            log_event('core', 'connection.post', OUTCOME_FAILURE, error_code='retries_exhausted', backend='talk_webhook')
-            logger.error('Max retries exceeded for sending organizer webhook.')
-
-def get_header_token(user_id):
-    # Fetch the user and organizer instances
-    user_model = get_user_model()
-    user = user_model.objects.get(id=user_id)
-    # Generate the JWT token (assuming you have a function for that)
-    token = generate_sso_token(user)
-
-    # Define the headers, including the Authorization header with the Bearer token
-    headers = {
-        'Authorization': f'Bearer {token}',
-        'Content-Type': 'application/json',
-    }
-    return headers
 
 
 def collect_billing_invoice(
