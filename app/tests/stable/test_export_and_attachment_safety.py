@@ -1,18 +1,23 @@
+import csv
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
+from io import BytesIO, StringIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import openpyxl
 import pytest
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils.timezone import now
+from django_scopes import scope
 
+from eventyay.base.models import WaitingListEntry
 from eventyay.features.analytics.graphs.tasks import (
     _safe_xlsx_cell,
     generate_attendee_session_list,
     generate_poll_history,
 )
-from eventyay.plugins.sendmail.forms import _validate_attachment_extension
+from eventyay.plugins.sendmail.forms import EmailQueueEditForm, _validate_attachment_extension
 
 
 def test_attachment_extension_validation():
@@ -106,6 +111,40 @@ def test_attendee_session_list_workbook_stores_formulas_as_text():
     assert ws['B4'].data_type == 's' and ws['B4'].value == "'-999"
     assert ws['C4'].data_type == 's' and ws['C4'].value == "'=CMD()"
     assert ws['E4'].data_type == 's' and ws['E4'].value == "'=TRAIT1,ok"
+
+
+@pytest.mark.django_db
+def test_waiting_list_csv_export_neutralizes_formulas_and_keeps_negative_priority(event, item, organizer_client):
+    with scope(event=event):
+        WaitingListEntry.objects.create(
+            event=event,
+            product=item,
+            email='attendee@example.com',
+            name_parts={'_legacy': '=SUM(1,2)'},
+            priority=-1,
+        )
+    url = f'/control/event/{event.organizer.slug}/{event.slug}/waitinglist/?download=yes'
+    response = organizer_client.get(url)
+    assert response.status_code == 200
+    rows = list(csv.reader(StringIO(response.content.decode('utf-8')), quotechar='"'))
+    assert rows[1][0] == "'=SUM(1,2)"
+    assert rows[1][-2] == '-1'
+
+
+def test_invoice_introductory_text_preserves_br_tags():
+    import nh3
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph
+
+    text = 'First line<br />Second line'
+    cleaned = nh3.clean(text, tags={'br'}).replace('<br>', '<br/>')
+    paragraph = Paragraph(cleaned, getSampleStyleSheet()['Normal'])
+    assert 'First line' in paragraph.text and '<br/>' in paragraph.text and 'Second line' in paragraph.text
+
+
+def test_outbox_attachment_replacement_rejects_unsafe_extension():
+    with pytest.raises(ValidationError):
+        EmailQueueEditForm.base_fields['new_attachment'].validators[0](SimpleUploadedFile('evil.html', b'x'))
 
 
 def test_invoice_paragraph_sanitized_br_parses_in_reportlab():
