@@ -840,7 +840,21 @@ def _speaker_cache_key(speaker_ref: str, speaker_name: str) -> str:
         return f'name:{normalized_name}'
     return ''
 
-def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
+def _lock_user_nowait_or_raise(user_id: int) -> User | None:
+    try:
+        return lock_user_nowait(user_id)
+    except OperationalError as exc:
+        raise ImportExecutionError(
+            _('The account for this email address is currently being updated. Please try again.')
+        ) from exc
+
+
+def _upsert_session_speaker(
+    event,
+    speaker_ref: str,
+    speaker_name: str,
+    locked_user_ids: set[int] | None = None,
+):
     normalized_ref = speaker_ref.strip()
     normalized_name = speaker_name.strip()[:USER_FULLNAME_MAX_LENGTH] if speaker_name else ''
 
@@ -860,7 +874,10 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
     with transaction.atomic():
         locked_user_id = None
         if user:
-            locked_user = User.objects.select_for_update().only('pk').filter(pk=user.pk).first()
+            if locked_user_ids is None or user.pk in locked_user_ids:
+                locked_user = User.objects.select_for_update().only('pk').filter(pk=user.pk).first()
+            else:
+                locked_user = _lock_user_nowait_or_raise(user.pk)
             if locked_user is not None:
                 locked_user_id = locked_user.pk
             else:
@@ -870,12 +887,7 @@ def _upsert_session_speaker(event, speaker_ref: str, speaker_name: str):
         if not user and normalized_email:
             user = find_email_claim_owner(normalized_email)
             if user is not None and user.pk != locked_user_id:
-                try:
-                    locked_user = lock_user_nowait(user.pk)
-                except OperationalError as exc:
-                    raise ImportExecutionError(
-                        _('The account for this email address is currently being updated. Please try again.')
-                    ) from exc
+                locked_user = _lock_user_nowait_or_raise(user.pk)
                 if locked_user is None:
                     user = None
         if user:
@@ -1355,12 +1367,7 @@ def _import_speaker_row(event, settings, record, acting_user, caches=None):
             if not user and normalized_email:
                 user = find_email_claim_owner(normalized_email)
                 if user is not None and user.pk != locked_user_id:
-                    try:
-                        locked_user = lock_user_nowait(user.pk)
-                    except OperationalError as exc:
-                        raise ImportExecutionError(
-                            _('The account for this email address is currently being updated. Please try again.')
-                        ) from exc
+                    locked_user = _lock_user_nowait_or_raise(user.pk)
                     if locked_user is None:
                         user = None
             if user:
@@ -1813,6 +1820,7 @@ def _import_submission_row(event, settings, record, acting_user, speaker_cache=N
                         event=event,
                         speaker_ref=speaker_ref,
                         speaker_name=speaker_name,
+                        locked_user_ids=speaker_user_ids,
                     )
                 speaker_user = speaker_cache[cache_key]
                 if speaker_user:

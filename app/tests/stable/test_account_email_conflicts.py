@@ -18,6 +18,7 @@ from eventyay.base.models import CachedFile, OrganizerRequest, SpeakerProfile, S
 from eventyay.base.services.email_claims import acquire_email_claim_lock
 from eventyay.base.services.organizer_requests import review_request
 from eventyay.base.services.talkimport import (
+    ImportExecutionError,
     _import_submission_row,
     _upsert_session_speaker,
     import_speakers,
@@ -797,6 +798,71 @@ def test_talkimport_speaker_handlers_return_controlled_error_on_nowait_lock_cont
     assert session_result['skipped'] == 1
     assert len(session_result['errors']) == 1
     assert 'currently being updated' in session_result['errors'][0]
+
+
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+@pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row locks.')
+def test_import_submission_row_late_owner_after_prescan_avoids_deadlock_on_postgresql(event, mocker):
+    mocker.patch('eventyay.base.models.cache.VersionedModel._set_cache_version_sync')
+    with scope(event=event, organizer=event.organizer):
+        SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+
+    before_claim_lock = threading.Event()
+    owner_locked = threading.Event()
+    claim_acquired = threading.Event()
+    orig_acquire_lock = acquire_email_claim_lock
+
+    def coordinated_acquire_lock(email):
+        if not before_claim_lock.is_set():
+            before_claim_lock.set()
+            assert owner_locked.wait(timeout=10)
+        orig_acquire_lock(email)
+        claim_acquired.set()
+
+    mocker.patch(
+        'eventyay.base.services.talkimport.acquire_email_claim_lock',
+        side_effect=coordinated_acquire_lock,
+    )
+
+    def concurrent_signup_and_email_change():
+        try:
+            assert before_claim_lock.wait(timeout=10)
+            late_owner = _create_user('late-owner@example.com', verified=True)
+            with transaction.atomic():
+                User.objects.select_for_update().only('pk').get(pk=late_owner.pk)
+                owner_locked.set()
+                assert claim_acquired.wait(timeout=10)
+                orig_acquire_lock('late-owner@example.com')
+            return late_owner.pk
+        finally:
+            connections.close_all()
+
+    def run_import():
+        try:
+            with scope(event=event, organizer=event.organizer):
+                return _import_submission_row(
+                    event,
+                    {'title': 'csv:title', 'linked_speakers': 'csv:linked_speakers', 'speakers': 'csv:speakers'},
+                    {
+                        'title': 'Late Owner Session',
+                        'linked_speakers': 'late-owner@example.com',
+                        'speakers': 'Late Owner',
+                    },
+                    acting_user=None,
+                )
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        signup_future = executor.submit(concurrent_signup_and_email_change)
+        import_future = executor.submit(run_import)
+        with pytest.raises(ImportExecutionError) as exc_info:
+            import_future.result(timeout=15)
+        late_owner_id = signup_future.result(timeout=15)
+
+    assert 'currently being updated' in str(exc_info.value)
+    assert User.objects.filter(email='late-owner@example.com').count() == 1
+    assert User.objects.filter(pk=late_owner_id).exists()
 
 
 def test_login_info_form_save_reloads_locked_user_and_preserves_concurrent_changes():
