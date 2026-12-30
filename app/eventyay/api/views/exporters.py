@@ -16,11 +16,8 @@ from eventyay.api.serializers.exporters import (
     JobRunSerializer,
 )
 from eventyay.base.models import CachedFile, Device, TeamAPIToken
-from eventyay.base.services.export import export, multiexport
-from eventyay.base.signals import (
-    register_data_exporters,
-    register_multievent_data_exporters,
-)
+from eventyay.base.services.export import export, get_multievent_exporters, multiexport
+from eventyay.base.signals import register_data_exporters
 from eventyay.helpers.http import ChunkBasedFileResponse
 
 
@@ -136,22 +133,11 @@ class OrganizerExportersViewSet(ExportersMixin, viewsets.ViewSet):
     @cached_property
     def exporters(self):
         exporters = []
-        events = (
-            (self.request.auth or self.request.user)
-            .get_events_with_permission('can_view_orders', request=self.request)
-            .filter(organizer=self.request.organizer)
+        perm_holder = self.request.auth or self.request.user
+        events = perm_holder.get_events_with_permission('can_view_orders', request=self.request).filter(
+            organizer=self.request.organizer
         )
-        responses = register_multievent_data_exporters.send(self.request.organizer)
-        principal = self.request.auth or self.request.user
-        can_manage_gift_cards = principal.has_organizer_permission(
-            self.request.organizer, 'can_manage_gift_cards', request=self.request
-        )
-        for ex in sorted(
-            [response(events) for r, response in responses if response],
-            key=lambda ex: str(ex.verbose_name),
-        ):
-            if ex.identifier == 'giftcardlist' and not can_manage_gift_cards:
-                continue
+        for ex in get_multievent_exporters(self.request.organizer, events, perm_holder, self.request):
             ex._serializer = JobRunSerializer(exporter=ex, events=events)
             exporters.append(ex)
         return exporters

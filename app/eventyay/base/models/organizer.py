@@ -42,6 +42,13 @@ logger = logging.getLogger(__name__)
 TEAM_INVITE_VALIDITY = timedelta(hours=48)
 TEAM_INVITE_REMINDER_AFTER = timedelta(hours=24)
 
+#: Permissions withheld from API tokens of teams without ``all_events``. Both allow granting access beyond the
+#: team's events: through teams, or through devices and webhooks managed with the organizer settings permission.
+#: The British spelling is included because ``Team.has_permission()`` accepts that alias.
+ALL_EVENTS_ONLY_TOKEN_PERMISSIONS = frozenset(
+    {'can_change_teams', 'can_change_organizer_settings', 'can_change_organiser_settings'}
+)
+
 
 class TeamPermissionError(PermissionDenied):
     """Raised when team access permission checks fail to preserve administrator access."""
@@ -862,9 +869,9 @@ class TeamAPIToken(models.Model):
         """
         if self.team.organizer != organizer:
             return set()
-        perms = set(self.team.permission_set())
+        perms = self.team.permission_set()
         if not self.team.all_events:
-            perms.discard('can_change_teams')
+            perms -= ALL_EVENTS_ONLY_TOKEN_PERMISSIONS
         return perms
 
     def has_event_permission(self, organizer, event, perm_name=None, request=None) -> bool:
@@ -898,11 +905,13 @@ class TeamAPIToken(models.Model):
         if organizer != self.team.organizer:
             return False
         if isinstance(perm_name, (tuple, list)):
-            allowed = [p for p in perm_name if self.team.all_events or p != 'can_change_teams']
-            return any(self.team.has_permission(p) for p in allowed)
-        if not self.team.all_events and perm_name == 'can_change_teams':
+            return any(self.has_organizer_level_permission(p) for p in perm_name)
+        return not perm_name or self.has_organizer_level_permission(perm_name)
+
+    def has_organizer_level_permission(self, perm_name: str) -> bool:
+        if not self.team.all_events and perm_name in ALL_EVENTS_ONLY_TOKEN_PERMISSIONS:
             return False
-        return not perm_name or self.team.has_permission(perm_name)
+        return self.team.has_permission(perm_name)
 
     def get_events_with_any_permission(self):
         """

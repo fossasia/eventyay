@@ -19,8 +19,7 @@ from django.views.generic import (
 
 from eventyay.base.models import CachedFile, LogEntry
 from eventyay.base.models.event import EventMetaProperty
-from eventyay.base.services.export import multiexport
-from eventyay.base.signals import register_multievent_data_exporters
+from eventyay.base.services.export import get_multievent_exporters, multiexport
 from eventyay.base.views.tasks import AsyncAction
 from eventyay.control.forms.orders import ExporterForm
 from eventyay.control.forms.organizer_forms import EventMetaPropertyForm
@@ -45,17 +44,8 @@ class ExportMixin:
         events = self.request.user.get_events_with_permission('can_view_orders', request=self.request).filter(
             organizer=self.request.organizer
         )
-        responses = register_multievent_data_exporters.send(self.request.organizer)
         id = self.request.GET.get('identifier') or self.request.POST.get('exporter')
-        can_manage_gift_cards = self.request.user.has_organizer_permission(
-            self.request.organizer, 'can_manage_gift_cards', request=self.request
-        )
-        for ex in sorted(
-            [response(events) for r, response in responses if response],
-            key=lambda ex: str(ex.verbose_name),
-        ):
-            if ex.identifier in ('giftcardlist', 'giftcardredemptionlist') and not can_manage_gift_cards:
-                continue
+        for ex in get_multievent_exporters(self.request.organizer, events, self.request.user, self.request):
             if id and ex.identifier != id:
                 continue
 
@@ -127,10 +117,7 @@ class ExportDoView(OrganizerPermissionRequiredMixin, ExportMixin, AsyncAction, T
     def post(self, request, *args, **kwargs):
         if not self.exporter:
             messages.error(self.request, _('The selected exporter was not found.'))
-            return redirect(
-                'eventyay_common:organizer.export',
-                kwargs={'organizer': self.request.organizer.slug},
-            )
+            return redirect(self.get_error_url())
 
         if not self.exporter.form.is_valid():
             messages.error(

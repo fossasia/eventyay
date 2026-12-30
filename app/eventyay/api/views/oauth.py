@@ -2,6 +2,9 @@ import logging
 
 from django import forms
 from django.conf import settings
+from django.contrib.auth import logout
+from django.contrib.auth.views import redirect_to_login
+from django.urls import reverse
 from django.utils.translation import gettext as _
 from oauth2_provider.exceptions import FatalClientError, OAuthToolkitError
 from oauth2_provider.forms import AllowForm
@@ -18,6 +21,7 @@ from oauth2_provider.views import (
 
 from eventyay.api.models import OAuthApplication
 from eventyay.base.models import Organizer
+from eventyay.helpers.security import SessionInvalid, SessionReauthRequired, assert_session_valid
 
 logger = logging.getLogger(__name__)
 
@@ -41,16 +45,15 @@ class AuthorizationView(BaseAuthorizationView):
     form_class = OAuthAllowForm
 
     def dispatch(self, request, *args, **kwargs):
-        from eventyay.helpers.security import SessionInvalid, SessionReauthRequired, assert_session_valid
-
+        # This view lives outside the paths covered by the control middleware, so check the session here.
         if request.user.is_authenticated:
             try:
                 assert_session_valid(request)
-            except (SessionInvalid, SessionReauthRequired):
-                from django.contrib.auth import logout
-
+            except SessionInvalid:
                 logout(request)
                 return self.handle_no_permission()
+            except SessionReauthRequired:
+                return redirect_to_login(request.get_full_path(), reverse('control:user.reauth'))
         return super().dispatch(request, *args, **kwargs)
 
     def get_form_kwargs(self):
