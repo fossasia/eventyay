@@ -43,9 +43,7 @@ def get_multievent_exporters(
     Returns the multi-event exporters ``perm_holder`` may use for ``organizer``, sorted by name.
     Every entry point that offers or starts multi-event exports has to go through this function.
 
-    ``giftcardlist`` ignores ``events`` and lists the codes of all gift cards of the organizer, so it requires
-    the gift card permission. ``giftcardredemptionlist`` only covers orders in ``events``, whose gift card codes
-    are visible with ``can_view_orders`` anyway.
+    ``giftcardlist`` and ``giftcardredemptionlist`` require ``can_manage_gift_cards``.
     """
     can_manage_gift_cards = perm_holder.has_organizer_permission(organizer, 'can_manage_gift_cards', request=request)
     responses = register_multievent_data_exporters.send(organizer)
