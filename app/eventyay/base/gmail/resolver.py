@@ -5,13 +5,16 @@ from django.core.mail import get_connection
 from eventyay.base.email import CustomSMTPBackend, SendGridEmail
 from eventyay.base.gmail.models import GmailOAuthCredential
 from eventyay.base.settings import GlobalSettingsObject
-from eventyay.helpers.http import smtp_reachable
+from eventyay.helpers.http import pick_smtp_connection_target, smtp_reachable
 
 
 logger = logging.getLogger(__name__)
 
 
-def _build_smtp_backend(*, host, port, username, password, use_tls, use_ssl, timeout):
+def _build_smtp_backend(*, host, port, username, password, use_tls, use_ssl, timeout, allow_private=False):
+    connection_host = None if allow_private else pick_smtp_connection_target(host, port)
+    if not allow_private and not connection_host:
+        return None
     return CustomSMTPBackend(
         host=host,
         port=port,
@@ -21,6 +24,7 @@ def _build_smtp_backend(*, host, port, username, password, use_tls, use_ssl, tim
         use_ssl=use_ssl,
         fail_silently=False,
         timeout=timeout,
+        connection_host=connection_host,
     )
 
 
@@ -35,7 +39,7 @@ def get_fallback_mail_backend(*, event=None, timeout=None, exclude_vendor=None):
             return SendGridEmail(api_key=event.settings.send_grid_api_key)
         if vendor == 'smtp' and event.settings.get('smtp_host') and event.settings.get('smtp_port'):
             if smtp_reachable(event.settings.smtp_host, event.settings.smtp_port, timeout=timeout):
-                return _build_smtp_backend(
+                backend = _build_smtp_backend(
                     host=event.settings.smtp_host,
                     port=event.settings.smtp_port,
                     username=event.settings.smtp_username,
@@ -44,6 +48,8 @@ def get_fallback_mail_backend(*, event=None, timeout=None, exclude_vendor=None):
                     use_ssl=event.settings.smtp_use_ssl,
                     timeout=timeout,
                 )
+                if backend:
+                    return backend
     elif gs.settings.email_vendor:
         vendor = gs.settings.email_vendor
         if exclude_vendor and vendor == exclude_vendor:
@@ -60,6 +66,7 @@ def get_fallback_mail_backend(*, event=None, timeout=None, exclude_vendor=None):
                     use_tls=gs.settings.smtp_use_tls,
                     use_ssl=gs.settings.smtp_use_ssl,
                     timeout=timeout,
+                    allow_private=True,
                 )
 
     return get_connection(fail_silently=False, timeout=timeout)

@@ -76,7 +76,7 @@ from eventyay.eventyay_common.video.permissions import (
 )
 from eventyay.helpers.database import GroupConcat
 from eventyay.helpers.daterange import daterange
-from eventyay.helpers.http import smtp_reachable
+from eventyay.helpers.http import pick_smtp_connection_target, smtp_reachable
 from eventyay.helpers.json import safe_string
 from eventyay.helpers.thumb import ThumbnailError, get_thumbnail
 from eventyay.talk_rules.event import (
@@ -1165,8 +1165,12 @@ class Event(
                     self.settings.smtp_port,
                 )
                 return get_connection(fail_silently=False, timeout=timeout)
+            smtp_host = self.settings.smtp_host
+            connection_host = pick_smtp_connection_target(smtp_host, self.settings.smtp_port)
+            if not connection_host:
+                return get_connection(fail_silently=False, timeout=timeout)
             return CustomSMTPBackend(
-                host=self.settings.smtp_host,
+                host=smtp_host,
                 port=self.settings.smtp_port,
                 username=self.settings.smtp_username,
                 password=self.settings.smtp_password,
@@ -1174,6 +1178,7 @@ class Event(
                 use_ssl=self.settings.smtp_use_ssl,
                 fail_silently=False,
                 timeout=timeout,
+                connection_host=connection_host,
             )
         elif gs.settings.email_vendor is not None:
             if gs.settings.email_vendor == 'gmail_api':

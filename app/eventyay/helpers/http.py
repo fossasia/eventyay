@@ -146,6 +146,14 @@ def resolve_smtp_host(host: str, port: int) -> tuple[str, ...]:
     return resolve_public_host(host, port, timeout=None)
 
 
+def pick_smtp_connection_target(host: str | None, port: int | None, *, allow_private: bool = False) -> str | None:
+    """Return the socket address delivery should use, or ``None`` when unreachable."""
+    if not host or not port:
+        return None
+    targets = (host,) if allow_private else resolve_smtp_host(host, port)
+    return targets[0] if targets else None
+
+
 def smtp_reachable(
     host: str | None,
     port: int | None,

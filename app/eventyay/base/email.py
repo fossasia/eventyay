@@ -20,7 +20,7 @@ import qrcode
 from css_inline import inline as inline_css
 from django.conf import settings
 from django.core.mail.backends.filebased import EmailBackend as _FileBasedEmailBackend
-from django.core.mail.backends.smtp import EmailBackend
+from django.core.mail.backends.smtp import DNS_NAME, EmailBackend
 from django.core.mail.message import EmailMessage
 from django.db.models import Count
 from django.dispatch import receiver
@@ -154,6 +154,41 @@ class SendGridEmail:
 
 
 class CustomSMTPBackend(EmailBackend):
+    def __init__(self, *args, connection_host=None, **kwargs):
+        self.connection_host = connection_host
+        super().__init__(*args, **kwargs)
+
+    def open(self):
+        if not self.connection_host or self.connection_host == self.host:
+            return super().open()
+
+        if self.connection:
+            return False
+
+        if self._partial_connection is not None:
+            self._close_connection(self._partial_connection)
+            self._partial_connection = None
+
+        connection_params = {'local_hostname': DNS_NAME.get_fqdn()}
+        if self.timeout is not None:
+            connection_params['timeout'] = self.timeout
+        if self.use_ssl:
+            connection_params['context'] = self.ssl_context
+        try:
+            self._partial_connection = self.connection_class(
+                self.connection_host, self.port, **connection_params
+            )
+            if not self.use_ssl and self.use_tls:
+                self._partial_connection.starttls(context=self.ssl_context, server_hostname=self.host)
+            if self.username and self.password:
+                self._partial_connection.login(self.username, self.password)
+            self.connection = self._partial_connection
+            self._partial_connection = None
+            return True
+        except OSError:
+            if not self.fail_silently:
+                raise
+
     def test(self, from_addr, to_addrs=None, reply_to=None):
         to_addrs, subject, body, headers = _get_test_email_data(from_addr, to_addrs, reply_to)
 

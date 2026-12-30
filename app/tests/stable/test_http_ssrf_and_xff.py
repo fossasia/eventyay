@@ -498,6 +498,13 @@ def test_smtp_reachable_blocks_non_public(dns, smtp_connect, ip):
     smtp_connect.assert_not_called()
 
 
+def test_event_mail_backend_uses_pinned_smtp_target(event, dns):
+    store_smtp(event, 'public.example')
+    backend = event.get_mail_backend()
+    assert backend.connection_host == PUBLIC_IP
+    assert backend.host == 'public.example'
+
+
 def test_smtp_reachable_connects_to_vetted_ip(dns, smtp_connect):
     assert smtp_reachable('public.example', 25) is True
     assert smtp_connect.call_args.args[0] == (PUBLIC_IP, 25)
