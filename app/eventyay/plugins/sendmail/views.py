@@ -1,4 +1,3 @@
-from eventyay.control.forms import bind_cached_file_session_key
 import logging
 from urllib.parse import urlencode
 
@@ -214,9 +213,6 @@ class ComposeMailChoice(EventPermissionRequiredMixin, TemplateView):
 
 
 class SenderView(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin, FormView):
-    def get_form(self, form_class=None):
-        return bind_cached_file_session_key(super().get_form(form_class), self.request)
-
     template_name = 'pretixplugins/sendmail/send_form.html'
     permission = 'can_change_orders'
     form_class = forms.MailForm
@@ -1348,9 +1344,6 @@ class SentMailView(EventPermissionRequiredMixin, QueryFilterOrderingMixin, ListV
 
 
 class ComposeTeamsMail(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin, FormView):
-    def get_form(self, form_class=None):
-        return bind_cached_file_session_key(super().get_form(form_class), self.request)
-
     template_name = 'pretixplugins/sendmail/send_team_form.html'
     permission = 'can_change_orders'
     form_class = TeamMailForm

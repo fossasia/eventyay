@@ -5,8 +5,9 @@ import celery.exceptions
 from celery.result import AsyncResult
 from django.conf import settings
 from django.contrib import messages
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.http import JsonResponse
+from django.http import HttpRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.test import RequestFactory
 from django.utils.translation import gettext as _
@@ -19,24 +20,27 @@ from eventyay.celery_app import app
 
 logger = logging.getLogger('pretix.base.tasks')
 RE_ASYNC_ID = re.compile(r'^[0-9a-fA-F-]{1,64}$')
-ASYNC_SESSION_KEY = '_eventyay_async_task_ids'
-ASYNC_SESSION_LIMIT = 50
+# Matches Celery's default result expiry.
+ASYNC_TASK_OWNER_TIMEOUT = 24 * 60 * 60
 
 
-def _register_session_task(request, task_id):
+def _async_task_owner_key(task_id: str) -> str:
+    return f'async_task_owner:{task_id}'
+
+
+def _register_session_task(request: HttpRequest, task_id: str) -> None:
+    # Stored per task outside the session, because concurrent requests overwrite each other's session writes.
     if not task_id or not hasattr(request, 'session'):
         return
-    ids = list(request.session.get(ASYNC_SESSION_KEY, ()))
-    if task_id in ids:
-        ids.remove(task_id)
-    ids.append(task_id)
-    request.session[ASYNC_SESSION_KEY] = ids[-ASYNC_SESSION_LIMIT:]
+    if not request.session.session_key:
+        request.session.create()
+    cache.set(_async_task_owner_key(task_id), request.session.session_key, ASYNC_TASK_OWNER_TIMEOUT)
 
 
-def _is_session_task(request, task_id):
-    if not task_id or not hasattr(request, 'session'):
+def _is_session_task(request: HttpRequest, task_id: str) -> bool:
+    if not task_id or not hasattr(request, 'session') or not request.session.session_key:
         return False
-    return task_id in request.session.get(ASYNC_SESSION_KEY, ())
+    return cache.get(_async_task_owner_key(task_id)) == request.session.session_key
 
 
 class AsyncMixin:

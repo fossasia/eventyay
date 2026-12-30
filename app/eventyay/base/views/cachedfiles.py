@@ -17,7 +17,7 @@ class DownloadView(TemplateView):
         try:
             available = CachedFile.objects.filter(Q(expires__isnull=True) | Q(expires__gt=now()))
             o = get_object_or_404(available, id=self.kwargs['id'], web_download=True)
-            if not o.session_key or o.session_key != self.request.session.session_key:
+            if not o.is_allowed_for_session(self.request.session.session_key):
                 raise Http404()
             return o
         except ValueError:  # Invalid URLs

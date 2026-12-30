@@ -162,6 +162,7 @@ class ClearableBasenameFileInput(forms.ClearableFileInput):
 
 class CachedFileInput(forms.ClearableFileInput):
     template_name = 'pretixbase/forms/widgets/thumbnailed_file_input.html'
+    session_key = None
 
     class FakeFile(File):
         def __init__(self, file):
@@ -187,10 +188,10 @@ class CachedFileInput(forms.ClearableFileInput):
 
         v = super().value_from_datadict(data, files, name)
         if v is None and data.get(name + '-cachedfile'):  # An explicit "[x] clear" would be False, not None
-            session_key = getattr(self, 'session_key', None)
-            if not session_key:
+            if not self.session_key:
                 return None
-            return CachedFile.objects.filter(id=data[name + '-cachedfile'], session_key=session_key).first()
+            cf = CachedFile.objects.filter(id=data[name + '-cachedfile']).first()
+            return cf if cf and cf.is_allowed_for_session(self.session_key) else None
         return v
 
     def get_context(self, name, value, attrs):
@@ -282,9 +283,7 @@ class CachedFileField(ExtFileField):
 
     def __init__(self, *args, session_key=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.session_key = session_key
-        if session_key:
-            self.widget.session_key = session_key
+        self.set_session_key(session_key)
 
     def set_session_key(self, session_key):
         self.session_key = session_key
@@ -316,6 +315,8 @@ class CachedFileField(ExtFileField):
             cf.save()
             data._uploaded_to = cf
             return cf
+        if isinstance(data, CachedFile):
+            return data
         return super().bound_data(data, initial)
 
     def clean(self, *args, **kwargs):
@@ -340,13 +341,19 @@ class CachedFileField(ExtFileField):
         return data
 
 
-
 def bind_cached_file_session_key(form, request):
-    attachment_field = form.fields.get('attachment')
-    if attachment_field is not None and hasattr(attachment_field, 'set_session_key'):
+    from ...base.models import CachedFile
+
+    for name, field in form.fields.items():
+        if not isinstance(field, CachedFileField):
+            continue
         if not request.session.session_key:
             request.session.create()
-        attachment_field.set_session_key(request.session.session_key)
+        field.set_session_key(request.session.session_key)
+        # Initial files come from the server, e.g. when copying a mail written in another session.
+        initial = form.get_initial_for_field(field, name)
+        if isinstance(initial, CachedFile):
+            initial.grant_session_access(request.session.session_key)
     return form
 
 

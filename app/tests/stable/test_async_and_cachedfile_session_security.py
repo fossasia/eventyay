@@ -1,42 +1,177 @@
+import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from bs4 import BeautifulSoup
+from django import forms
+from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages.storage.fallback import FallbackStorage
+from django.contrib.sessions.backends.cache import SessionStore
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
-from django.http import Http404
-from django.test import RequestFactory
+from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client, RequestFactory
+from django.urls import reverse
+from django.utils.timezone import now
+from django_scopes import scope
 from rest_framework import status
 
 from eventyay.api.views.exporters import EventExportersViewSet
-from eventyay.base.views.cachedfiles import DownloadView
-from eventyay.base.views.tasks import ASYNC_SESSION_KEY, AsyncAction, AsyncMixin
-from eventyay.control.forms import CachedFileField, CachedFileInput
+from eventyay.base.models import CachedFile, Order, OrderPosition, Product
+from eventyay.base.models.admin_mail import AdminEmailQueue, AdminRecipientGroup
+from eventyay.base.models.auth import StaffSession
+from eventyay.base.services.orders import cancel_order
+from eventyay.base.services.waitinglist import assign_automatically
+from eventyay.base.views.tasks import AsyncAction, AsyncFormView, AsyncMixin
+from eventyay.control.forms import CachedFileInput
+from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue
 from eventyay.presale.views.cart import CartAdd
+
+
+@pytest.fixture(autouse=True)
+def isolated_storage(settings, tmp_path):
+    settings.CACHES = {
+        **settings.CACHES,
+        'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'async-task-security'},
+    }
+    settings.MEDIA_ROOT = str(tmp_path)
+    settings.SITE_URL = 'https://testserver'
+    settings.SITE_NETLOC = 'testserver'
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.fixture
+def task_result(settings, mocker):
+    settings.HAS_CELERY = True
+    result = MagicMock(id=str(uuid.uuid4()), info=3, state='PENDING')
+    result.ready.return_value = False
+    result.successful.return_value = True
+    mocker.patch.object(assign_automatically, 'apply_async', return_value=result)
+    mocker.patch('eventyay.base.views.tasks.AsyncResult', return_value=result)
+    return result
+
+
+class SampleAsyncFormView(AsyncFormView):
+    form_class = forms.Form
+    success_url = '/done/'
+
+
+def make_request(request, session):
+    request.session = session
+    request.user = AnonymousUser()
+    request._messages = FallbackStorage(request)
+    return request
+
+
+def make_action(request):
+    action = AsyncAction()
+    action.task = assign_automatically
+    action.request = request
+    action.success_url = '/done/'
+    return action
+
+
+def start_task(session):
+    make_action(make_request(RequestFactory().post('/task/?ajax=1'), session)).do()
+
+
+def poll_task(session, task_id):
+    request = make_request(RequestFactory().get('/task/', {'async_id': task_id, 'ajax': 1}), session)
+    return make_action(request).get_result(request)
+
+
+def event_url(name, event):
+    return reverse(name, kwargs={'event': event.slug, 'organizer': event.organizer.slug})
+
+
+def login_client(user, staff=False):
+    client = Client()
+    client.force_login(user)
+    if staff:
+        StaffSession.objects.create(user=user, session_key=client.session.session_key)
+    return client
 
 
 def test_async_task_poll_rejects_unbound_and_malformed_ids():
     rf = RequestFactory()
     mixin = AsyncMixin()
+    session = SessionStore()
+    session.create()
     for q in ('12345678-1234-1234-1234-1234567890ab', 'bad!!id'):
         req = rf.get(f'/task/?async_id={q}')
-        req.session = {}
+        req.session = session
         mixin.request = req
         with pytest.raises(PermissionDenied):
             mixin.get_result(req)
 
 
-@patch('eventyay.base.views.tasks.AsyncResult')
-def test_async_task_poll_allows_session_bound_id(mock_res):
-    tid = '12345678-1234-1234-1234-1234567890ab'
-    mock_res.return_value = MagicMock(id=tid, ready=lambda: True, successful=lambda: True, info={'ok': True})
-    req = RequestFactory().get(f'/task/?async_id={tid}&ajax=1')
-    req.session = {ASYNC_SESSION_KEY: [tid]}
-    req._messages = FallbackStorage(req)
-    act = AsyncAction()
-    act.request = req
-    act.success_url = '/done/'
-    assert act.get_result(req).status_code == 200
+@pytest.mark.django_db
+def test_started_task_can_only_be_polled_by_its_session(organizer_client, user, event, task_result):
+    url = event_url('control:event.orders.waitinglist.auto', event)
+
+    started = organizer_client.post(f'{url}?ajax=1').json()
+    assert started['async_id'] == task_result.id
+    assert started['ready'] is False
+
+    task_result.ready.return_value = True
+    assert login_client(user).get(started['check_url']).status_code == 403
+
+    polled = organizer_client.get(started['check_url'])
+    assert polled.status_code == 200
+    assert polled.json()['success'] is True
+
+
+def test_task_started_by_async_form_view_is_bound_to_session(task_result, mocker):
+    mocker.patch.object(SampleAsyncFormView.async_execute, 'apply_async', return_value=task_result)
+    view = SampleAsyncFormView()
+    view.request = make_request(RequestFactory().post('/task/?ajax=1'), SessionStore())
+    view.kwargs = {}
+    view.form_valid(view.get_form())
+
+    assert poll_task(SessionStore(view.request.session.session_key), task_result.id).status_code == 200
+    other = SessionStore()
+    other.create()
+    with pytest.raises(PermissionDenied):
+        poll_task(other, task_result.id)
+
+
+def test_task_ownership_survives_overlapping_session_writes(task_result):
+    session = SessionStore()
+    session['started'] = True
+    session.save()
+    overlapping = SessionStore(session.session_key)
+    overlapping['last_seen'] = 1
+
+    start_task(SessionStore(session.session_key))
+    overlapping.save()
+
+    assert poll_task(SessionStore(session.session_key), task_result.id).status_code == 200
+
+
+@pytest.mark.django_db
+def test_guest_without_session_can_poll_own_task(client, settings, event, paid_order, task_result, mocker):
+    event.tickets_published = True
+    event.save(update_fields=['tickets_published'])
+    event.settings.set('require_registered_account_for_tickets', False)
+    event.settings.set('cancel_allow_user', True)
+    with scope(event=event, organizer=event.organizer):
+        Order.objects.filter(pk=paid_order.pk).update(status=Order.STATUS_PENDING)
+    mocker.patch.object(cancel_order, 'apply_async', return_value=task_result)
+    url = f'/{event.organizer.slug}/{event.slug}/order/{paid_order.code}/{paid_order.secret}/cancel/do'
+
+    started = client.post(url, secure=True)
+    assert started.status_code == 302
+    assert f'async_id={task_result.id}' in started.url
+    assert settings.SESSION_COOKIE_NAME in started.cookies
+
+    task_result.ready.return_value = True
+    assert Client().get(started.url, secure=True).status_code == 403
+    assert client.get(started.url, secure=True).status_code == 302
 
 
 @patch('eventyay.presale.views.cart.widget_data_cache.get')
@@ -45,10 +180,10 @@ def test_cart_add_allows_matching_widget_take_cart_id(mock_cache_get):
     mock_cache_get.return_value = 'cart-xyz'
     view = CartAdd()
     req_ok = RequestFactory().get(f'/cart/add/?async_id={tid}&ajax=1&take_cart_id=cart-xyz')
-    req_ok.session = {}
+    req_ok.session = SessionStore()
     assert view._is_authorized_task(req_ok, tid) is True
     req_bad = RequestFactory().get(f'/cart/add/?async_id={tid}&ajax=1&take_cart_id=other')
-    req_bad.session = {}
+    req_bad.session = SessionStore()
     assert view._is_authorized_task(req_bad, tid) is False
 
 
@@ -58,51 +193,195 @@ def test_api_export_download_enforces_principal_event_and_asyncid_scope(mock_get
         v = EventExportersViewSet()
         v.request = SimpleNamespace(
             user=SimpleNamespace(is_authenticated=True, pk=uid),
-            auth=None, event=SimpleNamespace(pk=eid), organizer=SimpleNamespace(pk=1),
+            auth=None,
+            event=SimpleNamespace(pk=eid),
+            organizer=SimpleNamespace(pk=1),
         )
         return v
+
     owner = make_view(1, 10)
     mock_get.return_value = MagicMock(session_key=f'{owner._get_export_session_key()}:task-a', file=MagicMock())
-    assert make_view(2, 10).download(cfid='00000000-0000-0000-0000-000000000001', asyncid='task-a').status_code == status.HTTP_410_GONE
-    assert make_view(1, 20).download(cfid='00000000-0000-0000-0000-000000000001', asyncid='task-a').status_code == status.HTTP_410_GONE
-    assert make_view(1, 10).download(cfid='00000000-0000-0000-0000-000000000001', asyncid='task-other').status_code == status.HTTP_410_GONE
-    assert make_view(1, 10).download(cfid='00000000-0000-0000-0000-000000000001', asyncid='é').status_code == status.HTTP_410_GONE
+    assert (
+        make_view(2, 10).download(cfid='00000000-0000-0000-0000-000000000001', asyncid='task-a').status_code
+        == status.HTTP_410_GONE
+    )
+    assert (
+        make_view(1, 20).download(cfid='00000000-0000-0000-0000-000000000001', asyncid='task-a').status_code
+        == status.HTTP_410_GONE
+    )
+    assert (
+        make_view(1, 10).download(cfid='00000000-0000-0000-0000-000000000001', asyncid='task-other').status_code
+        == status.HTTP_410_GONE
+    )
+    assert (
+        make_view(1, 10).download(cfid='00000000-0000-0000-0000-000000000001', asyncid='é').status_code
+        == status.HTTP_410_GONE
+    )
 
 
-@patch('eventyay.base.views.cachedfiles.get_object_or_404')
-def test_cachedfile_download_requires_matching_session_key(mock_get):
-    mock_get.return_value = SimpleNamespace(session_key='')
-    req = RequestFactory().get('/download/1/')
-    req.session = SimpleNamespace(session_key='sess-1')
-    v = DownloadView()
-    v.request = req
-    v.kwargs = {'id': '00000000-0000-0000-0000-000000000001'}
-    with pytest.raises(Http404):
-        _ = v.object
+def make_cached_file(session_key):
+    cf = CachedFile.objects.create(
+        date=now(),
+        expires=now() + timedelta(days=1),
+        filename='agenda.txt',
+        type='text/plain',
+        web_download=True,
+        session_key=session_key,
+    )
+    cf.file.save('agenda.txt', ContentFile(b'agenda'))
+    return cf
 
 
-@patch('eventyay.base.models.CachedFile.objects.filter')
-def test_cachedfile_input_and_field_bind_session_key(mock_filter):
-    w = CachedFileInput()
-    assert w.value_from_datadict({'f-cachedfile': 'u1'}, {}, 'f') is None
-    mock_filter.assert_not_called()
-    field = CachedFileField(ext_whitelist=('.pdf',))
-    field.set_session_key('sess-1')
-    assert field.session_key == 'sess-1'
-    assert field.widget.session_key == 'sess-1'
-    field.widget.value_from_datadict({'f-cachedfile': 'u1'}, {}, 'f')
-    mock_filter.assert_called_once_with(id='u1', session_key='sess-1')
+def download_url(cf):
+    return reverse('cachedfile.download', kwargs={'id': cf.pk})
 
 
-@patch('eventyay.base.models.CachedFile.objects.filter')
-def test_bind_cached_file_session_key_wires_form_widget(mock_filter):
-    from eventyay.control.forms import bind_cached_file_session_key
+def rendered_attachment(response):
+    assert response.status_code == 200
+    soup = BeautifulSoup(response.content, 'html.parser')
+    hidden = soup.select_one('input[name="attachment-cachedfile"]')
+    assert hidden is not None
+    return hidden['value'], soup.select_one('a.thumbnailed-file-link')['href']
 
-    field = CachedFileField(ext_whitelist=('.pdf',))
-    form = SimpleNamespace(fields={'attachment': field})
-    req = SimpleNamespace(session=SimpleNamespace(session_key='owner-sess', create=lambda: None))
-    bind_cached_file_session_key(form, req)
-    assert field.session_key == 'owner-sess'
-    assert field.widget.session_key == 'owner-sess'
-    field.widget.value_from_datadict({'attachment-cachedfile': 'cf-1'}, {}, 'attachment')
-    mock_filter.assert_called_once_with(id='cf-1', session_key='owner-sess')
+
+def upload():
+    return SimpleUploadedFile('agenda.txt', b'agenda', content_type='text/plain')
+
+
+def assert_downloadable(client, url):
+    response = client.get(url)
+    assert response.status_code == 200
+    assert b''.join(response.streaming_content) == b'agenda'
+
+
+@pytest.fixture
+def paid_order(event, allow_all_entitlements):
+    with scope(event=event, organizer=event.organizer):
+        product = Product.objects.create(name='Ticket', event=event, default_price=13)
+        order = Order.objects.create(
+            event=event,
+            status=Order.STATUS_PAID,
+            expires=now() + timedelta(hours=1),
+            total=13,
+            code='ABCDE',
+            email='buyer@example.org',
+            datetime=now(),
+            locale='en',
+        )
+        OrderPosition.objects.create(order=order, product=product, price=13)
+    return order
+
+
+COMPOSE_VIEWS = {
+    'attendees': (
+        'control:event.mail.send',
+        {'recipients': 'orders', 'order_status': ['p'], 'subject_0': 'Hello', 'text_0': '<p>Welcome</p>'},
+    ),
+    'teams': ('control:event.mail.compose_teams', {'subject_0': 'Hello', 'message_0': '<p>Welcome</p>'}),
+}
+
+
+def queued_attachments(event):
+    with scope(event=event):
+        return [str(pk) for pk in EmailQueue.objects.filter(event=event).latest('created_at').attachments]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('session_key', [None, '', 'another-session'])
+def test_cachedfile_download_requires_matching_session_key(organizer_client, session_key):
+    assert organizer_client.get(download_url(make_cached_file(session_key))).status_code == 404
+    assert Client().get(download_url(make_cached_file(session_key))).status_code == 404
+    assert_downloadable(organizer_client, download_url(make_cached_file(organizer_client.session.session_key)))
+
+
+@pytest.mark.django_db
+def test_cachedfile_input_ignores_unbound_files():
+    cf = make_cached_file(None)
+    widget = CachedFileInput()
+    assert widget.value_from_datadict({'f-cachedfile': str(cf.pk)}, {}, 'f') is None
+    widget.session_key = 'sess-1'
+    assert widget.value_from_datadict({'f-cachedfile': str(cf.pk)}, {}, 'f') is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('composer', COMPOSE_VIEWS)
+def test_compose_keeps_attachment_after_validation_error(organizer_client, user, event, paid_order, composer):
+    name, data = COMPOSE_VIEWS[composer]
+    url = event_url(name, event)
+
+    invalid = organizer_client.post(url, {**data, 'test_email': 'invalid', 'attachment': upload()})
+    assert 'test_email' in invalid.context['form'].errors
+    file_id, link = rendered_attachment(invalid)
+    assert_downloadable(organizer_client, link)
+
+    resubmitted = {**data, 'attachment-cachedfile': file_id}
+    invalid_again = organizer_client.post(url, {**resubmitted, 'test_email': 'invalid'})
+    assert rendered_attachment(invalid_again) == (file_id, link)
+
+    other = login_client(user)
+    assert other.get(link).status_code == 404
+    assert other.post(url, resubmitted).status_code == 302
+    assert queued_attachments(event) == []
+
+    assert organizer_client.post(url, resubmitted).status_code == 302
+    assert queued_attachments(event) == [file_id]
+
+
+@pytest.mark.django_db
+def test_admin_compose_keeps_attachment_after_validation_error(staff_user):
+    url = reverse('eventyay_admin:admin.messages.compose')
+    data = {
+        'recipient_group': AdminRecipientGroup.ALL_USERS,
+        'subject_0': 'Platform update',
+        'message_0': '<p>Hello</p>',
+        'delivery_mode': 'now',
+    }
+    owner = login_client(staff_user, staff=True)
+
+    invalid = owner.post(url, {**data, 'test_email': 'invalid', 'attachment': upload()})
+    assert 'test_email' in invalid.context['form'].errors
+    file_id, link = rendered_attachment(invalid)
+    assert_downloadable(owner, link)
+
+    resubmitted = {**data, 'action': 'draft', 'attachment-cachedfile': file_id}
+    other = login_client(staff_user, staff=True)
+    assert other.get(link).status_code == 404
+    assert other.post(url, resubmitted).status_code == 302
+    assert AdminEmailQueue.objects.get().attachment is None
+
+    assert owner.post(url, resubmitted).status_code == 302
+    assert AdminEmailQueue.objects.filter(attachment=file_id).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('original_session', [None, 'another-session'])
+@pytest.mark.parametrize(
+    ('composer', 'composing_for'), [('attendees', ComposingFor.ATTENDEES), ('teams', ComposingFor.TEAMS)]
+)
+def test_copy_to_draft_grants_access_to_original_attachment(
+    organizer_client, user, event, paid_order, composer, composing_for, original_session
+):
+    name, data = COMPOSE_VIEWS[composer]
+    url = event_url(name, event)
+    original = make_cached_file(original_session)
+    with scope(event=event):
+        mail = EmailQueue.objects.create(
+            event=event,
+            composing_for=composing_for,
+            subject='Hello',
+            message='<p>Welcome</p>',
+            attachments=[original.pk],
+            sent_at=now(),
+        )
+
+    copy_url = f'{url}?copyToDraft={mail.pk}'
+    file_id, link = rendered_attachment(organizer_client.get(copy_url))
+    assert file_id == str(original.pk)
+    assert_downloadable(organizer_client, link)
+    assert login_client(user).get(link).status_code == 404
+
+    original.refresh_from_db()
+    assert original.session_key == original_session
+
+    assert organizer_client.post(url, {**data, 'attachment-cachedfile': file_id}).status_code == 302
+    assert queued_attachments(event) == [file_id]
