@@ -1,4 +1,5 @@
 import logging
+import time
 
 from django import forms
 from django.conf import settings
@@ -21,6 +22,7 @@ from oauth2_provider.views import (
 
 from eventyay.api.models import OAuthApplication
 from eventyay.base.models import Organizer
+from eventyay.common.consts import KEY_LAST_LOGIN_CHECK
 from eventyay.helpers.security import SessionInvalid, SessionReauthRequired, assert_session_valid
 
 logger = logging.getLogger(__name__)
@@ -53,6 +55,7 @@ class AuthorizationView(BaseAuthorizationView):
                 logout(request)
                 return self.handle_no_permission()
             except SessionReauthRequired:
+                request.session[KEY_LAST_LOGIN_CHECK] = int(time.time())
                 return redirect_to_login(request.get_full_path(), reverse('control:user.reauth'))
         return super().dispatch(request, *args, **kwargs)
 
