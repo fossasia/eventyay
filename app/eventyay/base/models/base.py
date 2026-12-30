@@ -179,8 +179,11 @@ class LoggedModel(models.Model, LoggingMixin):
         """
         from .log import LogEntry
 
-        return LogEntry.objects.filter(content_type=self.logs_content_type, object_id=self.pk).select_related(
-            'user', 'event', 'oauth_application', 'api_token', 'device'
+        return (
+            LogEntry.objects.filter(content_type=self.logs_content_type, object_id=self.pk)
+            .select_related('user', 'oauth_application', 'api_token', 'device')
+            # Prefetching gives all entries one shared Event instance, so log display can reuse its lookups.
+            .prefetch_related('event')
         )
 
 

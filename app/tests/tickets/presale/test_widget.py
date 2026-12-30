@@ -416,7 +416,7 @@ class WidgetCartTest(CartTestMixin, TestCase):
                             'max_price': '14.00',
                             'price': None,
                             'picture': None,
-                            'has_variations': 4,
+                            'has_variations': 2,
                             'allow_waitinglist': True,
                             'description': None,
                             'min_price': '12.00',

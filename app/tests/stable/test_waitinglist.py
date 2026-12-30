@@ -548,3 +548,26 @@ def test_assign_automatically_rechecks_locked_product_state_and_preserves_manual
     entry.refresh_from_db()
     assert entry.voucher_id is not None
     voucher_mail.assert_called_once()
+
+
+def test_assign_automatically_rechecks_event_dates_changed_after_entry_refresh(
+    event, ticket, waiting_entry, voucher_mail, monkeypatch
+):
+    event.quotas.create(name='Ticket quota', size=1).products.add(ticket)
+    original_refresh = WaitingListEntry.refresh_from_db
+
+    def end_presale_after_refresh(self, *args, **kwargs):
+        original_refresh(self, *args, **kwargs)
+        if self.pk == waiting_entry.pk:
+            # Simulate an organizer closing sales after the entry and its event were read.
+            Event.objects.filter(pk=event.pk).update(presale_end=now() - timedelta(days=1))
+
+    with monkeypatch.context() as mp:
+        mp.setattr(WaitingListEntry, 'refresh_from_db', end_presale_after_refresh)
+        result = assign_automatically.apply(kwargs={'event_id': event.pk})
+
+    assert result.get() == 0
+    waiting_entry.refresh_from_db()
+    assert waiting_entry.voucher_id is None
+    assert not event.vouchers.exists()
+    voucher_mail.assert_not_called()

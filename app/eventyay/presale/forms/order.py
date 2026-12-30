@@ -21,6 +21,9 @@ class OrderPositionChangeForm(forms.Form):
         invoice_address = kwargs.pop('invoice_address')
         initial = kwargs.get('initial', {})
         event = kwargs.pop('event')
+        quota_cache = kwargs.pop('quota_cache', None)
+        if quota_cache is None:
+            quota_cache = {}
         kwargs['initial'] = initial
         if instance.variation_id:
             initial['productvar'] = f'{instance.product_id}-{instance.variation_id}'
@@ -52,8 +55,9 @@ class OrderPositionChangeForm(forms.Form):
             current_quotas = instance.variation.quotas.all() if instance.variation else instance.product.quotas.all()
             qa = QuotaAvailability()
             for v in variations:
-                qa.queue(*v.quotas.all())
+                qa.queue(*(q for q in v.quotas.all() if q.pk not in quota_cache))
             qa.compute()
+            quota_cache.update({q.pk: r for q, r in qa.results.items()})
 
             for v in variations:
                 label = f'{i.name} – {v.value}'
@@ -64,7 +68,9 @@ class OrderPositionChangeForm(forms.Form):
                 if not v.active:
                     continue
 
-                q_res = [qa.results[q][0] != Quota.AVAILABILITY_OK for q in v.quotas.all() if q not in current_quotas]
+                q_res = [
+                    quota_cache[q.pk][0] != Quota.AVAILABILITY_OK for q in v.quotas.all() if q not in current_quotas
+                ]
                 if not v.quotas.all() or (q_res and any(q_res)):
                     continue
 

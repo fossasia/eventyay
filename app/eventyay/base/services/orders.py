@@ -1421,8 +1421,7 @@ def send_download_reminders(sender, **kwargs):
             datetime__lte=now() - timedelta(hours=2),
             first_date__gte=today,
         )
-        .select_related('event')
-        .only('pk', 'event_id', 'sales_channel', 'datetime', 'event')
+        .only('pk', 'event_id', 'sales_channel', 'datetime')
         .order_by('event_id')
     )
     event_id = None
