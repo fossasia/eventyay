@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 SPEAKER_PHOTO_FIELDS = ('photo', 'photo_thumbnail', 'photo_thumbnail_tiny')
 REMOVED_SPEAKER_NAME = _('Removed speaker')
+SPEAKER_NAME_NOT_PROVIDED = _('Speaker name not provided')
 
 
 def safe_path_part(value, fallback='speaker'):

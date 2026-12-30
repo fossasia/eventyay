@@ -13,7 +13,7 @@ from django.db.models import Case, CharField, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Cast, Coalesce, Concat, Lower, NullIf, Trim
 
 from eventyay.base.models import SpeakerProfile
-from eventyay.base.models.profile import REMOVED_SPEAKER_NAME
+from eventyay.base.models.profile import REMOVED_SPEAKER_NAME, SPEAKER_NAME_NOT_PROVIDED
 from eventyay.base.models.submission import load_speaker_event_names
 
 
@@ -37,19 +37,30 @@ def prime_event_speaker_names(request, user_ids):
         cache.update(load_event_speaker_names(request.event, missing))
 
 
-def speaker_name_for_request(request, user) -> str:
-    """The name to show for ``user`` on the current event's organiser pages."""
+def account_name(user, *, name_only=False) -> str:
+    """The account's name, or with ``name_only`` a placeholder instead of the email."""
+    if name_only:
+        return user.fullname or str(SPEAKER_NAME_NOT_PROVIDED)
+    return user.get_display_name()
+
+
+def speaker_name_for_request(request, user, *, name_only=False) -> str:
+    """The name to show for ``user`` on the current event's organiser pages.
+
+    An account without a name is shown by its email. Pass ``name_only`` where
+    the viewer may not be allowed to see speaker emails.
+    """
     if user is None or request is None:
-        return '' if user is None else user.get_display_name()
+        return '' if user is None else account_name(user, name_only=name_only)
     event = getattr(request, 'event', None)
     if event is None:
-        return user.get_display_name()
+        return account_name(user, name_only=name_only)
     cache = getattr(request, '_event_speaker_names', None)
     if cache is None or user.pk not in cache:
         prime_event_speaker_names(request, [user.pk])
         cache = request._event_speaker_names
     name = cache.get(user.pk)
-    return str(name) if name else user.get_display_name()
+    return str(name) if name else account_name(user, name_only=name_only)
 
 
 def event_speaker_sort_key(event, *, user_id_field='pk', account_prefix=''):
