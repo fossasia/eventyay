@@ -202,14 +202,18 @@ def has_generated_avatar(profile) -> bool:
 
 
 def public_listing_q(prefix: str = '', *, include_anonymous: bool = True) -> Q:
-    """Match accounts allowed in public listings, honoring explicit visibility over legacy flag."""
+    """Match accounts allowed in public listings, honoring explicit visibility over legacy flag.
+
+    An Anonymous account can turn sharing off while staying Anonymous, so it is
+    listed only while ``show_publicly`` is set.
+    """
     visibility_field = f'{prefix}profile__video_public_visibility'
-    show_field = f'{prefix}show_publicly'
-    allowed = (VISIBILITY_PUBLIC, VISIBILITY_ANONYMOUS) if include_anonymous else (VISIBILITY_PUBLIC,)
-    fallback_filter = Q(**{show_field: True}) & Q(**{f'{visibility_field}__isnull': True})
+    shared_filter = Q(**{f'{prefix}show_publicly': True})
+    fallback_filter = shared_filter & Q(**{f'{visibility_field}__isnull': True})
+    public_filter = Q(**{visibility_field: VISIBILITY_PUBLIC}) | fallback_filter
     if include_anonymous:
-        return Q(**{f'{visibility_field}__in': allowed}) | fallback_filter
-    return Q(**{visibility_field: VISIBILITY_PUBLIC}) | fallback_filter
+        return public_filter | (shared_filter & Q(**{visibility_field: VISIBILITY_ANONYMOUS}))
+    return public_filter
 
 
 def public_avatar_urls(user, event=None, *, reveal=False) -> dict:

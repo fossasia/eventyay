@@ -1,9 +1,11 @@
 import datetime as dt
+import json
 from types import SimpleNamespace
 
 import jwt
 import pytest
 from django.contrib.auth.models import AnonymousUser
+from django.test import Client
 from django.urls import reverse
 from django_scopes import scope
 
@@ -12,6 +14,7 @@ from eventyay.agenda.views import talk as talk_views
 from eventyay.api.serializers.feedback import FeedbackSerializer
 from eventyay.base.models import Feedback, Room, Submission, SubmissionFavourite, SubmissionType, TalkSlot, User
 from eventyay.base.public_profile import VISIBILITY_ANONYMOUS, VISIBILITY_PUBLIC
+from eventyay.base.services.user import save_account_public_profile
 
 
 VIDEO_SECRET = 'a-test-secret-that-is-at-least-32-bytes'
@@ -190,6 +193,50 @@ def test_public_starred_page_uses_the_public_name(client, event, published_talk,
 
     assert starred_name(authors.public) == 'Public Pen'
     assert starred_name(authors.anonymous) is None
+
+
+@pytest.mark.django_db
+def test_disabling_starred_sharing_revokes_anonymous_links(client, event, published_talk, authors):
+    account = authors.anonymous
+    with scope(event=event):
+        SubmissionFavourite.objects.create(user=account, submission=published_talk)
+    event_kwargs = {'organizer': event.organizer.slug, 'event': event.slug}
+    sharing_url = reverse('agenda:starred-sharing', kwargs=event_kwargs)
+    page_url = reverse('agenda:public-stars', kwargs={**event_kwargs, 'code': account.code})
+    json_url = reverse('agenda:public-stars-json', kwargs={**event_kwargs, 'code': account.code})
+    owner = Client()
+    owner.force_login(account)
+
+    def set_sharing(enabled):
+        response = owner.post(sharing_url, data=json.dumps({'show_publicly': enabled}), content_type='application/json')
+        assert response.status_code == 200
+        assert response.json()['show_publicly'] is enabled
+
+    def assert_shared_anonymously():
+        page = client.get(page_url)
+        assert page.status_code == 200
+        html = page.content.decode()
+        assert 'Anonymous (name not shared)' in html
+        assert 'Secret Pen' not in html and 'Real Secret' not in html
+        data = client.get(json_url)
+        assert data.status_code == 200
+        assert data.json() == {'name': None, 'favs': [published_talk.code]}
+
+    def assert_revoked():
+        assert client.get(page_url).status_code == 404
+        assert client.get(json_url).status_code == 404
+        account.refresh_from_db()
+        assert account.profile['video_public_visibility'] == VISIBILITY_ANONYMOUS
+
+    assert_shared_anonymously()
+    set_sharing(False)
+    assert_revoked()
+
+    save_account_public_profile(account, display_name='Secret Pen', visibility=VISIBILITY_ANONYMOUS)
+    assert_revoked()
+
+    set_sharing(True)
+    assert_shared_anonymously()
 
 
 @pytest.mark.django_db

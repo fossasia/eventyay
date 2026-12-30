@@ -39,6 +39,18 @@ def starred_submission_codes(request, user) -> list[str]:
         )
 
 
+def get_public_starred_user(code: str) -> User:
+    """The account behind a shared starred-sessions link, or 404 when it is not shared."""
+    user = (
+        User.objects.filter(public_listing_q(include_anonymous=True), code__iexact=code, deleted=False)
+        .only('id', 'code', 'fullname', 'nick', 'avatar', 'profile', 'show_publicly', 'deleted')
+        .first()
+    )
+    if not user:
+        raise Http404()
+    return user
+
+
 class PublicStarredScheduleView(TemplateView):
     template_name = 'agenda/public_starred.html'
 
@@ -51,18 +63,7 @@ class PublicStarredScheduleView(TemplateView):
 
     @cached_property
     def public_user(self) -> User:
-        user = (
-            User.objects.filter(
-                public_listing_q(include_anonymous=True),
-                code__iexact=self.kwargs['code'],
-                deleted=False,
-            )
-            .only('id', 'code', 'fullname', 'nick', 'avatar', 'profile', 'show_publicly', 'deleted')
-            .first()
-        )
-        if not user:
-            raise Http404()
-        return user
+        return get_public_starred_user(self.kwargs['code'])
 
     def dispatch(self, request, *args, **kwargs):
         if not request.event.current_schedule:
@@ -95,18 +96,7 @@ class PublicStarredScheduleView(TemplateView):
 class PublicStarredScheduleDataView(View):
     @cached_property
     def public_user(self) -> User:
-        user = (
-            User.objects.filter(
-                public_listing_q(include_anonymous=True),
-                code__iexact=self.kwargs['code'],
-                deleted=False,
-            )
-            .only('id', 'code', 'fullname', 'profile', 'show_publicly', 'deleted')
-            .first()
-        )
-        if not user:
-            raise Http404()
-        return user
+        return get_public_starred_user(self.kwargs['code'])
 
     def get(self, request, event, code, **kwargs):
         schedule = request.event.current_schedule

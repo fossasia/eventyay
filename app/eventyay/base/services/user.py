@@ -1027,7 +1027,10 @@ def _store_canonical_public_identity(platform_user, identity):
     profile["display_name"] = identity["display_name"]
     if identity.get("video_public_visibility") is not None:
         profile["video_public_visibility"] = identity["video_public_visibility"]
-        profile["video_show_publicly"] = show_publicly_for_visibility(identity["video_public_visibility"])
+        show = identity.get("show_publicly")
+        if show is None:
+            show = show_publicly_for_visibility(identity["video_public_visibility"])
+        profile["video_show_publicly"] = bool(show)
     elif identity.get("show_publicly") is not None:
         show = bool(identity["show_publicly"])
         profile["video_show_publicly"] = show
@@ -1522,6 +1525,13 @@ def save_account_public_profile(platform_user, *, display_name, visibility, avat
         platform_user = _lock_platform_account(platform_user)
         if platform_user is None:
             return platform_user
+        # Re-saving an unchanged Anonymous choice keeps starred sharing off if the user disabled it.
+        if (
+            visibility == VISIBILITY_ANONYMOUS
+            and stored_visibility(platform_user.profile) == VISIBILITY_ANONYMOUS
+            and not platform_user.show_publicly
+        ):
+            identity["show_publicly"] = False
         personas = _account_personas(platform_user)
         if avatar is None:
             # Read under the lock so a concurrent avatar edit is not reverted.
