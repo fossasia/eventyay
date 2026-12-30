@@ -18,12 +18,19 @@ class SessionReauthRequired(Exception):  # NOQA: N818
     pass
 
 
+# Matches Celery's default result expiry.
 CHECKOUT_TASK_OWNER_TIMEOUT = 24 * 60 * 60
 CHECKOUT_TASK_OWNER_SESSION_KEY = '_checkout_task_owner'
 _CHECKOUT_TASK_OWNER_CACHE_PREFIX = 'checkout_task_owner:'
 
 
 def checkout_task_owner(request: HttpRequest) -> str:
+    """
+    Stable principal for async checkout/task authorization across session key rotation.
+
+    Prefer the value stored in the session so login rotation keeps the same owner, and use
+    the cache to allocate it concurrently safe when two requests race before an owner exists.
+    """
     if not hasattr(request, 'session'):
         return ''
     if not request.session.session_key:
@@ -96,4 +103,3 @@ class OneLineWarningFilter(logging.Filter):
         record.levelno = logging.WARNING
         record.levelname = 'WARNING'
         return True
-
