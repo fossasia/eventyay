@@ -18,6 +18,7 @@ from django.db.models import (
     Exists,
     F,
     Func,
+    JSONField,
     OuterRef,
     Q,
     Subquery,
@@ -140,8 +141,9 @@ def _account_hash_cache_key(token_hash):
 
 
 def _set_hash_cache_values(keys, value, ttl=_EMAIL_HASH_CACHE_TTL):
-    for key in keys:
-        cache.set(key, value, ttl)
+    entries = dict.fromkeys(keys, value)
+    if entries:
+        cache.set_many(entries, ttl)
 
 
 def _add_hash_cache_misses(keys, ttl=_ACCOUNT_HASH_MISS_TTL):
@@ -195,10 +197,11 @@ def refresh_account_hash_cache(email, wikimedia_username=''):
 
 
 def _unresolved_hash_tokens(token_ids, ticket_by_token):
+    resolved = {token.upper() for token in ticket_by_token}
     return [
         t
         for t in token_ids
-        if t and _is_email_hash_uid_token(t) and not _ticket_lookup(ticket_by_token, t)
+        if t and _is_email_hash_uid_token(t) and t.upper() not in resolved
     ]
 
 
@@ -348,8 +351,9 @@ def resolve_account_fields_by_token_ids(token_ids):
     wanted = {t.upper() for t in hash_tokens}
     result = {}
     uncached = set()
+    cached = cache.get_many([_account_hash_cache_key(h) for h in wanted])
     for h in wanted:
-        val = cache.get(_account_hash_cache_key(h))
+        val = cached.get(_account_hash_cache_key(h))
         if val is None:
             uncached.add(h)
         elif val and val != _EMAIL_HASH_CACHE_MISS:
@@ -471,19 +475,21 @@ def latest_paid_ticket_rows_by_email(event_id, emails):
     return result
 
 
-def build_admin_ticket_rows_by_token(event_id, token_ids):
+def build_admin_ticket_rows_by_token(event_id, token_ids, match_pseudonyms=True):
     """
     Map a video user's JWT ``uid`` (stored as ``User.token_id``) to Pretix order data.
 
     Tokens are either ``OrderPosition.pseudonymization_id`` or ``encode_email(order.email)``
-    (seven hex characters) as used by presale video join links.
+    (seven hex characters) as used by presale video join links. ``match_pseudonyms=False``
+    looks up only the latter, for callers that match many tokens at once.
     """
     uniq = list(dict.fromkeys(t for t in token_ids if t))
     if not uniq:
         return {}
     result = {}
+    pseudonyms = uniq if match_pseudonyms else []
     pseudonym_q = reduce(
-        operator.or_, (Q(pseudonymization_id__iexact=t) for t in uniq), Q()
+        operator.or_, (Q(pseudonymization_id__iexact=t) for t in pseudonyms), Q(pk__in=[])
     )
     with scopes_disabled():
         for row in OrderPosition.objects.filter(
@@ -518,8 +524,9 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
         # Each entry is small (one email string) and stable — a token_id derived
         # from encode_email(email) never changes for a given address.
         uncached = set()
+        cached = cache.get_many([_email_hash_cache_key(event_id, h) for h in need_hash_upper])
         for h in need_hash_upper:
-            val = cache.get(_email_hash_cache_key(event_id, h))
+            val = cached.get(_email_hash_cache_key(event_id, h))
             if val is not None:
                 if val and val != _EMAIL_HASH_CACHE_MISS:
                     hash_to_email[h] = val
@@ -538,23 +545,16 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
                     .values_list('email', flat=True)
                     .iterator(chunk_size=2000)
                 ):
-                    matched_hash = None
-                    for h in _order_email_hash_keys(email):
-                        if h in uncached and h not in hash_to_email:
-                            matched_hash = h
-                            break
-                    if matched_hash:
-                        hash_to_email[matched_hash] = email
+                    # Two spellings of one address can both be wanted.
+                    matched_hashes = uncached.intersection(_order_email_hash_keys(email))
+                    if matched_hashes:
+                        hash_to_email.update(dict.fromkeys(matched_hashes, email))
                         _cache_email_hash_hits(event_id, email)
-                        uncached.discard(matched_hash)
+                        uncached.difference_update(matched_hashes)
                         if not uncached:
                             break
         _set_hash_cache_values(
-            (
-                _email_hash_cache_key(event_id, h)
-                for h in need_hash_upper
-                if h not in hash_to_email
-            ),
+            (_email_hash_cache_key(event_id, h) for h in uncached),
             _EMAIL_HASH_CACHE_MISS,
         )
 
@@ -576,16 +576,16 @@ def build_admin_ticket_rows_by_token(event_id, token_ids):
     return result
 
 
-def build_admin_ticket_lookups(event_id, token_ids):
+def build_admin_ticket_lookups(event_id, token_ids, match_pseudonyms=True):
     """Return ticket and account lookup maps for admin user list fields."""
     uniq = list(dict.fromkeys(t for t in token_ids if t))
-    ticket_by_token = build_admin_ticket_rows_by_token(event_id, uniq)
+    ticket_by_token = build_admin_ticket_rows_by_token(event_id, uniq, match_pseudonyms)
     unresolved = _unresolved_hash_tokens(uniq, ticket_by_token)
     account_by_token = (
         resolve_account_fields_by_token_ids(unresolved) if unresolved else {}
     )
     email_by_token = {
-        token: (_ticket_lookup(account_by_token, token).get("email") or "").strip()
+        token: (account_by_token.get(token, {}).get("email") or "").strip()
         for token in unresolved
     }
     rows_by_email = latest_paid_ticket_rows_by_email(
@@ -2153,12 +2153,12 @@ def stored_contact_email():
     )
 
 
-def table_ticket_code(event_id):
-    """The ticket code a row shows, so the table can sort by it before paging.
+def table_ticket_code(event_id, users):
+    """The ticket code a row shows, so the table can sort ``users`` by it before paging.
 
-    Follows ``build_admin_ticket_lookups``: the ticket whose pseudonym is the
-    token, or for an email-hash token the latest paid ticket of the stored
-    contact email. The queryset must be annotated with ``contact_email``.
+    The ticket whose pseudonym is the token comes first. The buyer behind an
+    email-hash token cannot be found in SQL, so these tokens go through the same
+    lookup as the rows. The stored contact email can name somebody else.
     """
     with scopes_disabled():
         tickets = OrderPosition.objects.filter(
@@ -2168,23 +2168,26 @@ def table_ticket_code(event_id):
             canceled=False,
         )
         # Pseudonyms are stored in upper case, except meetup ones (lower case
-        # hex). Two exact matches keep the unique index usable.
+        # hex). Exact matches keep the unique index usable.
         by_pseudonym = tickets.filter(
             Q(pseudonymization_id=OuterRef("token_id"))
             | Q(pseudonymization_id=Upper(OuterRef("token_id")))
+            | Q(pseudonymization_id=Lower(OuterRef("token_id")))
         )
-        by_buyer_email = (
-            tickets.annotate(buyer_email=Lower("order__email"))
-            .filter(buyer_email=OuterRef("contact_email"))
-            .order_by("-order__datetime", "positionid")
-        )
+    email_hash_tokens = {
+        token.upper()
+        for token in users.filter(token_id__regex=_EMAIL_HASH_TOKEN_REGEX).values_list("token_id", flat=True)
+    }
+    ticket_by_token, _ = build_admin_ticket_lookups(event_id, email_hash_tokens, match_pseudonyms=False)
+    code_by_token = {token: ticket["ticket_code"] for token, ticket in ticket_by_token.items()}
     return Coalesce(
         Subquery(by_pseudonym.values("secret")[:1]),
-        Case(
-            When(
-                token_id__regex=_EMAIL_HASH_TOKEN_REGEX,
-                then=Subquery(by_buyer_email.values("secret")[:1]),
-            ),
+        Func(
+            Cast(Value(code_by_token, output_field=JSONField()), JSONField()),
+            Upper("token_id"),
+            template="(%(expressions)s)",
+            arg_joiner=" ->> ",
+            output_field=TextField(),
         ),
     )
 
@@ -2208,7 +2211,6 @@ def _users_table_queryset(event_id, *, include_banned, include_private, track_ev
             contact_email=Lower(stored_contact_email()),
             is_online=is_online,
         )
-        .annotate(ticket_code=table_ticket_code(event_id))
     )
     if not include_private:
         qs = qs.filter(show_publicly=True)
@@ -2255,6 +2257,8 @@ def list_users_table(
             | account_email_search_q(search)
         )
 
+    if order_by == "ticket":
+        qs = qs.annotate(ticket_code=table_ticket_code(event_id, qs))
     ordering = USER_TABLE_ORDER_FIELDS[order_by]
     if order == "asc":
         qs = qs.order_by(ordering.asc(nulls_last=True), "id")

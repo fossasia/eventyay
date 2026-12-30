@@ -160,14 +160,67 @@ def test_sort_by_the_ticket_code_the_row_shows(event):
 
 
 @pytest.mark.django_db
-def test_ticket_sort_finds_lower_case_pseudonyms(event):
+@pytest.mark.parametrize('contact_has_ticket', [True, False])
+def test_ticket_sort_uses_the_ticket_of_the_token_not_of_the_stored_email(event, contact_has_ticket):
+    """A user keeps an explicit contact email, but the row shows the ticket of the buyer in the token."""
+    for i in range(25):
+        position = make_paid_ticket(event, f'user{i}@example.invalid', f'USER{i}')
+        set_ticket_code(position, f'm{i:02}')
+        make_video_user(event, f'user {i}', token_id=position.pseudonymization_id)
+    set_ticket_code(make_paid_ticket(event, 'grace@example.invalid', 'GRACE1'), 'zzz')
+    if contact_has_ticket:
+        set_ticket_code(make_paid_ticket(event, 'ann@example.invalid', 'ANN1'), 'aaa')
+    grace = make_video_user(event, 'Grace', email='ann@example.invalid', token_id=encode_email('grace@example.invalid'))
+
+    expected = [*(f'm{i:02}' for i in range(25)), 'zzz']
+    for order, codes in (('asc', expected), ('desc', expected[::-1])):
+        pages = [table(event, page=n, order_by='ticket', order=order)['results'] for n in (1, 2)]
+        assert [len(page) for page in pages] == [25, 1]
+        rows = [row for page in pages for row in page]
+        assert [row['ticket_code'] for row in rows] == codes
+        assert int(rows[-1 if order == 'asc' else 0]['id']) == grace.pk
+
+
+@pytest.mark.django_db
+def test_ticket_sort_finds_tickets_of_older_users_without_a_stored_email(event):
+    """The row finds the ticket through the order or account email in the token, and so does the sort."""
+    set_ticket_code(make_paid_ticket(event, 'Zed@example.invalid', 'ZED1'), 'zzz')
+    set_ticket_code(make_paid_ticket(event, 'ann@example.invalid', 'ANN1'), 'aaa')
+    User.objects.create_user(email='ann@example.invalid', password='x')
+    # The account spells the email differently, so its token matches no order.
+    User.objects.filter(email='ann@example.invalid').update(email='Ann@example.invalid')
+    without = make_video_user(event, 'No ticket', token_id=encode_email('nobody@example.invalid'))
+    by_order = make_video_user(event, 'Zed', token_id=encode_email('Zed@example.invalid').lower())
+    by_account = make_video_user(event, 'Ann', token_id=encode_email('Ann@example.invalid'))
+
+    result = table(event, order_by='ticket', order='asc')
+    assert ids(result) == [by_account.pk, by_order.pk, without.pk]
+    assert [row['ticket_code'] for row in result['results']] == ['aaa', 'zzz', None]
+    assert ids(table(event, order_by='ticket', order='desc')) == [by_order.pk, by_account.pk, without.pk]
+
+
+@pytest.mark.django_db
+def test_ticket_sort_finds_the_ticket_for_both_spellings_of_the_buyer_email(event):
+    set_ticket_code(make_paid_ticket(event, 'Ann@example.invalid', 'ANN1'), 'aaa')
+    for spelling in ('Ann@example.invalid', 'ann@example.invalid'):
+        make_video_user(event, spelling, token_id=encode_email(spelling))
+
+    # The second load reads the cached lookups.
+    for _ in range(2):
+        rows = table(event, order_by='ticket', order='asc')['results']
+        assert [row['ticket_code'] for row in rows] == ['aaa', 'aaa']
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('token', ['abc123def4567890', 'ABC123DEF4567890'])
+def test_ticket_sort_finds_lower_case_pseudonyms(event, token):
     """Meetup tickets store their pseudonym in lower case."""
     meetup = make_paid_ticket(event, 'ann@example.invalid', 'ANN1')
     OrderPosition.objects.filter(pk=meetup.pk).update(pseudonymization_id='abc123def4567890', secret='aaa')
     set_ticket_code(make_paid_ticket(event, 'zed@example.invalid', 'ZED1'), 'bbb')
     without = make_video_user(event, 'No ticket')
     zed = make_video_user(event, 'Zed', email='zed@example.invalid', token_id=encode_email('zed@example.invalid'))
-    ann = make_video_user(event, 'Ann', token_id='abc123def4567890')
+    ann = make_video_user(event, 'Ann', token_id=token)
 
     result = table(event, order_by='ticket', order='asc')
     assert ids(result) == [ann.pk, zed.pk, without.pk]

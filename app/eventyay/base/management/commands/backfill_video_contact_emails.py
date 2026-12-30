@@ -9,8 +9,8 @@ Background
 A video user stores the email resolved from their ticket or platform account in
 ``profile['contact_email']`` when they join. Users who last joined before that
 was added have no stored email. The users table still shows them an email
-resolved from their ticket or account after paging, but sorting by email or
-ticket code happens before paging, so it cannot place them correctly.
+resolved from their ticket or account after paging, but sorting by email
+happens before paging, so it cannot place them correctly.
 
 This command resolves the email the users table shows for each of these users,
 with the same lookups the table uses, and stores it on their profile.
