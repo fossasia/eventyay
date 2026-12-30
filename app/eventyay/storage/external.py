@@ -218,12 +218,15 @@ def safe_outbound_request(
         verify = os.environ.get('REQUESTS_CA_BUNDLE') or os.environ.get('CURL_CA_BUNDLE') or verify
     with requests.Session() as session:
         session.trust_env = False
+        authorization = None
         for _ in range(MAX_OUTBOUND_REDIRECTS + 1):
             url = normalize_url(url)
             addresses = resolve_public_addresses(url) if url else ()
             if not addresses:
                 raise requests.RequestException('Blocked outbound target: host is not public or cannot be resolved')
             request = session.prepare_request(requests.Request(method, url, json=json))
+            if authorization and 'Authorization' not in request.headers:
+                request.headers['Authorization'] = authorization
             # Selected for the original URL, so that NO_PROXY entries match the hostname.
             proxy = select_proxy(url, get_environ_proxies(url))
             proxies = {'all': proxy} if proxy else None
@@ -233,11 +236,16 @@ def safe_outbound_request(
                     response.content
                     return response
                 try:
-                    url = urljoin(url, session.get_redirect_target(response))
+                    redirect_url = urljoin(url, session.get_redirect_target(response))
+                    if session.should_strip_auth(url, redirect_url):
+                        authorization = None
+                    else:
+                        authorization = request.headers.get('Authorization')
                 except ValueError as error:
                     raise requests.RequestException(
                         'Blocked outbound target: host is not public or cannot be resolved'
                     ) from error
+                url = redirect_url
                 session.rebuild_method(request, response)
                 if request.method != method.upper():
                     method, json = request.method, None

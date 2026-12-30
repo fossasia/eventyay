@@ -77,12 +77,13 @@ def dns(monkeypatch):
 @pytest.fixture
 def server(dns, monkeypatch):
     """Local HTTP server that receives every connection made to a public address."""
-    state = SimpleNamespace(connections=[], requests=[], redirects={}, failing={}, tunnels=[], tls=None)
+    state = SimpleNamespace(connections=[], requests=[], request_headers=[], redirects={}, failing={}, tunnels=[], tls=None)
 
     class Handler(BaseHTTPRequestHandler):
         def respond(self):
             body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
             state.requests.append((self.command, self.headers['Host'], self.path, body))
+            state.request_headers.append(dict(self.headers))
             if self.path in state.redirects:
                 self.send_response(302)
                 self.send_header('Location', state.redirects[self.path])
@@ -303,6 +304,49 @@ def test_safe_outbound_request_limits_redirects(server):
     with pytest.raises(requests.TooManyRedirects):
         safe_outbound_request('GET', 'http://public.example/loop', timeout=5, allow_redirects=True)
     assert len(server.requests) == external.MAX_OUTBOUND_REDIRECTS + 1
+
+
+def test_safe_outbound_request_keeps_authorization_on_same_origin_redirect(server):
+    server.redirects['/img.png'] = 'http://public.example/final.png'
+
+    response = safe_outbound_request(
+        'GET',
+        'http://user:secret@public.example/img.png',
+        timeout=5,
+        allow_redirects=True,
+    )
+
+    assert response.content == b'PNG'
+    assert len(server.requests) == 2
+    assert server.requests[1][2] == '/final.png'
+    assert server.request_headers[1].get('Authorization', '').startswith('Basic ')
+
+
+def test_safe_outbound_request_strips_authorization_on_cross_origin_redirect(dns, server):
+    dns['other.example'] = [OTHER_PUBLIC_IP]
+    server.redirects['/img.png'] = 'http://other.example/final.png'
+
+    safe_outbound_request(
+        'GET',
+        'http://user:secret@public.example/img.png',
+        timeout=5,
+        allow_redirects=True,
+    )
+
+    assert len(server.requests) == 2
+    assert 'Authorization' not in server.request_headers[1]
+
+
+def test_safe_outbound_request_rejects_redirect_with_invalid_port(server):
+    server.redirects['/img.png'] = 'http://public.example:99999/final.png'
+    with pytest.raises(requests.RequestException, match='Blocked outbound target'):
+        safe_outbound_request(
+            'GET',
+            'http://public.example/img.png',
+            timeout=5,
+            allow_redirects=True,
+        )
+    assert len(server.requests) == 1
 
 
 def test_convert_image_to_cid_uses_safe_outbound_request():
