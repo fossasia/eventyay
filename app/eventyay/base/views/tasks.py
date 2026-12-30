@@ -14,6 +14,7 @@ from django.utils.translation import gettext as _
 from django.views.generic import FormView
 
 from eventyay.base.models import User
+from eventyay.helpers.security import checkout_task_owner
 from eventyay.base.services.tasks import ProfiledEventTask
 from eventyay.celery_app import app
 
@@ -32,15 +33,13 @@ def _register_session_task(request: HttpRequest, task_id: str) -> None:
     # Stored per task outside the session, because concurrent requests overwrite each other's session writes.
     if not task_id or not hasattr(request, 'session'):
         return
-    if not request.session.session_key:
-        request.session.create()
-    cache.set(_async_task_owner_key(task_id), request.session.session_key, ASYNC_TASK_OWNER_TIMEOUT)
+    cache.set(_async_task_owner_key(task_id), checkout_task_owner(request), ASYNC_TASK_OWNER_TIMEOUT)
 
 
 def _is_session_task(request: HttpRequest, task_id: str) -> bool:
     if not task_id or not hasattr(request, 'session') or not request.session.session_key:
         return False
-    return cache.get(_async_task_owner_key(task_id)) == request.session.session_key
+    return cache.get(_async_task_owner_key(task_id)) == checkout_task_owner(request)
 
 
 class AsyncMixin:

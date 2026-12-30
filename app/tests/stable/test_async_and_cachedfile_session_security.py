@@ -26,6 +26,7 @@ from eventyay.base.models.auth import StaffSession
 from eventyay.base.services.orders import cancel_order
 from eventyay.base.services.waitinglist import assign_automatically
 from eventyay.base.views.tasks import AsyncAction, AsyncFormView, AsyncMixin
+from eventyay.helpers.security import CHECKOUT_TASK_OWNER_SESSION_KEY, checkout_task_owner
 from eventyay.control.forms import CachedFileInput
 from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue
 from eventyay.presale.views.cart import CartAdd
@@ -151,6 +152,18 @@ def test_task_ownership_survives_overlapping_session_writes(task_result):
     overlapping.save()
 
     assert poll_task(SessionStore(session.session_key), task_result.id).status_code == 200
+
+
+def test_task_ownership_survives_session_key_rotation(task_result):
+    session = SessionStore()
+    session.create()
+    req = make_request(RequestFactory().post('/task/?ajax=1'), session)
+    owner = checkout_task_owner(req)
+    start_task(session)
+
+    session.cycle_key()
+    assert session[CHECKOUT_TASK_OWNER_SESSION_KEY] == owner
+    assert poll_task(session, task_result.id).status_code == 200
 
 
 @pytest.mark.django_db

@@ -1,8 +1,10 @@
 import hashlib
 import logging
+import secrets
 import time
 
 from django.conf import settings
+from django.core.cache import cache
 from django.http import HttpRequest
 
 from eventyay.common.consts import KEY_LAST_FORCE_LOGIN, KEY_LAST_LOGIN_CHECK, KEY_LONG_SESSION, KEY_PINNED_USER_AGENT
@@ -14,6 +16,41 @@ class SessionInvalid(Exception):  # NOQA: N818
 
 class SessionReauthRequired(Exception):  # NOQA: N818
     pass
+
+
+CHECKOUT_TASK_OWNER_TIMEOUT = 24 * 60 * 60
+CHECKOUT_TASK_OWNER_SESSION_KEY = '_checkout_task_owner'
+_CHECKOUT_TASK_OWNER_CACHE_PREFIX = 'checkout_task_owner:'
+
+
+def checkout_task_owner(request: HttpRequest) -> str:
+    if not hasattr(request, 'session'):
+        return ''
+    if not request.session.session_key:
+        request.session.create()
+
+    owner = request.session.get(CHECKOUT_TASK_OWNER_SESSION_KEY)
+    if owner:
+        cache.set(
+            f'{_CHECKOUT_TASK_OWNER_CACHE_PREFIX}{request.session.session_key}',
+            owner,
+            CHECKOUT_TASK_OWNER_TIMEOUT,
+        )
+        return owner
+
+    cache_key = f'{_CHECKOUT_TASK_OWNER_CACHE_PREFIX}{request.session.session_key}'
+    owner = cache.get(cache_key)
+    if owner:
+        request.session[CHECKOUT_TASK_OWNER_SESSION_KEY] = owner
+        request.session.modified = True
+        return owner
+
+    owner = secrets.token_hex(16)
+    if not cache.add(cache_key, owner, CHECKOUT_TASK_OWNER_TIMEOUT):
+        owner = cache.get(cache_key) or owner
+    request.session[CHECKOUT_TASK_OWNER_SESSION_KEY] = owner
+    request.session.modified = True
+    return owner
 
 
 def get_user_agent_hash(request: HttpRequest) -> str:
