@@ -20,6 +20,12 @@ from eventyay.features.analytics.graphs.tasks import (
 from eventyay.plugins.sendmail.forms import EmailQueueEditForm, _validate_attachment_extension
 
 
+@pytest.fixture
+def item(event):
+    with scope(event=event):
+        return event.products.create(name='Budget Ticket', default_price=23)
+
+
 def test_attachment_extension_validation():
     _validate_attachment_extension(SimpleNamespace(name='ticket.pdf'))
     with pytest.raises(ValidationError):
@@ -128,7 +134,7 @@ def test_waiting_list_csv_export_neutralizes_formulas_and_keeps_negative_priorit
     assert response.status_code == 200
     rows = list(csv.reader(StringIO(response.content.decode('utf-8')), quotechar='"'))
     assert rows[1][0] == "'=SUM(1,2)"
-    assert rows[1][-2] == '-1'
+    assert rows[1][-1] == '-1'
 
 
 def test_invoice_introductory_text_preserves_br_tags():
