@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 resolution-markers = [
     "platform_python_implementation == 'CPython' and sys_platform == 'linux'",
@@ -741,15 +741,15 @@ wheels = [
 
 [[package]]
 name = "django-allauth"
-version = "65.23.3"
+version = "65.23.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asgiref" },
     { name = "django" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/4e/016e0c411f191f40d981c3018fbe2248c35541e9e81966307222cb18c60c/django_allauth-65.23.3.tar.gz", hash = "sha256:f95ba11076a8e45589fee1732e881b27563453b19d1fd58814506f3fb4b76487", size = 2379372, upload-time = "2026-12-22T12:37:11Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a4/94/2ea8025666f932f8a07f7d95b17b805db0da9eb1da8739f3f8fff1e59d45/django_allauth-65.23.4.tar.gz", hash = "sha256:d6e0db7cdd68bdfa4c01d6df4d4d6c7c03690277efb3f046f75d7344ecac318e", size = 2384011, upload-time = "2026-12-27T10:09:21.07Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f9/21/ef49149d858ac67df4bb0b2b668a926b7d1cdef08a8838dcfa120301854c/django_allauth-65.23.3-py3-none-any.whl", hash = "sha256:02245147372d94304f7767ecd518df32ecc42241707cd6f2c9d4a8cf1412222b", size = 2133880, upload-time = "2026-12-22T12:37:07.895Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/a9/0444174f42982a0056c8fd3ba049c80d80880d26de8cf98329a4e5b66364/django_allauth-65.23.4-py3-none-any.whl", hash = "sha256:2b555a519c9bcda9d57ae6ed8f04d465475728137a09f01deeb263eac01e7461", size = 2128645, upload-time = "2026-12-27T10:09:18.384Z" },
 ]
 
 [[package]]
