@@ -127,7 +127,9 @@ def _default_context(request):
         ctx['event_logo'] = request.event.visible_header_image_url or ''
         ctx['event_logo_image'] = request.event.visible_logo_url or ''
         try:
-            ctx['social_image'] = request.event.cache.get_or_set('social_image_url', request.event.social_image, 60)
+            ctx['social_image'] = request.event.cache.get_or_set(
+                'social_image_url', lambda: request.event.social_image, 60
+            )
         except (ValueError, OSError) as e:
             logger.error('Could not generate social image. Error: %s', e)
 
