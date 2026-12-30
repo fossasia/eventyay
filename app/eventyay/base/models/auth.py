@@ -538,6 +538,13 @@ class User(
                             stale = set()
                             if old_email and old_email != new_email:
                                 stale.add(old_email)
+                                self.pw_reset_token = None
+                                self.pw_reset_time = None
+                                if update_fields is not None:
+                                    kwargs['update_fields'] = set(update_fields) | {
+                                        'pw_reset_token',
+                                        'pw_reset_time',
+                                    }
                             account_hash_invalidate = stale or None
                             if new_email:
                                 account_hash_refresh = (new_email, new_wiki)
