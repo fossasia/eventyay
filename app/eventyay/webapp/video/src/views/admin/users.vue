@@ -5,6 +5,55 @@
 		organiser-module-nav
 		.header-filters
 			bunt-input.search(name="search", :placeholder="$t('Search users')", icon="search", v-model="search")
+			.filter-actions
+				button.btn-filter(
+					v-if="activeFilterCount > 0",
+					type="button",
+					:title="$t('Reset all filters')",
+					:aria-label="$t('Reset all filters')",
+					@click="clearFilters"
+				)
+					i.fa.fa-eraser(aria-hidden="true")
+				button.btn-filter(
+					ref="filterToggle",
+					type="button",
+					aria-controls="users-filter-panel",
+					:aria-expanded="showFilters",
+					@click="showFilters = !showFilters"
+				)
+					i.fa.fa-sliders(aria-hidden="true")
+					| {{ $t('Filters') }}
+					span.filter-count(v-if="activeFilterCount > 0") {{ activeFilterCount }}
+
+	#users-filter-panel.filter-panel(v-show="showFilters", role="group", :aria-label="$t('Filters')")
+		label.filter-field(v-if="tracksActivity")
+			span {{ $t('Activity status') }}
+			select(v-model="activity", name="activity", @change="loadFirstPage")
+				option(value="") {{ $t('All') }}
+				option(value="active") {{ $t('Currently active') }}
+				option(value="inactive") {{ $t('Inactive') }}
+		label.filter-field
+			span {{ $t('Last active from') }}
+			input(v-model="lastActiveFrom", name="last_active_from", type="date", :max="lastActiveTo || '9999-12-31'", @input="reloadAfterTyping")
+		label.filter-field
+			span {{ $t('Last active to') }}
+			input(v-model="lastActiveTo", name="last_active_to", type="date", :min="lastActiveFrom", max="9999-12-31", @input="reloadAfterTyping")
+		label.filter-field
+			span {{ $t('Moderation state') }}
+			select(v-model="moderationState", name="moderation_state", @change="loadFirstPage")
+				option(value="") {{ $t('All') }}
+				option(value="normal") {{ $t('Normal') }}
+				option(value="silenced") {{ $t('Silenced') }}
+				option(v-if="canManage", value="banned") {{ $t('Banned') }}
+		label.filter-field
+			span {{ $t('Ticket status') }}
+			select(v-model="ticketStatus", name="ticket", @change="loadFirstPage")
+				option(value="") {{ $t('All') }}
+				option(value="with") {{ $t('With ticket') }}
+				option(value="without") {{ $t('Without ticket') }}
+		label.filter-field
+			span {{ $t('Organization') }}
+			input(v-model="organization", name="organization", type="text", autocomplete="off", @input="reloadAfterTyping")
 
 	.users-list
 		.header
@@ -27,7 +76,7 @@
 			p {{ $t('Failed to load users') }}
 			bunt-button.btn-retry(:loading="loading", @click="loadUsers") {{ $t('Retry') }}
 		.empty-state(v-else-if="users.length === 0")
-			p {{ search.trim() ? $t('No users match your search') : $t('No users yet') }}
+			p {{ search.trim() || activeFilterCount > 0 ? $t('No users match your search or filters') : $t('No users yet') }}
 		RecycleScroller.tbody.bunt-scrollbar(v-else, ref="scroller", :class="{'is-loading': loading}", :items="users", :item-size="48", v-scrollbar.y="")
 			template(#default="{item: user}")
 				.user.table-row(
@@ -139,9 +188,20 @@ import debounce from 'lodash/debounce'
 
 const ACTIVITY_REFRESH_INTERVAL = 20000
 
+const noFilters = {
+	activity: '',
+	lastActiveFrom: '',
+	lastActiveTo: '',
+	moderationState: '',
+	ticketStatus: '',
+	organization: ''
+}
+
 // Survives leaving the page, so coming back from a user's details restores the same view.
 const savedView = {
 	search: '',
+	...noFilters,
+	showFilters: false,
 	page: 1,
 	pageSize: 25,
 	orderBy: 'last_active',
@@ -203,26 +263,30 @@ export default {
 		canManage() {
 			return this.hasPermission('world:users.manage')
 		},
+		activeFilterCount() {
+			return [
+				this.activity,
+				this.lastActiveFrom || this.lastActiveTo,
+				this.moderationState,
+				this.ticketStatus,
+				this.organization.trim()
+			].filter(Boolean).length
+		},
 		tracksActivity() {
 			// Who is connected comes from the event views, which events can turn off.
 			return this.world?.track_event_views !== false
 		}
 	},
 	watch: {
-		search() {
-			// A response to the old search must not bring back its page number.
-			this.currentSearchRequestId++
-			this.page = 1
-			this.debouncedSearch()
-		},
+		search: 'reloadAfterTyping',
 		tracksActivity() {
 			// Tracking can be turned off while the page is open.
-			if (this.dropActivitySort()) this.loadFirstPage()
+			if (this.dropActivityOptions()) this.loadFirstPage()
 		}
 	},
 	async created() {
 		this.debouncedSearch = debounce(this.loadFirstPage, 300)
-		this.dropActivitySort()
+		this.dropActivityOptions()
 		await this.loadUsers()
 		if (!this.users) {
 			this.watchConnectedForLoad()
@@ -240,11 +304,14 @@ export default {
 		}
 	},
 	methods: {
-		dropActivitySort() {
-			// Sorting by Currently active is not offered without activity tracking.
-			if (this.tracksActivity || this.orderBy !== 'currently_active') return false
-			this.orderBy = 'last_active'
-			this.order = 'desc'
+		dropActivityOptions() {
+			// Sorting and filtering by Currently active are not offered without activity tracking.
+			if (this.tracksActivity || (this.orderBy !== 'currently_active' && !this.activity)) return false
+			this.activity = ''
+			if (this.orderBy === 'currently_active') {
+				this.orderBy = 'last_active'
+				this.order = 'desc'
+			}
 			return true
 		},
 		clearConnectedWatcher() {
@@ -263,6 +330,29 @@ export default {
 				}
 			)
 		},
+		reloadAfterTyping() {
+			// A response to the old search or filters must not bring back its page number.
+			this.currentSearchRequestId++
+			this.page = 1
+			this.debouncedSearch()
+		},
+		async clearFilters() {
+			Object.assign(this, noFilters)
+			// The reset button goes away, so keyboard focus moves to the one next to it.
+			this.$refs.filterToggle.focus()
+			await this.loadFirstPage()
+		},
+		filterParams() {
+			// Days start and end in the timezone the Last active column is shown in.
+			return {
+				activity: this.activity,
+				last_active_from: this.lastActiveFrom && moment(this.lastActiveFrom).toISOString(),
+				last_active_before: this.lastActiveTo && moment(this.lastActiveTo).add(1, 'day').toISOString(),
+				moderation_state: this.moderationState,
+				ticket: this.ticketStatus,
+				organization: this.organization.trim()
+			}
+		},
 		async loadFirstPage() {
 			this.debouncedSearch.cancel()
 			this.page = 1
@@ -277,7 +367,8 @@ export default {
 					page: this.page,
 					page_size: this.pageSize,
 					order_by: this.orderBy,
-					order: this.order
+					order: this.order,
+					filters: this.filterParams()
 				})
 				if (this.currentSearchRequestId !== requestId) return
 				this.users = response.results
@@ -417,9 +508,81 @@ export default {
 	width: 100%
 	box-sizing: border-box
 	background-color: $clr-white
+	+below('m')
+		overflow-y: auto
+
+	.filter-actions
+		display: flex
+		gap: 8px
+		+below('m')
+			order: 3
+	.btn-filter
+		appearance: none
+		display: inline-flex
+		align-items: center
+		gap: 6px
+		height: 34px
+		padding: 0 12px
+		border: 1px solid #cccccc
+		border-radius: 4px
+		background-color: #ffffff
+		color: #333333
+		font-size: 14px
+		cursor: pointer
+		&:hover
+			background-color: #e6e6e6
+		&:focus-visible
+			outline: 2px solid $clr-primary
+			outline-offset: 1px
+	.filter-count
+		min-width: 18px
+		padding: 0 5px
+		border-radius: 9px
+		box-sizing: border-box
+		background-color: #666666
+		color: #ffffff
+		font-size: 12px
+		line-height: 18px
+		text-align: center
+
+	.filter-panel
+		flex: none
+		display: grid
+		grid-template-columns: repeat(auto-fit, minmax(150px, 1fr))
+		gap: 12px 16px
+		margin: 0 44px 12px
+		padding: 12px
+		border: 1px solid #dddddd
+		border-radius: 4px
+		background-color: #fafafa
+		+below('m')
+			grid-template-columns: repeat(auto-fit, minmax(130px, 1fr))
+			margin: 0 16px 12px
+	.filter-field
+		font-size: 13px
+		> span
+			display: block
+			margin-bottom: 4px
+			font-weight: 700
+		input, select
+			width: 100%
+			height: 34px
+			padding: 0 8px
+			border: 1px solid #cccccc
+			border-radius: 4px
+			box-sizing: border-box
+			background-color: #ffffff
+			color: inherit
+			font-family: inherit
+			font-size: 14px
+			&:focus-visible
+				outline: 2px solid $clr-primary
 
 	.users-list
 		flex-table()
+		// Keeps rows visible when the open filters fill a small screen.
+		+below('m')
+			flex: 1 0 280px
 		font-size: 13px
 		min-height: 0
 		overflow-x: auto

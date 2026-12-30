@@ -374,6 +374,133 @@ def test_activity_refresh_returns_only_the_visible_requested_users(event, organi
     assert fetch_activity(event.id, 'not a list') == {'results': []}
 
 
+@pytest.fixture
+def filter_users(event):
+    """Users that differ in every value the table can be filtered by."""
+    ticket = make_paid_ticket(event, 'ann@example.invalid', 'ANN1')
+    ann = make_video_user(
+        event,
+        'Ann',
+        company='Acme GmbH',
+        last_login=now() - timedelta(days=1),
+        token_id=ticket.pseudonymization_id,
+    )
+    ben = make_video_user(
+        event, 'Ben', company='ACME Labs', last_login=now() - timedelta(days=5), moderation_state='silenced'
+    )
+    cat = make_video_user(event, 'Cat', company='Zeta', moderation_state='banned')
+    start_view(ann)
+    return SimpleNamespace(ann=ann.pk, ben=ben.pk, cat=cat.pk)
+
+
+def filtered(event, filters, **kwargs):
+    result = table(event, filters=filters, order_by='id', order='asc', **kwargs)
+    assert result['total'] == len(result['results'])
+    return ids(result)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('filters', 'expected'),
+    [
+        ({'activity': 'active'}, ['ann']),
+        ({'activity': 'inactive'}, ['ben', 'cat']),
+        ({'moderation_state': 'normal'}, ['ann']),
+        ({'moderation_state': 'silenced'}, ['ben']),
+        ({'moderation_state': 'banned'}, ['cat']),
+        ({'ticket': 'with'}, ['ann']),
+        ({'ticket': 'without'}, ['ben', 'cat']),
+        ({'organization': ' acme '}, ['ann', 'ben']),
+        ({'organization': 'acme', 'ticket': 'without'}, ['ben']),
+        ({'activity': 'inactive', 'moderation_state': 'banned', 'organization': 'zeta'}, ['cat']),
+        ({'activity': 'active', 'moderation_state': 'banned'}, []),
+        ({}, ['ann', 'ben', 'cat']),
+    ],
+)
+def test_filters_alone_and_combined(event, filter_users, filters, expected):
+    assert filtered(event, filters) == [getattr(filter_users, name) for name in expected]
+
+
+@pytest.mark.django_db
+def test_last_active_filter_includes_the_start_and_excludes_the_end(event, filter_users):
+    seen = User.objects.get(pk=filter_users.ben).last_login
+    before, after = (seen - timedelta(days=1)).isoformat(), (seen + timedelta(days=1)).isoformat()
+
+    assert filtered(event, {'last_active_from': seen.isoformat()}) == [filter_users.ann, filter_users.ben]
+    assert filtered(event, {'last_active_before': seen.isoformat()}) == []
+    assert filtered(event, {'last_active_before': after}) == [filter_users.ben]
+    assert filtered(event, {'last_active_from': before, 'last_active_before': after}) == [filter_users.ben]
+
+
+@pytest.mark.django_db
+def test_filters_combine_with_search_sorting_and_paging(event):
+    matching = [
+        make_video_user(event, f'ann {i:02}', company='Acme', moderation_state='silenced').pk for i in range(26)
+    ]
+    make_video_user(event, 'bob', company='Acme', moderation_state='silenced')
+    make_video_user(event, 'ann', company='Zeta', moderation_state='silenced')
+    make_video_user(event, 'ann', company='Acme')
+    query = {
+        'search': 'ann',
+        'filters': {'organization': 'acme', 'moderation_state': 'silenced'},
+        'order_by': 'name',
+        'order': 'desc',
+    }
+
+    first, second = (table(event, page=page, **query) for page in (1, 2))
+    assert ids(first) + ids(second) == matching[::-1]
+    assert (first['total'], first['total_pages']) == (26, 2)
+
+
+@pytest.mark.django_db
+def test_ticket_filter_agrees_with_the_ticket_the_row_shows(event):
+    """The buyer in the token decides, not the stored contact email or a canceled ticket."""
+    make_paid_ticket(event, 'grace@example.invalid', 'GRACE1')
+    make_paid_ticket(event, 'ann@example.invalid', 'ANN1')
+    canceled = make_paid_ticket(event, 'eve@example.invalid', 'EVE1')
+    OrderPosition.objects.filter(pk=canceled.pk).update(canceled=True)
+    grace = make_video_user(event, 'Grace', email='x@example.invalid', token_id=encode_email('grace@example.invalid'))
+    other = make_video_user(event, 'Other', email='ann@example.invalid', token_id=encode_email('no@example.invalid'))
+    eve = make_video_user(event, 'Eve', token_id=canceled.pseudonymization_id)
+
+    for value, expected in (('with', {grace.pk}), ('without', {other.pk, eve.pk})):
+        result = table(event, filters={'ticket': value}, order_by='ticket')
+        assert set(ids(result)) == expected
+        assert {bool(row['ticket_code']) for row in result['results']} == {value == 'with'}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    'filters',
+    [
+        None,
+        ['activity'],
+        {'activity': ['active'], 'ticket': {'with': 1}, 'moderation_state': 5, 'organization': ['x']},
+        {'activity': 'all', 'ticket': '', 'moderation_state': 'unknown', 'other': 'x'},
+        {'last_active_from': 'yesterday', 'last_active_before': '2026-02-31T00:00:00Z'},
+        {'last_active_from': '2999-01-01T00:00:00', 'last_active_before': 5},
+    ],
+)
+def test_unknown_and_malformed_filters_do_not_filter(event, filter_users, filters):
+    assert filtered(event, filters) == [filter_users.ann, filter_users.ben, filter_users.cat]
+
+
+@pytest.mark.django_db
+def test_activity_filter_is_ignored_when_event_views_are_not_tracked(event, filter_users):
+    everyone = [filter_users.ann, filter_users.ben, filter_users.cat]
+    for value in ('active', 'inactive'):
+        assert filtered(event, {'activity': value}, track_event_views=False) == everyone
+
+
+@pytest.mark.django_db
+def test_filters_do_not_show_users_the_viewer_may_not_see(event, filter_users):
+    User.objects.filter(pk__in=[filter_users.ben, filter_users.cat]).update(show_publicly=True)
+
+    assert filtered(event, {'moderation_state': 'banned'}, include_banned=False) == []
+    assert filtered(event, {'activity': 'inactive'}, include_banned=False) == [filter_users.ben]
+    assert filtered(event, {'activity': 'active'}, include_private=False) == []
+
+
 @pytest.mark.django_db
 def test_defaults_to_most_recently_active_first(event, three_users):
     expected = [three_users.bob, three_users.alice, three_users.blank]
@@ -712,12 +839,15 @@ async def test_command_shows_banned_users_only_to_moderators(can_manage):
     module = make_module(*permissions, organizer_role=False)
 
     with patch('eventyay.features.live.modules.auth.list_users_table', new=AsyncMock(return_value={})) as fetch:
-        await module.user_table({'search': ' ann ', 'page_size': 50, 'include_banned': True})
+        await module.user_table(
+            {'search': ' ann ', 'page_size': 50, 'include_banned': True, 'filters': {'ticket': 'with'}}
+        )
 
     kwargs = fetch.await_args.kwargs
     assert kwargs['include_banned'] is can_manage
     assert kwargs['include_private'] is False
     assert (kwargs['search'], kwargs['page_size']) == ('ann', 50)
+    assert kwargs['filters'] == {'ticket': 'with'}
     module.consumer.send_success.assert_awaited_once_with({})
 
 

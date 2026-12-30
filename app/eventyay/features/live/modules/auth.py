@@ -752,6 +752,7 @@ class AuthModule(BaseModule):
                 search=str(body.get("search") or "").strip(),
                 order_by=body.get("order_by"),
                 order=body.get("order", "desc"),
+                filters=body.get("filters"),
                 trait_badges_map=self._event_config().get("trait_badges_map"),
                 **visibility,
             )

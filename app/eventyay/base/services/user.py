@@ -1,7 +1,7 @@
 import logging
 import operator
 from collections import namedtuple
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import reduce
 from typing import Any, TypedDict
 
@@ -30,7 +30,8 @@ from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim, Upper
 from django.db.models.lookups import Exact
 from django.db.transaction import atomic, on_commit
-from django.utils.timezone import now
+from django.utils.dateparse import parse_datetime
+from django.utils.timezone import is_aware, now
 from django_scopes import scopes_disabled
 from redis.exceptions import RedisError
 
@@ -2045,6 +2046,11 @@ USER_TABLE_ORDER_FIELDS = {
     "ticket": F("ticket_code"),
     "moderation_state": F("moderation_state"),
 }
+USER_TABLE_MODERATION_FILTERS = {
+    "normal": User.ModerationState.NONE,
+    "silenced": User.ModerationState.SILENCED,
+    "banned": User.ModerationState.BANNED,
+}
 # Same pattern as ``_is_email_hash_uid_token``.
 _EMAIL_HASH_TOKEN_REGEX = r"^[0-9A-Fa-f]{7}$"
 
@@ -2198,6 +2204,7 @@ def table_ticket_code(event_id, users):
             arg_joiner=" ->> ",
             output_field=TextField(),
         ),
+        output_field=TextField(),
     )
 
 
@@ -2228,6 +2235,31 @@ def _users_table_queryset(event_id, *, include_banned, include_private, track_ev
     return qs
 
 
+def parse_aware_datetime(value: str) -> datetime | None:
+    try:
+        parsed = parse_datetime(value)
+    except ValueError:
+        return None
+    return parsed if parsed and is_aware(parsed) else None
+
+
+def user_table_filter_lookups(filters: object, track_event_views: bool) -> dict[str, object]:
+    """Lookups on the annotated table queryset. Unknown and malformed values do not filter."""
+    items = filters.items() if isinstance(filters, dict) else ()
+    values = {key: value.strip() for key, value in items if isinstance(value, str)}
+    lookups = {
+        "last_login__gte": parse_aware_datetime(values.get("last_active_from", "")),
+        "last_login__lt": parse_aware_datetime(values.get("last_active_before", "")),
+        "moderation_state": USER_TABLE_MODERATION_FILTERS.get(values.get("moderation_state")),
+        "organization__icontains": values.get("organization") or None,
+        "ticket_code__isnull": {"with": False, "without": True}.get(values.get("ticket")),
+    }
+    # Without event views nobody has an activity status to filter by.
+    if track_event_views:
+        lookups["is_online"] = {"active": True, "inactive": False}.get(values.get("activity"))
+    return {lookup: value for lookup, value in lookups.items() if value is not None}
+
+
 @database_sync_to_async
 def list_users_table(
     event_id,
@@ -2236,6 +2268,7 @@ def list_users_table(
     search="",
     order_by=USER_TABLE_DEFAULT_ORDER_BY,
     order="desc",
+    filters=None,
     trait_badges_map=None,
     include_banned=False,
     include_private=False,
@@ -2266,8 +2299,14 @@ def list_users_table(
             | account_email_search_q(search)
         )
 
-    if order_by == "ticket":
+    lookups = user_table_filter_lookups(filters, track_event_views)
+    without_ticket = lookups.pop("ticket_code__isnull", None)
+    qs = qs.filter(**lookups)
+    # Resolving tickets is the slowest part, so only the users left are looked up.
+    if order_by == "ticket" or without_ticket is not None:
         qs = qs.annotate(ticket_code=table_ticket_code(event_id, qs))
+    if without_ticket is not None:
+        qs = qs.filter(ticket_code__isnull=without_ticket)
     ordering = USER_TABLE_ORDER_FIELDS[order_by]
     if order == "asc":
         qs = qs.order_by(ordering.asc(nulls_last=True), "id")
