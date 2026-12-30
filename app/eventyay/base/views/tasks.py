@@ -150,6 +150,8 @@ class AsyncMixin:
 
 class AsyncAction(AsyncMixin):
     task = None
+    # Optional callable receiving the ID of each task started by do().
+    on_task_started = None
 
     def do(self, *args, task_headers=None, **kwargs):
         if not isinstance(self.task, app.Task):
@@ -161,6 +163,9 @@ class AsyncAction(AsyncMixin):
         except ConnectionError:
             # Task very likely not yet sent, due to redis restarting etc. Let's try once again
             res = self.task.apply_async(args=args, kwargs=kwargs, **options)
+
+        if self.on_task_started:
+            self.on_task_started(res.id)
 
         if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
             data = self._return_ajax_result(res)

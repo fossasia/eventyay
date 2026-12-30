@@ -1883,7 +1883,8 @@ class OrderInvoiceCreate(OrderView):
 
     def post(self, *args, **kwargs):
         with transaction.atomic():
-            order = Order.objects.select_for_update().get(pk=self.order.pk)
+            with scope(organizer=self.request.organizer, event=self.request.event):
+                order = Order.objects.select_for_update().get(pk=self.order.pk)
             has_inv = order.invoices.exists() and not (
                 order.status in (Order.STATUS_PAID, Order.STATUS_PENDING)
                 and order.invoices.filter(is_cancellation=True).count()
