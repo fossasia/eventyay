@@ -1837,3 +1837,86 @@ def test_overview_statuses_series_required_bundle_date_disabled_matches_checkout
         assert [b['key'] for b in series.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
         assert _status_filter_slugs(organizer, user, ['on_sale']) == {'series-bundle-event'}
         _assert_cart_accepted(series, p_main, subevent=se)
+
+
+@pytest.mark.django_db
+def test_overview_statuses_required_bundled_variation_eligibility_matches_checkout(organizer, user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Bundled Variation Eligibility Event',
+            slug='bundled-variation-eligibility-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+
+    with scope(organizer=organizer, event=event):
+        p_main = Product.objects.create(event=event, name='Main Ticket', default_price=Decimal('20.00'))
+        p_bundled = Product.objects.create(
+            event=event,
+            name='Bundled Tiered Item',
+            default_price=Decimal('5.00'),
+            require_bundling=True,
+            start_next_variation_on_sellout=True,
+        )
+        v1 = ProductVariation.objects.create(
+            product=p_bundled,
+            value='Early',
+            position=1,
+            active=False,
+        )
+        v2 = ProductVariation.objects.create(
+            product=p_bundled,
+            value='Regular',
+            position=2,
+            active=True,
+            available_from=now_dt + timedelta(days=7),
+        )
+        q_main = Quota.objects.create(event=event, name='QMain', size=10)
+        q_main.products.add(p_main)
+        q_v1 = Quota.objects.create(event=event, name='QV1', size=1)
+        q_v1.variations.add(v1)
+        q_v2 = Quota.objects.create(event=event, name='QV2', size=5)
+        q_v2.variations.add(v2)
+
+        # 1. Bundled product has variations, but bundle has no bundled_variation selected -> not on sale.
+        bundle = ProductBundle.objects.create(base_product=p_main, bundled_product=p_bundled, count=1)
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+        _assert_cart_rejected(event, p_main)
+
+        # 2. Selected bundled variation is inactive -> not on sale.
+        bundle.bundled_variation = v1
+        bundle.save()
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+        _assert_cart_rejected(event, p_main)
+
+        # 3. Selected bundled variation is expired -> not on sale.
+        v1.active = True
+        v1.available_until = now_dt - timedelta(hours=1)
+        v1.save()
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+        _assert_cart_rejected(event, p_main)
+
+        # 4. Next bundled variation with start_next_variation_on_sellout remains unavailable while v1 has stock.
+        v1.available_until = None
+        v1.save()
+        q_v1.rebuild_cache(now_dt=now_dt)
+        bundle.bundled_variation = v2
+        bundle.save()
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+        _assert_cart_rejected(event, p_main)
+
+        # 5. Once v1 sells out, v2 opens early and becomes available everywhere.
+        q_v1.size = 0
+        q_v1.save()
+        q_v1.rebuild_cache(now_dt=now_dt)
+        assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
+        assert _status_filter_slugs(organizer, user, ['on_sale']) == {'bundled-variation-eligibility-event'}
+        _assert_cart_accepted(event, p_main)
