@@ -261,6 +261,7 @@ class VideoSPAView(View):
                 # Extra values expected by config.js/theme
                 'eventUrl': str(event.urls.base),
                 'dashboardUrl': safe_reverse('eventyay_common:dashboard') or '/common/',
+                'loginUrl': safe_reverse('auth.login'),
                 'platformName': platform_branding['name'],
                 'platformNames': platform_branding['names'],
                 'platformDefaultLocale': (getattr(settings, 'LANGUAGE_CODE', 'en') or 'en').lower(),
