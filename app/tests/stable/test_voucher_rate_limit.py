@@ -5,7 +5,7 @@ import pytest
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now
 from django_scopes import scopes_disabled
@@ -16,6 +16,7 @@ from eventyay.base.services.voucher_ratelimit import (
     VOUCHER_FAILURE_LIMIT,
     VOUCHER_FAILURE_WINDOW,
     VOUCHER_RATE_LIMIT_MESSAGE,
+    voucher_failure_key,
 )
 from tests.stable.test_voucher_partial_redeem import CartTestMixin
 
@@ -268,6 +269,12 @@ class VoucherRateLimitTest(CartTestMixin, TestCase):
                 assert_no_voucher_lookup(ctx.captured_queries)
         assert cache.get(key) == VOUCHER_FAILURE_LIMIT
 
+    def reset_failures(self):
+        """Clear only the failure counter: the session with the cart can be stored in the same cache."""
+        request = RequestFactory().get('/')
+        request.event = self.event
+        cache.delete(voucher_failure_key(request))
+
     def gift_card_payment_pages(self):
         """Functions that enter a gift card code in checkout and when changing the payment of an existing order."""
         self.event.settings.set('payment_giftcard__enabled', True)
@@ -296,7 +303,7 @@ class VoucherRateLimitTest(CartTestMixin, TestCase):
             voucher = Voucher.objects.create(event=self.event, product=self.ticket, code='VALIDCODE')
         for name, pay in self.gift_card_payment_pages().items():
             with self.subTest(name):
-                cache.clear()
+                self.reset_failures()
                 self.fail_redeem(VOUCHER_FAILURE_LIMIT)
                 for code in ('GIFTCARD1', voucher.code, 'WRONG'):
                     with CaptureQueriesContext(connection) as ctx:
@@ -315,7 +322,7 @@ class VoucherRateLimitTest(CartTestMixin, TestCase):
                 (voucher.code, 'You entered a voucher instead of a gift card'),
             ):
                 with self.subTest(name, code=code):
-                    cache.clear()
+                    self.reset_failures()
                     for _ in range(VOUCHER_FAILURE_LIMIT):
                         self.assertContains(pay(code), message)
                     self.assertContains(pay(code), str(VOUCHER_RATE_LIMIT_MESSAGE))
@@ -324,7 +331,7 @@ class VoucherRateLimitTest(CartTestMixin, TestCase):
     def test_valid_gift_card_payment_works_below_the_limit_and_is_not_counted(self):
         for name, pay in self.gift_card_payment_pages().items():
             with self.subTest(name):
-                cache.clear()
+                self.reset_failures()
                 self.fail_redeem(VOUCHER_FAILURE_LIMIT - 1)
                 assert pay('GIFTCARD1').status_code == 302
                 assert self.redeem('WRONG').status_code == 302
