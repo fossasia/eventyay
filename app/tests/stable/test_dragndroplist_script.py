@@ -153,15 +153,18 @@ def test_pending_move_uses_submitted_order_and_failed_move_rolls_back():
                 window.EventyayDragAndDrop.destroyDragAndDropLists()
                 assert.equal(sortables, 0)
                 assert.equal(events.keydown, undefined)
+                assert.ok(window.EventyayDragAndDrop.getLastSavedAt('/reorder') > 0)
+                // '/reorder' stays locked until reload, so continue on another URL.
+                list.dataset.dndUrl = '/reorder-versioned'
                 initDragAndDropLists()
-                const savedAt = window.EventyayDragAndDrop.getLastSavedAt('/reorder')
-                assert.ok(savedAt > 0)
+                const savedAt = window.EventyayDragAndDrop.getLastSavedAt('/reorder-versioned')
+                assert.equal(savedAt, 0)
                 press(b, 'Home')
                 assert.deepEqual(requests[5].sent, { previous: ['A', 'C', 'B'], ids: ['B', 'A', 'C'] })
-                assert.equal(window.EventyayDragAndDrop.getLastSavedAt('/reorder'), savedAt)
+                assert.equal(window.EventyayDragAndDrop.getLastSavedAt('/reorder-versioned'), savedAt)
                 requests[5].resolve({ ok: true, status: 200, json: async () => ({ ids: ['X', 'A', 'C'] }) })
                 await tick()
-                assert.ok(window.EventyayDragAndDrop.getLastSavedAt('/reorder') > savedAt)
+                assert.ok(window.EventyayDragAndDrop.getLastSavedAt('/reorder-versioned') > savedAt)
                 assert.equal(order(), 'XAC')
                 assert.equal(version.value, 'X,A,C')
 
@@ -509,6 +512,23 @@ def test_reinitialized_group_reconciles_rollback_and_reload_lock():
 
                 press(lists[0], 1, 'ArrowUp')
                 await tick()
+                assert.equal(requests.length, 2)
+
+                // Case 3: the lock survives reinitialization after the failed save has settled.
+                api.destroyDragAndDropLists(document)
+                api.initDragAndDropLists(document)
+                const rebuilt = alerts.filter(alert => !alert.removed)
+                assert.equal(rebuilt.length, 1)
+                assert.equal(rebuilt[0].hidden, false)
+                assert.match(rebuilt[0].textContent, /Reload the page/)
+                assert.equal(submit(), true)
+                const rebuiltSortables = sortableStates.filter(state => !state.destroyed)
+                assert.equal(rebuiltSortables.length, 2)
+                assert.ok(rebuiltSortables.every(state => state.disabled))
+
+                press(lists[0], 1, 'ArrowUp')
+                await tick()
+                assert.equal(ids(lists[0]), 'AB')
                 assert.equal(requests.length, 2)
             }
             test().catch(error => { console.error(error); process.exitCode = 1 })

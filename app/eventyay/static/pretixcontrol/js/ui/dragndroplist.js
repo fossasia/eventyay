@@ -9,6 +9,7 @@ const pendingSaves = new Map()
 const failureRegions = new Map()
 const activeGroups = new Map()
 const lastSavedAt = new Map()
+const reloadRequired = new Set()
 
 function csrfToken() {
     const input = document.querySelector('[name=csrfmiddlewaretoken]')
@@ -193,6 +194,7 @@ function initGroup(lists, options) {
                 alert.textContent = gettext('The save response could not be confirmed. The saved order is shown below.')
             } else if (uncertain) {
                 needsReload = true
+                reloadRequired.add(url)
                 outcome = { uncertain: true }
                 if (active && active !== group) active.requireReload()
                 alert.textContent = gettext('The save could not be confirmed. Reload the page to check the saved order before making more changes.')
@@ -295,6 +297,11 @@ function initGroup(lists, options) {
     }
     if (url && lists.some(list => list.isConnected !== false)) activeGroups.set(url, group)
     for (const list of lists) instances.set(list, group)
+    if (reloadRequired.has(url)) {
+        group.requireReload()
+        failure.textContent = gettext('The save could not be confirmed. Reload the page to check the saved order before making more changes.')
+        failure.hidden = false
+    }
 }
 
 const OPTION_KEYS = ['handleSelector', 'animation', 'onSaveSuccess', 'onSaveError']
