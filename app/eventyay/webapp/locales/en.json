@@ -299,6 +299,7 @@
   "Could not load interpretation settings. Please try again.": "Could not load interpretation settings. Please try again.",
   "Could not load speakers. Please try again.": "Could not load speakers. Please try again.",
   "Could not load team members.": "Could not load team members.",
+  "Could not open captions. Turn captions off and back on to try again.": "Could not open captions. Turn captions off and back on to try again.",
   "Could not publish camera.": "Could not publish camera.",
   "Could not publish microphone.": "Could not publish microphone.",
   "Could not save caption settings: event routing could not be determined": "Could not save caption settings: event routing could not be determined",

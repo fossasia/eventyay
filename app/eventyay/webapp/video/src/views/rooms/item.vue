@@ -31,7 +31,13 @@
 						button.btn-cc-close(@click="toggleCc", :title="$t('Hide Captions')")
 							i.mdi.mdi-close
 				.captions-scroll-area
-					LiveCaptions(:ws-url="selectedCcWsUrl", :text-size="captionTextSize", :docked="true")
+					LiveCaptions(
+						:key="room.id",
+						:ws-url="selectedCaption?.caption_ws_url",
+						:get-listener-access="getListenerAccess",
+						:text-size="captionTextSize",
+						:docked="true"
+					)
 		.stage-tools(v-if="hasLivestream")
 			.stage-tools-left
 				reactions-bar
@@ -141,7 +147,7 @@ import LiveCaptions from 'components/LiveCaptions'
 import UpcomingStreamCountdown from 'components/UpcomingStreamCountdown'
 import { isUsableAudioTranslationEntry, normalizeAudioTranslationSource } from 'lib/validators'
 import { firstCaptionLanguage, pluginLanguageStreams, roomUsesPluginLanguageStreams } from '../../interpretation-streams'
-import { fetchListenerToken } from 'lib/interpretation-api'
+import { fetchListenerAccess } from 'lib/interpretation-api'
 import { logOperational } from 'lib/operationalLog'
 import { hasOrganizerTraits } from 'lib/traitGrants'
 import { hasEmbeddedSuite, isRoomVisibleToAttendee, supportsPlatformSidebar } from 'lib/video-providers'
@@ -179,7 +185,6 @@ export default {
 			ccEnabled: false,
 			isManualCCOverride: false,
 			selectedCcLanguage: 'Original',
-			listenerToken: null,
 			activeTranslationConfig: null,
 			interpMuted: false,
 			prevInterpVolume: 0.8,
@@ -296,43 +301,9 @@ export default {
 		selectedPluginLanguage() {
 			return this.getLanguageForTranslation(this.currentInterpretation, this.interpretationLanguages) || 'Original'
 		},
-		selectedCcWsUrl() {
+		selectedCaption() {
 			if (!this.ccEnabled) return null
-			const lang = this.pluginLanguages.find(l => l.language === this.selectedCcLanguage)
-			if (!lang?.caption_ws_url) return null
-			if (lang.is_schedule_stream) {
-				return lang.caption_ws_url
-			}
-			// VoxBento caption WS is public; do not require listenerToken (often unavailable with OAuth-only).
-			if (this.listenerToken) {
-				let isTrusted = false
-				let captionHost = null
-				try {
-					captionHost = new URL(lang.caption_ws_url, window.location.href).host
-				} catch (e) {
-					console.warn('Failed to parse caption WebSocket URL:', lang.caption_ws_url, e)
-				}
-
-				let apiHost = null
-				try {
-					const apiUrl = this.room?.id
-						? interpretationApiUrl(this.$store, this.room.id)
-						: window.location.href
-					apiHost = new URL(apiUrl, window.location.href).host
-				} catch (e) {
-					console.warn('Failed to parse interpretation API URL:', e)
-				}
-
-				if (captionHost && apiHost && captionHost === apiHost) {
-					isTrusted = true
-				}
-
-				if (isTrusted) {
-					const sep = lang.caption_ws_url.includes('?') ? '&' : '?'
-					return `${lang.caption_ws_url}${sep}token=${this.listenerToken}`
-				}
-			}
-			return lang.caption_ws_url
+			return this.pluginLanguages.find(entry => entry.language === this.selectedCcLanguage)
 		},
 		usesStreamPolling() {
 			return Boolean(
@@ -361,12 +332,8 @@ export default {
 			handler(room, oldRoom) {
 				if (room?.id !== oldRoom?.id) {
 					this.$store.dispatch('stopStreamPolling')
-					this.listenerToken = null
 					if (room?.id && this.usesStreamPolling) {
 						this.$store.dispatch('startStreamPolling', room.id)
-					}
-					if (room?.id && this.showPluginLanguageDropdown) {
-						this.fetchListenerToken()
 					}
 				}
 				this.initializeLanguages()
@@ -393,21 +360,6 @@ export default {
 		},
 		'room.interpretation_use_plugin_streams': {
 			handler: 'initializeLanguages'
-		},
-		showPluginLanguageDropdown: {
-			handler(val) {
-				if (val && this.room?.id && !this.listenerToken) {
-					this.fetchListenerToken()
-				}
-			},
-			immediate: true
-		},
-		'$store.state.world': {
-			handler(newWorld) {
-				if (newWorld && this.room?.id && this.showPluginLanguageDropdown && !this.listenerToken) {
-					this.fetchListenerToken()
-				}
-			}
 		},
 		ccEnabled() {
 			if (!this.ccEnabled) {
@@ -452,14 +404,9 @@ export default {
 				this.$store.dispatch('reconnect')
 			}
 		},
-		async fetchListenerToken() {
-			if (!this.room?.id) return
-			const currentRoomId = this.room.id
-			const token = await fetchListenerToken(this.$store, currentRoomId)
-			if (this.room?.id !== currentRoomId) return
-			if (token) {
-				this.listenerToken = token
-			}
+		getListenerAccess() {
+			if (!this.room?.id || this.selectedCaption?.is_schedule_stream) return null
+			return fetchListenerAccess(this.$store, this.room.id)
 		},
 		checkDirectAccess() {
 			if (!this.rooms) return
