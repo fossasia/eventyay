@@ -839,6 +839,13 @@ def test_refund_amount_does_not_match_or_invalid(client, env):
     assert b'invalid number' in resp.content
 
 
+def post_in_worker(client, url, data=None, *, follow=False):
+    try:
+        return client.post(url, data, follow=follow)
+    finally:
+        connections.close_all()
+
+
 @pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
 @pytest.mark.usefixtures('disable_cache_writes')
 @pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row-lock contention.')
@@ -881,33 +888,15 @@ def test_real_two_connection_concurrent_refund_serializes_without_over_refund(en
 
     monkeypatch.setattr(OrderRefundView, '_refund_revision', synced_refund_revision)
 
-    results = []
-    errors = []
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(post_in_worker, client, REFUND_URL, dict(post_data)) for client in (client1, client2)
+        ]
+        responses = [future.result(timeout=15) for future in futures]
 
-    def run_post(http_client):
-        try:
-            resp = http_client.post(REFUND_URL, dict(post_data), follow=False)
-            results.append((resp.status_code, resp.content))
-        except Exception as exc:  # pragma: no cover - surfaced below
-            errors.append(exc)
-        finally:
-            for conn in connections.all(initialized_only=True):
-                conn.close()
-
-    t1 = threading.Thread(target=run_post, args=(client1,))
-    t2 = threading.Thread(target=run_post, args=(client2,))
-    t1.start()
-    t2.start()
-    t1.join(timeout=15)
-    t2.join(timeout=15)
-
-    assert not errors
-    assert len(results) == 2
-    status_codes = sorted(status for status, _ in results)
-    assert status_codes == [200, 302]
-    failed_bodies = [body for status, body in results if status == 200]
-    assert len(failed_bodies) == 1
-    assert b'alert-danger' in failed_bodies[0]
+    assert sorted(response.status_code for response in responses) == [200, 302]
+    failed = next(response for response in responses if response.status_code == 200)
+    assert b'alert-danger' in failed.content
 
     with scope(event=env[0], organizer=env[0].organizer):
         refunds = list(env[2].refunds.values_list('amount', flat=True))
@@ -1428,69 +1417,37 @@ def test_real_two_connection_giftcard_reservation_blocks_manual_done_until_credi
 
     monkeypatch.setattr(Order, 'log_action', pause_before_provider_execution)
 
-    t1_results = []
-    t1_errors = []
-
-    def run_refund():
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        refund_request = executor.submit(post_in_worker, client1, REFUND_URL, post_data)
         try:
-            resp = client1.post(REFUND_URL, dict(post_data), follow=False)
-            t1_results.append((resp.status_code, resp.content))
-        except Exception as exc:  # pragma: no cover - surfaced below
-            t1_errors.append(exc)
+            assert provider_paused.wait(timeout=15)
+
+            with scope(event=event, organizer=event.organizer):
+                pending_refund = order.refunds.get()
+                assert pending_refund.state == OrderRefund.REFUND_STATE_CREATED
+                assert pending_refund.info_data.get(OrderRefund.GIFT_CARD_PROVIDER_MANAGED) is True
+                assert pending_refund.can_mark_done_manually() is False
+
+            done_url = (
+                f'/control/event/{event.organizer.slug}/{event.slug}'
+                f'/orders/{order.code}/refunds/{pending_refund.pk}/done'
+            )
+            manual_request = executor.submit(post_in_worker, client2, done_url, follow=True)
+            response = manual_request.result(timeout=15)
+            assert b'This refund can not be processed at the moment.' in response.content
+
+            # Before provider execution resumes, neither refund nor payment state may have changed.
+            with scope(event=event, organizer=event.organizer):
+                pending_refund.refresh_from_db()
+                p.refresh_from_db()
+                assert pending_refund.state == OrderRefund.REFUND_STATE_CREATED
+                assert pending_refund.has_gift_card_credit() is False
+                assert p.state == OrderPayment.PAYMENT_STATE_CONFIRMED
         finally:
-            for conn in connections.all(initialized_only=True):
-                conn.close()
+            allow_provider_continue.set()
+            refund_response = refund_request.result(timeout=15)
 
-    t1 = threading.Thread(target=run_refund)
-    t1.start()
-    try:
-        assert provider_paused.wait(timeout=15)
-
-        with scope(event=event, organizer=event.organizer):
-            pending_refund = order.refunds.get()
-            assert pending_refund.state == OrderRefund.REFUND_STATE_CREATED
-            assert pending_refund.info_data.get(OrderRefund.GIFT_CARD_PROVIDER_MANAGED) is True
-            assert pending_refund.can_mark_done_manually() is False
-
-        done_url = (
-            f'/control/event/{event.organizer.slug}/{event.slug}'
-            f'/orders/{order.code}/refunds/{pending_refund.pk}/done'
-        )
-        t2_results = []
-        t2_errors = []
-
-        def run_manual_done():
-            try:
-                resp = client2.post(done_url, follow=True)
-                t2_results.append((resp.status_code, resp.content))
-            except Exception as exc:  # pragma: no cover - surfaced below
-                t2_errors.append(exc)
-            finally:
-                for conn in connections.all(initialized_only=True):
-                    conn.close()
-
-        t2 = threading.Thread(target=run_manual_done)
-        t2.start()
-        t2.join(timeout=15)
-
-        assert not t2_errors
-        assert len(t2_results) == 1
-        assert b'This refund can not be processed at the moment.' in t2_results[0][1]
-
-        # Before provider execution resumes, neither refund nor payment state may have changed.
-        with scope(event=event, organizer=event.organizer):
-            pending_refund.refresh_from_db()
-            p.refresh_from_db()
-            assert pending_refund.state == OrderRefund.REFUND_STATE_CREATED
-            assert pending_refund.has_gift_card_credit() is False
-            assert p.state == OrderPayment.PAYMENT_STATE_CONFIRMED
-    finally:
-        allow_provider_continue.set()
-        t1.join(timeout=15)
-
-    assert not t1_errors
-    assert len(t1_results) == 1
-    assert t1_results[0][0] == 302
+    assert refund_response.status_code == 302
 
     # Once provider execution finishes, the credit exists and the refund is DONE.
     with scope(event=event, organizer=event.organizer):
