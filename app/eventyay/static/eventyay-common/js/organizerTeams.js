@@ -147,19 +147,28 @@ function parseTeamPanel(html) {
     return template.content.querySelector('[data-team-panel-root]');
 }
 
-function syncUnsavedTeamForms(root, sectionSelector) {
+function syncUnsavedTeamForms(root, sectionSelector, succeeded) {
     const guard = window.eventyayUnsavedChanges;
-    if (!root || !guard || typeof guard.markClean !== 'function') {
+    if (!root || !guard) {
+        return;
+    }
+    if (!succeeded) {
+        if (typeof guard.rebind === 'function') {
+            guard.rebind();
+        }
+        return;
+    }
+    if (typeof guard.markClean !== 'function') {
         return;
     }
     const forms = sectionSelector ? root.querySelectorAll(sectionSelector) : root.querySelectorAll('form');
     forms.forEach((form) => guard.markClean(form));
 }
 
-function updateTeamPanel(root, html, sectionSelector, teamId) {
+function updateTeamPanel(root, html, sectionSelector, teamId, succeeded) {
     if (applyTeamSectionUpdate(root, parseTeamPanel(html), sectionSelector)) {
         bindDynamicForms(root);
-        syncUnsavedTeamForms(root, sectionSelector);
+        syncUnsavedTeamForms(root, sectionSelector, succeeded);
         return root;
     }
     cleanupPanelObservers(root);
@@ -167,7 +176,7 @@ function updateTeamPanel(root, html, sectionSelector, teamId) {
     root.outerHTML = html;
     const refreshed = getTeamPanelRoot(teamId);
     reinitPanelWidgets(refreshed);
-    syncUnsavedTeamForms(refreshed);
+    syncUnsavedTeamForms(refreshed, null, succeeded);
     return refreshed;
 }
 
@@ -241,7 +250,8 @@ async function submitPanelForm(form, submitter) {
             const root = getTeamPanelRoot(targetTeamId);
             if (root && data.html) {
                 const scrollY = window.scrollY;
-                const refreshed = updateTeamPanel(root, data.html, dynamicSectionSelector(form), targetTeamId);
+                const succeeded = data.message?.level !== 'error';
+                const refreshed = updateTeamPanel(root, data.html, dynamicSectionSelector(form), targetTeamId, succeeded);
                 const refreshedBtn = refreshed?.querySelector('[data-team-create-token]');
                 if (refreshedBtn) {
                     refreshedBtn.disabled = tokenCreateInFlight.has(targetTeamId);

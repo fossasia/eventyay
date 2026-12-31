@@ -96,6 +96,9 @@ def test_teams_permissions_page_keeps_save_form_and_confirm_dialog(organizer_cli
     assert 'team-permissions-form' in content
     assert 'team-members-form' in content
     assert 'team-token-form' in content
+    teams_js = read_static('eventyay-common', 'js', 'organizerTeams.js')
+    assert "data.message?.level !== 'error'" in teams_js
+    assert 'guard.rebind()' in teams_js
 
 
 @pytest.mark.django_db
