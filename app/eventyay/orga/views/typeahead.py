@@ -113,12 +113,12 @@ def nav_typeahead(request):
     if query and len(query) >= 3:
         full_events = request.user.get_events_with_permission('can_change_submissions', request=request)
         submission_search_q = Q(title__icontains=query) | Q(code__istartswith=query)
-        speaker_search_q = (
+        speaker_non_email_search_q = (
             Q(display_name__icontains=query)
             | Q(user__fullname__icontains=query)
-            | Q(user__email__iexact=query)
             | Q(user__code__istartswith=query)
         )
+        speaker_email_search_q = Q(user__email__iexact=query)
         applicable_teams = Team.objects.filter(
             Q(all_events=True) | Q(all_events=False, limit_events=OuterRef('pk')),
             Q(is_reviewer=True) | Q(can_change_submissions=True),
@@ -133,6 +133,22 @@ def nav_typeahead(request):
             .filter(Q(has_talk_team=False) | Q(has_non_hiding_team=True))
             .values('pk')
         )
+        email_visible_speaker_event_ids = (
+            full_events.annotate(
+                has_talk_team=Exists(applicable_teams),
+                has_email_visible_team=Exists(
+                    applicable_teams.filter(
+                        force_hide_speaker_names=False,
+                        force_hide_speaker_emails=False,
+                    )
+                ),
+            )
+            .filter(Q(has_talk_team=False) | Q(has_email_visible_team=True))
+            .values('pk')
+        )
+        speaker_search_filter = Q(speaker_non_email_search_q, event_id__in=visible_speaker_event_ids) | Q(
+            speaker_email_search_q, event_id__in=email_visible_speaker_event_ids
+        )
         if request.user.has_active_staff_session(request.session.session_key):
             qs_submissions = Submission.objects.filter(
                 submission_search_q,
@@ -140,10 +156,7 @@ def nav_typeahead(request):
             ).order_by()
 
             qs_speakers = (
-                SpeakerProfile.objects.filter(
-                    speaker_search_q,
-                    event_id__in=visible_speaker_event_ids,
-                )
+                SpeakerProfile.objects.filter(speaker_search_filter)
                 .annotate(
                     # We need this subquery to filter out profiles without submissions.
                     has_submission=Exists(
@@ -179,10 +192,7 @@ def nav_typeahead(request):
 
             qs_submissions = submission_base_qs.filter(submission_search_q).order_by()
             qs_speakers = (
-                SpeakerProfile.objects.filter(
-                    speaker_search_q,
-                    event_id__in=visible_speaker_event_ids,
-                )
+                SpeakerProfile.objects.filter(speaker_search_filter)
                 .annotate(
                     # Filter out profiles without a submission visible to this user.
                     has_submission=Exists(

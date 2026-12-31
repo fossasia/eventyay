@@ -899,3 +899,52 @@ def test_nav_typeahead_non_staff_scoping_tracks_and_anonymity_matrix(authenticat
     assert not any('NSMatrix OtherEvent Speaker' in name for name in speaker_names)
     assert not any('NSMatrix Hidden Speaker' in name for name in speaker_names)
     assert not any('NSMatrix Unpermitted Speaker' in name for name in speaker_names)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('hide_speaker_emails', [True, False])
+def test_nav_typeahead_hides_email_match_when_speaker_emails_hidden(
+    authenticated_client, user, organizer, event, hide_speaker_emails
+):
+    User = get_user_model()
+    speaker_email = 'hidden-email-target@example.com'
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        speaker_user = User.objects.create_user(
+            email=speaker_email,
+            password='pw',
+            fullname='Email Guarded Speaker',
+        )
+        SpeakerProfile.objects.create(event=event, user=speaker_user)
+        submission = Submission.objects.create(
+            event=event,
+            submission_type=submission_type,
+            title='Email Guarded Talk',
+        )
+        submission.speakers.add(speaker_user)
+
+    team = Team.objects.create(
+        organizer=organizer,
+        name='Reviewer Email Visibility Team',
+        all_events=True,
+        can_change_submissions=True,
+        is_reviewer=True,
+        force_hide_speaker_names=False,
+        force_hide_speaker_emails=hide_speaker_emails,
+    )
+    team.members.add(user)
+
+    url = reverse('orga:nav.typeahead')
+
+    name_resp = authenticated_client.get(url, {'query': 'Email Guarded Speaker'})
+    assert name_resp.status_code == 200
+    name_speakers = [r['name'] for r in name_resp.json()['results'] if r['type'] == 'speaker']
+    assert any('Email Guarded Speaker' in name for name in name_speakers)
+
+    email_resp = authenticated_client.get(url, {'query': speaker_email})
+    assert email_resp.status_code == 200
+    email_speakers = [r['name'] for r in email_resp.json()['results'] if r['type'] == 'speaker']
+    if hide_speaker_emails:
+        assert email_speakers == []
+    else:
+        assert any('Email Guarded Speaker' in name for name in email_speakers)
