@@ -389,7 +389,7 @@ class SerializerRelativeDateTimeField(serializers.CharField):
             return None
         try:
             return RelativeDateWrapper.from_string(data)
-        except:
+        except (ValueError, TypeError, OverflowError, IndexError, AttributeError):
             raise ValidationError('Invalid relative date')
 
     def to_representation(self, value: RelativeDateWrapper):
