@@ -17,7 +17,7 @@ from eventyay.api.serializers.fields import UploadedFileOrURLField
 from eventyay.api.serializers.i18n import I18nAwareModelSerializer
 from eventyay.api.serializers.settings import SettingsSerializer
 from eventyay.base.models import Device, Event, GlobalPluginConfig, TaxRule, TeamAPIToken
-from eventyay.base.models.event import SubEvent
+from eventyay.base.models.event import EventMetaProperty, SubEvent
 from eventyay.base.models.product import SubEventProduct, SubEventProductVariation
 from eventyay.base.plugins import get_all_plugins
 from eventyay.base.services.seating import (
@@ -30,6 +30,20 @@ from eventyay.base.signals import api_event_settings_fields
 from eventyay.common.urls import get_file_url_path
 
 logger = logging.getLogger(__name__)
+
+
+def ignored_meta_properties_for_request(
+    request,
+    meta_properties: dict[str, EventMetaProperty],
+) -> list[str]:
+    perm_holder = request.auth if isinstance(request.auth, (Device, TeamAPIToken)) else request.user
+    if perm_holder.has_organizer_permission(
+        request.organizer,
+        'can_change_organizer_settings',
+        request=request,
+    ):
+        return []
+    return [k for k, p in meta_properties.items() if p.protected]
 
 
 class MetaDataField(Field):
@@ -261,14 +275,7 @@ class EventSerializer(I18nAwareModelSerializer):
 
     @cached_property
     def ignored_meta_properties(self):
-        perm_holder = (
-            self.context['request'].auth
-            if isinstance(self.context['request'].auth, (Device, TeamAPIToken))
-            else self.context['request'].user
-        )
-        if perm_holder.has_organizer_permission('can_change_organizer_settings', request=self.context['request']):
-            return []
-        return [k for k, p in self.meta_properties.items() if p.protected]
+        return ignored_meta_properties_for_request(self.context['request'], self.meta_properties)
 
     @transaction.atomic
     def create(self, validated_data):
@@ -521,14 +528,7 @@ class SubEventSerializer(I18nAwareModelSerializer):
 
     @cached_property
     def ignored_meta_properties(self):
-        perm_holder = (
-            self.context['request'].auth
-            if isinstance(self.context['request'].auth, (Device, TeamAPIToken))
-            else self.context['request'].user
-        )
-        if perm_holder.has_organizer_permission('can_change_organizer_settings', request=self.context['request']):
-            return []
-        return [k for k, p in self.meta_properties.items() if p.protected]
+        return ignored_meta_properties_for_request(self.context['request'], self.meta_properties)
 
     @transaction.atomic
     def create(self, validated_data):
