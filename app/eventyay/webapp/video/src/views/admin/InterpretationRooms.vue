@@ -63,6 +63,7 @@ const refreshFailed = ref(false)
 const actionError = ref('')
 const acting = ref(false)
 let stopConnectedWatch = null
+let pendingConnection = null
 let latestLoad = 0
 
 const canConfigure = computed(() => Boolean(
@@ -131,17 +132,22 @@ function roomDisplayName(room) {
 
 function whenConnected() {
 	if (store.state.connected && api) return Promise.resolve()
-	return new Promise((resolve) => {
-		stopConnectedWatch = store.watch(
+	if (pendingConnection) return pendingConnection
+	pendingConnection = new Promise((resolve) => {
+		const stop = store.watch(
 			(state) => state.connected,
 			(connected) => {
-				if (!connected || !api) return
-				stopConnectedWatch()
-				stopConnectedWatch = null
-				resolve()
+				if (connected && api) stopConnectedWatch()
 			}
 		)
+		stopConnectedWatch = () => {
+			stop()
+			stopConnectedWatch = null
+			pendingConnection = null
+			resolve()
+		}
 	})
+	return pendingConnection
 }
 
 async function fetchWithTimeout(url, options) {
@@ -183,7 +189,6 @@ function indexOverlay(payload) {
 }
 
 async function loadCoreRooms() {
-	await whenConnected()
 	const listed = await api.call('room.config.list')
 	if (!Array.isArray(listed)) {
 		throw new Error('Room list was not an array')
@@ -241,6 +246,8 @@ async function loadRooms({ preserveOnFailure = false } = {}) {
 		error.value = ''
 	}
 	try {
+		await whenConnected()
+		if (load !== latestLoad) return
 		const listed = await loadCoreRooms()
 		if (load !== latestLoad) return
 		const overlay = await loadOverlay()
@@ -292,8 +299,7 @@ onMounted(() => {
 })
 
 watch(() => props.active, active => {
-	// A pending connection already loads the latest rooms once the socket is ready.
-	if (active && !stopConnectedWatch) loadRooms({ preserveOnFailure: true })
+	if (active) loadRooms({ preserveOnFailure: true })
 })
 
 onBeforeUnmount(() => {
