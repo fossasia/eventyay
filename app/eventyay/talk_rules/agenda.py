@@ -402,6 +402,8 @@ def can_view_private_testmode_speaker_names(user, event, request=None):
             return False
         if request and is_admin_mode_active(request):
             return True
+        if request and user.has_active_staff_session(request.session.session_key):
+            return True
         if getattr(user, 'is_administrator', False) or getattr(user, 'admin_mode_active', False):
             return True
         return bool(
