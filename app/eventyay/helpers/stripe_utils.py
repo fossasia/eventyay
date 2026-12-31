@@ -3,11 +3,13 @@ from functools import wraps
 
 import stripe
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
 from eventyay.base.models import BillingInvoice, Organizer
 from eventyay.base.models.organizer import OrganizerBillingModel
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.settings import GlobalSettingsObject
+
 
 logger = logging.getLogger(__name__)
 
@@ -320,27 +322,39 @@ def create_payment_intent(
         automatic_payment_methods={'enabled': True, 'allow_redirects': 'never'},
         metadata=metadata,
     )
-    billing_invoice_updated = BillingInvoice.objects.filter(id=invoice_id).update(
-        stripe_payment_intent_id=payment_intent.id
-    )
+    billing_invoice_updated = BillingInvoice.objects.filter(
+        id=invoice_id, status=BillingInvoice.STATUS_PENDING, paid_datetime__isnull=True
+    ).update(stripe_payment_intent_id=payment_intent.id)
     if not billing_invoice_updated:
-        logger.error('No billing invoice found for the invoice %s', invoice_id)
-        raise ValidationError('No billing invoice found for the invoice.')
+        logger.info('Skipping payment for invoice %s which is no longer pending', invoice_id)
+        return None
     logger.info('Created a successful payment intent.')
     return payment_intent
 
 
 @handle_stripe_errors('confirm_payment_intent')
-def confirm_payment_intent(payment_intent_id: str, payment_method_id: str):
+def confirm_payment_intent(payment_intent_id: str, payment_method_id: str, *, invoice_id: int):
     """
     Confirm the payment intent to process automatic billing charge.
     @param payment_intent_id: A string representing the payment intent ID.
     @param payment_method_id: A string representing the payment method ID.
-    @return: A dictionary containing the payment intent confirmation information.
+    @param invoice_id: The billing invoice that owns the payment intent.
+    @return: The confirmed intent, or None if the invoice is no longer eligible.
     """
     stripe.api_key = get_stripe_secret_key()
     payment_intent = stripe.PaymentIntent.retrieve(payment_intent_id)
-    payment_intent.confirm(payment_method=payment_method_id)
+    # Serialize only the final confirmation with admin edits. Intent creation and
+    # retrieval stay outside the transaction so a failed charge can still be retried.
+    with transaction.atomic():
+        pending = BillingInvoice.objects.select_for_update().filter(
+            pk=invoice_id,
+            stripe_payment_intent_id=payment_intent_id,
+            status=BillingInvoice.STATUS_PENDING,
+            paid_datetime__isnull=True,
+        )
+        if not pending.exists():
+            return None
+        payment_intent.confirm(payment_method=payment_method_id)
     logger.info('Confirmed successful payment intent.')
     return payment_intent
 
@@ -364,5 +378,6 @@ def process_auto_billing_charge_stripe(
         logger.error('No payment method found for the customer %s', customer_id)
         raise ValidationError('No payment method found for the customer.')
     payment_intent = create_payment_intent(amount, currency, customer_id, payment_method.id, metadata, invoice_id)
-    payment_intent_confirmation_info = confirm_payment_intent(payment_intent.id, payment_method.id)
-    return payment_intent_confirmation_info
+    if payment_intent is None:
+        return None
+    return confirm_payment_intent(payment_intent.id, payment_method.id, invoice_id=invoice_id)

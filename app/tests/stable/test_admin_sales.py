@@ -2,8 +2,11 @@ import csv
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from io import StringIO
+from unittest.mock import Mock, patch
 
 import pytest
+from dateutil.relativedelta import relativedelta
+from django.db.models.signals import post_init
 from django.test import Client
 from django.urls import reverse
 from django.utils.timezone import now
@@ -20,6 +23,8 @@ from eventyay.base.models import (
     Product,
 )
 from eventyay.base.models.auth import StaffSession
+from eventyay.eventyay_common import tasks
+from eventyay.helpers import stripe_utils
 
 
 @pytest.fixture
@@ -100,6 +105,17 @@ def test_admin_counts_only_paid_admissions_without_duplicating_revenue(sales_adm
     assert export(sales_admin, url, query='test org', status='completed')[1:] == []
 
 
+def test_sales_table_and_export_use_the_ticketing_date(sales_admin, event):
+    with scope(event=event, organizer=event.organizer):
+        event.settings.timezone = 'Asia/Tokyo'
+        event.date_from = datetime(2026, 12, 30, 15, 30, tzinfo=UTC)
+        event.save(update_fields=['date_from'])
+    url = reverse('eventyay_admin:admin.sales')
+    response = sales_admin.get(url)
+    assert response.context['object_list'][0].sales_date.isoformat() == '2026-12-31'
+    assert export(sales_admin, url)[1][4] == '2026-12-31'
+
+
 def test_admin_filters_and_exports_invoice_fees_and_opens_payment(sales_admin, invoice):
     url = reverse('eventyay_admin:admin.sales.invoices')
     with scope(event=invoice.event, organizer=invoice.organizer):
@@ -122,7 +138,7 @@ def test_admin_filters_and_exports_invoice_fees_and_opens_payment(sales_admin, i
     assert payment_url(invoice) in response.content.decode()
     assert b'pi_private' not in response.content
     assert b'Payment details are unavailable' in sales_admin.get(payment_url(invoice)).content
-    assert b'stripe' in sales_admin.get(payment_url(other)).content
+    assert b'<dt>Payment method</dt><dd>stripe</dd>' in sales_admin.get(payment_url(other)).content
     assert b'pi_private' not in sales_admin.get(payment_url(invoice)).content
 
     header, row = export(sales_admin, url, query='Test Event', status=BillingInvoice.STATUS_DUE)
@@ -201,10 +217,172 @@ def test_saving_due_without_a_change_preserves_pending_collection(sales_admin, i
 
 
 def test_mismatched_event_cannot_access_another_invoice(sales_admin, invoice):
-    other = Event.objects.create(
-        organizer=invoice.organizer, name='Other event', slug='other-event', date_from=now()
-    )
+    other = Event.objects.create(organizer=invoice.organizer, name='Other event', slug='other-event', date_from=now())
     url = reverse('eventyay_admin:admin.sales.payment', kwargs={'event_id': other.pk, 'pk': invoice.pk})
     assert sales_admin.get(url).status_code == 404
     data = {'previous_status': invoice.status, 'status': BillingInvoice.STATUS_PAID}
     assert sales_admin.post(url, data).status_code == 404
+
+
+def test_admin_can_distinguish_a_manual_paid_status_from_a_stripe_payment(sales_admin, invoice):
+    url = payment_url(invoice)
+    data = {'previous_status': invoice.status, 'status': BillingInvoice.STATUS_PAID}
+    assert sales_admin.post(url, data).status_code == 302
+    response = sales_admin.get(url)
+    assert b'<dt>Marked as paid manually</dt>' in response.content
+    assert response.context['marked_paid_at'] is not None
+    assert b'Payment details are unavailable' not in response.content
+    assert b'<dt>Payment date</dt>' not in response.content
+
+    tasks.update_billing_invoice_information(str(invoice.pk))
+    content = sales_admin.get(url).content
+    assert b'<dt>Payment method</dt><dd>stripe</dd>' in content
+    assert b'<dt>Payment date</dt>' in content
+    assert b'Marked as paid manually' not in content
+
+
+@pytest.mark.parametrize(
+    ('manual', 'expected'),
+    [
+        (BillingInvoice.STATUS_FAILED, BillingInvoice.STATUS_PAID),
+        (BillingInvoice.STATUS_DUE, BillingInvoice.STATUS_PAID),
+        (BillingInvoice.STATUS_REFUNDING, BillingInvoice.STATUS_REFUNDING),
+        (BillingInvoice.STATUS_REFUNDED, BillingInvoice.STATUS_REFUNDED),
+        (BillingInvoice.STATUS_RESOLVED, BillingInvoice.STATUS_RESOLVED),
+    ],
+)
+def test_late_payment_records_details_once_after_admin_edit(sales_admin, invoice, manual, expected):
+    url = payment_url(invoice)
+    previous = invoice.status
+    if manual == BillingInvoice.STATUS_DUE:
+        # Pending already displays as Due. Move out of automatic collection first.
+        previous = BillingInvoice.STATUS_FAILED
+        assert sales_admin.post(url, {'previous_status': invoice.status, 'status': previous}).status_code == 302
+    assert sales_admin.post(url, {'previous_status': previous, 'status': manual}).status_code == 302
+    with scope(event=invoice.event, organizer=invoice.organizer):
+        invoice.refresh_from_db()
+        assert invoice.status == manual
+        tasks.update_billing_invoice_information(str(invoice.pk))
+        invoice.refresh_from_db()
+        assert invoice.status == expected
+        assert invoice.payment_method == 'stripe'
+        assert not invoice.reminder_enabled
+        paid_at = invoice.paid_datetime
+        assert paid_at is not None
+        tasks.update_billing_invoice_information(str(invoice.pk))
+        invoice.refresh_from_db()
+        assert invoice.paid_datetime == paid_at
+        assert invoice.status == expected
+
+
+@pytest.mark.parametrize('status', [BillingInvoice.STATUS_CANCELED, BillingInvoice.STATUS_EXPIRED])
+def test_payment_reconciliation_leaves_system_closed_invoices_unchanged(invoice, status):
+    with scope(event=invoice.event, organizer=invoice.organizer):
+        invoice.status = status
+        invoice.save(update_fields=['status'])
+        tasks.update_billing_invoice_information(str(invoice.pk))
+        invoice.refresh_from_db()
+        assert invoice.status == status
+        assert invoice.paid_datetime is None
+        assert invoice.payment_method is None
+
+
+@pytest.fixture
+def scheduled_invoice(invoice, settings):
+    settings.TIME_ZONE = 'UTC'
+    with scope(event=invoice.event, organizer=invoice.organizer):
+        OrganizerBillingModel.objects.filter(organizer=invoice.organizer).update(
+            stripe_customer_id='cus_test', stripe_payment_method_id='pm_test'
+        )
+        invoice.monthly_bill = datetime.today().date().replace(day=1) - relativedelta(months=1)
+        invoice.reminder_schedule = [1]
+        invoice.save(update_fields=['monthly_bill', 'reminder_schedule'])
+    return invoice
+
+
+@pytest.mark.parametrize('job', ['charge', 'retry', 'reminder', 'expiry'])
+def test_billing_worker_skips_invoice_changed_after_selection(sales_admin, scheduled_invoice, job):
+    invoice = scheduled_invoice
+    if job == 'expiry':
+        with scope(event=invoice.event, organizer=invoice.organizer):
+            BillingInvoice.objects.filter(pk=invoice.pk).update(created_at=now() - timedelta(days=40))
+
+    # Run the real admin POST just after the worker has read the old pending row.
+    def change_status(sender, instance, **kwargs):
+        if instance.pk == invoice.pk:
+            post_init.disconnect(change_status, sender=BillingInvoice)
+            data = {'previous_status': invoice.status, 'status': BillingInvoice.STATUS_RESOLVED}
+            assert sales_admin.post(payment_url(invoice), data).status_code == 302
+
+    post_init.connect(change_status, sender=BillingInvoice)
+    try:
+        with (
+            patch.object(tasks, 'is_legacy_billing_collection_disabled', return_value=False),
+            patch.object(tasks, 'process_auto_billing_charge_stripe') as charge,
+            patch.object(tasks, 'retry_payment') as retry,
+            patch.object(tasks, 'billing_invoice_send_email') as send,
+        ):
+            if job == 'charge':
+                tasks.process_auto_billing_charge.run()
+            elif job == 'retry':
+                tasks.retry_failed_payment.run()
+            else:
+                tasks.check_billing_status_for_warning.run()
+            charge.assert_not_called()
+            retry.assert_not_called()
+            send.assert_not_called()
+    finally:
+        post_init.disconnect(change_status, sender=BillingInvoice)
+    with scope(event=invoice.event, organizer=invoice.organizer):
+        invoice.refresh_from_db()
+        invoice.event.refresh_from_db()
+        assert invoice.status == BillingInvoice.STATUS_RESOLVED
+        assert invoice.last_reminder_datetime is None
+        assert invoice.event.live
+
+
+@pytest.mark.parametrize('expired', [False, True])
+def test_warning_worker_still_handles_pending_invoices(scheduled_invoice, expired):
+    invoice = scheduled_invoice
+    with (
+        scope(event=invoice.event, organizer=invoice.organizer),
+        patch.object(tasks, 'billing_invoice_send_email') as send,
+    ):
+        if expired:
+            BillingInvoice.objects.filter(pk=invoice.pk).update(created_at=now() - timedelta(days=40))
+        tasks.check_billing_status_for_warning.run()
+        invoice.refresh_from_db()
+        if expired:
+            send.assert_not_called()
+            assert invoice.status == BillingInvoice.STATUS_EXPIRED
+            assert not invoice.event.live
+        else:
+            send.assert_called_once()
+            assert invoice.status == BillingInvoice.STATUS_PENDING
+            assert invoice.last_reminder_datetime is not None
+            assert invoice.next_reminder_datetime is not None
+
+
+@pytest.mark.parametrize('edit_during_retrieval', [False, True])
+def test_stripe_confirmation_rechecks_invoice_after_retrieval(sales_admin, scheduled_invoice, edit_during_retrieval):
+    invoice = scheduled_invoice
+    intent = Mock()
+
+    def retrieve(intent_id):
+        assert intent_id == invoice.stripe_payment_intent_id
+        if edit_during_retrieval:
+            data = {'previous_status': invoice.status, 'status': BillingInvoice.STATUS_PAID}
+            assert sales_admin.post(payment_url(invoice), data).status_code == 302
+        return intent
+
+    with (
+        patch.object(stripe_utils, 'get_stripe_secret_key', return_value='test'),
+        patch.object(stripe_utils.stripe, 'api_key', 'test'),
+        patch.object(stripe_utils.stripe.PaymentIntent, 'retrieve', side_effect=retrieve) as lookup,
+    ):
+        tasks.retry_failed_payment.run()
+    lookup.assert_called_once_with(invoice.stripe_payment_intent_id)
+    if edit_during_retrieval:
+        intent.confirm.assert_not_called()
+    else:
+        intent.confirm.assert_called_once_with(payment_method='pm_test')

@@ -21,9 +21,11 @@
     {% endif %}
     {% if invoice.paid_datetime %}
       <dt>{% trans 'Payment date' %}</dt><dd>{{ invoice.paid_datetime|date:'SHORT_DATETIME_FORMAT' }}</dd>
+    {% elif marked_paid_at %}
+      <dt>{% trans 'Marked as paid manually' %}</dt><dd>{{ marked_paid_at|date:'SHORT_DATETIME_FORMAT' }}</dd>
     {% endif %}
   </dl>
-  {% if not invoice.payment_method and not invoice.paid_datetime %}
+  {% if not invoice.payment_method and not invoice.paid_datetime and not marked_paid_at %}
     <p class="alert alert-info">{% trans 'Payment details are unavailable for this invoice.' %}</p>
   {% endif %}
 {% endblock %}

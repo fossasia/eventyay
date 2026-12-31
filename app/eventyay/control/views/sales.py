@@ -20,6 +20,7 @@ from django.views.generic import ListView
 from django_scopes import scope
 
 from eventyay.base.models import BillingInvoice, Event, Order, OrderPosition, OrganizerBillingModel
+from eventyay.base.services.event import get_event_timezone
 from eventyay.control.forms.admin.sales import EVENT_STATUSES, INVOICE_STATUSES, InvoiceStatusForm, SalesFilterForm
 from eventyay.control.permissions import AdministratorPermissionRequiredMixin
 from eventyay.control.views import PaginationMixin
@@ -34,7 +35,7 @@ def csv_text(value: object) -> str:
 
 
 def event_date(event: Event) -> date:
-    return event.date_from.astimezone(event.tz).date()
+    return event.date_from.astimezone(get_event_timezone(event)).date()
 
 
 def due_date(invoice: BillingInvoice) -> date:
@@ -114,7 +115,9 @@ class EventPerformance(SalesList):
     )
 
     def sales_rows(self, query: str) -> QuerySet:
-        events = self.model.objects.select_related('organizer')
+        events = self.model.objects.select_related('organizer').prefetch_related(
+            '_settings_objects', 'organizer___settings_objects'
+        )
         if query:
             events = events.filter(Q(name__icontains=i18ncomp(query)) | Q(organizer__name__icontains=query))
 
@@ -226,10 +229,18 @@ class OrganizerInvoices(SalesList):
 
 @method_decorator(never_cache, name='dispatch')
 class InvoicePayment(AdministratorPermissionRequiredMixin, View):
+    status_action = 'eventyay.billing.invoice.status.changed'
+
     def get(self, request: HttpRequest, event_id: int, pk: int) -> HttpResponse:
         event = get_object_or_404(Event.objects.select_related('organizer'), pk=event_id)
         with scope(event=event, organizer=event.organizer):
             invoice = get_object_or_404(BillingInvoice, event=event, pk=pk)
+            # A manual status change has an audit timestamp, not a provider payment date.
+            marked_paid_at = None
+            if invoice.status == BillingInvoice.STATUS_PAID and not invoice.paid_datetime:
+                change = invoice.all_logentries().filter(action_type=self.status_action).first()
+                if change and change.json_data.get('status') == BillingInvoice.STATUS_PAID:
+                    marked_paid_at = change.datetime
             return render(
                 request,
                 'pretixcontrol/admin/sales/payment.html',
@@ -238,6 +249,7 @@ class InvoicePayment(AdministratorPermissionRequiredMixin, View):
                     'event': event,
                     'due_date': due_date(invoice),
                     'pending': BillingInvoice.STATUS_PENDING,
+                    'marked_paid_at': marked_paid_at,
                 },
             )
 
@@ -262,7 +274,7 @@ class InvoicePayment(AdministratorPermissionRequiredMixin, View):
                 invoice.updated_by = str(request.user.pk)
                 invoice.save(update_fields=['status', 'updated_at', 'updated_by'])
                 invoice.log_action(
-                    'eventyay.billing.invoice.status.changed',
+                    self.status_action,
                     user=request.user,
                     data={'previous_status': previous, 'status': status},
                 )

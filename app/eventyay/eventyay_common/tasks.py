@@ -3,18 +3,18 @@ import calendar
 import logging
 from datetime import datetime
 from datetime import timezone as tz
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Optional, Tuple
-
 from zoneinfo import ZoneInfo
+
 from celery import shared_task
 from dateutil.relativedelta import relativedelta
 from django.conf import settings
-from django.utils import timezone
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError
-from django.db.models import Q
-from django_scopes import scopes_disabled
+from django.db import DatabaseError, transaction
+from django.db.models import Case, F, Value, When
+from django.utils import timezone
+from django_scopes import scope, scopes_disabled
 
 from eventyay.base.decimal import round_decimal
 from eventyay.base.models.vouchers import InvoiceVoucher
@@ -31,6 +31,7 @@ from ..base.services.mail import mail_send_task
 from ..consts import EVENTYAY_EMAIL_NONE_VALUE
 from .billing_invoice import InvoicePDFGenerator
 from .schemas.billing import CollectBillingResponse
+
 
 logger = logging.getLogger(__name__)
 
@@ -175,32 +176,35 @@ def update_billing_invoice_information(invoice_id: str):
         if not invoice_id:
             logger.error('Missing invoice_id in Stripe webhook metadata')
             return None
-        # Only pending invoices: concurrent Stripe retries must not overwrite
-        # an already-set paid_datetime.
+        # A charge can finish after an admin edits the invoice. Settle outstanding
+        # balances, but preserve refund and resolution decisions on late delivery.
+        outstanding = (BillingInvoice.STATUS_PENDING, BillingInvoice.STATUS_DUE, BillingInvoice.STATUS_FAILED)
         invoice_information_updated = BillingInvoice.objects.filter(
             id=invoice_id,
-            status=BillingInvoice.STATUS_PENDING,
+            status__in=(BillingInvoice.STATUS_PENDING, *dict(BillingInvoice.MANUAL_STATUSES)),
+            paid_datetime__isnull=True,
         ).update(
-            status=BillingInvoice.STATUS_PAID,
+            status=Case(
+                When(status__in=outstanding, then=Value(BillingInvoice.STATUS_PAID)),
+                default=F('status'),
+            ),
             paid_datetime=timezone.now(),
             payment_method='stripe',
             reminder_enabled=False,
         )
         if not invoice_information_updated:
-            logger.error('Invoice not found or already updated: %s', invoice_id)
+            logger.info('Invoice not found or already reconciled: %s', invoice_id)
             return None
         logger.info('Payment succeeded for invoice: %s', invoice_id)
-    except BillingInvoice.DoesNotExist as e:
-        logger.error('Invoice not found in database: %s', str(e))
-        return None
-    except DatabaseError as e:
-        logger.error('Database error updating invoice: %s', str(e))
+    except DatabaseError:
+        logger.error('Database error updating billing invoice %s', invoice_id)
         return None
 
 
-def retry_payment(payment_intent_id, organizer_id):
+def retry_payment(invoice_id: int, payment_intent_id: str, organizer_id: int):
     """
     Retry a payment if the initial charge attempt failed.
+    @param invoice_id: The invoice that must still be pending when the charge is confirmed.
     @param payment_intent_id: A string representing the payment intent ID
     @param organizer_id: A string representing the organizer's unique ID
     """
@@ -210,10 +214,9 @@ def retry_payment(payment_intent_id, organizer_id):
             if not billing_settings or not billing_settings.stripe_payment_method_id:
                 logger.error('No billing settings or Stripe payment method ID found for organizer %s', organizer_id)
                 return
-            confirm_payment_intent(payment_intent_id, billing_settings.stripe_payment_method_id)
-            logger.info('Payment confirmed for payment intent: %s', payment_intent_id)
-    except ValidationError as e:
-        logger.error('Error retrying payment for %s: %s', payment_intent_id, str(e))
+            confirm_payment_intent(payment_intent_id, billing_settings.stripe_payment_method_id, invoice_id=invoice_id)
+    except ValidationError:
+        logger.warning('Payment retry failed for invoice %s', invoice_id)
 
 
 @shared_task()
@@ -229,7 +232,9 @@ def process_auto_billing_charge():
         today = datetime.today()
         first_day_of_current_month = today.replace(day=1)
         last_month_date = (first_day_of_current_month - relativedelta(months=1)).date()
-        pending_invoices = BillingInvoice.objects.filter(Q(monthly_bill=last_month_date) & Q(status='n'))
+        pending_invoices = BillingInvoice.objects.filter(
+            monthly_bill=last_month_date, status=BillingInvoice.STATUS_PENDING, paid_datetime__isnull=True
+        )
         for invoice in pending_invoices:
             if is_legacy_billing_collection_disabled(invoice.organizer):
                 logger.info(
@@ -252,6 +257,8 @@ def process_auto_billing_charge():
                     'monthly_bill': invoice.monthly_bill,
                     'organizer_id': invoice.organizer_id,
                 }
+                if not pending_invoices.filter(pk=invoice.pk).exists():
+                    continue
                 process_auto_billing_charge_stripe(
                     billing_settings.organizer.slug,
                     invoice.final_ticket_fee,
@@ -405,7 +412,7 @@ def billing_invoice_notification(self):
 @shared_task(bind=True)
 @scopes_disabled()
 def retry_failed_payment(self):
-    pending_invoices = BillingInvoice.objects.filter(status=BillingInvoice.STATUS_PENDING)
+    pending_invoices = BillingInvoice.objects.filter(status=BillingInvoice.STATUS_PENDING, paid_datetime__isnull=True)
     today = datetime.now(tz.utc)
     logger.info('Start - running task to retry failed payment: %s', today)
     local_tz = ZoneInfo(settings.TIME_ZONE)
@@ -422,12 +429,16 @@ def retry_failed_payment(self):
             if (
                 not invoice.last_reminder_datetime or invoice.last_reminder_datetime < reminder_date
             ) and reminder_date <= today:
+                current = pending_invoices.filter(
+                    pk=invoice.pk, stripe_payment_intent_id=invoice.stripe_payment_intent_id
+                )
+                if not current.exists():
+                    break
                 retry_payment(
+                    invoice_id=invoice.pk,
                     payment_intent_id=invoice.stripe_payment_intent_id,
                     organizer_id=invoice.organizer_id,
                 )
-                logger.info('Payment is retried for event %s', invoice.event.name)
-
                 break
     logger.info('End - completed task to retry failed payment.')
 
@@ -435,7 +446,9 @@ def retry_failed_payment(self):
 @shared_task(bind=True)
 @scopes_disabled()
 def check_billing_status_for_warning(self):
-    pending_invoices = BillingInvoice.objects.filter(status=BillingInvoice.STATUS_PENDING, reminder_enabled=True)
+    pending_invoices = BillingInvoice.objects.filter(
+        status=BillingInvoice.STATUS_PENDING, reminder_enabled=True, paid_datetime__isnull=True
+    )
     today = datetime.now(tz.utc)
     logger.info('Start - running task to check billing status for warning on: %s', today)
     local_tz = ZoneInfo(settings.TIME_ZONE)
@@ -445,15 +458,16 @@ def check_billing_status_for_warning(self):
         reminder_dates = invoice.reminder_schedule  # [15, 29]
         if not reminder_dates:
             continue
-        # marked invoice as expired if the due date is passed
+        # The initial scan can predate a payment or an administrator's decision.
+        current = pending_invoices.filter(pk=invoice.pk)
         if today > (invoice.created_at + relativedelta(months=1)):
-            logger.info('Invoice is expired for event %s', invoice.event.name)
-            invoice.status = BillingInvoice.STATUS_EXPIRED
-            invoice.reminder_enabled = False
-            invoice.save()
-            # move event's status to non-public
-            invoice.event.live = False
-            invoice.event.save()
+            with transaction.atomic():
+                if not current.update(status=BillingInvoice.STATUS_EXPIRED, reminder_enabled=False):
+                    continue
+                with scope(event=invoice.event, organizer=invoice.organizer):
+                    invoice.event.live = False
+                    invoice.event.save(update_fields=['live'])
+                logger.info('Expired billing invoice %s', invoice.pk)
             continue
         for reminder_day in sorted(reminder_dates):
             reminder_date = _reminder_datetime(today.year, today.month, reminder_day, tzinfo=local_tz)
@@ -462,9 +476,6 @@ def check_billing_status_for_warning(self):
             if (
                 not invoice.last_reminder_datetime or invoice.last_reminder_datetime < reminder_date
             ) and reminder_date <= today:
-                # Send warning email to organizer
-                logger.info('Warning email is send to the organizer of %s', invoice.event.slug)
-
                 # Get organizer's contact details
                 organizer_billing = OrganizerBillingModel.objects.filter(organizer=invoice.organizer).first()
                 if not organizer_billing:
@@ -491,11 +502,13 @@ def check_billing_status_for_warning(self):
                     f'Warm regards,\n'
                     f'EventYay Team'
                 )
-                billing_invoice_send_email(mail_subject, mail_content, invoice, organizer_billing)
-
-                invoice.last_reminder_datetime = reminder_date
-                invoice.next_reminder_datetime = get_next_reminder_datetime(invoice.reminder_schedule)
-                invoice.save()
+                with transaction.atomic():
+                    claimed = current.filter(last_reminder_datetime=invoice.last_reminder_datetime).update(
+                        last_reminder_datetime=reminder_date,
+                        next_reminder_datetime=get_next_reminder_datetime(invoice.reminder_schedule),
+                    )
+                    if claimed:
+                        billing_invoice_send_email(mail_subject, mail_content, invoice, organizer_billing)
                 break
     logger.info('End - completed task to check billing status for warning.')
 
