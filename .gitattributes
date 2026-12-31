@@ -1,5 +1,4 @@
 # GitHub Linguist: mark third party static libraries as vendored
-app/eventyay/static/are-you-sure/** linguist-vendored
 app/eventyay/static/bootstrap/** linguist-vendored
 app/eventyay/static/charts/** linguist-vendored
 app/eventyay/static/clipboard/** linguist-vendored
