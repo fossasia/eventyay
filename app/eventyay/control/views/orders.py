@@ -1234,6 +1234,22 @@ class OrderRefundView(OrderView):
     def _refund_revision(self) -> str:
         return self._compute_refund_revision(self.order)
 
+    def record_provider_failure(self, refund: OrderRefund, state: str) -> bool:
+        """Only transition an outstanding reservation. Another request may have settled it already."""
+        info = refund.info
+        with transaction.atomic():
+            refund.refresh_from_db(from_queryset=self.order.refunds.select_for_update(of=OF_SELF))
+            if refund.state == OrderRefund.REFUND_STATE_CREATED:
+                refund.state = state
+                refund.info = info
+                refund.save(update_fields=['state', 'info'])
+            elif refund.state != state:
+                messages.warning(
+                    self.request, _('The refund history changed. Review the current balance before continuing.')
+                )
+                return False
+        return True
+
     def log_uncertain_refund(self, refund: OrderRefund) -> None:
         try:
             self.order.log_action(
@@ -1701,9 +1717,9 @@ class OrderRefundView(OrderView):
                                 any_failed = True
                                 if is_new_giftcard:
                                     r.info = prev_info
-                                r.state = OrderRefund.REFUND_STATE_FAILED
-                                r.save()
                                 executed_refunds.append(r)
+                                if not self.record_provider_failure(r, OrderRefund.REFUND_STATE_FAILED):
+                                    continue
                                 self.order.log_action(
                                     'eventyay.event.order.refund.failed',
                                     {'local_id': r.local_id, 'provider': r.provider, 'error_code': 'payment_exception'},
@@ -1742,7 +1758,8 @@ class OrderRefundView(OrderView):
                                 executed_refunds.append(r)
                                 if r.state in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED):
                                     any_failed = True
-                                    r.save(update_fields=['state'])
+                                    if not self.record_provider_failure(r, r.state):
+                                        continue
                                     self.order.log_action(
                                         'eventyay.event.order.refund.failed',
                                         {'local_id': r.local_id, 'provider': r.provider},

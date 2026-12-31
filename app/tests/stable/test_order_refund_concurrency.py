@@ -25,6 +25,7 @@ from eventyay.base.models import (
     TeamAPIToken,
     User,
 )
+from eventyay.base.payment import BoxOfficeProvider, PaymentException
 from eventyay.base.services.locking import LockTimeoutException
 from eventyay.base.services.orders import mark_order_refunded
 from eventyay.control.views.orders import OrderRefundView
@@ -1094,6 +1095,90 @@ def run_on_other_connection(event, action):
 
     with ThreadPoolExecutor(max_workers=1) as executor:
         executor.submit(run).result(timeout=15)
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver')
+def test_rejected_new_giftcard_drops_rolled_back_card_reference(client, env, monkeypatch):
+    event, user, order, _ = env
+    with scope(event=event, organizer=event.organizer):
+        payment = order.payments.get()
+        payment.confirm()
+        cards = event.organizer.issued_gift_cards.count()
+    client.force_login(user)
+
+    def reject(self, refund):
+        assert refund.info_data['gift_card']
+        raise PaymentException('Card rejected')
+
+    monkeypatch.setattr(type(payment.payment_provider), 'execute_refund', reject)
+    data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'partial',
+        'start-action': 'mark_pending',
+        'refund-new-giftcard': '14.00',
+        'perform': 'on',
+    }
+    data['refund_revision'] = _get_refund_revision(client, data)
+    assert client.post(REFUND_URL, data).status_code == 302
+
+    with scope(event=event, organizer=event.organizer):
+        refund = order.refunds.get()
+        assert refund.state == OrderRefund.REFUND_STATE_FAILED
+        assert refund.info_data == {OrderRefund.GIFT_CARD_PROVIDER_MANAGED: True}
+        assert event.organizer.issued_gift_cards.count() == cards
+        assert order.available_refund_balance == payment.amount
+
+
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+@pytest.mark.usefixtures('disable_cache_writes')
+@pytest.mark.parametrize('action', ['done', 'cancel'])
+@pytest.mark.parametrize('raises', [True, False])
+@override_settings(SITE_URL='https://testserver')
+def test_provider_failure_preserves_concurrent_refund_action(client, env, monkeypatch, action, raises):
+    event, user, order, _ = env
+    with scope(event=event, organizer=event.organizer):
+        payment = order.payments.get()
+        payment.provider = 'boxoffice'
+        payment.info = '{}'
+        payment.save(update_fields=['provider', 'info'])
+        payment.confirm()
+    client.force_login(user)
+    organizer = Client()
+    organizer.force_login(user)
+
+    def reject_after_manual_action(self, refund):
+        assert refund.can_mark_done_manually()
+        url = f'/control/event/dummy/dummy/orders/FOO/refunds/{refund.pk}/{action}'
+        run_on_other_connection(event, lambda: organizer.post(url))
+        if raises:
+            raise PaymentException('Provider rejected the refund')
+        refund.state = OrderRefund.REFUND_STATE_FAILED
+
+    monkeypatch.setattr(BoxOfficeProvider, 'payment_refund_supported', lambda self, payment: True)
+    monkeypatch.setattr(BoxOfficeProvider, 'execute_refund', reject_after_manual_action)
+    data = {
+        'start-partial_amount': '14.00',
+        'start-mode': 'partial',
+        'start-action': 'mark_pending',
+        f'refund-{payment.pk}': '14.00',
+        'perform': 'on',
+    }
+    data['refund_revision'] = _get_refund_revision(client, data)
+    response = client.post(REFUND_URL, data, follow=True)
+
+    with scope(event=event, organizer=event.organizer):
+        refund = order.refunds.get()
+        if action == 'done':
+            assert refund.state == OrderRefund.REFUND_STATE_DONE
+            assert refund.execution_date is not None
+            assert order.available_refund_balance == 0
+        else:
+            assert refund.state == OrderRefund.REFUND_STATE_CANCELED
+            assert order.available_refund_balance == payment.amount
+        assert not order.all_logentries().filter(action_type='eventyay.event.order.refund.failed').exists()
+    assert b'The refund history changed' in response.content
+    assert b'Provider rejected the refund' not in response.content
 
 
 @pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
