@@ -2,6 +2,7 @@ import json
 import logging
 
 import nh3
+from celery.exceptions import CeleryError
 from django.contrib import messages
 from django.db import transaction
 from django.db.models import CharField, F, OuterRef, Prefetch, Subquery, Value
@@ -13,9 +14,10 @@ from django.utils.functional import cached_property
 from django.utils.html import escape
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
-from django.utils.translation import ngettext_lazy, npgettext_lazy
+from django.utils.translation import ngettext, ngettext_lazy, npgettext_lazy
 from django.views.generic import FormView, ListView, TemplateView, View
 from django_context_decorator import context
+from kombu.exceptions import KombuError
 
 from eventyay.base.entitlements import check_entitlement, record_usage
 from eventyay.base.models import Organizer, User
@@ -1008,12 +1010,16 @@ class ComposeDraftReminders(EventPermissionRequired, FormView):
 
         try:
             send_draft_reminder_batch.apply_async(args=[batch.pk])
-        except Exception as exc:
+        except (KombuError, CeleryError, OSError) as exc:
             # Broker publication outcome is ambiguous (the broker may have accepted the message
             # and a worker may already be processing it). Preserve the batch and its recipients
             # intact so periodic recovery can resume or reconcile without overwriting live
             # progress, losing usage accounting, or prompting duplicate resends.
-            logger.exception('Uncertain broker publish outcome for draft reminder batch %s: %s', batch.pk, exc)
+            logger.error(
+                'Uncertain broker publish outcome for draft reminder batch %s (%s)',
+                batch.pk,
+                type(exc).__name__,
+            )
             messages.warning(
                 self.request,
                 _(
@@ -1025,7 +1031,11 @@ class ComposeDraftReminders(EventPermissionRequired, FormView):
 
         messages.success(
             self.request,
-            _('{count} reminder emails have been queued for sending.').format(count=recipients_count),
+            ngettext(
+                '{count} reminder email has been queued for sending.',
+                '{count} reminder emails have been queued for sending.',
+                recipients_count,
+            ).format(count=recipients_count),
         )
         return redirect(self.get_success_url())
 

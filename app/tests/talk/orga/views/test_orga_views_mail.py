@@ -12,6 +12,7 @@ from django.test import Client, TransactionTestCase
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
+from kombu.exceptions import KombuError
 
 from eventyay.base.entitlements import EntitlementDecision
 from eventyay.base.models import DraftReminderBatch, MailTemplate, MailTemplateRoles, QueuedMail, User
@@ -1556,7 +1557,12 @@ def test_draft_reminders_record_bulk_mail_usage(
     with patch(
         "eventyay.orga.views.mails.check_entitlement",
         return_value=EntitlementDecision(allowed=True),
-    ) as mock_check, patch("eventyay.orga.views.mails.record_usage") as mock_record:
+    ) as mock_check, patch(
+        "eventyay.common.tasks.record_usage"
+    ) as mock_record, patch(
+        "eventyay.orga.views.mails.send_draft_reminder_batch.apply_async",
+        side_effect=lambda args: send_draft_reminder_batch(*args),
+    ):
         response = orga_client.post(
             _draft_reminders_url(event),
             follow=True,
@@ -1582,7 +1588,7 @@ def test_draft_reminders_record_bulk_mail_usage(
 @pytest.mark.django_db
 def test_draft_reminders_without_drafts_skip_entitlement(orga_client, event, submission):
     with patch("eventyay.orga.views.mails.check_entitlement") as mock_check, patch(
-        "eventyay.orga.views.mails.record_usage"
+        "eventyay.common.tasks.record_usage"
     ) as mock_record:
         response = orga_client.post(
             _draft_reminders_url(event),
@@ -1601,6 +1607,10 @@ def test_draft_reminders_dispatch_only_checked_recipients(
     orga_client, event, submission, speaker, initially_empty,
 ):
     """A changed audience must not add unchecked reminders, even after an empty check."""
+    if not initially_empty:
+        with scope(event=event):
+            submission.state = SubmissionStates.DRAFT
+            submission.save()
     recipients = [] if initially_empty else [(submission, speaker)]
     djmail.outbox = []
     with patch.object(
@@ -1609,7 +1619,12 @@ def test_draft_reminders_dispatch_only_checked_recipients(
     ) as mock_recipients, patch(
         "eventyay.orga.views.mails.check_entitlement",
         return_value=EntitlementDecision(allowed=True),
-    ) as mock_check, patch("eventyay.orga.views.mails.record_usage") as mock_record:
+    ) as mock_check, patch(
+        "eventyay.common.tasks.record_usage"
+    ) as mock_record, patch(
+        "eventyay.orga.views.mails.send_draft_reminder_batch.apply_async",
+        side_effect=lambda args: send_draft_reminder_batch(*args),
+    ):
         response = orga_client.post(
             _draft_reminders_url(event),
             data={"subject_0": "Reminder", "text_0": "Please submit your draft."},
@@ -1756,7 +1771,7 @@ def test_draft_reminders_usage_failure_prevents_dispatch(orga_client, event, sub
         return_value=EntitlementDecision(allowed=True),
     ), patch("eventyay.common.tasks.record_usage") as mock_record, patch(
         "eventyay.orga.views.mails.send_draft_reminder_batch.apply_async",
-        side_effect=RuntimeError("Broker unavailable"),
+        side_effect=KombuError("Broker unavailable"),
     ):
         response = orga_client.post(
             _draft_reminders_url(event),

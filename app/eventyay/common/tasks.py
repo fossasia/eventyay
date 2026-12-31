@@ -5,7 +5,7 @@ from smtplib import SMTPException
 
 from celery.exceptions import MaxRetriesExceededError
 from django.core.files.storage import default_storage
-from django.db import transaction
+from django.db import DatabaseError, OperationalError, transaction
 from django.db.models import F, Q
 from django.dispatch import receiver
 from django.utils.timezone import now
@@ -26,6 +26,7 @@ from eventyay.celery_app import app
 from eventyay.common.image import process_image
 from eventyay.common.mail import RETRY_ERRNOS, RETRY_SMTP_CODES, SendMailException
 from eventyay.helpers.periodic import minimum_interval
+from eventyay.mail.context import preloaded_speaker_names, speaker_names_for
 
 
 logger = logging.getLogger(__name__)
@@ -318,10 +319,45 @@ def finalize_draft_reminder_batch(
     return batch
 
 
+def purge_expired_draft_reminder_batches(retention_days: int = 7) -> int:
+    """Delete reconciled terminal draft reminder batches older than the retention window."""
+    cutoff_retention = now() - timedelta(days=retention_days)
+    with scopes_disabled():
+        event_ids = list(
+            DraftReminderBatch.all_objects.filter(
+                status__in=[DraftReminderBatchStatus.COMPLETED, DraftReminderBatchStatus.FAILED],
+                reconciled=True,
+                created_at__lt=cutoff_retention,
+            )
+            .order_by()
+            .values_list('event_id', flat=True)
+            .distinct()
+        )
+
+    deleted_batches = 0
+    for event_id in event_ids:
+        try:
+            with scopes_disabled():
+                event = Event.objects.filter(pk=event_id).first()
+            if not event:
+                continue
+            with scope(event=event):
+                _deleted_total, deleted_by_model = DraftReminderBatch.objects.filter(
+                    event=event,
+                    status__in=[DraftReminderBatchStatus.COMPLETED, DraftReminderBatchStatus.FAILED],
+                    reconciled=True,
+                    created_at__lt=cutoff_retention,
+                ).delete()
+                deleted_batches += deleted_by_model.get(DraftReminderBatch._meta.label, 0)
+        except DatabaseError:
+            logger.exception('Failed to delete old draft reminder batches for event %s', event_id)
+    return deleted_batches
+
+
 @receiver(periodic_task, dispatch_uid='recover_draft_reminder_batches')
 @minimum_interval(minutes_after_success=5)
 def recover_draft_reminder_batches(sender, **kwargs):
-    """Resume stalled draft reminder batches and retry failed usage reconciliation."""
+    """Resume stalled draft reminder batches, retry reconciliation, and enforce retention."""
     lease_cutoff = now() - DRAFT_REMINDER_LEASE_TIMEOUT
     with scopes_disabled():
         stalled_ids = list(
@@ -377,6 +413,8 @@ def recover_draft_reminder_batches(sender, **kwargs):
         except Exception:
             logger.exception('Failed periodic allowance reconciliation for draft reminder batch %s', batch_id)
 
+    purge_expired_draft_reminder_batches()
+
 
 @app.task(
     bind=True,
@@ -422,147 +460,174 @@ def send_draft_reminder_batch(self, batch_id: int):
                 text=batch.text,
             )
 
-            pending_recipient_ids = list(
+            pending_rows = list(
                 DraftReminderRecipient.objects
                 .filter(batch=batch, status=DraftReminderRecipientStatus.PENDING)
-                .values_list('pk', flat=True)
+                .values_list('pk', 'user_id', 'submission_id')
             )
+            pending_recipient_ids = [pk for pk, _user_id, _sub_id in pending_rows]
+            preload_user_ids = {user_id for _pk, user_id, _sub_id in pending_rows if user_id is not None}
+            pending_submission_ids = {sub_id for _pk, _user_id, sub_id in pending_rows if sub_id is not None}
+            if pending_submission_ids:
+                preload_user_ids.update(
+                    Submission.speakers.through.objects
+                    .filter(submission_id__in=pending_submission_ids)
+                    .values_list('user_id', flat=True)
+                )
 
             had_retryable_error = False
-            for recipient_id in pending_recipient_ids:
-                # 1. Claim recipient and commit SENDING state to DB before SMTP network call
-                with transaction.atomic():
-                    b = DraftReminderBatch.objects.select_for_update().get(pk=batch_id)
-                    if b.status != DraftReminderBatchStatus.SENDING:
-                        return
-
-                    recipient = (
-                        DraftReminderRecipient.objects
-                        .select_for_update(of=('self',), skip_locked=True)
-                        .filter(batch=b, pk=recipient_id, status=DraftReminderRecipientStatus.PENDING)
-                        .select_related('user')
-                        .first()
-                    )
-                    if not recipient:
-                        continue
-
-                    sub = (
-                        Submission.all_objects
-                        .select_for_update()
-                        .filter(pk=recipient.submission_id)
-                        .first()
-                    )
-                    # Recheck submission state, valid email address, and speaker association atomically
-                    if (
-                        not sub
-                        or sub.state != SubmissionStates.DRAFT
-                        or not recipient.user
-                        or not (recipient.user.email or '').strip()
-                        or not sub.speakers.filter(pk=recipient.user_id).exists()
-                    ):
-                        recipient.status = DraftReminderRecipientStatus.SKIPPED
-                        recipient.save(update_fields=['status'])
-                        DraftReminderBatch.objects.filter(pk=batch_id).update(
-                            skipped_count=F('skipped_count') + 1
-                        )
-                        continue
-
-                    # Prepare message before committing SENDING so template errors do not leave recipient in SENDING
-                    mail = template.to_mail(
-                        user=recipient.user,
-                        event=event,
-                        locale=sub.get_email_locale(recipient.user.locale),
-                        context_kwargs={
-                            'submission': sub,
-                            'user': recipient.user,
-                        },
-                        skip_queue=False,
-                        commit=False,
-                    )
-
-                    # Record SENDING intent with live delivery lease immediately before SMTP dispatch
-                    recipient.status = DraftReminderRecipientStatus.SENDING
-                    recipient.sent_at = now()
-                    recipient.save(update_fields=['status', 'sent_at'])
-
-                # 2. Dispatch SMTP email outside the database lock
-                try:
-                    # Direct synchronous send within worker thread: sensitive=True redacts logs and exceptions
-                    delivered = mail.send(synchronous=True, sensitive=True)
-                except (SendMailException, SMTPException, OSError) as exc:
-                    cause = getattr(exc, '__cause__', None) or exc
-                    smtp_code = getattr(exc, 'smtp_code', None) or getattr(cause, 'smtp_code', None)
-                    errno = getattr(exc, 'errno', None) or getattr(cause, 'errno', None)
-                    is_retryable = (
-                        (smtp_code in RETRY_SMTP_CODES or (isinstance(smtp_code, int) and 400 <= smtp_code < 500))
-                        or errno in RETRY_ERRNOS
-                    )
+            with preloaded_speaker_names(speaker_names_for(event, preload_user_ids)):
+                for recipient_id in pending_recipient_ids:
+                    # 1. Claim recipient and commit SENDING state to DB before SMTP network call
                     with transaction.atomic():
-                        DraftReminderBatch.objects.select_for_update().filter(pk=batch_id).first()
-                        if is_retryable:
-                            DraftReminderRecipient.objects.filter(
-                                pk=recipient.pk,
-                                status=DraftReminderRecipientStatus.SENDING,
-                            ).update(
-                                status=DraftReminderRecipientStatus.PENDING,
-                                sent_at=None,
+                        b = DraftReminderBatch.objects.select_for_update().get(pk=batch_id)
+                        if b.status != DraftReminderBatchStatus.SENDING:
+                            return
+
+                        recipient = (
+                            DraftReminderRecipient.objects
+                            .select_for_update(of=('self',), skip_locked=True)
+                            .filter(batch=b, pk=recipient_id, status=DraftReminderRecipientStatus.PENDING)
+                            .select_related('user')
+                            .first()
+                        )
+                        if not recipient:
+                            continue
+
+                        sub = (
+                            Submission.all_objects
+                            .select_for_update()
+                            .filter(pk=recipient.submission_id)
+                            .first()
+                        )
+                        # Recheck submission state, valid email address, and speaker association atomically
+                        if (
+                            not sub
+                            or sub.state != SubmissionStates.DRAFT
+                            or not recipient.user
+                            or not (recipient.user.email or '').strip()
+                            or not sub.speakers.filter(pk=recipient.user_id).exists()
+                        ):
+                            recipient.status = DraftReminderRecipientStatus.SKIPPED
+                            recipient.save(update_fields=['status'])
+                            DraftReminderBatch.objects.filter(pk=batch_id).update(
+                                skipped_count=F('skipped_count') + 1
+                            )
+                            continue
+
+                        # Prepare message before committing SENDING so template errors do not leave recipient in SENDING
+                        try:
+                            mail = template.to_mail(
+                                user=recipient.user,
+                                event=event,
+                                locale=sub.get_email_locale(recipient.user.locale),
+                                context_kwargs={
+                                    'submission': sub,
+                                    'user': recipient.user,
+                                },
+                                skip_queue=False,
+                                commit=False,
+                            )
+                        except SendMailException:
+                            sanitized_err = 'SendMailException: render failed'
+                            recipient.status = DraftReminderRecipientStatus.FAILED
+                            recipient.error = sanitized_err
+                            recipient.sent_at = None
+                            recipient.save(update_fields=['status', 'error', 'sent_at'])
+                            DraftReminderBatch.objects.filter(pk=batch_id).update(
+                                failed_count=F('failed_count') + 1
                             )
                             logger.warning(
-                                '[DraftReminder] Transient transport error for recipient %s in batch %s: %s',
-                                recipient.pk,
-                                batch_id,
-                                type(exc).__name__,
-                            )
-                            had_retryable_error = True
-                        else:
-                            sanitized_err = f'{type(exc).__name__}: delivery failed'
-                            updated = DraftReminderRecipient.objects.filter(
-                                pk=recipient.pk,
-                                status=DraftReminderRecipientStatus.SENDING,
-                            ).update(
-                                status=DraftReminderRecipientStatus.FAILED,
-                                error=sanitized_err,
-                                sent_at=None,
-                            )
-                            if updated:
-                                DraftReminderBatch.objects.filter(pk=batch_id).update(
-                                    failed_count=F('failed_count') + 1
-                                )
-                            logger.warning(
-                                '[DraftReminder] Permanent delivery failure for recipient %s in batch %s: %s',
+                                '[DraftReminder] Rendering failure for recipient %s in batch %s: %s',
                                 recipient.pk,
                                 batch_id,
                                 sanitized_err,
                             )
-                    continue
+                            continue
 
-                # 3. Confirm SENT delivery status conditionally (or SKIPPED if filtered before backend)
-                with transaction.atomic():
-                    DraftReminderBatch.objects.select_for_update().filter(pk=batch_id).first()
-                    if delivered is False:
-                        updated = DraftReminderRecipient.objects.filter(
-                            pk=recipient.pk,
-                            status=DraftReminderRecipientStatus.SENDING,
-                        ).update(
-                            status=DraftReminderRecipientStatus.SKIPPED,
-                            sent_at=None,
+                        # Record SENDING intent with live delivery lease immediately before SMTP dispatch
+                        recipient.status = DraftReminderRecipientStatus.SENDING
+                        recipient.sent_at = now()
+                        recipient.save(update_fields=['status', 'sent_at'])
+
+                    # 2. Dispatch SMTP email outside the database lock
+                    try:
+                        # Direct synchronous send within worker thread: sensitive=True redacts logs and exceptions
+                        delivered = mail.send(synchronous=True, sensitive=True)
+                    except (SendMailException, SMTPException, OSError) as exc:
+                        cause = getattr(exc, '__cause__', None) or exc
+                        smtp_code = getattr(exc, 'smtp_code', None) or getattr(cause, 'smtp_code', None)
+                        errno = getattr(exc, 'errno', None) or getattr(cause, 'errno', None)
+                        is_retryable = (
+                            (smtp_code in RETRY_SMTP_CODES or (isinstance(smtp_code, int) and 400 <= smtp_code < 500))
+                            or errno in RETRY_ERRNOS
                         )
-                        if updated:
-                            DraftReminderBatch.objects.filter(pk=batch_id).update(
-                                skipped_count=F('skipped_count') + 1
+                        with transaction.atomic():
+                            DraftReminderBatch.objects.select_for_update().filter(pk=batch_id).first()
+                            if is_retryable:
+                                DraftReminderRecipient.objects.filter(
+                                    pk=recipient.pk,
+                                    status=DraftReminderRecipientStatus.SENDING,
+                                ).update(
+                                    status=DraftReminderRecipientStatus.PENDING,
+                                    sent_at=None,
+                                )
+                                logger.warning(
+                                    '[DraftReminder] Transient transport error for recipient %s in batch %s: %s',
+                                    recipient.pk,
+                                    batch_id,
+                                    type(exc).__name__,
+                                )
+                                had_retryable_error = True
+                            else:
+                                sanitized_err = f'{type(exc).__name__}: delivery failed'
+                                updated = DraftReminderRecipient.objects.filter(
+                                    pk=recipient.pk,
+                                    status=DraftReminderRecipientStatus.SENDING,
+                                ).update(
+                                    status=DraftReminderRecipientStatus.FAILED,
+                                    error=sanitized_err,
+                                    sent_at=None,
+                                )
+                                if updated:
+                                    DraftReminderBatch.objects.filter(pk=batch_id).update(
+                                        failed_count=F('failed_count') + 1
+                                    )
+                                logger.warning(
+                                    '[DraftReminder] Permanent delivery failure for recipient %s in batch %s: %s',
+                                    recipient.pk,
+                                    batch_id,
+                                    sanitized_err,
+                                )
+                        continue
+
+                    # 3. Confirm SENT delivery status conditionally (or SKIPPED if filtered before backend)
+                    with transaction.atomic():
+                        DraftReminderBatch.objects.select_for_update().filter(pk=batch_id).first()
+                        if delivered is False:
+                            updated = DraftReminderRecipient.objects.filter(
+                                pk=recipient.pk,
+                                status=DraftReminderRecipientStatus.SENDING,
+                            ).update(
+                                status=DraftReminderRecipientStatus.SKIPPED,
+                                sent_at=None,
                             )
-                    else:
-                        updated = DraftReminderRecipient.objects.filter(
-                            pk=recipient.pk,
-                            status=DraftReminderRecipientStatus.SENDING,
-                        ).update(
-                            status=DraftReminderRecipientStatus.SENT,
-                            sent_at=now(),
-                        )
-                        if updated:
-                            DraftReminderBatch.objects.filter(pk=batch_id).update(
-                                sent_count=F('sent_count') + 1
+                            if updated:
+                                DraftReminderBatch.objects.filter(pk=batch_id).update(
+                                    skipped_count=F('skipped_count') + 1
+                                )
+                        else:
+                            updated = DraftReminderRecipient.objects.filter(
+                                pk=recipient.pk,
+                                status=DraftReminderRecipientStatus.SENDING,
+                            ).update(
+                                status=DraftReminderRecipientStatus.SENT,
+                                sent_at=now(),
                             )
+                            if updated:
+                                DraftReminderBatch.objects.filter(pk=batch_id).update(
+                                    sent_count=F('sent_count') + 1
+                                )
 
             if had_retryable_error:
                 raise DraftReminderTransportError(
@@ -583,8 +648,8 @@ def send_draft_reminder_batch(self, batch_id: int):
             recipient_count=finalized_batch.sent_count,
         )
 
-    except Exception as exc:
-        logger.exception('[DraftReminder] Unexpected error for batch %s: %s', batch_id, type(exc).__name__)
+    except (DraftReminderTransportError, OperationalError) as exc:
+        logger.warning('[DraftReminder] Retryable error for batch %s (%s)', batch_id, type(exc).__name__)
         try:
             if self.request.retries >= self.max_retries:
                 raise MaxRetriesExceededError()

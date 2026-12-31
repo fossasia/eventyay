@@ -5,13 +5,16 @@ from unittest.mock import patch
 import pytest
 from django.core import mail as djmail
 from django.core.cache import cache
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
+from kombu.exceptions import KombuError
 
 from eventyay.base.entitlements import EntitlementDecision
-from eventyay.base.models import Submission, SubmissionStates, SubmissionType, User
+from eventyay.base.models import SpeakerProfile, Submission, SubmissionStates, SubmissionType, User
 from eventyay.base.models.draft_reminder import (
     DraftReminderBatch,
     DraftReminderBatchStatus,
@@ -19,8 +22,8 @@ from eventyay.base.models.draft_reminder import (
     DraftReminderRecipientStatus,
     get_reserved_draft_reminder_count,
 )
-from eventyay.base.models.mail import QueuedMail
-from eventyay.base.signals import entitlement_usage_recorded
+from eventyay.base.models.mail import MailTemplate, QueuedMail
+from eventyay.base.signals import entitlement_usage_recorded, periodic_task
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.mail import send_mail_now
 from eventyay.common.tasks import (
@@ -1466,4 +1469,306 @@ def test_reserved_draft_reminder_count_scopes_sent_rows_to_delivery_month(
         )
         == 1
     )
+
+
+@pytest.mark.django_db
+def test_render_error_fails_only_affected_recipient_and_continues_batch(
+    event, speaker_user, other_speaker, user, caplog
+):
+    """A template rendering SendMailException for one recipient must not block later recipients."""
+    sub1 = make_draft_submission(event, speaker_user, title='Broken Draft')
+    sub2 = make_draft_submission(event, other_speaker, title='Healthy Draft')
+
+    with scope(event=event):
+        batch = DraftReminderBatch.objects.create(
+            event=event,
+            created_by=user,
+            subject='Finish your draft',
+            text='Please submit {submission_title}.',
+            total_count=2,
+        )
+        r1 = DraftReminderRecipient.objects.create(batch=batch, submission=sub1, user=speaker_user)
+        r2 = DraftReminderRecipient.objects.create(batch=batch, submission=sub2, user=other_speaker)
+
+    djmail.outbox.clear()
+    original_to_mail = MailTemplate.to_mail
+
+    def flaky_to_mail(self, *args, **kwargs):
+        if kwargs.get('user') == speaker_user:
+            raise SendMailException('Experienced error when rendering email text.', already_logged=True)
+        return original_to_mail(self, *args, **kwargs)
+
+    with (
+        patch.object(MailTemplate, 'to_mail', autospec=True, side_effect=flaky_to_mail),
+        patch('eventyay.common.tasks.record_usage') as mock_record,
+        caplog.at_level('WARNING'),
+    ):
+        send_draft_reminder_batch.apply(args=[batch.pk], throw=True)
+
+    assert len(djmail.outbox) == 1
+    assert djmail.outbox[0].to == [other_speaker.email]
+    assert speaker_user.email not in caplog.text
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        r1.refresh_from_db()
+        r2.refresh_from_db()
+        assert batch.status == DraftReminderBatchStatus.COMPLETED
+        assert batch.sent_count == 1
+        assert batch.failed_count == 1
+        assert batch.reconciled is True
+        assert r1.status == DraftReminderRecipientStatus.FAILED
+        assert r1.error == 'SendMailException: render failed'
+        assert speaker_user.email not in r1.error
+        assert r2.status == DraftReminderRecipientStatus.SENT
+
+    mock_record.assert_called_once()
+    assert mock_record.call_args.kwargs['quantity'] == 1
+
+
+@pytest.mark.django_db
+def test_periodic_recovery_purges_expired_reconciled_batches_and_preserves_unreconciled(
+    event, speaker_user, other_speaker, user
+):
+    """Scheduled periodic recovery removes expired reconciled batches and keeps unreconciled ones."""
+    sub1 = make_draft_submission(event, speaker_user, title='Expired Reconciled')
+    sub2 = make_draft_submission(event, other_speaker, title='Expired Unreconciled')
+
+    with scope(event=event):
+        expired_reconciled = DraftReminderBatch.objects.create(
+            event=event,
+            created_by=user,
+            subject='Old Reconciled',
+            text='Body',
+            status=DraftReminderBatchStatus.COMPLETED,
+            total_count=1,
+            sent_count=1,
+            reconciled=True,
+            created_at=now() - timedelta(days=10),
+        )
+        expired_reconciled_recipient = DraftReminderRecipient.objects.create(
+            batch=expired_reconciled,
+            submission=sub1,
+            user=speaker_user,
+            status=DraftReminderRecipientStatus.SENT,
+            sent_at=now() - timedelta(days=10),
+        )
+
+        expired_unreconciled = DraftReminderBatch.objects.create(
+            event=event,
+            created_by=user,
+            subject='Old Unreconciled',
+            text='Body',
+            status=DraftReminderBatchStatus.COMPLETED,
+            total_count=1,
+            sent_count=1,
+            reconciled=False,
+            created_at=now() - timedelta(days=10),
+        )
+        expired_unreconciled_recipient = DraftReminderRecipient.objects.create(
+            batch=expired_unreconciled,
+            submission=sub2,
+            user=other_speaker,
+            status=DraftReminderRecipientStatus.SENT,
+            sent_at=now() - timedelta(days=10),
+        )
+
+        recent_reconciled = DraftReminderBatch.objects.create(
+            event=event,
+            created_by=user,
+            subject='Recent Reconciled',
+            text='Body',
+            status=DraftReminderBatchStatus.COMPLETED,
+            total_count=1,
+            sent_count=1,
+            reconciled=True,
+            created_at=now() - timedelta(days=2),
+        )
+        recent_reconciled_recipient = DraftReminderRecipient.objects.create(
+            batch=recent_reconciled,
+            submission=sub1,
+            user=speaker_user,
+            status=DraftReminderRecipientStatus.SENT,
+            sent_at=now() - timedelta(days=2),
+        )
+
+    assert any(
+        (entry[1]() if callable(entry[1]) else entry[1]) is recover_draft_reminder_batches
+        for entry in periodic_task.receivers
+    )
+
+    cache.clear()
+    with patch('eventyay.common.tasks.record_usage', side_effect=RuntimeError('Billing down')):
+        recover_draft_reminder_batches(sender=None)
+
+    with scopes_disabled():
+        assert not DraftReminderBatch.all_objects.filter(pk=expired_reconciled.pk).exists()
+        assert not DraftReminderRecipient.all_objects.filter(pk=expired_reconciled_recipient.pk).exists()
+        assert DraftReminderBatch.all_objects.filter(pk=expired_unreconciled.pk).exists()
+        assert DraftReminderRecipient.all_objects.filter(pk=expired_unreconciled_recipient.pk).exists()
+        assert DraftReminderBatch.all_objects.filter(pk=recent_reconciled.pk).exists()
+        assert DraftReminderRecipient.all_objects.filter(pk=recent_reconciled_recipient.pk).exists()
+
+
+@pytest.mark.django_db
+def test_batch_preloads_speaker_names_once_for_multiple_recipients(event, user):
+    """Worker preloads event speaker names once per batch instead of querying per recipient."""
+    speakers = []
+    submissions = []
+    for idx in range(4):
+        sp = User.objects.create_user(
+            email=f'preload-speaker-{idx}@example.com',
+            password='testpass123',
+            fullname=f'Account Name {idx}',
+            locale='en',
+        )
+        with scope(event=event):
+            SpeakerProfile.objects.update_or_create(
+                event=event,
+                user=sp,
+                defaults={'display_name': f'Event Speaker {idx}'},
+            )
+        sub = make_draft_submission(event, sp, title=f'Draft {idx}')
+        speakers.append(sp)
+        submissions.append(sub)
+
+    with scope(event=event):
+        batch = DraftReminderBatch.objects.create(
+            event=event,
+            created_by=user,
+            subject='Finish your draft',
+            text='Hello {name}, speakers: {speakers}.',
+            total_count=len(speakers),
+        )
+        DraftReminderRecipient.objects.bulk_create([
+            DraftReminderRecipient(batch=batch, submission=sub, user=sp)
+            for sub, sp in zip(submissions, speakers)
+        ])
+
+    djmail.outbox.clear()
+    profile_table = SpeakerProfile._meta.db_table
+    with (
+        patch('eventyay.common.tasks.record_usage'),
+        CaptureQueriesContext(connection) as queries,
+    ):
+        send_draft_reminder_batch(batch.pk)
+
+    speaker_profile_queries = [q['sql'] for q in queries if profile_table in q['sql']]
+    assert len(speaker_profile_queries) == 1
+    assert len(djmail.outbox) == 4
+    bodies = {msg.to[0]: msg.body for msg in djmail.outbox}
+    for idx, sp in enumerate(speakers):
+        assert f'Event Speaker {idx}' in bodies[sp.email]
+
+
+@pytest.mark.django_db
+def test_unexpected_programming_error_surfaces_without_retrying_or_failing_pending(
+    event, speaker_user, other_speaker, user
+):
+    """Unexpected programming errors must surface instead of retrying and failing pending recipients."""
+    sub1 = make_draft_submission(event, speaker_user, title='Draft 1')
+    sub2 = make_draft_submission(event, other_speaker, title='Draft 2')
+
+    with scope(event=event):
+        batch = DraftReminderBatch.objects.create(
+            event=event,
+            created_by=user,
+            subject='Finish your draft',
+            text='Please submit {submission_title}.',
+            total_count=2,
+        )
+        r1 = DraftReminderRecipient.objects.create(batch=batch, submission=sub1, user=speaker_user)
+        r2 = DraftReminderRecipient.objects.create(batch=batch, submission=sub2, user=other_speaker)
+
+    with (
+        patch.object(MailTemplate, 'to_mail', side_effect=TypeError('unexpected bug')),
+        pytest.raises(TypeError, match='unexpected bug'),
+    ):
+        send_draft_reminder_batch.apply(args=[batch.pk], throw=True)
+
+    with scopes_disabled():
+        batch.refresh_from_db()
+        r1.refresh_from_db()
+        r2.refresh_from_db()
+        assert batch.status == DraftReminderBatchStatus.SENDING
+        assert batch.failed_count == 0
+        assert r1.status == DraftReminderRecipientStatus.PENDING
+        assert r2.status == DraftReminderRecipientStatus.PENDING
+
+
+@pytest.mark.django_db
+def test_compose_draft_reminders_singular_plural_confirmation_and_broker_error_logging(
+    organizer_client, event, team, speaker_user, other_speaker, caplog
+):
+    """Singular/plural confirmation messages work and broker failures log only batch ID and error type."""
+    with scope(organizer=event.organizer, event=event):
+        team.can_change_submissions = True
+        team.save(update_fields=['can_change_submissions'])
+        make_draft_submission(event, speaker_user, title='Single Draft')
+
+    url = reverse(
+        'orga:mails.compose.draft_reminders',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+
+    with (
+        patch('eventyay.orga.views.mails.check_entitlement', return_value=EntitlementDecision(allowed=True)),
+        patch('eventyay.orga.views.mails.send_draft_reminder_batch.apply_async'),
+    ):
+        single_resp = organizer_client.post(
+            url,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+            follow=True,
+        )
+    assert single_resp.status_code == 200
+    assert b'1 reminder email has been queued for sending.' in single_resp.content
+    assert b'1 reminder emails' not in single_resp.content
+
+    with scope(event=event):
+        make_draft_submission(event, other_speaker, title='Second Draft')
+
+    with (
+        patch('eventyay.orga.views.mails.check_entitlement', return_value=EntitlementDecision(allowed=True)),
+        patch('eventyay.orga.views.mails.send_draft_reminder_batch.apply_async'),
+    ):
+        plural_resp = organizer_client.post(
+            url,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+            follow=True,
+        )
+    assert plural_resp.status_code == 200
+    assert b'2 reminder emails have been queued for sending.' in plural_resp.content
+
+    caplog.clear()
+    with (
+        patch('eventyay.orga.views.mails.check_entitlement', return_value=EntitlementDecision(allowed=True)),
+        patch(
+            'eventyay.orga.views.mails.send_draft_reminder_batch.apply_async',
+            side_effect=KombuError('amqp://secret-user:secret-pass@broker/vhost'),
+        ),
+        caplog.at_level('ERROR'),
+    ):
+        broker_resp = organizer_client.post(
+            url,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+            follow=True,
+        )
+    assert broker_resp.status_code == 200
+    assert b'please do not resend to avoid duplicates' in broker_resp.content
+    assert 'KombuError' in caplog.text
+    assert 'secret-user' not in caplog.text
+    assert 'secret-pass' not in caplog.text
+
+    with (
+        patch('eventyay.orga.views.mails.check_entitlement', return_value=EntitlementDecision(allowed=True)),
+        patch(
+            'eventyay.orga.views.mails.send_draft_reminder_batch.apply_async',
+            side_effect=RuntimeError('unexpected view error'),
+        ),
+        pytest.raises(RuntimeError, match='unexpected view error'),
+    ):
+        organizer_client.post(
+            url,
+            data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
+        )
 
