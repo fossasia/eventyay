@@ -25,7 +25,8 @@
 					@click="section = 'services'"
 				) {{ $t('Services') }}
 			.tab-panels
-				.tab-content.rooms-panel(v-show="section === 'rooms'", role="tabpanel")
+				//- Reload rooms and statuses after a service connects, syncs or disconnects.
+				.tab-content.rooms-panel(v-if="section === 'rooms'", role="tabpanel")
 					.rooms-toolbar
 						select.status-filter(v-model="statusFilter", :aria-label="$t('Filter by status')")
 							option(value="all") {{ $t('All status') }}
