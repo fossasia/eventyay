@@ -103,7 +103,11 @@ document.addEventListener('DOMContentLoaded', () => {
                         
                         a.addEventListener("mousedown", function(event) {
                             if (a.href) {
-                                location.href = a.href;
+                                if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.navigate === "function") {
+                                    window.eventyayUnsavedChanges.navigate(a.href);
+                                } else {
+                                    location.href = a.href;
+                                }
                             }
                             li.classList.add("active");
                             event.preventDefault();
@@ -214,7 +218,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (selected) {
                     const link = selected.querySelector("a");
                     if (link) {
-                        location.href = link.href;
+                        if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.navigate === "function") {
+                            window.eventyayUnsavedChanges.navigate(link.href);
+                        } else {
+                            location.href = link.href;
+                        }
                     }
                     event.preventDefault();
                     event.stopPropagation();

@@ -80,7 +80,11 @@ const initNavSearch = () => {
         if (ev.key === "Enter") {
             const selected = searchWrapper.querySelector("li.active a")
             if (selected) {
-                location.href = selected.href
+                if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.navigate === "function") {
+                    window.eventyayUnsavedChanges.navigate(selected.href)
+                } else {
+                    location.href = selected.href
+                }
                 ev.preventDefault()
                 ev.stopPropagation()
             }
