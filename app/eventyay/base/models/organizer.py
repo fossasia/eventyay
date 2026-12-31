@@ -308,10 +308,14 @@ class Organizer(LoggedModel, TimestampedModel, RulesModelMixin, models.Model, me
             raise
 
     def has_unpaid_invoice(self):
-        # Check if Organizer has unpaid invoices which status is pending or expired
         return BillingInvoice.objects.filter(
             organizer=self,
-            status__in=[BillingInvoice.STATUS_PENDING, BillingInvoice.STATUS_EXPIRED],
+            status__in=[
+                BillingInvoice.STATUS_PENDING,
+                BillingInvoice.STATUS_EXPIRED,
+                BillingInvoice.STATUS_DUE,
+                BillingInvoice.STATUS_FAILED,
+            ],
         ).exists()
 
 

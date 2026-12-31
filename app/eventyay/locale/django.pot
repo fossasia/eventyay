@@ -972,8 +972,9 @@ msgstr ""
 #: eventyay/agenda/views/schedule.py:505 eventyay/base/forms/user.py:122
 #: eventyay/common/forms/forms.py:12 eventyay/common/forms/widgets.py:421
 #: eventyay/common/templates/common/includes/search_form.html:7
-#: eventyay/control/forms/event.py:119 eventyay/control/forms/event.py:306
-#: eventyay/control/forms/filter.py:67 eventyay/control/forms/filter.py:78
+#: eventyay/control/forms/admin/sales.py:20 eventyay/control/forms/event.py:119
+#: eventyay/control/forms/event.py:306 eventyay/control/forms/filter.py:67
+#: eventyay/control/forms/filter.py:78
 #: eventyay/control/forms/organizer_forms/gift_card_create_form.py:25
 #: eventyay/control/forms/organizer_forms/organizer_form.py:146
 #: eventyay/control/forms/organizer_forms/organizer_settings_form.py:83
@@ -981,6 +982,7 @@ msgstr ""
 #: eventyay/control/templates/pretixcontrol/admin/events/index.html:33
 #: eventyay/control/templates/pretixcontrol/admin/orders/index.html:26
 #: eventyay/control/templates/pretixcontrol/admin/organizers.html:30
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:42
 #: eventyay/control/templates/pretixcontrol/admin/submissions/index.html:31
 #: eventyay/control/templates/pretixcontrol/admin/task_management/task_management.html:25
 #: eventyay/control/templates/pretixcontrol/admin/users/index.html:24
@@ -1636,6 +1638,7 @@ msgid "Invoice buyer details"
 msgstr ""
 
 #: eventyay/base/anonymizer.py:620
+#: eventyay/control/templates/pretixcontrol/admin/sales/payment.html:4
 #: eventyay/presale/templates/pretixpresale/event/rsvp.html:104
 msgid "Payment details"
 msgstr ""
@@ -4166,6 +4169,7 @@ msgid "Invoice details and line items, for your accountant."
 msgstr ""
 
 #: eventyay/base/exporters/invoices.py:177 eventyay/base/shredder.py:416
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:17
 #: eventyay/control/templates/pretixcontrol/order/index.html:239
 #: eventyay/control/templates/pretixcontrol/order/index.html:288
 #: eventyay/eventyay_common/api_catalog.py:275
@@ -4179,7 +4183,7 @@ msgid "Invoice lines"
 msgstr ""
 
 #: eventyay/base/exporters/invoices.py:185
-#: eventyay/base/exporters/invoices.py:318
+#: eventyay/base/exporters/invoices.py:318 eventyay/control/views/sales.py:170
 msgid "Invoice number"
 msgstr ""
 
@@ -4608,6 +4612,7 @@ msgstr ""
 #: eventyay/base/exporters/waitinglist.py:151
 #: eventyay/base/models/admin_mail.py:74 eventyay/base/models/feedback.py:67
 #: eventyay/base/models/orders.py:178 eventyay/base/models/vouchers.py:774
+#: eventyay/control/forms/admin/sales.py:21
 #: eventyay/control/forms/admin/vouchers.py:105
 #: eventyay/control/forms/admin/vouchers.py:260
 #: eventyay/control/forms/filter.py:879 eventyay/control/forms/filter.py:1310
@@ -4627,6 +4632,7 @@ msgstr ""
 #: eventyay/control/templates/pretixcontrol/admin/events/index.html:92
 #: eventyay/control/templates/pretixcontrol/admin/includes/organizer_requests_tabs.html:20
 #: eventyay/control/templates/pretixcontrol/admin/orders/index.html:76
+#: eventyay/control/templates/pretixcontrol/admin/sales/payment.html:17
 #: eventyay/control/templates/pretixcontrol/admin/ticketing_anonymization_runs.html:12
 #: eventyay/control/templates/pretixcontrol/admin/users/form.html:61
 #: eventyay/control/templates/pretixcontrol/admin/vouchers/form.html:112
@@ -4646,6 +4652,7 @@ msgstr ""
 #: eventyay/control/templates/pretixcontrol/subevents/index.html:80
 #: eventyay/control/templates/pretixcontrol/user/orders.html:30
 #: eventyay/control/templates/pretixcontrol/waitinglist/index.html:181
+#: eventyay/control/views/sales.py:113 eventyay/control/views/sales.py:176
 #: eventyay/control/views/waitinglist.py:245
 #: eventyay/eventyay_common/forms/filters.py:32
 #: eventyay/eventyay_common/templates/eventyay_common/orders/fragment_order_table.html:14
@@ -5065,13 +5072,16 @@ msgstr ""
 #: eventyay/base/exporters/orderlist.py:1164
 #: eventyay/base/exporters/orderlist.py:1298
 #: eventyay/base/models/orders.py:1831 eventyay/base/models/orders.py:2334
+#: eventyay/control/templates/pretixcontrol/admin/sales/payment.html:16
 #: eventyay/control/templates/pretixcontrol/order/index.html:664
 #: eventyay/control/templates/pretixcontrol/order/index.html:766
 #: eventyay/control/templates/pretixcontrol/orders/refunds.html:83
+#: eventyay/control/views/sales.py:174
 msgid "Amount"
 msgstr ""
 
 #: eventyay/base/exporters/orderlist.py:1165
+#: eventyay/control/templates/pretixcontrol/admin/sales/payment.html:20
 #: eventyay/control/templates/pretixcontrol/order/index.html:662
 #: eventyay/control/templates/pretixcontrol/order/index.html:763
 #: eventyay/control/templates/pretixcontrol/orders/bulk_refund.html:291
@@ -5264,7 +5274,8 @@ msgstr ""
 
 #: eventyay/base/exporters/orderlist.py:1362
 #: eventyay/base/exporters/vouchers.py:164
-#: eventyay/base/models/organizer.py:750
+#: eventyay/base/models/organizer.py:754
+#: eventyay/control/forms/admin/sales.py:14
 #: eventyay/control/forms/admin/vouchers.py:255
 #: eventyay/control/forms/filter.py:212 eventyay/control/forms/filter.py:1221
 #: eventyay/control/forms/filter.py:1243 eventyay/control/forms/filter.py:1718
@@ -5312,6 +5323,7 @@ msgstr ""
 #: eventyay/control/templates/pretixcontrol/event/quick_setup.html:62
 #: eventyay/control/templates/pretixcontrol/event/quick_setup.html:410
 #: eventyay/control/templates/pretixcontrol/organizers/giftcard.html:34
+#: eventyay/control/views/sales.py:96
 #: eventyay/eventyay_common/templates/eventyay_common/organizers/includes/analytics.html:167
 #: eventyay/eventyay_common/templates/eventyay_common/organizers/includes/kpi_cards.html:36
 msgid "Currency"
@@ -5475,6 +5487,7 @@ msgstr ""
 #: eventyay/control/forms/filter.py:1338 eventyay/control/forms/filter.py:1339
 #: eventyay/control/templates/pretixcontrol/admin/events/index.html:70
 #: eventyay/control/templates/pretixcontrol/organizers/detail.html:95
+#: eventyay/control/views/sales.py:108 eventyay/control/views/sales.py:171
 #: eventyay/eventyay_common/templates/eventyay_common/events/index.html:105
 #: eventyay/eventyay_common/templates/eventyay_common/events/index.html:146
 #: eventyay/orga/templates/orga/settings/delete_confirm.html:26
@@ -6200,7 +6213,8 @@ msgstr ""
 msgid "Free"
 msgstr ""
 
-#: eventyay/base/meetup.py:60 eventyay/control/forms/filter.py:2044
+#: eventyay/base/meetup.py:60 eventyay/base/models/billing.py:26
+#: eventyay/control/forms/filter.py:2044
 #: eventyay/control/templates/pretixcontrol/admin/dashboard.html:246
 #: eventyay/control/templates/pretixcontrol/event/quick_setup.html:129
 #: eventyay/control/templates/pretixcontrol/items/question.html:25
@@ -6352,6 +6366,7 @@ msgstr ""
 #: eventyay/base/models/vouchers.py:729
 #: eventyay/cfp/templates/cfp/includes/user_submission_header.html:15
 #: eventyay/control/forms/admin/admin_messages.py:39
+#: eventyay/control/forms/admin/sales.py:10
 #: eventyay/control/forms/admin/vouchers.py:257
 #: eventyay/control/forms/filter.py:1313
 #: eventyay/control/templates/pretixcontrol/admin/dashboard.html:192
@@ -6764,23 +6779,33 @@ msgstr ""
 msgid "API version"
 msgstr ""
 
-#: eventyay/base/models/billing.py:20 eventyay/base/models/orders.py:171
+#: eventyay/base/models/billing.py:27
+#: eventyay/control/templates/pretixcontrol/admin/sales/payment.html:18
+msgid "Due"
+msgstr ""
+
+#: eventyay/base/models/billing.py:28
+msgid "Refunding"
+msgstr ""
+
+#: eventyay/base/models/billing.py:35 eventyay/base/models/orders.py:171
 #: eventyay/orga/templates/orga/includes/submission_speaker_details.html:85
 #: eventyay/orga/templates/orga/review/dashboard.html:229
 #: eventyay/orga/templates/orga/speaker/form.html:71
 msgid "pending"
 msgstr ""
 
-#: eventyay/base/models/billing.py:21 eventyay/base/models/orders.py:172
+#: eventyay/base/models/orders.py:172
 msgid "paid"
 msgstr ""
 
-#: eventyay/base/models/billing.py:22 eventyay/base/models/orders.py:173
+#: eventyay/base/models/billing.py:37 eventyay/base/models/orders.py:173
+#: eventyay/eventyay_common/templates/eventyay_common/event/announcements/state_label.html:1
 msgid "expired"
 msgstr ""
 
-#: eventyay/base/models/billing.py:23 eventyay/base/models/orders.py:174
-#: eventyay/base/models/submission.py:90
+#: eventyay/base/models/billing.py:38 eventyay/base/models/orders.py:174
+#: eventyay/base/models/submission.py:91
 #: eventyay/cfp/templates/cfp/event/fragment_state.html:15
 msgid "canceled"
 msgstr ""
@@ -7335,6 +7360,7 @@ msgstr ""
 #: eventyay/base/models/product.py:342 eventyay/base/models/product.py:885
 #: eventyay/base/models/product.py:1463 eventyay/base/models/vouchers.py:727
 #: eventyay/control/forms/admin/admin_messages.py:24
+#: eventyay/control/forms/admin/sales.py:8
 #: eventyay/control/forms/admin/vouchers.py:253
 #: eventyay/control/forms/filter.py:882 eventyay/control/forms/filter.py:1582
 #: eventyay/control/templates/control/includes/video_server_table.html:12
@@ -7453,16 +7479,16 @@ msgstr ""
 msgid "Running"
 msgstr ""
 
-#: eventyay/base/models/event.py:4168 eventyay/base/models/orders.py:2446
-#: eventyay/base/models/orders.py:2538
+#: eventyay/base/models/billing.py:30 eventyay/base/models/event.py:4178
+#: eventyay/base/models/orders.py:2446 eventyay/base/models/orders.py:2538
 #: eventyay/base/models/speaker_invitation.py:38
 #: eventyay/control/templates/pretixcontrol/orders/bulk_refund_detail.html:93
 #: eventyay/control/templates/pretixcontrol/organizers/webhook_logs.html:44
 msgid "Failed"
 msgstr ""
 
-#: eventyay/base/models/event.py:4169 eventyay/base/models/orders.py:2445
-#: eventyay/orga/views/dashboard.py:186
+#: eventyay/base/models/event.py:4179 eventyay/base/models/orders.py:2445
+#: eventyay/control/forms/admin/sales.py:9 eventyay/orga/views/dashboard.py:186
 msgid "Completed"
 msgstr ""
 
@@ -8400,7 +8426,7 @@ msgstr ""
 #: eventyay/control/templates/pretixcontrol/organizers/base.html:4
 #: eventyay/control/templates/pretixcontrol/organizers/edit.html:15
 #: eventyay/control/templates/pretixcontrol/user/orders.html:26
-#: eventyay/event/forms.py:185
+#: eventyay/control/views/sales.py:109 eventyay/event/forms.py:185
 #: eventyay/eventyay_common/templates/eventyay_common/events/index.html:110
 #: eventyay/eventyay_common/templates/eventyay_common/events/index.html:159
 #: eventyay/eventyay_common/templates/eventyay_common/events/meetup_create.html:38
@@ -11357,7 +11383,7 @@ msgid "Dates"
 msgstr ""
 
 #: eventyay/base/notifications.py:186 eventyay/base/pdf.py:284
-#: eventyay/plugins/badges/exporters.py:590
+#: eventyay/control/views/sales.py:112 eventyay/plugins/badges/exporters.py:590
 #: eventyay/plugins/ticketoutputpdf/exporters.py:77
 msgid "Event date"
 msgstr ""
@@ -16931,6 +16957,7 @@ msgstr ""
 #: eventyay/control/templates/pretixcontrol/admin/pages/form.html:55
 #: eventyay/control/templates/pretixcontrol/admin/pages/startpage.html:39
 #: eventyay/control/templates/pretixcontrol/admin/privacy_settings.html:73
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:89
 #: eventyay/control/templates/pretixcontrol/admin/startpage.html:38
 #: eventyay/control/templates/pretixcontrol/admin/ticketing_settings.html:103
 #: eventyay/control/templates/pretixcontrol/admin/user/staff_session_edit.html:13
@@ -17989,6 +18016,7 @@ msgstr ""
 msgid "Search voucher code, event, organiser..."
 msgstr ""
 
+#: eventyay/control/forms/admin/sales.py:25
 #: eventyay/control/forms/admin/vouchers.py:252
 #: eventyay/control/forms/filter.py:1581 eventyay/control/forms/filter.py:2042
 #: eventyay/eventyay_common/forms/filters.py:34
@@ -19274,6 +19302,7 @@ msgstr ""
 msgid "Order code or email"
 msgstr ""
 
+#: eventyay/control/forms/admin/sales.py:15
 #: eventyay/control/forms/filter.py:2046
 #: eventyay/control/templates/pretixcontrol/items/question.html:31
 #: eventyay/control/templates/pretixcontrol/orders/fragment_order_status.html:35
@@ -19873,6 +19902,7 @@ msgid "Payment amount"
 msgstr ""
 
 #: eventyay/control/forms/orders.py:178
+#: eventyay/control/templates/pretixcontrol/admin/sales/payment.html:23
 #: eventyay/plugins/reports/exporters.py:453
 #: eventyay/plugins/reports/exporters.py:524
 #: eventyay/plugins/reports/exporters.py:669
@@ -22459,6 +22489,13 @@ msgstr ""
 msgid "Video"
 msgstr ""
 
+#: eventyay/control/navigation.py:691
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:4
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:7
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:8
+msgid "Sales overview"
+msgstr ""
+
 #: eventyay/control/navigation.py:695
 msgid "Platform data"
 msgstr ""
@@ -23210,6 +23247,7 @@ msgstr ""
 #: eventyay/control/templates/pretixcontrol/admin/orders/index.html:42
 #: eventyay/control/templates/pretixcontrol/admin/organizers.html:35
 #: eventyay/control/templates/pretixcontrol/admin/organizers.html:37
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:44
 #: eventyay/control/templates/pretixcontrol/admin/submissions/index.html:57
 #: eventyay/control/templates/pretixcontrol/admin/submissions/index.html:59
 #: eventyay/control/templates/pretixcontrol/admin/task_management/task_management.html:44
@@ -23276,6 +23314,7 @@ msgid "Platform overview"
 msgstr ""
 
 #: eventyay/control/templates/pretixcontrol/admin/dashboard.html:68
+#: eventyay/control/views/sales.py:111
 #: eventyay/eventyay_common/templates/eventyay_common/organizers/includes/event_portfolio.html:27
 msgid "Revenue"
 msgstr ""
@@ -23668,6 +23707,7 @@ msgid "Component / Integration"
 msgstr ""
 
 #: eventyay/control/templates/pretixcontrol/admin/dashboard.html:856
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:62
 #: eventyay/control/views/event.py:1582
 #: eventyay/eventyay_common/templates/eventyay_common/organizers/includes/event_portfolio.html:29
 msgid "Action"
@@ -23916,6 +23956,7 @@ msgstr ""
 msgid "Result"
 msgstr ""
 
+#: eventyay/base/models/billing.py:31
 #: eventyay/control/templates/pretixcontrol/admin/includes/organizer_requests_tabs.html:56
 msgid "Resolved"
 msgstr ""
@@ -24726,6 +24767,71 @@ msgstr ""
 
 #: eventyay/control/templates/pretixcontrol/admin/privacy_settings.html:103
 msgid "No third-party services are registered yet."
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:12
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:26
+msgid "Event performance"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:23
+msgid "Invoices to organizers"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:24
+msgid ""
+"The email shown is the current billing contact. Changes to status do not "
+"issue charges or refunds."
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:27
+msgid ""
+"Tickets count admissions on paid orders. Revenue includes each paid order "
+"once. Test orders are excluded."
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:46
+msgid "Export CSV"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:55
+msgid "Sales results"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:80
+#, python-format
+msgid "Status for invoice #%(number)s"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:93
+msgid "See payment"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/index.html:115
+msgid "No results found."
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/payment.html:8
+msgid "Back to invoices"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/payment.html:10
+#, python-format
+msgid "Payment for invoice #%(number)s"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/payment.html:14
+#: eventyay/control/views/sales.py:172
+msgid "Invoice date"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/payment.html:15
+#: eventyay/control/views/sales.py:173
+msgid "Due date"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/admin/sales/payment.html:27
+msgid "Payment details are unavailable for this invoice."
 msgstr ""
 
 #: eventyay/control/templates/pretixcontrol/admin/startpage.html:19
@@ -29735,6 +29841,7 @@ msgstr ""
 msgid "Outcome"
 msgstr ""
 
+#: eventyay/base/models/billing.py:29
 #: eventyay/control/templates/pretixcontrol/orders/bulk_refund_detail.html:122
 msgid "Refunded"
 msgstr ""
@@ -34005,6 +34112,34 @@ msgstr ""
 
 #: eventyay/control/views/reordering.py:170
 msgid "The order was changed in another tab. Reload the page before saving."
+msgstr ""
+
+#: eventyay/control/views/sales.py:105
+msgid "Event or organizer"
+msgstr ""
+
+#: eventyay/control/views/sales.py:110
+msgid "Tickets sold"
+msgstr ""
+
+#: eventyay/control/views/sales.py:167
+msgid "Invoice number, event or organizer"
+msgstr ""
+
+#: eventyay/control/views/sales.py:175
+msgid "Sent to email"
+msgstr ""
+
+#: eventyay/control/views/sales.py:248
+msgid "Invalid invoice status."
+msgstr ""
+
+#: eventyay/control/views/sales.py:256
+msgid "This invoice has changed. Check its current status and try again."
+msgstr ""
+
+#: eventyay/control/views/sales.py:269
+msgid "Invoice status updated."
 msgstr ""
 
 #: eventyay/control/views/shredder.py:182

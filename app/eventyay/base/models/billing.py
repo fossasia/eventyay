@@ -15,10 +15,25 @@ class BillingInvoice(LoggedModel):
     STATUS_PAID = 'p'
     STATUS_EXPIRED = 'e'
     STATUS_CANCELED = 'c'
+    # Only pending invoices are eligible for automatic charging and retries.
+    STATUS_DUE = 'u'
+    STATUS_REFUNDING = 'r'
+    STATUS_REFUNDED = 'd'
+    STATUS_FAILED = 'f'
+    STATUS_RESOLVED = 's'
+
+    MANUAL_STATUSES = (
+        (STATUS_PAID, _('Paid')),
+        (STATUS_DUE, _('Due')),
+        (STATUS_REFUNDING, _('Refunding')),
+        (STATUS_REFUNDED, _('Refunded')),
+        (STATUS_FAILED, _('Failed')),
+        (STATUS_RESOLVED, _('Resolved')),
+    )
 
     STATUS_CHOICES = [
         (STATUS_PENDING, _('pending')),
-        (STATUS_PAID, _('paid')),
+        *MANUAL_STATUSES,
         (STATUS_EXPIRED, _('expired')),
         (STATUS_CANCELED, _('canceled')),
     ]

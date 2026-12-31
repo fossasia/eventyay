@@ -1,0 +1,29 @@
+{% extends 'pretixcontrol/admin/base.html' %}
+{% load i18n money %}
+
+{% block title %}{% trans 'Payment details' %}{% endblock %}
+
+{% block content %}
+  <a href="{% url 'eventyay_admin:admin.sales.invoices' %}{% querystring %}">
+    <span class="fa fa-arrow-left" aria-hidden="true"></span> {% trans 'Back to invoices' %}
+  </a>
+  <h1>{% blocktrans with number=invoice.pk %}Payment for invoice #{{ number }}{% endblocktrans %}</h1>
+  <h2>{{ event.name }}</h2>
+  <p>{{ event.organizer.name }}</p>
+  <dl class="dl-horizontal">
+    <dt>{% trans 'Invoice date' %}</dt><dd>{{ invoice.created_at.date|date:'SHORT_DATE_FORMAT' }}</dd>
+    <dt>{% trans 'Due date' %}</dt><dd>{{ due_date|date:'SHORT_DATE_FORMAT' }}</dd>
+    <dt>{% trans 'Amount' %}</dt><dd>{{ invoice.final_ticket_fee|money:invoice.currency }}</dd>
+    <dt>{% trans 'Status' %}</dt>
+    <dd>{% if invoice.status == pending %}{% trans 'Due' %}{% else %}{{ invoice.get_status_display }}{% endif %}</dd>
+    {% if invoice.payment_method %}
+      <dt>{% trans 'Payment method' %}</dt><dd>{{ invoice.payment_method }}</dd>
+    {% endif %}
+    {% if invoice.paid_datetime %}
+      <dt>{% trans 'Payment date' %}</dt><dd>{{ invoice.paid_datetime|date:'SHORT_DATETIME_FORMAT' }}</dd>
+    {% endif %}
+  </dl>
+  {% if not invoice.payment_method and not invoice.paid_datetime %}
+    <p class="alert alert-info">{% trans 'Payment details are unavailable for this invoice.' %}</p>
+  {% endif %}
+{% endblock %}
