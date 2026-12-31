@@ -1234,6 +1234,17 @@ class OrderRefundView(OrderView):
     def _refund_revision(self) -> str:
         return self._compute_refund_revision(self.order)
 
+    def log_uncertain_refund(self, refund: OrderRefund) -> None:
+        try:
+            self.order.log_action(
+                'eventyay.event.order.refund.failed',
+                {'local_id': refund.local_id, 'provider': refund.provider, 'uncertain': True},
+                user=self.request.user,
+            )
+        except DatabaseError as exc:
+            # A traceback here can include the original provider exception and its sensitive details.
+            logger.error('Failed to log uncertain refund %s (%s)', refund.pk, type(exc).__name__)
+
     def _record_aborted_refund_outcomes(self, refunds, executed_refunds, uncertain_refund, start_idx):
         """
         Record outcomes when refund execution exits early due to an unhandled exception.
@@ -1255,20 +1266,9 @@ class OrderRefundView(OrderView):
             if uncertain_refund is not None:
                 try:
                     uncertain_refund.refresh_from_db(fields=['state', 'info'])
-                except DatabaseError:
-                    logger.exception('Failed to refresh uncertain refund %s', uncertain_refund.pk)
-                try:
-                    self.order.log_action(
-                        'eventyay.event.order.refund.failed',
-                        {
-                            'local_id': uncertain_refund.local_id,
-                            'provider': uncertain_refund.provider,
-                            'uncertain': True,
-                        },
-                        user=self.request.user,
-                    )
-                except DatabaseError:
-                    logger.exception('Failed to log uncertain refund %s', uncertain_refund.pk)
+                except DatabaseError as exc:
+                    logger.error('Failed to refresh uncertain refund %s (%s)', uncertain_refund.pk, type(exc).__name__)
+                self.log_uncertain_refund(uncertain_refund)
 
             for u in unattempted:
                 try:
@@ -1284,8 +1284,8 @@ class OrderRefundView(OrderView):
                         {'local_id': u.local_id, 'provider': u.provider},
                         user=self.request.user,
                     )
-                except DatabaseError:
-                    logger.exception('Failed to cancel unattempted refund %s', u.pk)
+                except DatabaseError as exc:
+                    logger.error('Failed to cancel unattempted refund %s (%s)', u.pk, type(exc).__name__)
 
             executed_desc = ', '.join(f'#{r.local_id} ({r.state})' for r in executed_refunds) or gettext('none')
             uncertain_desc = (
@@ -1309,8 +1309,8 @@ class OrderRefundView(OrderView):
                     {'note': summary},
                     user=self.request.user,
                 )
-            except DatabaseError:
-                logger.exception('Failed to log aborted refund outcome note for order %s', self.order.pk)
+            except DatabaseError as exc:
+                logger.error('Failed to log aborted refunds for order %s (%s)', self.order.pk, type(exc).__name__)
             messages.error(self.request, summary)
 
     def choose_form(self):
@@ -1665,8 +1665,8 @@ class OrderRefundView(OrderView):
                                 },
                                 user=self.request.user,
                             )
-                        except DatabaseError:
-                            logger.exception('Failed to log refund creation for refund %s', r.pk)
+                        except DatabaseError as exc:
+                            logger.error('Failed to log refund creation %s (%s)', r.pk, type(exc).__name__)
 
                         if r.provider != 'manual':
                             is_new_giftcard = r.provider == 'giftcard' and r.payment_id is None
@@ -1730,14 +1730,7 @@ class OrderRefundView(OrderView):
                                     r.provider,
                                     type(exc).__name__,
                                 )
-                                try:
-                                    self.order.log_action(
-                                        'eventyay.event.order.refund.failed',
-                                        {'local_id': r.local_id, 'provider': r.provider, 'uncertain': True},
-                                        user=self.request.user,
-                                    )
-                                except DatabaseError:
-                                    logger.exception('Failed to log uncertain refund %s', r.pk)
+                                self.log_uncertain_refund(r)
                                 messages.error(
                                     self.request,
                                     _(

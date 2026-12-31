@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 from django.apps import apps
-from django.db import connection, connections, transaction
+from django.db import DatabaseError, connection, connections, transaction
 from django.db.models.query import QuerySet
 from django.test import Client, override_settings
 from django.utils.timezone import now
@@ -1000,7 +1000,8 @@ def test_api_refund_create_locks_order(env, allow_all_entitlements, monkeypatch)
 
 @pytest.mark.django_db
 @override_settings(SITE_URL='https://testserver')
-def test_refund_paid_order_unexpected_exception_keeps_refund_reserved(client, env, monkeypatch, caplog):
+@pytest.mark.parametrize('audit_fails', [False, True])
+def test_refund_paid_order_unexpected_exception_keeps_refund_reserved(client, env, monkeypatch, caplog, audit_fails):
     """
     Test that an unexpected non-PaymentException error during execute_refund leaves the
     refund in REFUND_STATE_CREATED (preserving balance reservation), does not mark the
@@ -1027,6 +1028,16 @@ def test_refund_paid_order_unexpected_exception_keeps_refund_reserved(client, en
 
     monkeypatch.setattr(provider_cls, 'execute_refund', mock_execute_refund)
 
+    if audit_fails:
+        original_log_action = Order.log_action
+
+        def fail_refund_audit(self, action, *args, **kwargs):
+            if action == 'eventyay.event.order.refund.failed':
+                raise DatabaseError('internal audit details')
+            return original_log_action(self, action, *args, **kwargs)
+
+        monkeypatch.setattr(Order, 'log_action', fail_refund_audit)
+
     resp = client.post(
         REFUND_URL,
         post_data,
@@ -1037,6 +1048,9 @@ def test_refund_paid_order_unexpected_exception_keeps_refund_reserved(client, en
     assert b'status could not be confirmed' in resp.content
     assert b'internal gateway secret traceback' not in resp.content
     assert 'internal gateway secret traceback' not in caplog.text
+    assert 'internal audit details' not in caplog.text
+    if audit_fails:
+        assert 'DatabaseError' in caplog.text
     with scope(event=env[0], organizer=env[0].organizer):
         env[2].refresh_from_db()
         assert env[2].status == Order.STATUS_PAID
