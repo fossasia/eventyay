@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-24 14:18+0000\n"
+"POT-Creation-Date: 2026-12-31 10:59+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -39,6 +39,22 @@ msgstr ""
 #: eventyay/static/common/js/dismissAlert.js:16
 #: eventyay/static/pretixcontrol/js/ui/admin-users.js:45
 msgid "Close"
+msgstr ""
+
+#: eventyay/static/common/js/formTools.js:881
+msgid "You have unsaved changes!"
+msgstr ""
+
+#: eventyay/static/common/js/formTools.js:882
+msgid "Unsaved changes"
+msgstr ""
+
+#: eventyay/static/common/js/formTools.js:883
+msgid "Leave page"
+msgstr ""
+
+#: eventyay/static/common/js/formTools.js:884
+msgid "Stay on page"
 msgstr ""
 
 #: eventyay/static/common/js/mail-preview.js:33
@@ -81,38 +97,38 @@ msgstr ""
 msgid "Task failed"
 msgstr ""
 
-#: eventyay/static/eventyay-common/js/asynctask.js:141
-#: eventyay/static/eventyay-common/js/asynctask.js:213
-#: eventyay/static/pretixbase/js/asynctask.js:81
-#: eventyay/static/pretixbase/js/asynctask.js:174
+#: eventyay/static/eventyay-common/js/asynctask.js:145
+#: eventyay/static/eventyay-common/js/asynctask.js:221
+#: eventyay/static/pretixbase/js/asynctask.js:105
+#: eventyay/static/pretixbase/js/asynctask.js:198
 msgid ""
 "Your request is currently being processed. Depending on the size of your "
 "event, this might take up to a few minutes."
 msgstr ""
 
-#: eventyay/static/eventyay-common/js/asynctask.js:143
-#: eventyay/static/pretixbase/js/asynctask.js:86
-#: eventyay/static/pretixbase/js/asynctask.js:179
+#: eventyay/static/eventyay-common/js/asynctask.js:147
+#: eventyay/static/pretixbase/js/asynctask.js:110
+#: eventyay/static/pretixbase/js/asynctask.js:203
 msgid "Your request has been queued on the server and will soon be processed."
 msgstr ""
 
-#: eventyay/static/eventyay-common/js/asynctask.js:157
-#: eventyay/static/eventyay-common/js/asynctask.js:273
-#: eventyay/static/pretixbase/js/asynctask.js:264
+#: eventyay/static/eventyay-common/js/asynctask.js:161
+#: eventyay/static/eventyay-common/js/asynctask.js:281
+#: eventyay/static/pretixbase/js/asynctask.js:294
 msgid "We are processing your request …"
 msgstr ""
 
-#: eventyay/static/eventyay-common/js/asynctask.js:160
+#: eventyay/static/eventyay-common/js/asynctask.js:164
 msgid "We are currently sending your request to the server."
 msgstr ""
 
-#: eventyay/static/eventyay-common/js/asynctask.js:219
+#: eventyay/static/eventyay-common/js/asynctask.js:227
 #: eventyay/static/pretixcontrol/js/ui/admin-users.js:164
 #: eventyay/static/pretixcontrol/js/ui/admin-users.js:223
 msgid "An error occurred. Please try again."
 msgstr ""
 
-#: eventyay/static/eventyay-common/js/asynctask.js:234
+#: eventyay/static/eventyay-common/js/asynctask.js:242
 msgid "Minimize"
 msgstr ""
 
@@ -226,46 +242,46 @@ msgid_plural "Select all %(count)s sessions matching this filter"
 msgstr[0] ""
 msgstr[1] ""
 
-#: eventyay/static/pretixbase/js/asynctask.js:92
-#: eventyay/static/pretixbase/js/asynctask.js:185
+#: eventyay/static/pretixbase/js/asynctask.js:116
+#: eventyay/static/pretixbase/js/asynctask.js:209
 msgid ""
 "Your request arrived on the server but we still wait for it to be processed. "
 "If this takes longer than two minutes, please contact us or go back in your "
 "browser and try again."
 msgstr ""
 
-#: eventyay/static/pretixbase/js/asynctask.js:123
-#: eventyay/static/pretixbase/js/asynctask.js:226
-#: eventyay/static/pretixbase/js/asynctask.js:231
+#: eventyay/static/pretixbase/js/asynctask.js:147
+#: eventyay/static/pretixbase/js/asynctask.js:256
+#: eventyay/static/pretixbase/js/asynctask.js:261
 #: eventyay/static/pretixcontrol/js/ui/mail.js:31
 msgid "An error of type {code} occurred."
 msgstr ""
 
-#: eventyay/static/pretixbase/js/asynctask.js:126
+#: eventyay/static/pretixbase/js/asynctask.js:150
 msgid ""
 "We currently cannot reach the server, but we keep trying. Last error code: "
 "{code}"
 msgstr ""
 
-#: eventyay/static/pretixbase/js/asynctask.js:199
+#: eventyay/static/pretixbase/js/asynctask.js:223
 #: eventyay/static/pretixcontrol/js/ui/mail.js:28
 msgid "The request took too long. Please try again."
 msgstr ""
 
-#: eventyay/static/pretixbase/js/asynctask.js:234
+#: eventyay/static/pretixbase/js/asynctask.js:264
 #: eventyay/static/pretixcontrol/js/ui/mail.js:33
 msgid ""
 "We currently cannot reach the server. Please try again. Error code: {code}"
 msgstr ""
 
-#: eventyay/static/pretixbase/js/asynctask.js:272
+#: eventyay/static/pretixbase/js/asynctask.js:302
 msgid ""
 "We are currently sending your request to the server. If this takes longer "
 "than one minute, please check your internet connection and then reload this "
 "page and try again."
 msgstr ""
 
-#: eventyay/static/pretixbase/js/asynctask.js:311
+#: eventyay/static/pretixbase/js/asynctask.js:341
 #: eventyay/static/pretixcontrol/js/ui/main.js:34
 msgid "Close message"
 msgstr ""
@@ -534,12 +550,8 @@ msgid "The layout code could not be applied. Please check it and try again."
 msgstr ""
 
 #: eventyay/static/pretixcontrol/js/ui/editor.js:2244
-#: eventyay/static/pretixcontrol/js/ui/editor.js:2289
+#: eventyay/static/pretixcontrol/js/ui/editor.js:2284
 msgid "Error while uploading your PDF file, please try again."
-msgstr ""
-
-#: eventyay/static/pretixcontrol/js/ui/editor.js:2269
-msgid "Do you really want to leave the editor without saving your changes?"
 msgstr ""
 
 #: eventyay/static/pretixcontrol/js/ui/mail.js:26
@@ -621,10 +633,6 @@ msgstr ""
 
 #: eventyay/static/pretixcontrol/js/ui/main.js:1379
 msgid "Click to close"
-msgstr ""
-
-#: eventyay/static/pretixcontrol/js/ui/main.js:1412
-msgid "You have unsaved changes!"
 msgstr ""
 
 #: eventyay/static/pretixcontrol/js/ui/orderchange.js:25
