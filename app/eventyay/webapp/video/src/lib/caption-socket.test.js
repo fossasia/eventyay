@@ -51,6 +51,19 @@ test('a protected room gets one authorized retry until a message confirms access
 	assert.equal(listener.retries.length, 0)
 })
 
+test('a quiet protected booth can refresh an expired token after a network interruption', async () => {
+	const listener = listen()
+	listener.sockets[0].onclose({ code: 4001 })
+	await setImmediate()
+	listener.sockets[1].onclose({ code: 1006 })
+	listener.retries.shift()()
+	listener.sockets[2].onclose({ code: 4001 })
+	await setImmediate()
+	assert.equal(listener.requests(), 2)
+	assert.equal(listener.denials(), 0)
+	assert.equal(listener.sockets.length, 4)
+})
+
 test('a caption token cannot be sent to a different host, room or unapproved stream', async () => {
 	for (const url of [
 		room.replace('captions.example', 'other.example'), room.replace('-2-', '-3-'), room + '?extra=1'

@@ -14,7 +14,7 @@ function authorizedUrl(url, access) {
 
 /**
  * Keeps a caption WebSocket open until `stop`. Network interruptions back off and retry.
- * A protected booth gets one authenticated retry before the viewer is told access failed.
+ * Consecutive access refusals get one authenticated retry.
  *
  * `onAttemptsChange` reports the failed attempts since the last message, as VoxBento accepts the socket
  * before it checks access, so only a message shows that it works.
@@ -87,6 +87,8 @@ export class CaptionSocket {
 				this.handleDenial(event.code)
 				return
 			}
+			// An idle booth may send nothing before the connection drops and its token expires.
+			this.triedAccess = false
 			this.retry()
 		}
 		ws.onerror = () => {

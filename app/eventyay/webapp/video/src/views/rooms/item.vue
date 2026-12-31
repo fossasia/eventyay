@@ -405,7 +405,7 @@ export default {
 			}
 		},
 		getListenerAccess() {
-			if (!this.room?.id || this.selectedCaption?.is_schedule_stream) return null
+			if (!this.room?.id) return null
 			return fetchListenerAccess(this.$store, this.room.id)
 		},
 		checkDirectAccess() {
