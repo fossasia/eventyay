@@ -149,7 +149,8 @@ def _subevent_sales_window_state(event_obj: 'Event', sub_obj: 'SubEvent | None',
 
 def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, str]:
     """Evaluate ticket/quota availability and sales-window state per event in bulk."""
-    # Local imports avoid circular dependencies with Product/Quota/QuotaAvailability.
+    # Local imports avoid circular dependencies with Channels/Product/Quota/QuotaAvailability.
+    from ..channels import get_all_sales_channels
     from ..services.quotas import QuotaAvailability
     from .product import Product, Quota, SubEventProduct, SubEventProductVariation
 
@@ -491,6 +492,7 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
         return _dfs(0, initial_shared, min_required)
 
     state_priority = {'on_sale': 3, 'presale_not_started': 2, 'presale_over': 1, '': 0}
+    max_products: int | None = None
     for event_id, event_obj in events_by_id.items():
         best_state = ''
         for product in products_by_event.get(event_id, ()):
@@ -499,6 +501,18 @@ def evaluate_ticket_availability_for_events(events, now_dt=None) -> dict[int, st
                 if hiding_avail[0] == Quota.AVAILABILITY_OK:
                     continue
             min_required = product.min_per_order or 1
+            if min_required > 1:
+                if product.max_per_order and min_required > product.max_per_order:
+                    continue
+                if max_products is None:
+                    web_channel = get_all_sales_channels().get('web')
+                    max_products = (
+                        0
+                        if web_channel and web_channel.unlimited_products_per_order
+                        else int(GlobalSettingsObject().settings.get('max_products_per_order', default=0) or 0)
+                    )
+                if max_products > 0 and min_required > max_products:
+                    continue
             variations = list(product.variations.all())
             product_options: list[tuple[str, Counter]] = []
 

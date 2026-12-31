@@ -36,6 +36,7 @@ from eventyay.base.models.event import (
 )
 from eventyay.base.services.cart import CartError, CartManager
 from eventyay.base.services.quotas import QuotaAvailability
+from eventyay.base.settings import GlobalSettingsObject
 from eventyay.control.forms.filter import EventFilterForm
 from eventyay.eventyay_common.utils import EventCreatedFor
 
@@ -1920,3 +1921,77 @@ def test_overview_statuses_required_bundled_variation_eligibility_matches_checko
         assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
         assert _status_filter_slugs(organizer, user, ['on_sale']) == {'bundled-variation-eligibility-event'}
         _assert_cart_accepted(event, p_main)
+
+
+@pytest.mark.django_db
+def test_overview_statuses_min_per_order_respects_max_order_limits(organizer, user):
+    now_dt = timezone.now()
+    with scope(organizer=organizer):
+        event = Event.objects.create(
+            organizer=organizer,
+            name='Max Order Limit Event',
+            slug='max-order-limit-event',
+            date_from=now_dt + timedelta(days=5),
+            date_to=now_dt + timedelta(days=6),
+            live=True,
+            tickets_published=True,
+        )
+
+    gs = GlobalSettingsObject()
+    previous_max = gs.settings.get('max_products_per_order', default=None)
+
+    try:
+        with scope(organizer=organizer, event=event):
+            prod = Product.objects.create(
+                event=event,
+                name='Min3 Ticket',
+                default_price=Decimal('10.00'),
+                min_per_order=3,
+            )
+            quota = Quota.objects.create(event=event, name='Q', size=10)
+            quota.products.add(prod)
+
+            # A. min_per_order=3, quota=10, global max_products_per_order=2 -> not on_sale, checkout rejects 1, 2, 3
+            gs.settings.set('max_products_per_order', 2)
+            assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+            assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+            for count in (1, 2, 3):
+                cm = CartManager(event=event, cart_id=f'test-cart-max-{count}', sales_channel='web')
+                with pytest.raises(CartError):
+                    cm.add_new_products([{'product': prod.pk, 'variation': None, 'count': count}])
+                    cm.commit()
+
+            # B. global max_products_per_order=3 -> on_sale, filter includes event, checkout accepts 3
+            gs.settings.set('max_products_per_order', 3)
+            assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
+            assert _status_filter_slugs(organizer, user, ['on_sale']) == {'max-order-limit-event'}
+            cm_ok_3 = CartManager(event=event, cart_id='test-cart-max-ok-3', sales_channel='web')
+            cm_ok_3.add_new_products([{'product': prod.pk, 'variation': None, 'count': 3}])
+            cm_ok_3.commit()
+
+            # C. global max_products_per_order=0 (unlimited) -> on_sale, filter includes event, checkout accepts 3
+            gs.settings.set('max_products_per_order', 0)
+            assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published', 'on_sale']
+            assert _status_filter_slugs(organizer, user, ['on_sale']) == {'max-order-limit-event'}
+            cm_ok_unlim = CartManager(event=event, cart_id='test-cart-max-ok-unlim', sales_channel='web')
+            cm_ok_unlim.add_new_products([{'product': prod.pk, 'variation': None, 'count': 3}])
+            cm_ok_unlim.commit()
+
+            # D. product min_per_order > product max_per_order -> not on_sale, checkout rejects
+            prod.max_per_order = 2
+            prod.save(update_fields=['max_per_order'])
+            assert [b['key'] for b in event.get_overview_statuses(now_dt=now_dt)] == ['published']
+            assert _status_filter_slugs(organizer, user, ['on_sale']) == set()
+            for count in (1, 2, 3):
+                cm = CartManager(event=event, cart_id=f'test-cart-prod-max-{count}', sales_channel='web')
+                with pytest.raises(CartError):
+                    cm.add_new_products([{'product': prod.pk, 'variation': None, 'count': count}])
+                    cm.commit()
+    finally:
+        if previous_max is not None:
+            gs.settings.set('max_products_per_order', previous_max)
+        else:
+            try:
+                del gs.settings['max_products_per_order']
+            except KeyError:
+                pass
