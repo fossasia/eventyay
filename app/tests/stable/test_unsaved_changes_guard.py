@@ -93,6 +93,9 @@ def test_teams_permissions_page_keeps_save_form_and_confirm_dialog(organizer_cli
     assert_guard_assets(content)
     assert 'method="post"' in content
     assert 'pretix-confirm-dialog' in content
+    assert 'team-permissions-form' in content
+    assert 'team-members-form' in content
+    assert 'team-token-form' in content
 
 
 @pytest.mark.django_db
@@ -103,6 +106,8 @@ def test_event_settings_keep_danger_zone_without_legacy_navigation_script(organi
     assert 'id="danger-zone-tab"' in content
     assert 'eventyay-common/js/danger-zone-navigation.js' not in content
     assert 'Delete' in content
+    assert 'name="locale"' in content
+    assert 'class="language-form"' in content
 
 
 def test_native_unsaved_change_handlers_are_removed_from_shared_scripts():
@@ -125,13 +130,26 @@ def test_native_unsaved_change_handlers_are_removed_from_shared_scripts():
     assert not (STATIC_DIR / 'eventyay-common' / 'js' / 'danger-zone-navigation.js').exists()
 
 
+def test_admin_global_settings_excludes_test_email_form_from_unsaved_guard():
+    template = (APP_DIR / 'eventyay' / 'control' / 'templates' / 'pretixcontrol' / 'global_settings.html').read_text(
+        encoding='utf-8'
+    )
+    assert 'id="admin-test-email-form"' in template
+    assert 'data-unsaved-ignore' in template
+
+
 def test_unsaved_changes_guard_ignores_download_filter_and_locale_forms():
     form_tools = read_static('common', 'js', 'formTools.js')
     assert "form.hasAttribute('data-asynctask-download')" in form_tools
     assert "form.classList.contains('advanced-filter-post-form')" in form_tools
     assert "form.classList.contains('language-form')" in form_tools
     assert "form.classList.contains('submission-bulk-form')" in form_tools
-    assert "form.querySelector('[name=\"locale\"]')" in form_tools
+    assert "form.hasAttribute('data-unsaved-ignore')" in form_tools
+    assert "form.querySelector('[name=\"locale\"]')" not in form_tools
     assert 'batch-select-checkbox' in form_tools
     assert 'data-toggle' in form_tools
     assert 'tooltip' not in form_tools.split('UNSAVED_IGNORE_TOGGLES')[1].split(']')[0]
+    assert "scheme.startsWith('data:')" in form_tools
+    assert "scheme.startsWith('vbscript:')" in form_tools
+    assert 'event.stopPropagation()' in form_tools
+    assert "return `id:${form.id}`" in form_tools

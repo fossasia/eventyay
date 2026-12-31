@@ -147,9 +147,19 @@ function parseTeamPanel(html) {
     return template.content.querySelector('[data-team-panel-root]');
 }
 
+function syncUnsavedTeamForms(root, sectionSelector) {
+    const guard = window.eventyayUnsavedChanges;
+    if (!root || !guard || typeof guard.markClean !== 'function') {
+        return;
+    }
+    const forms = sectionSelector ? root.querySelectorAll(sectionSelector) : root.querySelectorAll('form');
+    forms.forEach((form) => guard.markClean(form));
+}
+
 function updateTeamPanel(root, html, sectionSelector, teamId) {
     if (applyTeamSectionUpdate(root, parseTeamPanel(html), sectionSelector)) {
         bindDynamicForms(root);
+        syncUnsavedTeamForms(root, sectionSelector);
         return root;
     }
     cleanupPanelObservers(root);
@@ -157,6 +167,7 @@ function updateTeamPanel(root, html, sectionSelector, teamId) {
     root.outerHTML = html;
     const refreshed = getTeamPanelRoot(teamId);
     reinitPanelWidgets(refreshed);
+    syncUnsavedTeamForms(refreshed);
     return refreshed;
 }
 

@@ -27,7 +27,7 @@
                 {% endblocktrans %}
             </p>
             <p>
-                <a href="{% url "cachedfile.download" id=file.pk %}" class="btn btn-primary btn-lg">
+                <a href="{% url "cachedfile.download" id=file.pk %}" class="btn btn-primary btn-lg" download>
                     {% trans "Download data" %}
                 </a>
             </p>

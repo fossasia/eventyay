@@ -758,7 +758,27 @@ let unsavedAllowNavigation = false
 
 const unsavedText = (english, translated) => (typeof translated === 'string' ? translated : english)
 
-const unsavedFormKey = (form) => form.id || `${form.getAttribute('action') || ''}::${form.getAttribute('method') || ''}`
+const unsavedFormKey = (form) => {
+    if (form.id) {
+        return `id:${form.id}`
+    }
+    const hiddenFields = Array.from(form.elements)
+        .filter((element) => (
+            element instanceof HTMLInputElement
+            && element.type === 'hidden'
+            && element.name
+            && element.name !== 'csrfmiddlewaretoken'
+        ))
+        .map((element) => `${element.name}=${element.value}`)
+        .join('&')
+    return [
+        form.getAttribute('action') || '',
+        (form.getAttribute('method') || '').toLowerCase(),
+        form.getAttribute('name') || '',
+        form.className || '',
+        hiddenFields,
+    ].join('::')
+}
 
 const isTrackableUnsavedForm = (form) => {
     if (!(form instanceof HTMLFormElement)) {
@@ -775,11 +795,11 @@ const isTrackableUnsavedForm = (form) => {
         form.classList.contains('advanced-filter-post-form') ||
         form.classList.contains('submission-bulk-form') ||
         form.classList.contains('feedback-bulk-form') ||
+        form.hasAttribute('data-unsaved-ignore') ||
         form.hasAttribute('data-asynctask-download') ||
         form.hasAttribute('data-asynctask-print') ||
         form.hasAttribute('data-import-task') ||
         form.hasAttribute('data-submission-bulk') ||
-        form.querySelector('[name="locale"]') ||
         form.querySelector('.batch-select-checkbox, .feedback-batch-select-checkbox, [data-bulk-select-all]')
     ) {
         return false
@@ -930,7 +950,13 @@ const shouldIgnoreUnsavedLink = (link) => {
         return true
     }
     const href = (link.getAttribute('href') || '').trim()
-    return href.startsWith('#') || href.toLowerCase().startsWith('javascript:')
+    const scheme = href.toLowerCase()
+    return (
+        href.startsWith('#')
+        || scheme.startsWith('javascript:')
+        || scheme.startsWith('data:')
+        || scheme.startsWith('vbscript:')
+    )
 }
 
 const onUnsavedFormEdit = (event) => {
@@ -973,6 +999,7 @@ const onUnsavedFormSubmit = (event) => {
         return
     }
     event.preventDefault()
+    event.stopPropagation()
     runUnsavedGuardedAction(() => {
         if (typeof form.requestSubmit === 'function') {
             form.requestSubmit(event.submitter || undefined)
