@@ -38,10 +38,10 @@
 							v-if="canConfigure",
 							:to="{ name: 'admin:rooms:item', params: { roomId: room.id } }"
 						) {{ $t('Configure') }}
-	p.action-error(v-if="actionError") {{ actionError }}
+	p.action-error(v-if="actionError || refreshFailed", role="status") {{ actionError || $t('Could not refresh interpretation rooms.') }}
 </template>
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useStore } from 'vuex'
 import api from 'lib/api'
 import { localize } from '../../i18n.js'
@@ -50,6 +50,7 @@ import { apiErrorDetail, interpretationAuthHeaders, interpretationApiUrl, interp
 const REQUEST_TIMEOUT_MS = 20000
 
 const props = defineProps({
+	active: { type: Boolean, default: true },
 	search: { type: String, default: '' },
 	statusFilter: { type: String, default: 'all' }
 })
@@ -58,9 +59,11 @@ const store = useStore()
 const rooms = ref([])
 const loading = ref(true)
 const error = ref('')
+const refreshFailed = ref(false)
 const actionError = ref('')
 const acting = ref(false)
 let stopConnectedWatch = null
+let latestLoad = 0
 
 const canConfigure = computed(() => Boolean(
 	store.getters.isAdminMode || store.getters.hasPermission?.('room:update')
@@ -232,24 +235,29 @@ function mergeRooms(listed, overlay, previous) {
 }
 
 async function loadRooms({ preserveOnFailure = false } = {}) {
+	const load = ++latestLoad
 	if (!preserveOnFailure) {
 		loading.value = true
 		error.value = ''
 	}
 	try {
 		const listed = await loadCoreRooms()
+		if (load !== latestLoad) return
 		const overlay = await loadOverlay()
+		if (load !== latestLoad) return
 		rooms.value = mergeRooms(listed, overlay, rooms.value)
+		refreshFailed.value = !overlay
 		error.value = ''
 	} catch (err) {
 		console.error('Failed to load interpretation rooms', err)
+		if (load !== latestLoad) return
 		if (preserveOnFailure && rooms.value.length) {
-			actionError.value = 'Could not refresh interpretation rooms.'
+			refreshFailed.value = true
 			return
 		}
 		error.value = 'Could not load interpretation rooms.'
 	} finally {
-		loading.value = false
+		if (load === latestLoad) loading.value = false
 	}
 }
 
@@ -283,7 +291,13 @@ onMounted(() => {
 	loadRooms()
 })
 
+watch(() => props.active, active => {
+	// A pending connection already loads the latest rooms once the socket is ready.
+	if (active && !stopConnectedWatch) loadRooms({ preserveOnFailure: true })
+})
+
 onBeforeUnmount(() => {
+	latestLoad++
 	if (stopConnectedWatch) stopConnectedWatch()
 })
 </script>

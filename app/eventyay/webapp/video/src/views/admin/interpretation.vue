@@ -25,8 +25,7 @@
 					@click="section = 'services'"
 				) {{ $t('Services') }}
 			.tab-panels
-				//- Reload rooms and statuses after a service connects, syncs or disconnects.
-				.tab-content.rooms-panel(v-if="section === 'rooms'", role="tabpanel")
+				.tab-content.rooms-panel(v-show="section === 'rooms'", role="tabpanel")
 					.rooms-toolbar
 						select.status-filter(v-model="statusFilter", :aria-label="$t('Filter by status')")
 							option(value="all") {{ $t('All status') }}
@@ -42,7 +41,7 @@
 								:aria-label="$t('Search rooms')",
 								v-model="search"
 							)
-					InterpretationRooms(:search="search", :status-filter="statusFilter")
+					InterpretationRooms(:active="section === 'rooms'", :search="search", :status-filter="statusFilter")
 				.tab-content.services-panel(v-show="section === 'services'", role="tabpanel")
 					.interpretation-frame-wrap
 						iframe(ref="iframe", :src="iframeUrl", class="interpretation-iframe", @load="onIframeLoad")
