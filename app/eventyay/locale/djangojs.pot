@@ -89,6 +89,10 @@ msgstr ""
 msgid "Loading…"
 msgstr ""
 
+#: eventyay/static/eventyay-common/js/ajax-filter.js:608
+msgid "Results updated."
+msgstr ""
+
 #: eventyay/static/eventyay-common/js/asynctask.js:105
 msgid "Task completed"
 msgstr ""
