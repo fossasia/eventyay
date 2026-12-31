@@ -369,11 +369,7 @@ class Order(LockModel, LoggedModel):
         )
         refund_sum = (
             OrderRefund.objects.filter(
-                state__in=(
-                    OrderRefund.REFUND_STATE_DONE,
-                    OrderRefund.REFUND_STATE_TRANSIT,
-                    OrderRefund.REFUND_STATE_CREATED,
-                ),
+                state__in=OrderRefund.BALANCE_STATES,
                 order=OuterRef('pk'),
             )
             .order_by()
@@ -406,6 +402,16 @@ class Order(LockModel, LoggedModel):
                 computed_payment_refund_sum=Coalesce(payment_sum_sq, Decimal('0.00'))
                 - Coalesce(refund_sum_sq, Decimal('0.00')),
             )
+
+            if refunds:
+                # External refunds reserve funds without changing the customer's outstanding balance.
+                external_sum = external_refund.order_by().values('order').annotate(s=Sum('amount')).values('s')
+                qs = qs.annotate(
+                    computed_available_refund_balance=Greatest(
+                        Decimal('0.00'),
+                        F('computed_payment_refund_sum') - Coalesce(Subquery(external_sum), Decimal('0.00')),
+                    ),
+                )
 
         qs = qs.annotate(
             pending_sum_t=F('total')

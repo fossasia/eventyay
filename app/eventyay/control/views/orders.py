@@ -286,6 +286,7 @@ class OrderList(OrderSearchMixin, EventPermissionRequiredMixin, PaginationMixin,
                 'has_pending_refund',
                 'has_cancellation_request',
                 'computed_payment_refund_sum',
+                'computed_available_refund_balance',
                 'icnt',
             )
         }
@@ -293,6 +294,7 @@ class OrderList(OrderSearchMixin, EventPermissionRequiredMixin, PaginationMixin,
         scs = get_all_sales_channels()
         for o in ctx['orders']:
             if o.pk not in annotated:
+                o.bulk_refund_eligible = False
                 continue
             data = annotated[o.pk]
             o.pcnt = data['pcnt']
@@ -303,14 +305,12 @@ class OrderList(OrderSearchMixin, EventPermissionRequiredMixin, PaginationMixin,
             o.has_pending_refund = data['has_pending_refund']
             o.has_cancellation_request = data['has_cancellation_request']
             o.computed_payment_refund_sum = data['computed_payment_refund_sum']
+            o.bulk_refund_eligible = data['computed_available_refund_balance'] > 0
             o.icnt = data['icnt']
             o.sales_channel_obj = scs[o.sales_channel]
 
         for o in ctx['orders']:
             o.bulk_approval_eligible = o.status == Order.STATUS_PENDING and o.require_approval
-            o.bulk_refund_eligible = (
-                getattr(o, 'computed_payment_refund_sum', Decimal('0.00')) or Decimal('0.00')
-            ) > Decimal('0.00')
 
         if ctx['page_obj'].paginator.count < 1000:
             # Performance safeguard: Only count positions if the data set is small
@@ -3534,7 +3534,7 @@ class OrderBulkRefundView(EventPermissionRequiredMixin, TemplateView):
                 else:
                     qs = (
                         Order.annotate_overpayments(event.orders, sums=True)
-                        .filter(computed_payment_refund_sum__gt=Decimal('0.00'))
+                        .filter(computed_available_refund_balance__gt=Decimal('0.00'))
                         .select_related('invoice_address')
                         .prefetch_related('payments', 'refunds')
                     )

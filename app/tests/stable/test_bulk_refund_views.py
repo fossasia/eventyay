@@ -87,6 +87,26 @@ def test_orders_list_offers_refund_only_for_refundable_orders(organizer_client, 
     assert bulk_url(event) not in response['Location']
 
 
+def test_bulk_preview_excludes_external_refunds(organizer_client, event):
+    enable_refund_methods(event, 'manual')
+    partial = create_paid_order(event, code='EXT001', amount='10.00')
+    full = create_paid_order(event, code='EXT002', amount='10.00')
+    with scope(event=event, organizer=event.organizer):
+        partial.payments.get().create_external_refund(amount=Decimal('4.00'))
+        full.payments.get().create_external_refund(amount=Decimal('10.00'))
+
+    page = preview(organizer_client, event, [partial.code, full.code])
+    assert page.context['total_estimated'] == Decimal('6.00')
+    assert rendered_order_codes(page.content.decode()) == [partial.code]
+    with patch.object(OrderBulkRefundView, 'max_filtered_orders', 1):
+        filtered = organizer_client.get(bulk_url(event))
+    assert not filtered.context['selection_truncated']
+    assert filtered.context['total_estimated'] == Decimal('6.00')
+    listing = organizer_client.get(f'/control/event/{event.organizer.slug}/{event.slug}/orders/').content.decode()
+    assert f'value="{full.code}" data-batch-refund-eligible="true"' not in listing
+    assert f'value="{partial.code}" data-batch-refund-eligible="true"' in listing
+
+
 def test_form_enforces_refund_settings_and_amount_validation(organizer_client, event):
     order = create_paid_order(event, code='SET001', amount='50.00')
     enable_refund_methods(event)
