@@ -204,11 +204,11 @@ def dashboard_scores(dashboard_event, user, team):
                 review.scores.set(scores)
                 review.save()
             expected[proposal.orga_urls.reviews] = [str(score.pk) for score in scores] or ['', '']
-    return track, required, expected
+    return track, category, required, expected
 
 
 def test_dashboard_keeps_scores_after_sorting(authenticated_client, dashboard_event, dashboard_scores):
-    track, required, expected = dashboard_scores
+    track, optional, required, expected = dashboard_scores
     for sort in ('-count', 'count'):
         response = authenticated_client.get(
             dashboard_url(dashboard_event), {'track': track.pk, 'review-count': '0,2', 'sort': sort}
@@ -223,14 +223,16 @@ def test_dashboard_keeps_scores_after_sorting(authenticated_client, dashboard_ev
             ]
             for row in table.select('tbody tr')
         } == expected
-        blank = table.select_one(f'select[data-category="{required.pk}"] option[value=""][selected]')
-        assert blank.has_attr('disabled')
+        optional_blank = table.select_one(f'select[data-category="{optional.pk}"] option[value=""][selected]')
+        required_blank = table.select_one(f'select[data-category="{required.pk}"] option[value=""][selected]')
+        assert not optional_blank.has_attr('disabled')
+        assert required_blank.has_attr('disabled')
 
 
 @pytest.mark.parametrize('change', ['edit', 'reorder'])
 def test_firefox_reload_shows_saved_scores(authenticated_client, dashboard_event, dashboard_scores, staff_user, change):
     playwright = pytest.importorskip('playwright.sync_api')
-    track, required, expected = dashboard_scores
+    track, category, required, expected = dashboard_scores
     url = f'{dashboard_url(dashboard_event)}?track={track.pk}&review-count=0%2C2&sort=-count'
 
     def results_form():
@@ -240,7 +242,6 @@ def test_firefox_reload_shows_saved_scores(authenticated_client, dashboard_event
 
     initial = results_form()
     with scope(event=dashboard_event):
-        category = dashboard_event.score_categories.first()
         if change == 'edit':
             # Save zeros on the proposal page while the dashboard is open in a separate tab.
             url_to_edit = dashboard_event.submissions.get(code='BBB').orga_urls.reviews
