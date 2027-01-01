@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('base', '0116_event_geo_zoom'),
+        ('base', '0117_membership_joined_by_force'),
     ]
 
     operations = [
