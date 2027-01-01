@@ -29,23 +29,24 @@ class IdempotencyMiddleware:
             return self.get_response(request)
 
         authorization = request.headers.get('Authorization', '')
-        auth_hash_parts = [authorization, request.COOKIES.get(settings.SESSION_COOKIE_NAME, '')]
-        scheme = authorization.split(None, 1)[0].lower() if authorization else ''
+        session_cookie = request.COOKIES.get(settings.SESSION_COOKIE_NAME, '')
+        auth_hash_parts = [authorization, session_cookie]
+        scheme_parts = authorization.split(None, 1)
+        scheme = scheme_parts[0].lower() if scheme_parts else ''
         # Device initialize authenticates from the body and ignores Authorization.
-        # Other calls without a recognized auth scheme are also bound to the body.
-        if request.path_info.rstrip('/').endswith('/device/initialize') or scheme not in (
-            'bearer',
-            'token',
-            'device',
+        # Session- or token-authenticated retries stay keyed by credential, not body.
+        if request.path_info.rstrip('/').endswith('/device/initialize') or (
+            scheme not in ('bearer', 'token', 'device') and not session_cookie
         ):
             try:
                 body = request.body or b''
             except RequestDataTooBig:
-                # Keep large keyed uploads working; skip replay rather than reject the body.
                 return self.get_response(request)
             auth_hash_parts.append(sha1(body).hexdigest())
         auth_hash = sha1(':'.join(auth_hash_parts).encode()).hexdigest()
         idempotency_key = request.headers.get('X-Idempotency-Key', '')
+        if len(idempotency_key) > 190 or len(request.path) > 255:
+            return self.get_response(request)
 
         with transaction.atomic():
             call, created = ApiCall.objects.select_for_update().get_or_create(

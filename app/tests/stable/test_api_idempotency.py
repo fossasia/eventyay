@@ -99,24 +99,72 @@ def test_device_initialize_replay_is_bound_when_authorization_header_is_present(
     assert json.loads(other.content) == {'api_token': 'device-b'}
 
 
-def test_large_keyed_upload_is_not_rejected_by_idempotency_body_digest(rf, settings):
+def test_large_keyed_upload_is_not_rejected_by_idempotency_body_digest(db, rf, settings):
     settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 16
     called = {'count': 0}
 
     def handler(request):
         called['count'] += 1
-        return JsonResponse({'ok': True}, status=201)
+        return JsonResponse({'ok': True, 'n': called['count']}, status=201)
 
     middleware = IdempotencyMiddleware(handler)
+    rf.cookies[settings.SESSION_COOKIE_NAME] = 'session-upload'
     request = rf.post(
         '/api/upload/',
         data=b'x' * 64,
         content_type='application/octet-stream',
         headers={'X-Idempotency-Key': 'upload'},
     )
-    response = middleware(request)
-    assert response.status_code == 201
+    first = middleware(request)
+    retry = middleware(
+        rf.post(
+            '/api/upload/',
+            data=b'y' * 64,
+            content_type='application/octet-stream',
+            headers={'X-Idempotency-Key': 'upload'},
+        )
+    )
+    assert first.status_code == 201
+    assert retry.status_code == 201
+    assert retry.content == first.content
     assert called['count'] == 1
+
+
+def test_whitespace_authorization_does_not_break_idempotency(db, rf):
+    headers = {'X-Idempotency-Key': 'device-init', 'Authorization': '   '}
+    first = IdempotencyMiddleware(lambda request: JsonResponse({'api_token': 'device-a'}, status=201))
+    second = IdempotencyMiddleware(lambda request: JsonResponse({'api_token': 'device-b'}, status=201))
+    first_response = first(rf.post('/api/v1/device/initialize', data={'token': 'token-a'}, headers=headers))
+    assert json.loads(first_response.content) == {'api_token': 'device-a'}
+    other = second(rf.post('/api/v1/device/initialize', data={'token': 'token-b'}, headers=headers))
+    assert json.loads(other.content) == {'api_token': 'device-b'}
+
+
+def test_session_retry_with_changed_body_replays_original_response(db, rf, settings):
+    rf.cookies[settings.SESSION_COOKIE_NAME] = 'session-retry'
+    headers = {'X-Idempotency-Key': 'session-booking'}
+    first = IdempotencyMiddleware(lambda request: JsonResponse({'id': 1}, status=201))
+    second = IdempotencyMiddleware(lambda request: JsonResponse({'id': 2}, status=201))
+    created = first(rf.post('/api/orders/', data={'item': 'a'}, headers=headers))
+    replay = second(rf.post('/api/orders/', data={'item': 'b'}, headers=headers))
+    assert json.loads(created.content) == {'id': 1}
+    assert json.loads(replay.content) == {'id': 1}
+
+
+def test_oversized_idempotency_key_skips_cache_instead_of_failing(db, rf):
+    calls = {'count': 0}
+
+    def handler(request):
+        calls['count'] += 1
+        return JsonResponse({'n': calls['count']}, status=201)
+
+    middleware = IdempotencyMiddleware(handler)
+    headers = {'X-Idempotency-Key': 'k' * 191, 'Authorization': 'Token test'}
+    first = middleware(rf.post('/api/orders/', headers=headers))
+    second = middleware(rf.post('/api/orders/', headers=headers))
+    assert first.status_code == 201
+    assert second.status_code == 201
+    assert calls['count'] == 2
 
 
 @pytest.mark.parametrize(('method', 'path'), [('get', '/api/orders/'), ('post', '/control/login')])
