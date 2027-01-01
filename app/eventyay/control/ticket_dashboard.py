@@ -381,8 +381,10 @@ def filter_statistics_range(request, context):
             positions = OrderPosition.objects.filter(order__event=event, order__datetime__date__range=(start, end))
             if context.get('subevent') is not None:
                 positions = positions.filter(subevent=context['subevent'])
+            # Read the names and counts from a single database snapshot.
+            # A concurrent product/order change must not leave a count without a name.
             counts = (
-                positions.values('product')
+                positions.values('product', 'product__name', 'product__internal_name')
                 .annotate(
                     ordered=Count('pk'),
                     paid=Count('pk', filter=Q(order__status=Order.STATUS_PAID)),
@@ -390,10 +392,10 @@ def filter_statistics_range(request, context):
                 )
                 .order_by()
             )
-            names = {product.pk: str(product) for product in event.products.all()}
             data = []
             for row in counts:
-                name = names[row['product']]
+                # Preserve Product.__str__: internal name first, otherwise localized name.
+                name = str(row['product__internal_name'] or row['product__name'])
                 short_name = name if len(name) < 15 else name[:15] + '…'
                 data.append(
                     {

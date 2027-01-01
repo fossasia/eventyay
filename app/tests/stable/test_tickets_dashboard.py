@@ -9,7 +9,7 @@ from django.db import connection
 from django.test import RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
-from django.utils import timezone
+from django.utils import timezone, translation
 from django.utils.timezone import now
 from django_scopes import scope
 
@@ -922,3 +922,41 @@ def test_hidden_quota_dependencies_do_not_scale_event_queries_on_selected_date(o
     dashboard_rows = response.context['ticket_dashboard']['sales_rows']
     assert len(dashboard_rows) == 1
     assert {item['name']: item['status'] for item in dashboard_rows[0]['products']} == statuses
+
+
+@pytest.mark.django_db
+def test_filtered_product_chart_reads_names_and_counts_from_same_snapshot(event):
+    placed = datetime.datetime(2026, 12, 10, 12, tzinfo=datetime.UTC)
+    with scope(organizer=event.organizer, event=event):
+        order = event.orders.create(status=Order.STATUS_PAID, datetime=placed, expires=now(), total=20)
+        first_product = event.products.create(name={'en': 'Admission', 'de': 'Eintritt'}, default_price=10)
+        OrderPosition.objects.create(order=order, product=first_product, price=10)
+        concurrent_inserted = False
+
+        def insert_before_count(execute, sql, params, many, context):
+            nonlocal concurrent_inserted
+            if not concurrent_inserted and 'COUNT(' in sql and 'GROUP BY' in sql and '"base_orderposition"' in sql:
+                # Simulate a product and its first position becoming visible
+                # just before the aggregate SQL statement takes its snapshot.
+                concurrent_inserted = True
+                product = event.products.create(
+                    name={'en': 'Admission', 'de': 'Eintritt'},
+                    internal_name='New internal name',
+                    default_price=10,
+                )
+                OrderPosition.objects.create(order=order, product=product, price=10)
+            return execute(sql, params, many, context)
+
+        request = RequestFactory().get(
+            '/', {'chart_range': 'custom', 'chart_from': '2026-12-10', 'chart_to': '2026-12-10'}
+        )
+        request.event = event
+        context = {'stats_obp_data': '[]', 'stats_obd_data': '[]', 'stats_rev_data': '[]'}
+        with translation.override('de'), timezone.override('UTC'), connection.execute_wrapper(insert_before_count):
+            filter_statistics_range(request, context)
+
+        assert concurrent_inserted
+        rows = {
+            row['item']: (row['ordered'], row['paid'], row['pending']) for row in json.loads(context['stats_obp_data'])
+        }
+        assert rows == {'Eintritt': (1, 1, 0), 'New internal name': (1, 1, 0)}
