@@ -7,13 +7,15 @@ import pytest
 from django.utils.timezone import now
 from django_scopes import scope
 
-from eventyay.base.models import Order, OrderPayment, OrderPosition, Product, Quota, Voucher
+from eventyay.base.models import Order, OrderPayment, OrderPosition, OrderRefund, Product, Quota, Voucher
+from eventyay.base.payment import ManualPayment
 from eventyay.plugins.resale.forms import ResaleSellForm
 from eventyay.plugins.resale.models import ResaleListing
 from eventyay.plugins.resale.services import (
     RESALE_ROLE_BUYER,
     RESALE_ROLE_SELLER,
     ResaleError,
+    available_listings_qs,
     calculate_fee,
     calculate_seller_payout,
     complete_resale,
@@ -21,9 +23,21 @@ from eventyay.plugins.resale.services import (
     is_position_eligible,
     marketplace_is_open,
     release_expired_reservations,
+    release_reservation,
+    reservation_tag,
     reserve_listing,
+    tag_order_resale,
     withdraw_listing,
 )
+
+
+@pytest.fixture(autouse=True)
+def mocked_payment_provider(monkeypatch):
+    def execute_refund(_self, refund):
+        refund.state = OrderRefund.REFUND_STATE_DONE
+        refund.save(update_fields=['state'])
+
+    monkeypatch.setattr(ManualPayment, 'execute_refund', execute_refund)
 
 
 @pytest.fixture
@@ -317,7 +331,7 @@ def test_complete_resale_tags_seller_and_buyer_orders(resale_event, paid_positio
             product=ticket_product,
             price_mode='set',
             value=Decimal('200.00'),
-            tag=f'resale:{listing.pk}',
+            tag=reservation_tag(listing),
         )
         buyer_order = Order.objects.create(
             event=resale_event,
@@ -382,7 +396,7 @@ def test_complete_resale_discounted_retains_paid_minus_payout(resale_event, paid
             product=ticket_product,
             price_mode='set',
             value=Decimal('150.00'),
-            tag=f'resale:{listing.pk}',
+            tag=reservation_tag(listing),
         )
         buyer_order = Order.objects.create(
             event=resale_event,
@@ -411,3 +425,213 @@ def test_complete_resale_discounted_retains_paid_minus_payout(resale_event, paid
         # paid 200 - payout 145 = retain 55 (discount 50 + fee 5)
         assert seller_order.total == Decimal('55.00')
         assert seller_order.status == Order.STATUS_PAID
+
+
+def _buyer_for_reservation(event, product, listing, code='LATEBUYER'):
+    voucher = Voucher.objects.create(
+        event=event,
+        code=code + 'V',
+        max_usages=1,
+        redeemed=1,
+        valid_until=now() + timedelta(hours=1),
+        product=product,
+        price_mode='set',
+        value=listing.price,
+        tag=reservation_tag(listing),
+        allow_ignore_quota=True,
+    )
+    order = Order.objects.create(
+        event=event,
+        status=Order.STATUS_PAID,
+        expires=now() + timedelta(days=1),
+        total=listing.price,
+        code=code,
+        email='buyer@example.invalid',
+        datetime=now(),
+        locale='en',
+    )
+    return order, OrderPosition.objects.create(order=order, product=product, price=listing.price, voucher=voucher)
+
+
+@pytest.mark.django_db
+def test_old_reservation_cannot_clear_or_complete_new_same_session_hold(resale_event, paid_position, ticket_product):
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        listing = create_listing(event=resale_event, position=paid_position, price=Decimal('200'))
+        previous = reserve_listing(listing=listing, session_key='buyer-a')
+        old_order, old_position = _buyer_for_reservation(resale_event, ticket_product, previous)
+        ResaleListing.objects.filter(pk=previous.pk).update(reserved_until=now() - timedelta(seconds=1))
+        current = reserve_listing(listing=listing, session_key='buyer-a')
+        assert previous.reservation_token != current.reservation_token
+        release_reservation(listing=previous, session_key='buyer-a')
+        current.refresh_from_db()
+        assert current.status == ResaleListing.STATUS_RESERVED
+        assert current.reservation_token
+        with pytest.raises(ResaleError, match='does not hold'):
+            complete_resale(listing=current, buyer_order=old_order, buyer_position=old_position)
+        paid_position.refresh_from_db()
+        assert not paid_position.canceled
+
+
+@pytest.mark.django_db
+def test_expiry_rejected_without_waiting_for_cleanup(resale_event, paid_position, ticket_product):
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        listing = create_listing(event=resale_event, position=paid_position, price=Decimal('200'))
+        listing = reserve_listing(listing=listing, session_key='buyer-a')
+        order, position = _buyer_for_reservation(resale_event, ticket_product, listing)
+        ResaleListing.objects.filter(pk=listing.pk).update(reserved_until=now() - timedelta(seconds=1))
+        with pytest.raises(ResaleError, match='reservation is no longer valid'):
+            complete_resale(listing=listing, buyer_order=order, buyer_position=position)
+
+
+@pytest.mark.django_db
+def test_seller_metadata_is_not_buyer_payment_metadata(resale_event, paid_position):
+    from eventyay.plugins.resale.signals import _listing_ids_from_order
+
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        listing = create_listing(event=resale_event, position=paid_position, price=Decimal('200'))
+        tag_order_resale(paid_position.order, role=RESALE_ROLE_SELLER, listing=listing)
+        assert _listing_ids_from_order(paid_position.order) == []
+
+
+@pytest.mark.django_db
+def test_canceled_seller_position_hidden_and_cannot_be_reserved(resale_event, paid_position):
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        listing = create_listing(event=resale_event, position=paid_position, price=Decimal('200'))
+        paid_position.canceled = True
+        paid_position.save(update_fields=['canceled'])
+        assert not available_listings_qs(resale_event).filter(pk=listing.pk).exists()
+        with pytest.raises(ResaleError, match='cancelled'):
+            reserve_listing(listing=listing, session_key='buyer')
+
+
+@pytest.mark.django_db
+def test_online_checkin_rejects_active_listing_even_if_forced(resale_event, paid_position):
+    from eventyay.base.models import CheckinList
+    from eventyay.base.services.checkin import CheckInError, perform_checkin
+
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        listing = create_listing(event=resale_event, position=paid_position, price=Decimal('200'))
+        gate = CheckinList.objects.create(event=resale_event, name='Gate', all_products=True)
+        with pytest.raises(CheckInError, match='currently listed'):
+            perform_checkin(paid_position, gate, {}, force=True)
+        withdraw_listing(listing=listing)
+        perform_checkin(paid_position, gate, {}, force=True)
+        assert paid_position.checkins.exists()
+
+
+def test_currency_validator_not_shared_across_form_instances():
+    usd = ResaleSellForm(data={'price': '1.25', 'confirm': 'on'}, currency='USD')
+    jpy = ResaleSellForm(data={'price': '1.25', 'confirm': 'on'}, currency='JPY')
+    assert usd.is_valid(), usd.errors
+    assert not jpy.is_valid()
+    jpy = ResaleSellForm(data={'price': '1.25', 'confirm': 'on'}, currency='JPY')
+    usd = ResaleSellForm(data={'price': '1.25', 'confirm': 'on'}, currency='USD')
+    assert usd.is_valid(), usd.errors
+    assert not jpy.is_valid()
+
+
+@pytest.mark.django_db
+def test_refund_transit_and_later_state_follow_linked_refund(resale_event, paid_position, monkeypatch):
+    from eventyay.plugins.resale.services import _refund_seller
+
+    def transit(_self, refund):
+        refund.state = OrderRefund.REFUND_STATE_TRANSIT
+        refund.save(update_fields=['state'])
+
+    monkeypatch.setattr(ManualPayment, 'execute_refund', transit)
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        OrderPayment.objects.create(
+            order=paid_position.order,
+            state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+            amount=Decimal('200'),
+            provider='manual',
+            payment_date=now(),
+        )
+        listing = create_listing(event=resale_event, position=paid_position, price=Decimal('200'))
+        _refund_seller(listing)
+        listing.refresh_from_db()
+        assert listing.refund_status == ResaleListing.REFUND_PENDING
+        assert listing.effective_refund_status == ResaleListing.REFUND_PENDING
+        listing.refund.state = OrderRefund.REFUND_STATE_DONE
+        listing.refund.save(update_fields=['state'])
+        assert listing.effective_refund_status == ResaleListing.REFUND_DONE
+
+
+@pytest.mark.django_db
+def test_refund_exceeding_single_payment_uses_manual_intent(resale_event, paid_position, monkeypatch):
+    from eventyay.plugins.resale.services import _refund_seller
+
+    def must_not_call(_self, refund):
+        pytest.fail('A provider must not receive a refund above its available payment balance')
+
+    monkeypatch.setattr(ManualPayment, 'execute_refund', must_not_call)
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        OrderPayment.objects.create(
+            order=paid_position.order,
+            state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+            amount=Decimal('100'),
+            provider='manual',
+            payment_date=now(),
+        )
+        listing = create_listing(event=resale_event, position=paid_position, price=Decimal('200'))
+        _refund_seller(listing)
+        listing.refresh_from_db()
+        assert listing.refund.payment_id is None
+        assert listing.refund_status == ResaleListing.REFUND_PENDING
+
+
+@pytest.mark.django_db
+def test_repeated_cart_add_reuses_one_voucher_and_position(resale_event, paid_position):
+    from types import SimpleNamespace
+
+    from eventyay.base.models import CartPosition
+    from eventyay.plugins.resale.views import MarketplaceBuyView
+
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        listing = create_listing(event=resale_event, position=paid_position, price=Decimal('200'))
+        listing = reserve_listing(listing=listing, session_key='buyer')
+        request = SimpleNamespace(event=resale_event, sales_channel=None)
+        view = MarketplaceBuyView()
+        view._add_listing_to_cart(request, listing, 'same-cart')
+        view._add_listing_to_cart(request, listing, 'same-cart')
+        assert Voucher.objects.filter(event=resale_event, tag=reservation_tag(listing)).count() == 1
+        assert CartPosition.objects.filter(event=resale_event, cart_id='same-cart').count() == 1
+        with pytest.raises(ResaleError, match='already has a checkout'):
+            view._add_listing_to_cart(request, listing, 'other-cart')
+
+
+@pytest.mark.django_db
+def test_active_listing_blocks_ticket_price_change(resale_event, paid_position):
+    from eventyay.base.services.orders import OrderChangeManager, OrderError
+
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        create_listing(event=resale_event, position=paid_position, price=Decimal('200'))
+        manager = OrderChangeManager(paid_position.order, notify=False)
+        manager.change_price(paid_position, Decimal('180'))
+        with pytest.raises(OrderError, match='Withdraw the active resale listing'):
+            manager.commit(check_quotas=False)
+        paid_position.refresh_from_db()
+        assert paid_position.price == Decimal('200')
+
+
+@pytest.mark.django_db
+def test_order_expiry_releases_only_current_reservation(resale_event, paid_position, ticket_product):
+    from eventyay.plugins.resale.signals import release_terminated_order_reservations
+
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        listing = create_listing(event=resale_event, position=paid_position, price=Decimal('200'))
+        old = reserve_listing(listing=listing, session_key='a')
+        old_order, _ = _buyer_for_reservation(resale_event, ticket_product, old, code='OLDORDER')
+        ResaleListing.objects.filter(pk=old.pk).update(reserved_until=now() - timedelta(seconds=1))
+        current = reserve_listing(listing=listing, session_key='b')
+        current_order, _ = _buyer_for_reservation(resale_event, ticket_product, current, code='NEWORDER')
+        old_order.status = Order.STATUS_EXPIRED
+        old_order.save(update_fields=['status'])
+        release_terminated_order_reservations(resale_event, order=old_order)
+        current.refresh_from_db()
+        assert current.status == ResaleListing.STATUS_RESERVED
+        current_order.status = Order.STATUS_CANCELED
+        current_order.save(update_fields=['status'])
+        release_terminated_order_reservations(resale_event, order=current_order)
+        current.refresh_from_db()
+        assert current.status == ResaleListing.STATUS_AVAILABLE

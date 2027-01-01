@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 
+from django.db import transaction
 from django.db.models import Q
 from django.dispatch import receiver
 from django.template.loader import get_template
@@ -9,9 +10,11 @@ from django.urls import resolve, reverse
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
 
-from eventyay.base.signals import order_paid
+from eventyay.base.models import Order
 from eventyay.base.services.orders import OrderChangeManager, OrderError, _cancel_order
-from eventyay.control.signals import nav_event, order_info as control_order_info
+from eventyay.base.signals import order_canceled, order_expired, order_paid
+from eventyay.control.signals import nav_event
+from eventyay.control.signals import order_info as control_order_info
 from eventyay.multidomain.urlreverse import eventreverse
 from eventyay.presale.signals import front_page_after_content, order_info
 
@@ -24,10 +27,13 @@ from .services import (
     is_position_eligible,
     order_resale_meta,
     release_expired_reservations,
+    release_reservation,
+    reservation_tag,
     seller_listings_for_order,
     tag_order_resale,
 )
 from .settings import marketplace_is_open
+
 
 logger = logging.getLogger(__name__)
 
@@ -40,9 +46,7 @@ def control_nav_resale(sender, request=None, **kwargs):
     can_settings = request.user.has_event_permission(
         request.organizer, request.event, 'can_change_event_settings', request
     )
-    can_orders = request.user.has_event_permission(
-        request.organizer, request.event, 'can_view_orders', request
-    )
+    can_orders = request.user.has_event_permission(request.organizer, request.event, 'can_view_orders', request)
     if not (can_settings or can_orders):
         return []
     return [
@@ -224,25 +228,31 @@ def marketplace_link(sender, request=None, **kwargs):
 def _listing_ids_from_order(order) -> list[tuple[int, object]]:
     """Return [(listing_id, buyer_position), ...] for all resale vouchers on the order."""
     found = []
-    seen = set()
-    meta = order.meta_info_data or {}
-    meta_id = meta.get('resale_listing_id')
+    meta = order_resale_meta(order)
     for position in order.positions.filter(canceled=False).select_related('voucher').order_by('positionid'):
-        listing_id = None
         if position.voucher and (position.voucher.tag or '').startswith('resale:'):
             try:
-                listing_id = int(position.voucher.tag.split(':', 1)[1])
+                listing_id = int(position.voucher.tag.split(':')[1])
             except (TypeError, ValueError, IndexError):
-                listing_id = None
-        if listing_id is None and meta_id and not seen:
-            try:
-                listing_id = int(meta_id)
-            except (TypeError, ValueError):
-                listing_id = None
-        if listing_id is None or listing_id in seen:
-            continue
-        seen.add(listing_id)
-        found.append((listing_id, position))
+                continue
+            found.append((listing_id, position))
+    # Metadata is only a fallback for an already linked buyer position, never
+    # for a seller order or an arbitrary untagged position on a mixed order.
+    if not found and meta.get('resale_role') == RESALE_ROLE_BUYER:
+        try:
+            listing_id = int(meta.get('resale_listing_id'))
+        except (TypeError, ValueError):
+            return found
+        listing = ResaleListing.objects.filter(
+            pk=listing_id,
+            event=order.event,
+            status=ResaleListing.STATUS_SOLD,
+            buyer_order=order,
+        ).first()
+        if listing and listing.buyer_position_id:
+            position = order.positions.filter(pk=listing.buyer_position_id, canceled=False).first()
+            if position:
+                found.append((listing_id, position))
     return found
 
 
@@ -266,6 +276,37 @@ def _invalidate_rejected_buyer_position(order, buyer_position, listing_id: int) 
             order.code,
             listing_id,
         )
+
+
+@receiver(order_canceled, dispatch_uid='resale_cancelled_order')
+@receiver(order_expired, dispatch_uid='resale_expired_order')
+def release_terminated_order_reservations(sender, order=None, **kwargs):
+    """Release only this canceled/expired buyer's still-current reservation."""
+    if not order or order.status not in (Order.STATUS_CANCELED, Order.STATUS_EXPIRED):
+        return
+    with transaction.atomic(), scope(organizer=sender.organizer, event=sender):
+        tags = order.all_positions.filter(voucher__tag__startswith='resale:').values_list('voucher__tag', flat=True)
+        for tag in tags:
+            try:
+                listing_id = int(tag.split(':')[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            listing = (
+                ResaleListing.objects.select_for_update()
+                .filter(
+                    event=sender,
+                    pk=listing_id,
+                    status=ResaleListing.STATUS_RESERVED,
+                )
+                .first()
+            )
+            if (
+                listing is not None
+                and listing.reservation_token
+                and tag == reservation_tag(listing)
+                and listing.buyer_order_id in (None, order.pk)
+            ):
+                release_reservation(listing=listing, session_key=listing.reserved_session)
 
 
 @receiver(order_paid, dispatch_uid='resale_order_paid')
@@ -294,14 +335,14 @@ def complete_resale_on_payment(sender, order=None, **kwargs):
             # Any rejection (sold to someone else, expired reservation, lost hold) must
             # not leave this buyer with a paid ticket for a listing they do not own.
             owns_sale = (
-                listing.status == ResaleListing.STATUS_SOLD and listing.buyer_order_id == order.pk
+                listing.status == ResaleListing.STATUS_SOLD
+                and listing.buyer_order_id == order.pk
+                and listing.buyer_position_id == buyer_position.pk
             )
             if not owns_sale:
                 _invalidate_rejected_buyer_position(order, buyer_position, listing_id)
         except OrderError:
-            logger.exception(
-                'Failed to complete resale for listing %s on order %s', listing_id, order.code
-            )
+            logger.exception('Failed to complete resale for listing %s on order %s', listing_id, order.code)
         except Exception:
             logger.exception(
                 'Unexpected error completing resale for listing %s on order %s',

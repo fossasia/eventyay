@@ -2632,6 +2632,24 @@ class OrderChangeManager:
             self.order.__dict__.pop('meta_info_data', None)
             self._payment_fee_diff()
             with self.order.event.lock():
+                # A marketplace listing snapshots the product, date, price and
+                # owning order. Do not mutate these while a buyer can claim it.
+                resale_edit_types = (
+                    self.ProductOperation, self.SubeventOperation, self.SeatOperation,
+                    self.PriceOperation, self.SplitOperation, self.TaxRuleOperation,
+                )
+                edited_ids = {
+                    op.position.pk for op in self._operations
+                    if isinstance(op, resale_edit_types) and isinstance(op.position, OrderPosition)
+                }
+                if edited_ids:
+                    locked_positions = OrderPosition.all.select_for_update().filter(
+                        pk__in=edited_ids, order=self.order,
+                    ).order_by('pk')
+                    for position in locked_positions:
+                        listing = getattr(position, 'resale_listing', None)
+                        if listing is not None and listing.is_active:
+                            raise OrderError(_('Withdraw the active resale listing before changing the ticket.'))
                 if self.order.status not in (Order.STATUS_PENDING, Order.STATUS_PAID):
                     raise OrderError(self.error_messages['not_pending_or_paid'])
                 if check_quotas:

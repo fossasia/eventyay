@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import logging
 from decimal import Decimal
+from uuid import uuid4
 
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import F, Sum
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
@@ -167,15 +168,14 @@ def create_listing(*, event, position: OrderPosition, price: Decimal) -> ResaleL
             raise ResaleError(_('The resale price must be greater than zero.'))
         if price > max_price:
             raise ResaleError(
-                _('The resale price cannot exceed the original purchase price of {price}.').format(
-                    price=max_price
-                )
+                _('The resale price cannot exceed the original purchase price of {price}.').format(price=max_price)
             )
 
         fee, payout = calculate_seller_payout(event, price)
         existing = getattr(position, 'resale_listing', None)
         if existing is not None and existing.status == ResaleListing.STATUS_WITHDRAWN:
             listing = ResaleListing.objects.select_for_update().get(pk=existing.pk)
+            listing.seller_order = position.order
             listing.price = price
             listing.original_price = max_price
             listing.fee_amount = fee
@@ -184,6 +184,7 @@ def create_listing(*, event, position: OrderPosition, price: Decimal) -> ResaleL
             listing.withdrawn_at = None
             listing.reserved_until = None
             listing.reserved_session = ''
+            listing.reservation_token = ''
             listing.buyer_order = None
             listing.buyer_position = None
             listing.refund = None
@@ -227,7 +228,10 @@ def withdraw_listing(*, listing: ResaleListing) -> ResaleListing:
     listing.withdrawn_at = now()
     listing.reserved_until = None
     listing.reserved_session = ''
-    listing.save(update_fields=['status', 'withdrawn_at', 'reserved_until', 'reserved_session', 'updated'])
+    listing.reservation_token = ''
+    listing.save(
+        update_fields=['status', 'withdrawn_at', 'reserved_until', 'reserved_session', 'reservation_token', 'updated']
+    )
     listing.seller_order.log_action(
         'eventyay.plugins.resale.listing.withdrawn',
         data={'listing': listing.pk, 'position': listing.position_id},
@@ -239,20 +243,24 @@ def withdraw_listing(*, listing: ResaleListing) -> ResaleListing:
 def release_reservation(*, listing: ResaleListing, session_key: str | None = None) -> ResaleListing:
     """Return a reserved listing to the available pool (e.g. after a failed cart add).
 
-    When ``session_key`` is provided, clear the reservation only if this session still
-    owns it — never wipe another buyer's active hold.
+    When ``session_key`` is provided, clear only the exact reservation generation
+    represented by the supplied listing snapshot.
     """
+    expected_token = listing.reservation_token
     listing = ResaleListing.objects.select_for_update().get(pk=listing.pk)
     if listing.status != ResaleListing.STATUS_RESERVED:
         return listing
-    if session_key is not None and listing.reserved_session != session_key:
+    if session_key is not None and (
+        listing.reserved_session != session_key or listing.reservation_token != expected_token
+    ):
         return listing
     listing.status = ResaleListing.STATUS_AVAILABLE
     listing.reserved_until = None
     listing.reserved_session = ''
+    listing.reservation_token = ''
     listing.buyer_order = None
     listing.save(
-        update_fields=['status', 'reserved_until', 'reserved_session', 'buyer_order', 'updated']
+        update_fields=['status', 'reserved_until', 'reserved_session', 'reservation_token', 'buyer_order', 'updated']
     )
     return listing
 
@@ -261,18 +269,30 @@ def release_reservation(*, listing: ResaleListing, session_key: str | None = Non
 def release_expired_reservations(event=None) -> int:
     qs = ResaleListing.objects.select_for_update().filter(
         status=ResaleListing.STATUS_RESERVED,
-        reserved_until__lt=now(),
+        reserved_until__lte=now(),
     )
     if event is not None:
         qs = qs.filter(event=event)
     released = 0
     for listing in qs:
+        listing.seller_order.log_action(
+            'eventyay.plugins.resale.reservation.expired',
+            data={'listing': listing.pk, 'expired_at': listing.reserved_until.isoformat()},
+        )
         listing.status = ResaleListing.STATUS_AVAILABLE
         listing.reserved_until = None
         listing.reserved_session = ''
+        listing.reservation_token = ''
         listing.buyer_order = None
         listing.save(
-            update_fields=['status', 'reserved_until', 'reserved_session', 'buyer_order', 'updated']
+            update_fields=[
+                'status',
+                'reserved_until',
+                'reserved_session',
+                'reservation_token',
+                'buyer_order',
+                'updated',
+            ]
         )
         released += 1
     return released
@@ -288,12 +308,18 @@ def reserve_listing(*, listing: ResaleListing, session_key: str) -> ResaleListin
     )
     if not marketplace_is_open(listing.event):
         raise ResaleError(_('The ticket marketplace is not open.'))
+    if not session_key:
+        raise ResaleError(_('A valid buyer session is required.'))
+    if listing.position.order_id != listing.seller_order_id:
+        raise ResaleError(_('This ticket no longer belongs to the original seller order.'))
     if listing.status == ResaleListing.STATUS_RESERVED and listing.reserved_session == session_key:
         ok, reason = is_position_eligible(listing.event, listing.position, ignore_listing=listing)
         if not ok:
             raise ResaleError(reason)
         listing.reserved_until = now() + reservation_ttl(listing.event)
-        listing.save(update_fields=['reserved_until', 'updated'])
+        if not listing.reservation_token:
+            listing.reservation_token = uuid4().hex
+        listing.save(update_fields=['reserved_until', 'reservation_token', 'updated'])
         return listing
     if listing.status != ResaleListing.STATUS_AVAILABLE:
         raise ResaleError(_('This ticket is no longer available.'))
@@ -301,9 +327,10 @@ def reserve_listing(*, listing: ResaleListing, session_key: str) -> ResaleListin
     if not ok:
         raise ResaleError(reason)
     listing.status = ResaleListing.STATUS_RESERVED
-    listing.reserved_session = session_key or ''
+    listing.reserved_session = session_key
+    listing.reservation_token = uuid4().hex
     listing.reserved_until = now() + reservation_ttl(listing.event)
-    listing.save(update_fields=['status', 'reserved_session', 'reserved_until', 'updated'])
+    listing.save(update_fields=['status', 'reserved_session', 'reservation_token', 'reserved_until', 'updated'])
     listing.seller_order.log_action(
         'eventyay.plugins.resale.listing.reserved',
         data={'listing': listing.pk, 'until': listing.reserved_until.isoformat()},
@@ -311,11 +338,19 @@ def reserve_listing(*, listing: ResaleListing, session_key: str) -> ResaleListin
     return listing
 
 
+def reservation_tag(listing: ResaleListing) -> str:
+    return f'resale:{listing.pk}:{listing.reservation_token}'
+
+
 def _buyer_owns_listing(listing: ResaleListing, buyer_order: Order, buyer_position: OrderPosition) -> bool:
-    expected = f'resale:{listing.pk}'
-    if buyer_position.voucher and (buyer_position.voucher.tag or '') == expected:
-        return True
-    return buyer_order.positions.filter(canceled=False, voucher__tag=expected).exists()
+    # A previous reservation's voucher must never authorize the current hold.
+    return (
+        bool(listing.reservation_token)
+        and buyer_position.order_id == buyer_order.pk
+        and not buyer_position.canceled
+        and buyer_position.voucher_id is not None
+        and buyer_position.voucher.tag == reservation_tag(listing)
+    )
 
 
 @transaction.atomic
@@ -327,7 +362,7 @@ def complete_resale(*, listing: ResaleListing, buyer_order: Order, buyer_positio
         .get(pk=listing.pk)
     )
     if listing.status == ResaleListing.STATUS_SOLD:
-        if listing.buyer_order_id == buyer_order.pk:
+        if listing.buyer_order_id == buyer_order.pk and listing.buyer_position_id == buyer_position.pk:
             # Idempotent retry: ensure both orders still carry the resale tag.
             tag_order_resale(
                 listing.seller_order,
@@ -346,12 +381,35 @@ def complete_resale(*, listing: ResaleListing, buyer_order: Order, buyer_positio
 
     # Only the order that holds the active reservation may complete the sale.
     # Available/expired listings must not be claimed by a late payment.
-    if listing.status != ResaleListing.STATUS_RESERVED:
+    buyer_position = (
+        OrderPosition.all.select_for_update(of=('self',))
+        .select_related('voucher')
+        .filter(pk=buyer_position.pk, order=buyer_order)
+        .first()
+    )
+    if buyer_position is None:
+        raise ResaleError(_('This purchase has no matching ticket.'))
+    if listing.status != ResaleListing.STATUS_RESERVED or not listing.reserved_until or listing.reserved_until <= now():
         raise ResaleError(_('This reservation is no longer valid for this purchase.'))
+    if (
+        buyer_order.event_id != listing.event_id
+        or buyer_order.status != Order.STATUS_PAID
+        or buyer_order.pk == listing.seller_order_id
+    ):
+        raise ResaleError(_('This purchase is not eligible to complete the resale.'))
     if not _buyer_owns_listing(listing, buyer_order, buyer_position):
         raise ResaleError(_('This order does not hold the reservation for this listing.'))
 
     seller_position = listing.position
+    if (
+        seller_position.order_id != listing.seller_order_id
+        or seller_position.product_id != buyer_position.product_id
+        or seller_position.variation_id != buyer_position.variation_id
+        or seller_position.subevent_id != buyer_position.subevent_id
+        or listing.price != buyer_position.price
+        or seller_position.price != listing.original_price
+    ):
+        raise ResaleError(_('The original or replacement ticket no longer matches this listing.'))
     ok, reason = is_position_eligible(
         listing.event,
         seller_position,
@@ -363,16 +421,15 @@ def complete_resale(*, listing: ResaleListing, buyer_order: Order, buyer_positio
     if seller_position.canceled:
         raise ResaleError(_('The original ticket is already cancelled.'))
 
-    fee, payout = calculate_seller_payout(listing.event, listing.price)
+    # The seller agreed to the fee and payout saved at listing creation.
+    fee, payout = listing.fee_amount, listing.seller_payout
 
     # Invalidate the seller ticket. OrderChangeManager refuses to empty an order,
     # so single-ticket seller orders are cancelled wholesale. Retain
     # payment_credit - payout on the order (processing fee + any discount vs
     # original paid amount) so a later payout refund does not leave an unexplained
     # overpayment. listing.fee_amount stays the marketplace processing fee only.
-    remaining = (
-        listing.seller_order.positions.filter(canceled=False).exclude(pk=seller_position.pk).count()
-    )
+    remaining = listing.seller_order.positions.filter(canceled=False).exclude(pk=seller_position.pk).count()
     try:
         if remaining == 0:
             paid_credit = listing.seller_order.payment_refund_sum
@@ -397,6 +454,7 @@ def complete_resale(*, listing: ResaleListing, buyer_order: Order, buyer_positio
     listing.buyer_position = buyer_position
     listing.reserved_until = None
     listing.reserved_session = ''
+    listing.reservation_token = ''
     listing.refund_status = ResaleListing.REFUND_PENDING
     listing.save()
 
@@ -450,17 +508,21 @@ def _refund_seller(listing: ResaleListing) -> None:
 
     # Prefer a confirmed payment that still has enough refundable balance.
     payment = None
-    for candidate in order.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED).order_by(
-        '-payment_date', '-pk'
-    ):
-        available = candidate.amount - candidate.refunded_amount
+    for candidate in order.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED).order_by('-payment_date', '-pk'):
+        existing_refunds = candidate.refunds.filter(
+            state__in=(
+                OrderRefund.REFUND_STATE_EXTERNAL,
+                OrderRefund.REFUND_STATE_DONE,
+                OrderRefund.REFUND_STATE_TRANSIT,
+                OrderRefund.REFUND_STATE_CREATED,
+            )
+        ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
+        available = candidate.amount - existing_refunds
         if available >= amount:
             payment = candidate
             break
-    if payment is None:
-        payment = order.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED).order_by(
-            '-payment_date', '-pk'
-        ).first()
+    # Never submit a provider refund above its refundable payment balance.
+    # If several payments would be needed, leave one manual refund intent for review.
 
     refund = order.refunds.create(
         payment=payment,
@@ -481,9 +543,9 @@ def _refund_seller(listing: ResaleListing) -> None:
             refund.save(update_fields=['state'])
             raise
         refund.refresh_from_db()
-        if refund.state in (OrderRefund.REFUND_STATE_DONE, OrderRefund.REFUND_STATE_TRANSIT):
+        if refund.state == OrderRefund.REFUND_STATE_DONE:
             listing.refund_status = ResaleListing.REFUND_DONE
-        elif refund.state == OrderRefund.REFUND_STATE_FAILED:
+        elif refund.state in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED):
             listing.refund_status = ResaleListing.REFUND_FAILED
         else:
             listing.refund_status = ResaleListing.REFUND_PENDING
@@ -502,7 +564,14 @@ def _refund_seller(listing: ResaleListing) -> None:
 def available_listings_qs(event):
     release_expired_reservations(event)
     return (
-        ResaleListing.objects.filter(event=event, status=ResaleListing.STATUS_AVAILABLE)
+        ResaleListing.objects.filter(
+            event=event,
+            status=ResaleListing.STATUS_AVAILABLE,
+            position__canceled=False,
+            seller_order__status=Order.STATUS_PAID,
+            seller_order_id=F('position__order_id'),
+        )
+        .exclude(position__checkins__isnull=False)
         .select_related('position', 'position__product', 'position__variation')
         .order_by('price', 'created')
     )

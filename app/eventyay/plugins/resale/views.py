@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.db import transaction
+from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -14,7 +15,7 @@ from django.utils.translation import gettext_lazy as _
 from django.views.generic import FormView, ListView, TemplateView, View
 from django_scopes import scope
 
-from eventyay.base.models import CartPosition, OrderPosition, Voucher
+from eventyay.base.models import CartPosition, OrderPosition, OrderRefund, Voucher
 from eventyay.base.services.cart import CartError, CartManager
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.event import EventSettingsFormView, EventSettingsViewMixin
@@ -34,7 +35,7 @@ from .services import (
     marketplace_is_open,
     max_allowed_price,
     release_expired_reservations,
-    release_reservation,
+    reservation_tag,
     reserve_listing,
     withdraw_listing,
 )
@@ -83,13 +84,28 @@ class ResaleOverviewView(EventPermissionRequiredMixin, ListView):
             'reserved': qs.filter(status=ResaleListing.STATUS_RESERVED).count(),
             'sold': qs.filter(status=ResaleListing.STATUS_SOLD).count(),
             'withdrawn': qs.filter(status=ResaleListing.STATUS_WITHDRAWN).count(),
-            'refund_pending': qs.filter(refund_status=ResaleListing.REFUND_PENDING).count(),
-            'refund_failed': qs.filter(refund_status=ResaleListing.REFUND_FAILED).count(),
+            'refund_pending': qs.filter(
+                Q(refund__isnull=True, refund_status=ResaleListing.REFUND_PENDING)
+                | Q(
+                    refund__state__in=(
+                        OrderRefund.REFUND_STATE_CREATED,
+                        OrderRefund.REFUND_STATE_TRANSIT,
+                        OrderRefund.REFUND_STATE_EXTERNAL,
+                    )
+                )
+            ).count(),
+            'refund_failed': qs.filter(
+                Q(refund__isnull=True, refund_status=ResaleListing.REFUND_FAILED)
+                | Q(refund__state__in=(OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED))
+            ).count(),
             'fees': sum(
                 (listing.fee_amount for listing in qs.filter(status=ResaleListing.STATUS_SOLD)),
                 Decimal('0.00'),
             ),
         }
+        ctx['can_withdraw_listings'] = self.request.user.has_event_permission(
+            event.organizer, event, 'can_change_orders', self.request
+        )
         ctx['status_filter'] = self.request.GET.get('status', '')
         ctx['resale_enabled'] = bool(event.settings.get('resale_enabled', as_type=bool))
         ctx['resale_suspended'] = bool(event.settings.get('resale_suspended', as_type=bool))
@@ -150,11 +166,6 @@ class ResaleSellView(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin
         form = kwargs.get('form') or self.get_form()
         if form.is_bound and form.is_valid():
             price = form.cleaned_data['price']
-        elif form['price'].value():
-            try:
-                price = Decimal(str(form['price'].value()))
-            except Exception:
-                price = self.position.price
         fee, payout = calculate_seller_payout(self.request.event, price)
         ctx.update(
             {
@@ -234,20 +245,18 @@ class MarketplaceBuyView(EventViewMixin, View):
             event=request.event,
             pk=kwargs['listing'],
         )
-        reserved = False
-        session_key = None
         try:
             if not request.session.session_key:
                 request.session.create()
             session_key = request.session.session_key
-            listing = reserve_listing(listing=listing, session_key=session_key)
-            reserved = True
             cart_id = get_or_create_cart_id(request)
-            self._add_listing_to_cart(request, listing, cart_id)
+            # Hold the listing lock until its one-use voucher and cart position are
+            # committed. An error rolls back only this request's changes; it cannot
+            # clear somebody else's newer reservation or duplicate the cart line.
+            with transaction.atomic(), scope(organizer=request.event.organizer, event=request.event):
+                listing = reserve_listing(listing=listing, session_key=session_key)
+                self._add_listing_to_cart(request, listing, cart_id)
         except (ResaleError, CartError) as exc:
-            if reserved:
-                # Only clear our own hold — never another buyer's reservation.
-                release_reservation(listing=listing, session_key=session_key)
             messages.error(request, str(exc))
             return redirect(self.get_marketplace_url())
 
@@ -261,14 +270,12 @@ class MarketplaceBuyView(EventViewMixin, View):
                 'or the reservation will expire.'
             ).format(minutes=minutes),
         )
-        return redirect(
-            eventreverse(request.event, 'presale:event.checkout.start', kwargs={})
-        )
+        return redirect(eventreverse(request.event, 'presale:event.checkout.start', kwargs={}))
 
     def _add_listing_to_cart(self, request, listing: ResaleListing, cart_id: str):
         sales_channel = getattr(request, 'sales_channel', None)
         channel = getattr(sales_channel, 'identifier', None) or 'web'
-        tag = f'resale:{listing.pk}'
+        tag = reservation_tag(listing)
         with transaction.atomic(), scope(organizer=request.event.organizer, event=request.event):
             # Same session clicking Buy again must not create a second cart line.
             existing = (
@@ -280,6 +287,9 @@ class MarketplaceBuyView(EventViewMixin, View):
                 if existing.voucher and listing.reserved_until:
                     Voucher.objects.filter(pk=existing.voucher_id).update(valid_until=listing.reserved_until)
                 return
+
+            if Voucher.objects.filter(event=request.event, tag=tag).exists():
+                raise ResaleError(_('This reservation already has a checkout or cart position.'))
 
             voucher = Voucher.objects.create(
                 event=request.event,

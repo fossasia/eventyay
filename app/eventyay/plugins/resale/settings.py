@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from decimal import Decimal
 
+from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.settings import settings_hierarkey
@@ -27,9 +28,7 @@ FEE_MODE_CHOICES = (
 )
 
 MAX_PRICE_ORIGINAL = 'original'
-MAX_PRICE_CHOICES = (
-    (MAX_PRICE_ORIGINAL, _('Original purchase price')),
-)
+MAX_PRICE_CHOICES = ((MAX_PRICE_ORIGINAL, _('Original purchase price')),)
 
 
 def marketplace_is_open(event) -> bool:
@@ -40,8 +39,6 @@ def marketplace_is_open(event) -> bool:
         return False
     if event.settings.get('resale_suspended', as_type=bool):
         return False
-    from django.utils.timezone import now
-
     now_dt = now()
     available_from = event.settings.get('resale_available_from', as_type=datetime)
     available_until = event.settings.get('resale_available_until', as_type=datetime)

@@ -140,18 +140,18 @@
                       {% endif %}
                     </td>
                     <td>
-                      {% if listing.refund_status == "pending" %}
-                        <span class="label label-warning">{{ listing.get_refund_status_display }}</span>
-                      {% elif listing.refund_status == "done" %}
-                        <span class="label label-success">{{ listing.get_refund_status_display }}</span>
-                      {% elif listing.refund_status == "failed" %}
-                        <span class="label label-danger">{{ listing.get_refund_status_display }}</span>
+                      {% if listing.effective_refund_status == "pending" %}
+                        <span class="label label-warning">{{ listing.get_effective_refund_status_display }}</span>
+                      {% elif listing.effective_refund_status == "done" %}
+                        <span class="label label-success">{{ listing.get_effective_refund_status_display }}</span>
+                      {% elif listing.effective_refund_status == "failed" %}
+                        <span class="label label-danger">{{ listing.get_effective_refund_status_display }}</span>
                       {% else %}
-                        <span class="text-muted">{{ listing.get_refund_status_display }}</span>
+                        <span class="text-muted">{{ listing.get_effective_refund_status_display }}</span>
                       {% endif %}
                     </td>
                     <td class="text-right">
-                      {% if listing.status == "available" %}
+                      {% if listing.status == "available" and can_withdraw_listings %}
                         <form method="post" action="{% url 'plugins:resale:admin_withdraw' organizer=request.event.organizer.slug event=request.event.slug listing=listing.pk %}">
                           {% csrf_token %}
                           <button type="submit" class="btn btn-default btn-xs">{% trans "Withdraw" %}</button>

@@ -76,16 +76,14 @@ class ResaleSettingsForm(SettingsForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         product_ids = [
-            int(p)
-            for p in (self.obj.settings.get('resale_products', as_type=list) or [])
-            if str(p).isdigit()
+            int(p) for p in (self.obj.settings.get('resale_products', as_type=list) or []) if str(p).isdigit()
         ]
         # Keep previously configured products visible even if they were deactivated,
         # so saving unrelated settings cannot silently clear the allow-list.
         active = self.obj.products.filter(admission=True, active=True)
         configured = self.obj.products.filter(pk__in=product_ids)
-        self.fields['resale_products'].queryset = (active | configured).distinct().order_by(
-            'category__position', 'position', 'name'
+        self.fields['resale_products'].queryset = (
+            (active | configured).distinct().order_by('category__position', 'position', 'name')
         )
         self.initial['resale_products'] = self.fields['resale_products'].queryset.filter(pk__in=product_ids)
 
@@ -123,6 +121,8 @@ class ResaleSellForm(forms.Form):
         if currency:
             places = settings.CURRENCY_PLACES.get(currency, 2)
             self.fields['price'].min_value = Decimal(1).scaleb(-places)
+            # The declared field's min validator retains its 0.01 bound;
+            # enforce the event's precision through the explicit price check.
             change_decimal_field(self.fields['price'], currency)
         if max_price is not None:
             self.fields['price'].max_value = max_price
@@ -130,6 +130,8 @@ class ResaleSellForm(forms.Form):
 
     def clean_price(self):
         price = self.cleaned_data['price']
+        if price < self.fields['price'].min_value:
+            raise forms.ValidationError(_('The resale price must be greater than zero.'))
         if self.max_price is not None and price > self.max_price:
             raise forms.ValidationError(
                 _('The price cannot exceed the original purchase price of {price}.').format(price=self.max_price)

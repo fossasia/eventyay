@@ -80,6 +80,7 @@ class ResaleListing(LoggedModel):
     )
     reserved_until = models.DateTimeField(null=True, blank=True)
     reserved_session = models.CharField(max_length=255, blank=True, default='')
+    reservation_token = models.CharField(max_length=32, blank=True, default='')
     buyer_order = models.ForeignKey(
         'base.Order',
         on_delete=models.SET_NULL,
@@ -123,3 +124,20 @@ class ResaleListing(LoggedModel):
     @property
     def is_active(self) -> bool:
         return self.status in (self.STATUS_AVAILABLE, self.STATUS_RESERVED)
+
+    @property
+    def effective_refund_status(self):
+        """Use the linked refund's live state instead of a stale payout snapshot."""
+        from eventyay.base.models import OrderRefund
+
+        if not self.refund_id:
+            return self.refund_status
+        state = self.refund.state
+        if state == OrderRefund.REFUND_STATE_DONE:
+            return self.REFUND_DONE
+        if state in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED):
+            return self.REFUND_FAILED
+        return self.REFUND_PENDING
+
+    def get_effective_refund_status_display(self):
+        return dict(self.REFUND_CHOICES)[self.effective_refund_status]

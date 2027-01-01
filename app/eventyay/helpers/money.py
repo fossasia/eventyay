@@ -1,3 +1,4 @@
+from copy import copy
 from decimal import Decimal
 
 from django.conf import settings
@@ -33,6 +34,9 @@ def change_decimal_field(field, currency):
         field.widget.attrs.setdefault('min', '0')
     elif isinstance(field.widget, TextInput):
         field.widget = DecimalTextInput(places=places)
-    v = [v for v in field.validators if isinstance(v, DecimalValidator)]
-    if len(v) == 1:
-        v[0].decimal_places = places
+    # Django deep-copies fields, but intentionally shares their validator instances.
+    for index, validator in enumerate(field.validators):
+        if isinstance(validator, DecimalValidator):
+            field_validator = copy(validator)
+            field_validator.decimal_places = places
+            field.validators[index] = field_validator
