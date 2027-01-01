@@ -1,6 +1,7 @@
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django_scopes import scope
+from pytest_django.asserts import assertHTMLEqual
 
 from eventyay.base.templatetags.rich_text import rich_text
 from eventyay.common.templatetags.copyable import copyable
@@ -68,41 +69,13 @@ def test_common_templatetag_rich_text(text, richer_text, noopener):
     assert ('target="_blank"' in result) is noopener
 
 
-@pytest.mark.parametrize(
-    "value,copy",
-    (
-        (
-            '"foo',
-            """
-    <span data-destination="&quot;foo"
-            class="copyable-text"
-            role="button"
-            tabindex="0"
-            data-toggle="tooltip"
-            data-placement="top"
-            title="Copy"
-    >
-        &quot;foo
-    </span>""",
-        ),
-        (
-            "foo",
-            """
-    <span data-destination="foo"
-            class="copyable-text"
-            role="button"
-            tabindex="0"
-            data-toggle="tooltip"
-            data-placement="top"
-            title="Copy"
-    >
-        foo
-    </span>""",
-        ),
-    ),
-)
-def test_common_templatetag_copyable(value, copy):
-    assert copyable(value) == copy
+@pytest.mark.parametrize(('value', 'escaped'), [('foo', 'foo'), ('"foo', '&quot;foo')])
+def test_common_templatetag_copyable(value, escaped):
+    assertHTMLEqual(
+        copyable(value),
+        f'<span data-destination="{escaped}" class="copyable-text" role="button" tabindex="0" '
+        f'data-toggle="tooltip" data-placement="top" title="Copy">{escaped}</span>',
+    )
 
 
 @pytest.mark.django_db
