@@ -1,6 +1,8 @@
 from datetime import timedelta
 
 import pytest
+from allauth.account.models import EmailAddress
+from django.urls import reverse
 from django.utils.timezone import now
 
 from eventyay.base.models import User
@@ -22,6 +24,19 @@ def test_profile_form_save_keeps_password_hash_on_email_edit(user):
     assert user.email == 'changed@example.com'
     assert user.password == original_hash
     assert user.check_password('testpass123')
+
+
+@pytest.mark.django_db
+def test_profile_form_save_sets_new_password(user):
+    form = ProfileForm(
+        data={'email': user.email, 'password': 'testpass123', 'new_password': 'new-pass-456'},
+        instance=user,
+    )
+    assert form.is_valid(), form.errors
+    form.save()
+    user.refresh_from_db()
+    assert user.check_password('new-pass-456')
+    assert not user.check_password('testpass123')
 
 
 @pytest.mark.django_db
@@ -101,6 +116,38 @@ def test_legacy_reset_link_invalid_after_primary_email_update(user, client):
     response = client.get('/orga/reset/legacy-reset-token')
     assert response.status_code == 302
     assert not user.__class__.objects.filter(pw_reset_token='legacy-reset-token').exists()
+
+
+@pytest.mark.django_db
+def test_primary_email_change_invalidates_legacy_reset_links(user, event, client):
+    EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+    new_email = 'workflow-primary@example.com'
+    EmailAddress.objects.create(user=user, email=new_email, verified=True)
+    user.pw_reset_token = 'workflow-reset-token'
+    user.pw_reset_time = now() + timedelta(hours=2)
+    user.save(update_fields=['pw_reset_token', 'pw_reset_time'])
+
+    client.force_login(user)
+    assert (
+        client.post(
+            reverse('eventyay_common:account.email'),
+            {'email': new_email, 'action_primary': ''},
+            secure=True,
+        ).status_code
+        == 302
+    )
+
+    user.refresh_from_db()
+    assert user.email == new_email
+    assert user.pw_reset_token is None
+    assert user.pw_reset_time is None
+
+    client.logout()
+    orga = client.get('/orga/reset/workflow-reset-token')
+    speaker = client.get(f'/{event.organizer.slug}/{event.slug}/reset/workflow-reset-token')
+    assert orga.status_code == 302
+    assert speaker.status_code == 302
+    assert user.__class__.objects.filter(pk=user.pk, pw_reset_token=None).exists()
 
 
 @pytest.mark.django_db
