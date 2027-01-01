@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 from celery.exceptions import TimeoutError as CeleryTimeoutError
 from django import forms
 from django.conf import settings
-from django.contrib.auth import logout
+from django.contrib.auth import login, logout
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.cache import SessionStore
@@ -35,7 +35,11 @@ from eventyay.base.models.auth import StaffSession
 from eventyay.base.services.orders import cancel_order
 from eventyay.base.services.waitinglist import assign_automatically
 from eventyay.base.views.tasks import AsyncAction, AsyncFormView, AsyncMixin
-from eventyay.helpers.security import CHECKOUT_TASK_OWNER_SESSION_KEY, checkout_task_owner
+from eventyay.helpers.security import (
+    CHECKOUT_TASK_OWNER_SESSION_KEY,
+    checkout_task_owner,
+    limit_checkout_task_owner_cookie_recovery,
+)
 from eventyay.control.forms import CachedFileInput
 from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue
 
@@ -245,6 +249,37 @@ def test_logout_revokes_cookie_owner_recovery(user, task_result):
     assert checkout_task_owner(recovered_req) != owner
     with pytest.raises(PermissionDenied):
         poll_task(recovered, task_result.id)
+
+
+@pytest.mark.django_db
+def test_login_keeps_rotated_session_and_limits_old_cookie_recovery(user, task_result):
+    session = SessionStore()
+    session.create()
+    old_key = session.session_key
+    request = make_request(RequestFactory().get('/'), session)
+    request.COOKIES = {settings.SESSION_COOKIE_NAME: old_key}
+    owner = checkout_task_owner(request)
+    start_task(session)
+
+    login(request, user, backend='django.contrib.auth.backends.ModelBackend')
+    request.COOKIES = {settings.SESSION_COOKIE_NAME: old_key}
+    assert checkout_task_owner(request) == owner
+    assert poll_task(request.session, task_result.id).status_code == 200
+
+    inflight = SessionStore()
+    inflight_req = RequestFactory().get('/')
+    inflight_req.session = inflight
+    inflight_req.COOKIES = {settings.SESSION_COOKIE_NAME: old_key}
+    assert checkout_task_owner(inflight_req) == owner
+
+    limit_checkout_task_owner_cookie_recovery(request, timeout=0)
+    expired = SessionStore()
+    expired_req = RequestFactory().get('/')
+    expired_req.session = expired
+    expired_req.COOKIES = {settings.SESSION_COOKIE_NAME: old_key}
+    assert checkout_task_owner(expired_req) != owner
+    with pytest.raises(PermissionDenied):
+        poll_task(expired, task_result.id)
 
 
 @pytest.mark.django_db
@@ -560,6 +595,21 @@ def test_api_export_download_bound_to_run_principal(token_client, team, organize
     cf.save()
     ok = token_client.get(download_path)
     assert ok.status_code == 200
+
+
+@pytest.mark.django_db
+def test_api_export_download_gone_without_celery(token_client, team, event, settings):
+    settings.HAS_CELERY = False
+    task_id = str(uuid.uuid4())
+    token = team.tokens.get()
+    cf = CachedFile.objects.create(
+        web_download=False,
+        session_key=f'exporters-api-TeamAPIToken-{token.pk}-event-{event.pk}:{task_id}',
+    )
+    resp = token_client.get(
+        f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/exporters/orderlist/download/{task_id}/{cf.id}/'
+    )
+    assert resp.status_code == status.HTTP_410_GONE
 
 
 class _PendingCheckoutTask:

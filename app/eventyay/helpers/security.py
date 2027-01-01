@@ -20,6 +20,8 @@ class SessionReauthRequired(Exception):  # NOQA: N818
 
 # Matches Celery's default result expiry.
 CHECKOUT_TASK_OWNER_TIMEOUT = 24 * 60 * 60
+# In-flight requests may still send the pre-login cookie after session rotation.
+CHECKOUT_TASK_OWNER_ROTATION_GRACE = 120
 CHECKOUT_TASK_OWNER_SESSION_KEY = '_checkout_task_owner'
 _CHECKOUT_TASK_OWNER_CACHE_PREFIX = 'checkout_task_owner:'
 _CHECKOUT_TASK_OWNER_REVOKED_PREFIX = 'checkout_task_owner_revoked:'
@@ -48,6 +50,22 @@ def revoke_checkout_task_owner(request: HttpRequest) -> None:
     for session_key in _session_keys_for_owner(request):
         cache.delete(_checkout_task_owner_cache_key(session_key))
         cache.set(_checkout_task_owner_revoked_key(session_key), True, CHECKOUT_TASK_OWNER_TIMEOUT)
+
+
+def limit_checkout_task_owner_cookie_recovery(
+    request: HttpRequest, timeout: int = CHECKOUT_TASK_OWNER_ROTATION_GRACE
+) -> None:
+    """Keep pre-login cookie recovery only long enough for in-flight requests after rotation."""
+    if not hasattr(request, 'session'):
+        return
+    cookie_session_key = request.COOKIES.get(settings.SESSION_COOKIE_NAME)
+    session_key = request.session.session_key
+    if not cookie_session_key or not session_key or cookie_session_key == session_key:
+        return
+    cache_key = _checkout_task_owner_cache_key(cookie_session_key)
+    owner = cache.get(cache_key)
+    if owner:
+        cache.set(cache_key, owner, timeout)
 
 
 def checkout_task_owner(request: HttpRequest) -> str:
