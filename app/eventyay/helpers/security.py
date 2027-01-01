@@ -82,23 +82,24 @@ def checkout_task_owner(request: HttpRequest) -> str:
     owner = request.session.get(CHECKOUT_TASK_OWNER_SESSION_KEY)
 
     session_key = request.session.session_key
-    if not session_key:
-        request.session.create()
-        session_key = request.session.session_key
-    if not session_key:
-        return ''
-
     if owner:
-        cache.set(_checkout_task_owner_cache_key(session_key), owner, CHECKOUT_TASK_OWNER_TIMEOUT)
-        return owner
+        if not session_key:
+            request.session.create()
+            session_key = request.session.session_key
+        if session_key:
+            cache.set(_checkout_task_owner_cache_key(session_key), owner, CHECKOUT_TASK_OWNER_TIMEOUT)
+            return owner
 
-    owner = cache.get(_checkout_task_owner_cache_key(session_key))
-    if owner:
-        request.session[CHECKOUT_TASK_OWNER_SESSION_KEY] = owner
-        request.session.modified = True
-        return owner
+    if session_key:
+        owner = cache.get(_checkout_task_owner_cache_key(session_key))
+        if owner:
+            request.session[CHECKOUT_TASK_OWNER_SESSION_KEY] = owner
+            request.session.modified = True
+            return owner
 
     # After rotation the cookie can still reference the old key while the cache mirrors the owner.
+    # Recover that owner for this request only so a stolen pre-login cookie cannot mint a new
+    # long-lived session during the grace window.
     cookie_session_key = request.COOKIES.get(settings.SESSION_COOKIE_NAME)
     if (
         cookie_session_key
@@ -107,10 +108,13 @@ def checkout_task_owner(request: HttpRequest) -> str:
     ):
         owner = cache.get(_checkout_task_owner_cache_key(cookie_session_key))
         if owner:
-            request.session[CHECKOUT_TASK_OWNER_SESSION_KEY] = owner
-            request.session.modified = True
-            cache.set(_checkout_task_owner_cache_key(session_key), owner, CHECKOUT_TASK_OWNER_TIMEOUT)
             return owner
+
+    if not session_key:
+        request.session.create()
+        session_key = request.session.session_key
+    if not session_key:
+        return ''
 
     owner = secrets.token_hex(16)
     cache_key = _checkout_task_owner_cache_key(session_key)

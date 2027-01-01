@@ -1,3 +1,5 @@
+import gc
+import time
 import uuid
 from datetime import timedelta
 from decimal import Decimal
@@ -14,7 +16,7 @@ from django.contrib.auth import login, logout
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.cache import SessionStore
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.core.exceptions import PermissionDenied
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -36,9 +38,9 @@ from eventyay.base.services.orders import cancel_order
 from eventyay.base.services.waitinglist import assign_automatically
 from eventyay.base.views.tasks import AsyncAction, AsyncFormView, AsyncMixin
 from eventyay.helpers.security import (
+    CHECKOUT_TASK_OWNER_ROTATION_GRACE,
     CHECKOUT_TASK_OWNER_SESSION_KEY,
     checkout_task_owner,
-    limit_checkout_task_owner_cookie_recovery,
 )
 from eventyay.control.forms import CachedFileInput
 from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue
@@ -240,6 +242,7 @@ def test_logout_revokes_cookie_owner_recovery(user, task_result):
     start_task(session)
 
     logout(request)
+    gc.collect()
 
     recovered = SessionStore()
     recovered.create()
@@ -262,24 +265,27 @@ def test_login_keeps_rotated_session_and_limits_old_cookie_recovery(user, task_r
     start_task(session)
 
     login(request, user, backend='django.contrib.auth.backends.ModelBackend')
+    gc.collect()
     request.COOKIES = {settings.SESSION_COOKIE_NAME: old_key}
     assert checkout_task_owner(request) == owner
     assert poll_task(request.session, task_result.id).status_code == 200
+
+    cache_key = caches['default'].make_key(f'checkout_task_owner:{old_key}')
+    expires_at = caches['default']._expire_info[cache_key]
+    assert expires_at - time.time() <= CHECKOUT_TASK_OWNER_ROTATION_GRACE
 
     inflight = SessionStore()
     inflight_req = RequestFactory().get('/')
     inflight_req.session = inflight
     inflight_req.COOKIES = {settings.SESSION_COOKIE_NAME: old_key}
     assert checkout_task_owner(inflight_req) == owner
+    assert CHECKOUT_TASK_OWNER_SESSION_KEY not in inflight
 
-    limit_checkout_task_owner_cookie_recovery(request, timeout=0)
-    expired = SessionStore()
-    expired_req = RequestFactory().get('/')
-    expired_req.session = expired
-    expired_req.COOKIES = {settings.SESSION_COOKIE_NAME: old_key}
-    assert checkout_task_owner(expired_req) != owner
+    cache.delete(f'checkout_task_owner:{old_key}')
+    assert checkout_task_owner(inflight_req) != owner
     with pytest.raises(PermissionDenied):
-        poll_task(expired, task_result.id)
+        poll_task(inflight, task_result.id)
+    assert poll_task(request.session, task_result.id).status_code == 200
 
 
 @pytest.mark.django_db
