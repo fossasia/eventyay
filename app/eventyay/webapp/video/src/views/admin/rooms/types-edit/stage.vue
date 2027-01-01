@@ -152,7 +152,7 @@
 							:subtitle="$t('Add multi-language audio or video interpretation channels specifically for this stream.')"
 							:entries="stream.config.language_streams"
 							:roomId="roomId"
-							:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId } }"
+							:settingsUrl="interpretationSettingsUrl"
 							:translationModelSetup="interpretationConfig.interpreter === 'voxbento' ? !!interpretationConfig.translation_model : true"
 							:fallbackEntries="pluginLanguageStreamEntries"
 							:interpreter="interpretationConfig.interpreter"
@@ -202,7 +202,8 @@
 				i.mdi.mdi-information(aria-hidden="true")
 				span
 					| {{ $t('Note: To manage advanced settings like LLM choices, API key management, and streaming languages, visit the') }} 
-					router-link(:to="{ name: 'admin:interpretation' }") {{ $t('Interpretation settings page') }}
+					a(v-if="interpretationSettingsUrl", :href="interpretationSettingsUrl", target="_blank", rel="noopener noreferrer") {{ $t('Interpretation settings page') }}
+					router-link(v-else, :to="{ name: 'admin:interpretation' }") {{ $t('Interpretation settings page') }}
 					| .
 
 		.interpretation-plugin-language-streams(v-if="showPluginLanguageStreams && isInterpretationFeatureAvailable")
@@ -221,7 +222,7 @@
 					:subtitle="isScheduledMode ? $t('These channels will be used whenever a stream schedule does not define its own specific interpretation channels.') : ''"
 					:entries="pluginLanguageStreamEntries"
 					:roomId="roomId"
-					:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId } }"
+					:settingsUrl="interpretationSettingsUrl"
 					:translationModelSetup="interpretationConfig.interpreter === 'voxbento' ? !!interpretationConfig.translation_model : true"
 					:fallbackEntries="pluginLanguageStreamEntries"
 					:interpreter="interpretationConfig.interpreter"
@@ -252,6 +253,7 @@
 					bunt-button.btn-cancel(@click="deletingStreamIndex = null") {{ $t('Cancel') }}
 </template>
 <script>
+import { interpretationRoomLink } from 'lib/interpretation-room-link'
 import { defineComponent, reactive } from 'vue'
 import moment from 'moment-timezone'
 import api from 'lib/api'
@@ -303,12 +305,7 @@ export default defineComponent({
 	},
 	computed: {
 		interpretationSettingsUrl() {
-			try {
-				const resolved = this.$router.resolve({ name: 'admin:interpretation' })
-				return resolved?.href || '/event/interpretation'
-			} catch (e) {
-				return '/event/interpretation'
-			}
+			return interpretationRoomLink(window.eventyay?.interpretationUrl, this.roomId, window.location.origin)
 		},
 		roomId() {
 			return this.config?.id ? String(this.config.id) : null
