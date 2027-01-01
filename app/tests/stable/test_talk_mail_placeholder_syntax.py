@@ -20,7 +20,7 @@ from eventyay.base.models import (
     SubmissionType,
     Team,
 )
-from eventyay.base.services.mail import format_html_email_body
+from eventyay.base.services.mail import format_html_email_body, render_mail
 from eventyay.base.templatetags.rich_text import build_email_preview_context, format_email_preview
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholder_names
 from eventyay.mail.context import (
@@ -326,6 +326,49 @@ def test_new_submission_template_allows_full_submission_content_placeholder(orga
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize('subject', ['Thanks {full_submission_content}', 'Thanks {full_submission_content!s:.3}'])
+def test_full_submission_content_is_body_only(orga_client, event, user, subject):
+    with scope(event=event):
+        template = event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
+        template.subject = 'Original subject'
+        template.save()
+        serializer = MailTemplateSerializer(
+            template,
+            data={'subject': subject, 'text': 'Thanks! {full_submission_content}'},
+            partial=True,
+            context={'request': SimpleNamespace(event=event)},
+        )
+        assert not serializer.is_valid()
+        assert set(serializer.errors) == {'subject'}
+        assert 'only be used in the email body' in str(serializer.errors['subject'][0])
+
+    response = orga_client.post(
+        template.urls.edit,
+        {'subject_0': subject, 'text_0': 'Thanks! {full_submission_content}'},
+        follow=True,
+        secure=True,
+    )
+    assert response.status_code == 200
+    assert 'only be used in the email body' in response.content.decode()
+    with scope(event=event):
+        template.refresh_from_db()
+        assert str(template.subject) == 'Original subject'
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(
+            event=event, submission_type=submission_type, title='My Great Talk', abstract='The abstract.'
+        )
+        submission.speakers.add(user)
+        template.subject = 'Thanks {submission_title}'
+        template.text = 'Thanks! {full_submission_content}'
+        template.save()
+        submission.send_initial_mails(person=user)
+        mail = QueuedMail.objects.filter(template=template).latest('pk')
+        assert mail.subject.endswith('Thanks My Great Talk')
+        assert 'The abstract.' in mail.text
+        assert '\n' not in mail.subject
+
+
+@pytest.mark.django_db
 def test_send_initial_mails_renders_explicit_and_fallback_full_submission_content(event, user):
     with scope(event=event):
         submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
@@ -467,6 +510,19 @@ def test_trusted_html_repr_is_escaped_as_text_in_mail_and_preview(conversion):
     assert format_email_preview(body, context) == rendered
 
 
+def test_tagless_safe_html_is_preserved_for_mail_preview_and_chips():
+    safe = mark_safe('A &amp; B')
+    context = {'name': safe}
+    for field in ('{name}', '{name!s}'):
+        body = f'<p>{field}</p>'
+        assert format_html_email_body(body, context) == '<p>A &amp; B</p>'
+        assert format_email_preview(body, context) == '<p>A &amp; B</p>'
+    chip_body = '<p><span class="tiptap-placeholder-chip" data-variable="name">Name</span></p>'
+    assert render_mail(LazyI18nString({'en': chip_body}), context) == '<p>A &amp; B</p>'
+    assert format_email_preview(chip_body, context) == '<p>A &amp; B</p>'
+    assert format_html_email_body('<p>{name}</p>', {'name': 'A & B'}) == '<p>A &amp; B</p>'
+
+
 @pytest.mark.django_db
 def test_new_submission_preview_context_resolves_full_submission_content_only_for_role(orga_client, event):
     """Preview resolves ``{full_submission_content}`` only when scoped to ``NEW_SUBMISSION``."""
@@ -488,6 +544,7 @@ def test_new_submission_preview_context_resolves_full_submission_content_only_fo
     assert 'full_submission_content' in new_sub_ctx
     assert '<strong>' in new_sub_ctx['full_submission_content']
     assert '**' not in new_sub_ctx['full_submission_content']
+    assert '<strong>' in str(new_sub_ctx['full_submission_content'])
 
     def editor_preview_url(role):
         with scope(event=event):
@@ -506,6 +563,8 @@ def test_new_submission_preview_context_resolves_full_submission_content_only_fo
         '<p>{full_submission_content}</p>'
         '<p><span class="tiptap-placeholder-chip" data-variable="full_submission_content">'
         '{full_submission_content}</span></p>'
+        '<p><span class="tiptap-placeholder-chip" data-variable="full_submission_content">'
+        'Full proposal content</span></p>'
     )
     scoped_resp = orga_client.post(
         editor_preview_url(MailTemplateRoles.NEW_SUBMISSION),
@@ -516,7 +575,8 @@ def test_new_submission_preview_context_resolves_full_submission_content_only_fo
     assert scoped_resp.status_code == 200
     scoped_html = scoped_resp.json()['html']
     assert '{full_submission_content}' not in scoped_html
-    assert scoped_html.count('<strong>') >= 2
+    assert scoped_html.count('<strong>') >= 3
+    assert '**' not in scoped_html
 
     unrelated_resp = orga_client.post(
         editor_preview_url(MailTemplateRoles.SUBMISSION_ACCEPT),
@@ -526,6 +586,23 @@ def test_new_submission_preview_context_resolves_full_submission_content_only_fo
     )
     assert unrelated_resp.status_code == 200
     assert '{full_submission_content}' in unrelated_resp.json()['html']
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('error', [ValueError, KeyError, IndexError])
+def test_new_submission_preview_invalid_format_returns_bad_request(orga_client, event, error):
+    preview_url = f'/orga/event/{event.organizer.slug}/{event.slug}/mails/compose/preview'
+    # Unsupported string formats are already escaped as literal text by the
+    # shared grammar. Exercise a formatter exception as a defensive regression.
+    with mock.patch('eventyay.base.templatetags.rich_text.format_email_preview', side_effect=error):
+        resp = orga_client.post(
+            f'{preview_url}?role={MailTemplateRoles.NEW_SUBMISSION}',
+            data=json.dumps({'html': '<p>{full_submission_content}</p>'}),
+            content_type='application/json',
+            secure=True,
+        )
+    assert resp.status_code == 400
+    assert resp.json() == {'error': 'Invalid placeholder format'}
 
 
 @pytest.mark.django_db

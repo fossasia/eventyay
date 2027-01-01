@@ -358,13 +358,6 @@ def is_placeholder_html_sample(sample) -> bool:
     return isinstance(sample, SafeString)
 
 
-class _RawMarkdownPreviewSample(str):
-    """Retain raw Markdown for callers which still use str.format_map directly."""
-
-    def __format__(self, format_spec: str) -> str:
-        return markdown_compile_email(format(str.__str__(self), format_spec))
-
-
 class _MarkdownPreviewSample(str):
     """A compiled sample which still retains the raw Markdown for formatting."""
 
@@ -372,9 +365,6 @@ class _MarkdownPreviewSample(str):
         sample = super().__new__(cls, markdown_compile_email(raw))
         sample.raw = raw
         return sample
-
-    def __str__(self) -> str:
-        return _RawMarkdownPreviewSample(self.raw)
 
     def __format__(self, format_spec: str) -> str:
         return markdown_compile_email(format(self.raw, format_spec))

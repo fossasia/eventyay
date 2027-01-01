@@ -179,6 +179,9 @@ def _orga_lifecycle_placeholders():
     return result
 
 
+BODY_ONLY_MAIL_PLACEHOLDERS = frozenset({'full_submission_content'})
+
+
 def get_role_placeholders(role: str | None) -> dict[str, SimpleFunctionalMailTextPlaceholder]:
     """Return role-specific Talk mail placeholders for a ``MailTemplateRoles`` value."""
     placeholders = {}
@@ -210,7 +213,7 @@ def get_role_placeholders(role: str | None) -> dict[str, SimpleFunctionalMailTex
             ['submission'],
             None,
             _('**Title**: This Is a Proposal Title\n\n**Abstract**: An abstract of the proposal'),
-            _('The full content of the proposal (title, fields, and custom field answers)'),
+            _('The full content of the proposal (title, fields, and custom field answers; email body only)'),
         )
     elif role == MailTemplateRoles.NEW_SUBMISSION_INTERNAL:
         placeholders['orga_url'] = SimpleFunctionalMailTextPlaceholder(

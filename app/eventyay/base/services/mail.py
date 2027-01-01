@@ -15,7 +15,6 @@ from urllib.parse import urljoin, urlparse
 
 import datetime
 from zoneinfo import ZoneInfo
-import nh3
 import requests
 from bs4 import BeautifulSoup
 from celery import chain
@@ -807,7 +806,7 @@ def _html_mail_context(context: dict[str, str]) -> dict[str, str]:
     for key, value in context.items():
         if key in MARKDOWN_PLACEHOLDERS:
             value = markdown_compile_email(value)
-        elif not (isinstance(value, SafeString) and nh3.is_html(value)):
+        elif not isinstance(value, SafeString):
             value = linebreaksbr(escape(value))
         result[key] = value
     return result
@@ -829,7 +828,7 @@ class _HtmlEmailPlaceholderValue:
         self.key = key
         self.is_present = is_present
         if is_safe_html is None:
-            self.is_safe_html = isinstance(value, SafeString) and nh3.is_html(value)
+            self.is_safe_html = isinstance(value, SafeString)
         else:
             self.is_safe_html = is_safe_html
         self.value = '' if value is None else value

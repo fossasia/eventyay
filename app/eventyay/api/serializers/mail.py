@@ -2,8 +2,8 @@ from rest_framework import exceptions
 
 from eventyay.api.mixins import PretalxSerializer
 from eventyay.api.versions import CURRENT_VERSIONS, register_serializer
-from eventyay.mail.context import get_invalid_placeholders, get_malformed_placeholders
-from eventyay.base.models.mail import MailTemplate, MailTemplateRoles
+from eventyay.base.models.mail import BODY_ONLY_MAIL_PLACEHOLDERS, MailTemplate, MailTemplateRoles
+from eventyay.mail.context import get_invalid_placeholders, get_malformed_placeholders, get_used_placeholders
 
 
 @register_serializer(versions=CURRENT_VERSIONS)
@@ -61,7 +61,12 @@ class MailTemplateSerializer(PretalxSerializer):
         return value
 
     def validate_subject(self, value):
-        return self._validate_text(value)
+        self._validate_text(value)
+        body_only = get_used_placeholders(value) & BODY_ONLY_MAIL_PLACEHOLDERS
+        if body_only:
+            fields = ", ".join("{" + field + "}" for field in sorted(body_only))
+            raise exceptions.ValidationError(f"These placeholders can only be used in the email body: {fields}")
+        return value
 
     def validate_text(self, value):
         return self._validate_text(value)

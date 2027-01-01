@@ -17,6 +17,7 @@ from i18nfield.forms import I18nModelForm
 
 from eventyay.base.forms.widgets import SplitDateTimePickerWidget
 from eventyay.base.models import MailTemplate, QueuedMail, Track, User
+from eventyay.base.models.mail import BODY_ONLY_MAIL_PLACEHOLDERS
 from eventyay.base.models.submission import Submission, SubmissionStates
 from eventyay.base.templatetags.rich_text import (
     compile_email_body,
@@ -43,6 +44,7 @@ from eventyay.mail.context import (
     get_available_placeholders,
     get_invalid_placeholders,
     get_malformed_placeholders,
+    get_used_placeholders,
     preloaded_speaker_names,
     speaker_names_for,
 )
@@ -145,6 +147,13 @@ class MailTemplateForm(ReadOnlyFlag, I18nHelpText, I18nModelForm):
         """Validate the subject's placeholders."""
         text = self.cleaned_data['subject']
         self._check_placeholders(text)
+        body_only = get_used_placeholders(text) & BODY_ONLY_MAIL_PLACEHOLDERS
+        if body_only:
+            raise forms.ValidationError(
+                _('These placeholders can only be used in the email body: %(value)s'),
+                code='body_only_placeholder',
+                params={'value': ', '.join('{' + name + '}' for name in sorted(body_only))},
+            )
         return text
 
     def clean_text(self):

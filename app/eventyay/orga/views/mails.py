@@ -562,7 +562,10 @@ class ComposeMailPreview(EventPermissionRequired, View):
                 ['event', 'submission', 'user', 'slot'],
                 role=role,
             )
-            preview_html = format_email_preview(safe_html, context_dict)
+            try:
+                preview_html = format_email_preview(safe_html, context_dict)
+            except (KeyError, IndexError, ValueError):
+                return JsonResponse({'error': 'Invalid placeholder format'}, status=400)
             return JsonResponse({'html': preview_html})
 
 
