@@ -1,11 +1,15 @@
 import uuid
 from datetime import timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlparse
 
 import pytest
 from bs4 import BeautifulSoup
+from celery.exceptions import TimeoutError as CeleryTimeoutError
 from django import forms
+from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.cache import SessionStore
@@ -18,9 +22,13 @@ from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
 from rest_framework import status
+from rest_framework.test import APIClient
 
 from eventyay.api.views.exporters import EventExportersViewSet
-from eventyay.base.models import CachedFile, Order, OrderPosition, Product
+from eventyay.base.models import CachedFile, Order, OrderPosition, Product, Quota
+from eventyay.base.services.cart import add_products_to_cart
+from eventyay.base.services.export import export
+from eventyay.base.services.orders import perform_order
 from eventyay.base.models.admin_mail import AdminEmailQueue, AdminRecipientGroup
 from eventyay.base.models.auth import StaffSession
 from eventyay.base.services.orders import cancel_order
@@ -29,7 +37,6 @@ from eventyay.base.views.tasks import AsyncAction, AsyncFormView, AsyncMixin
 from eventyay.helpers.security import CHECKOUT_TASK_OWNER_SESSION_KEY, checkout_task_owner
 from eventyay.control.forms import CachedFileInput
 from eventyay.plugins.sendmail.models import ComposingFor, EmailQueue
-from eventyay.presale.views.cart import CartAdd
 
 
 @pytest.fixture(autouse=True)
@@ -167,6 +174,41 @@ def test_task_ownership_survives_session_key_rotation(task_result):
 
 
 @pytest.mark.django_db
+def test_two_unknown_session_cookies_get_distinct_task_owners(task_result, settings):
+    settings.SESSION_ENGINE = 'django.contrib.sessions.backends.cache'
+    sessions = []
+    owners = []
+    for key in ('dead-cookie-1', 'dead-cookie-2'):
+        session = SessionStore(key)
+        req = RequestFactory().get('/')
+        req.session = session
+        req.COOKIES = {settings.SESSION_COOKIE_NAME: key}
+        owners.append(checkout_task_owner(req))
+        sessions.append(session)
+    assert owners[0] and owners[1] and owners[0] != owners[1]
+
+    start_task(sessions[0])
+    with pytest.raises(PermissionDenied):
+        poll_task(sessions[1], task_result.id)
+
+
+def test_owner_recovered_from_cookie_after_session_rotation(task_result):
+    session = SessionStore()
+    session.create()
+    old_key = session.session_key
+    owner = checkout_task_owner(make_request(RequestFactory().get('/'), session))
+    start_task(session)
+
+    session.cycle_key()
+    fresh = SessionStore(session_key=session.session_key)
+    req = RequestFactory().get('/')
+    req.session = fresh
+    req.COOKIES = {settings.SESSION_COOKIE_NAME: old_key}
+    assert checkout_task_owner(req) == owner
+    assert poll_task(fresh, task_result.id).status_code == 200
+
+
+@pytest.mark.django_db
 def test_guest_without_session_can_poll_own_task(client, settings, event, paid_order, task_result, mocker):
     event.tickets_published = True
     event.save(update_fields=['tickets_published'])
@@ -187,17 +229,29 @@ def test_guest_without_session_can_poll_own_task(client, settings, event, paid_o
     assert client.get(started.url, secure=True).status_code == 302
 
 
-@patch('eventyay.presale.views.cart.widget_data_cache.get')
-def test_cart_add_allows_matching_widget_take_cart_id(mock_cache_get):
-    tid = '12345678-1234-1234-1234-1234567890ab'
-    mock_cache_get.return_value = 'cart-xyz'
-    view = CartAdd()
-    req_ok = RequestFactory().get(f'/cart/add/?async_id={tid}&ajax=1&take_cart_id=cart-xyz')
-    req_ok.session = SessionStore()
-    assert view._is_authorized_task(req_ok, tid) is True
-    req_bad = RequestFactory().get(f'/cart/add/?async_id={tid}&ajax=1&take_cart_id=other')
-    req_bad.session = SessionStore()
-    assert view._is_authorized_task(req_bad, tid) is False
+@pytest.mark.django_db
+def test_widget_cart_async_poll_uses_real_cart_binding(event, allow_all_entitlements, mocker, settings):
+    settings.HAS_CELERY = True
+    with scope(event=event, organizer=event.organizer):
+        event.tickets_published = True
+        event.save(update_fields=['tickets_published'])
+        event.settings.set('require_registered_account_for_tickets', False)
+        product = Product.objects.create(event=event, name='Widget ticket', default_price=Decimal('10.00'))
+        Quota.objects.create(event=event, name='Main', size=50).products.add(product)
+
+    task_result = MagicMock(id=str(uuid.uuid4()))
+    task_result.ready.return_value = True
+    task_result.successful.return_value = True
+    mocker.patch.object(add_products_to_cart, 'apply_async', return_value=task_result)
+    mocker.patch('eventyay.base.views.tasks.AsyncResult', return_value=task_result)
+
+    cart_add = f'/{event.organizer.slug}/{event.slug}/widget/abcdefghij123456/cart/add?ajax=1'
+    owner_client = Client()
+    started = owner_client.post(cart_add, {f'item_{product.pk}': '1'}, secure=True)
+    assert started.status_code == 200
+    check_url = started.json()['check_url']
+    assert owner_client.get(check_url, secure=True).json()['success'] is True
+    assert Client().get(check_url, secure=True).status_code == 403
 
 
 @patch('eventyay.api.views.exporters.get_object_or_404')
@@ -301,10 +355,13 @@ def queued_attachments(event):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize('session_key', [None, '', 'another-session'])
-def test_cachedfile_download_requires_matching_session_key(organizer_client, session_key):
+def test_cachedfile_download_requires_matching_principal(organizer_client, session_key):
     assert organizer_client.get(download_url(make_cached_file(session_key))).status_code == 404
     assert Client().get(download_url(make_cached_file(session_key))).status_code == 404
-    assert_downloadable(organizer_client, download_url(make_cached_file(organizer_client.session.session_key)))
+    req = RequestFactory().get('/')
+    req.session = organizer_client.session
+    owner = checkout_task_owner(req)
+    assert_downloadable(organizer_client, download_url(make_cached_file(owner)))
 
 
 @pytest.mark.django_db
@@ -398,3 +455,142 @@ def test_copy_to_draft_grants_access_to_original_attachment(
 
     assert organizer_client.post(url, {**data, 'attachment-cachedfile': file_id}).status_code == 302
     assert queued_attachments(event) == [file_id]
+
+
+@pytest.mark.django_db
+def test_compose_attachment_survives_account_settings_save(organizer_client, user, event, paid_order):
+    name, data = COMPOSE_VIEWS['attendees']
+    url = event_url(name, event)
+    invalid = organizer_client.post(url, {**data, 'test_email': 'invalid', 'attachment': upload()})
+    file_id, link = rendered_attachment(invalid)
+
+    account_url = reverse('eventyay_common:account.general')
+    response = organizer_client.post(
+        account_url,
+        {
+            'fullname': f'{user.fullname} Jr',
+            'email': user.email,
+            'locale': user.locale or 'en',
+            'timezone': user.timezone or 'UTC',
+        },
+        secure=True,
+    )
+    assert response.status_code == 302
+    assert_downloadable(organizer_client, link)
+
+    resubmitted = {**data, 'attachment-cachedfile': file_id}
+    assert organizer_client.post(url, resubmitted).status_code == 302
+    assert queued_attachments(event) == [file_id]
+
+
+@pytest.fixture
+def token_client(team):
+    api_client = APIClient()
+    token = team.tokens.create(name='Export API')
+    api_client.credentials(HTTP_AUTHORIZATION='Token ' + token.token)
+    return api_client
+
+
+@pytest.mark.django_db
+def test_api_export_download_bound_to_run_principal(token_client, team, organizer, event, mocker):
+    async_result = MagicMock(id=str(uuid.uuid4()))
+    mocker.patch.object(export, 'apply_async', return_value=async_result)
+
+    run_url = f'/api/v1/organizers/{organizer.slug}/events/{event.slug}/exporters/orderlist/run/'
+    run_response = token_client.post(run_url, data={'_format': 'xlsx'}, format='json')
+    assert run_response.status_code == status.HTTP_202_ACCEPTED
+    download_path = urlparse(run_response.data['download']).path
+
+    other = APIClient()
+    other.credentials(HTTP_AUTHORIZATION='Token ' + team.tokens.create(name='Other').token)
+    assert other.get(download_path).status_code == status.HTTP_410_GONE
+
+    wrong_async = download_path.replace(async_result.id, str(uuid.uuid4()))
+    assert token_client.get(wrong_async).status_code == status.HTTP_410_GONE
+
+    cf = CachedFile.objects.get()
+    cf.file.save('orders.xlsx', ContentFile(b'xlsx'))
+    cf.filename = 'orders.xlsx'
+    cf.type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    cf.save()
+    ok = token_client.get(download_path)
+    assert ok.status_code == 200
+
+
+class _PendingCheckoutTask:
+    state = 'PENDING'
+    info = None
+
+    def __init__(self, task, args, kwargs):
+        self.id = str(uuid.uuid4())
+        self.task = task
+        self.args = args
+        self.kwargs = kwargs or {}
+        self.done = False
+
+    def finish(self):
+        self.info = self.task.apply(args=self.args, kwargs=self.kwargs).get()
+        self.done = True
+
+    def ready(self):
+        return self.done
+
+    def successful(self):
+        return self.done
+
+    def get(self, timeout=None, propagate=True):
+        if not self.done:
+            raise CeleryTimeoutError()
+        return self.info
+
+
+@pytest.fixture
+def checkout_shop_ticket(event, allow_all_entitlements):
+    with scope(event=event, organizer=event.organizer):
+        event.tickets_published = True
+        event.save(update_fields=['tickets_published'])
+        event.settings.set('require_registered_account_for_tickets', False)
+        event.settings.set('order_email_asked', True)
+        event.settings.set('order_email_required', True)
+        product = Product.objects.create(event=event, name='Pass', default_price=Decimal('0.00'))
+        Quota.objects.create(event=event, name='Passes', size=10).products.add(product)
+    shop = f'/{event.organizer.slug}/{event.slug}/'
+    return shop, product
+
+
+@pytest.fixture
+def checkout_tasks(settings, mocker):
+    settings.HAS_CELERY = True
+    started = {}
+
+    def apply_async(args=(), kwargs=None, **options):
+        pending = _PendingCheckoutTask(perform_order, args, kwargs)
+        started[pending.id] = pending
+        return pending
+
+    mocker.patch.object(perform_order, 'apply_async', side_effect=apply_async)
+    mocker.patch('eventyay.base.views.tasks.AsyncResult', side_effect=started.__getitem__)
+    return started
+
+
+@pytest.mark.django_db
+def test_checkout_confirm_poll_after_login(client, event, user, checkout_shop_ticket, checkout_tasks):
+    shop, ticket = checkout_shop_ticket
+    assert client.post(f'{shop}cart/add', {f'item_{ticket.pk}': '1'}, secure=True).status_code == 302
+    assert (
+        client.post(f'{shop}checkout/questions/', {'email': 'buyer@example.com'}, secure=True).status_code == 302
+    )
+    confirm = client.post(f'{shop}checkout/confirm/', secure=True)
+    assert confirm.status_code == 302
+    poll_url = confirm.url
+    assert 'async_id=' in poll_url
+    (task,) = checkout_tasks.values()
+    assert CHECKOUT_TASK_OWNER_SESSION_KEY in client.session
+
+    client.force_login(user)
+    task.finish()
+    order = event.orders.get()
+    order_path = f'{shop}order/{order.code}/{order.secret}/'
+    follow = client.get(poll_url, secure=True)
+    assert follow.status_code == 302
+    assert urlparse(follow.url).path == order_path

@@ -37,9 +37,12 @@ def _register_session_task(request: HttpRequest, task_id: str) -> None:
 
 
 def _is_session_task(request: HttpRequest, task_id: str) -> bool:
-    if not task_id or not hasattr(request, 'session') or not request.session.session_key:
+    if not task_id or not hasattr(request, 'session'):
         return False
-    return cache.get(_async_task_owner_key(task_id)) == checkout_task_owner(request)
+    owner = checkout_task_owner(request)
+    if not owner:
+        return False
+    return cache.get(_async_task_owner_key(task_id)) == owner
 
 
 class AsyncMixin:

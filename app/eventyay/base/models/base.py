@@ -40,15 +40,30 @@ class CachedFile(models.Model):
     def _session_grant_key(self, session_key: str) -> str:
         return f'cachedfile_grant:{self.pk}:{session_key}'
 
-    def grant_session_access(self, session_key: str) -> None:
-        """Temporarily let another session use this file without revoking the owner's access."""
-        if session_key and session_key != self.session_key:
-            cache.set(self._session_grant_key(session_key), True, CACHED_FILE_GRANT_TIMEOUT)
+    def grant_session_access(self, principal: str) -> None:
+        """Temporarily let another browser principal use this file without revoking the owner's access."""
+        if principal and principal != self.session_key:
+            cache.set(self._session_grant_key(principal), True, CACHED_FILE_GRANT_TIMEOUT)
 
-    def is_allowed_for_session(self, session_key: str | None) -> bool:
-        if not session_key:
+    def is_allowed_for_session(
+        self,
+        principal: str | None,
+        *,
+        django_session_key: str | None = None,
+    ) -> bool:
+        if not principal and not django_session_key:
             return False
-        return self.session_key == session_key or bool(cache.get(self._session_grant_key(session_key)))
+        if not self.session_key:
+            return False
+        if principal and self.session_key == principal:
+            return True
+        if django_session_key and self.session_key == django_session_key:
+            return True
+        if principal and cache.get(self._session_grant_key(principal)):
+            return True
+        if django_session_key and cache.get(self._session_grant_key(django_session_key)):
+            return True
+        return False
 
 
 @receiver(post_delete, sender=CachedFile)

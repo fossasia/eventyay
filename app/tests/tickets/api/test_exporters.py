@@ -148,7 +148,7 @@ def test_download_nonexisting(token_client, organizer, team, event):
 
 @pytest.mark.django_db
 def test_gone_without_celery(token_client, organizer, team, event):
-    cf = CachedFile.objects.create()
+    cf = CachedFile.objects.create(web_download=False)
     resp = token_client.get(
         '/api/v1/organizers/{}/events/{}/exporters/orderlist/download/{}/{}/'.format(
             organizer.slug, event.slug, uuid.uuid4(), cf.id

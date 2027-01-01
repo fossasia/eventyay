@@ -184,6 +184,7 @@ from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.signals import order_search_forms
 from eventyay.control.views import PaginationMixin
 from eventyay.helpers.database import OF_SELF
+from eventyay.helpers.security import checkout_task_owner
 from eventyay.helpers.safedownload import check_token
 from eventyay.presale.utils import build_position_additional_fields
 
@@ -3113,7 +3114,7 @@ class ExportDoView(EventPermissionRequiredMixin, ExportMixin, AsyncAction, Templ
             )
             return self.get(request, *args, **kwargs)
 
-        cf = CachedFile(web_download=True, session_key=request.session.session_key)
+        cf = CachedFile(web_download=True, session_key=checkout_task_owner(request))
         cf.date = now()
         cf.expires = now() + timedelta(hours=24)
         cf.save()

@@ -14,6 +14,7 @@ from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.forms import I18nModelForm
+from eventyay.helpers.security import checkout_task_owner
 
 # Import for backwards compatibility with old import paths
 from eventyay.base.forms.widgets import (  # noqa
@@ -344,16 +345,15 @@ class CachedFileField(ExtFileField):
 def bind_cached_file_session_key(form, request):
     from ...base.models import CachedFile
 
+    principal = checkout_task_owner(request)
     for name, field in form.fields.items():
         if not isinstance(field, CachedFileField):
             continue
-        if not request.session.session_key:
-            request.session.create()
-        field.set_session_key(request.session.session_key)
+        field.set_session_key(principal)
         # Initial files come from the server, e.g. when copying a mail written in another session.
         initial = form.get_initial_for_field(field, name)
         if isinstance(initial, CachedFile):
-            initial.grant_session_access(request.session.session_key)
+            initial.grant_session_access(principal)
     return form
 
 

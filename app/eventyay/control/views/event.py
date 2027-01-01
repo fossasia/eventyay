@@ -112,6 +112,7 @@ from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.reordering import formset_order_snapshot, tax_lines, validate_formset_order
 from eventyay.control.views.user import RecentAuthenticationRequiredMixin
 from eventyay.helpers.database import rolledback_transaction
+from eventyay.helpers.security import checkout_task_owner
 from eventyay.multidomain.urlreverse import get_event_domain
 from eventyay.presale.style import regenerate_css
 
@@ -1449,7 +1450,7 @@ class EventAnonymizationExport(EventAnonymizationAccessMixin, AsyncAction, View)
             expires=created + timedelta(hours=24),
             filename=f'{request.event.slug}-ticketing-data.zip',
             type='application/zip',
-            session_key=request.session.session_key,
+            session_key=checkout_task_owner(request),
             web_download=True,
         )
         return self.do(request.event.pk, str(cached_file.pk), form.cleaned_data['categories'])

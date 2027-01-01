@@ -19,6 +19,7 @@ from eventyay.base.shredder import ShredError, shred_constraints
 from eventyay.base.views.tasks import AsyncAction
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.user import RecentAuthenticationRequiredMixin
+from eventyay.helpers.security import checkout_task_owner
 
 
 logger = logging.getLogger(__name__)
@@ -151,7 +152,7 @@ class ShredExportView(
         return self.do(
             self.request.event.id,
             request.POST.getlist('shredder'),
-            self.request.session.session_key,
+            checkout_task_owner(self.request),
         )
 
 
