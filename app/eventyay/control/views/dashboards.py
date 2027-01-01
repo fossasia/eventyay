@@ -524,6 +524,9 @@ def event_index(request, organizer, event):
         )
         .exists()
     )
+    ctx['has_failed_payments'] = (
+        can_view_orders and Order.with_unresolved_failed_payments(request.event.orders).exists()
+    )
     ctx['has_pending_refunds'] = (
         can_view_orders
         and OrderRefund.objects.filter(
@@ -552,6 +555,11 @@ def event_index(request, organizer, event):
                     'and consider refunding the extra amount.'
                 ),
                 'url': order_url + '?status=overpaid', 'button': _('Show overpaid orders'),
+            }),
+            ('has_failed_payments', {
+                'title': _('Failed payments'), 'severity': 'danger', 'icon': 'fa-exclamation-triangle',
+                'description': _('Review pending orders with failed payment attempts and an outstanding balance.'),
+                'url': order_url + '?status=failedpayment', 'button': _('Show affected orders'),
             }),
             ('has_pending_refunds', {
                 'title': _('Pending refunds'), 'severity': 'warning', 'icon': 'fa-undo',
@@ -587,6 +595,17 @@ def event_index(request, organizer, event):
                 'description': ngettext(
                     '%(count)s quota is sold out.', '%(count)s quotas are sold out.', sold_out
                 ) % {'count': sold_out},
+                'url': reverse('control:event.products.quotas', kwargs=kw), 'button': _('View quotas'),
+            })
+
+        low_capacity = sum(row['low_capacity'] for row in ctx['ticket_dashboard']['sales_rows'])
+        if low_capacity:
+            ctx['dashboard_actions'].append({
+                'title': _('Low-capacity quotas'), 'severity': 'warning', 'icon': 'fa-ticket',
+                'description': ngettext(
+                    '%(count)s quota has at most 10%% of capacity remaining.',
+                    '%(count)s quotas have at most 10%% of capacity remaining.', low_capacity
+                ) % {'count': low_capacity},
                 'url': reverse('control:event.products.quotas', kwargs=kw), 'button': _('View quotas'),
             })
 

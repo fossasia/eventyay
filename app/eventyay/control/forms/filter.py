@@ -219,6 +219,7 @@ class OrderFilterForm(FilterForm):
                     ('partially_paid', _('Partially paid')),
                     ('underpaid', _('Underpaid (but confirmed)')),
                     ('pendingpaid', _('Pending (but fully paid)')),
+                    ('failedpayment', _('Pending (with failed payment)')),
                 ),
             ),
             (
@@ -316,6 +317,8 @@ class OrderFilterForm(FilterForm):
                     & Q(pending_sum_t__lte=0)
                     & Q(require_approval=False)
                 )
+            elif s == 'failedpayment':
+                qs = Order.with_unresolved_failed_payments(qs)
             elif s == 'partially_paid':
                 qs = Order.annotate_overpayments(qs, refunds=False, results=False, sums=True)
                 qs = qs.filter(

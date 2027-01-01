@@ -39,6 +39,9 @@ def _quota_rows(event, subevent):
         status, left = availability.results[quota]
         paid = availability.count_paid_orders[quota]
         pending = availability.count_pending_orders[quota]
+        # Warn at 10% or less of finite capacity, but distinguish exhausted
+        # or temporarily reserved quotas and leave unlimited quotas alone.
+        low_capacity = not quota.closed and quota.size is not None and left is not None and 0 < left * 10 <= quota.size
         if quota.closed:
             label, severity = _('Closed'), 'default'
         elif status == Quota.AVAILABILITY_GONE:
@@ -49,6 +52,8 @@ def _quota_rows(event, subevent):
             label, severity = _('Reserved'), 'warning'
         elif quota.size is None:
             label, severity = _('Unlimited'), 'success'
+        elif low_capacity:
+            label, severity = _('Limited'), 'warning'
         else:
             label, severity = _('Available'), 'success'
         rows.append(
@@ -64,6 +69,7 @@ def _quota_rows(event, subevent):
                 'capacity': quota.size,
                 'status': label,
                 'severity': severity,
+                'low_capacity': low_capacity,
                 'url': _url(event, 'control:event.products.quotas.show', quota=quota.pk),
             }
         )
@@ -184,6 +190,7 @@ def filter_statistics_range(request, context):
         if not start or not end or start > end:
             context['chart_range_error'] = _('Choose a valid start and end date.')
             start = end = None
+            context.update(stats_obd_data='[]', stats_rev_data='[]', stats_obp_data='[]')
     else:
         selected = 'all'
     context.update(chart_range=selected, chart_from=start, chart_to=end)

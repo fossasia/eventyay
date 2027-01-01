@@ -9,14 +9,14 @@ from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
 
-from eventyay.base.models import Checkin, Order, OrderPosition, WaitingListEntry
+from eventyay.base.models import Checkin, Order, OrderPayment, OrderPosition, WaitingListEntry
 from eventyay.control.signals import event_dashboard_widgets
 from eventyay.control.ticket_dashboard import filter_statistics_range
 
 
 @pytest.fixture(autouse=True)
 def dashboard_site_url(settings):
-    settings.SITE_URL = "https://testserver"
+    settings.SITE_URL = 'https://testserver'
 
 
 def dashboard_url(event):
@@ -183,6 +183,87 @@ def test_date_range_slices_chart_data_and_adjusts_revenue_opening_balance():
     filter_statistics_range(request, ctx)
     assert json.loads(ctx['stats_obd_data']) == [{'date': '2026-01-02', 'ordered': 2}]
     assert json.loads(ctx['stats_rev_data']) == [{'date': '2026-01-02', 'revenue': 30}]
-    invalid = RequestFactory().get('/', {'chart_range': 'custom', 'chart_from': '2026-01-03', 'chart_to': '2026-01-02'})
-    filter_statistics_range(invalid, ctx)
+
+
+@pytest.mark.parametrize(
+    'dates',
+    [
+        {},
+        {'chart_from': 'invalid', 'chart_to': '2026-01-02'},
+        {'chart_from': '2026-01-03', 'chart_to': '2026-01-02'},
+    ],
+)
+def test_invalid_custom_range_clears_all_datasets(dates):
+    original = {key: '[{"date": "2026-01-01"}]' for key in ('stats_obd_data', 'stats_rev_data', 'stats_obp_data')}
+    ctx = original.copy()
+    filter_statistics_range(RequestFactory().get('/', {'chart_range': 'custom', **dates}), ctx)
     assert ctx['chart_range_error']
+    assert all(ctx[key] == '[]' for key in original)
+    ctx = original.copy()
+    filter_statistics_range(RequestFactory().get('/', {'chart_range': 'all'}), ctx)
+    assert all(ctx[key] == value for key, value in original.items())
+
+
+@pytest.mark.django_db
+def test_failed_payment_warning_links_to_unresolved_orders(organizer_client, event, team):
+    with scope(organizer=event.organizer, event=event):
+
+        def create_order(status=Order.STATUS_PENDING):
+            return event.orders.create(status=status, expires=now(), total=20)
+
+        failed = create_order()
+        failed.payments.create(state=OrderPayment.PAYMENT_STATE_FAILED, amount=20, provider='manual')
+        resolved = create_order()
+        resolved.payments.create(state=OrderPayment.PAYMENT_STATE_FAILED, amount=20, provider='manual')
+        resolved.payments.create(state=OrderPayment.PAYMENT_STATE_CONFIRMED, amount=20, provider='manual')
+        paid = create_order(Order.STATUS_PAID)
+        paid.payments.create(state=OrderPayment.PAYMENT_STATE_FAILED, amount=20, provider='manual')
+        create_order()
+        unrelated_event = event.organizer.events.create(name='Other event', slug='other-event', date_from=now())
+        unrelated = unrelated_event.orders.create(status=Order.STATUS_PENDING, expires=now(), total=20)
+        unrelated.payments.create(state=OrderPayment.PAYMENT_STATE_FAILED, amount=20, provider='manual')
+    response = organizer_client.get(dashboard_url(event))
+    assert response.status_code == 200
+    action = next(card for card in response.context['dashboard_actions'] if card['title'] == 'Failed payments')
+    assert action['severity'] == 'danger'
+    result = organizer_client.get(action['url'])
+    assert result.status_code == 200
+    assert [order.pk for order in result.context['orders']] == [failed.pk]
+    with scope(organizer=event.organizer, event=event):
+        failed.payments.create(state=OrderPayment.PAYMENT_STATE_CONFIRMED, amount=20, provider='manual')
+    response = organizer_client.get(dashboard_url(event))
+    assert not response.context['has_failed_payments']
+    team.can_view_orders = False
+    team.can_change_orders = False
+    team.save(update_fields=['can_view_orders', 'can_change_orders'])
+    assert not organizer_client.get(dashboard_url(event)).context['has_failed_payments']
+
+
+@pytest.mark.django_db
+def test_low_capacity_warning_excludes_unlimited_closed_and_sold_out(organizer_client, event):
+    with scope(organizer=event.organizer, event=event):
+        product = event.products.create(name='Limited admission', admission=True, default_price=20)
+        quota = event.quotas.create(name='Low', size=10)
+        quota.products.add(product)
+        unlimited = event.quotas.create(name='Unlimited', size=None)
+        unlimited.products.add(product)
+        sold_out = event.quotas.create(name='Sold out', size=9)
+        sold_out.products.add(product)
+        closed = event.quotas.create(name='Closed', size=10, closed=True)
+        closed.products.add(product)
+        enough = event.quotas.create(name='Enough', size=12)
+        enough.products.add(product)
+        paid = event.orders.create(status=Order.STATUS_PAID, expires=now(), total=180)
+        for _ in range(9):
+            OrderPosition.objects.create(order=paid, product=product, price=20)
+    response = organizer_client.get(dashboard_url(event))
+    assert response.status_code == 200
+    rows = {row['name']: row for row in response.context['ticket_dashboard']['sales_rows']}
+    assert rows['Low']['remaining'] == 1
+    assert rows['Low']['severity'] == 'warning'
+    assert rows['Low']['status'] == 'Limited'
+    assert [name for name, row in rows.items() if row['low_capacity']] == ['Low']
+    actions = {str(card['title']): card for card in response.context['dashboard_actions']}
+    assert 'Low-capacity quotas' in actions
+    assert 'Sold-out quotas' in actions
+    assert actions['Low-capacity quotas']['url'].endswith('/quotas/')

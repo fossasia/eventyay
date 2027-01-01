@@ -12,7 +12,8 @@ $(function () {
     if (document.querySelector(".tickets-dashboard")) {
         params.set("dashboard", "tickets");
     }
-    $.getJSON("widgets.json" + (params.size ? "?" + params.toString() : ""), function (data) {
+    const query = params.toString();
+    $.getJSON("widgets.json" + (query ? "?" + query : ""), function (data) {
         $.each(data.widgets, function (k, v) {
             $("[data-lazy-id=" + v.lazy + "]").removeClass("widget-lazy-loading");
             $("[data-lazy-id=" + v.lazy + "] .widget").html(v.content);
