@@ -14,6 +14,7 @@ from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import (
+    CartPosition,
     Checkin,
     Event,
     Order,
@@ -25,7 +26,7 @@ from eventyay.base.models import (
 )
 from eventyay.base.services.orders import deny_order, reactivate_order
 from eventyay.control.signals import event_dashboard_top, event_dashboard_widgets
-from eventyay.control.ticket_dashboard import _checkin_rows, filter_statistics_range
+from eventyay.control.ticket_dashboard import _checkin_rows, _quota_rows, filter_statistics_range
 
 
 @pytest.fixture(autouse=True)
@@ -660,6 +661,7 @@ def test_quota_status_distinguishes_product_and_variation_restrictions(organizer
             if product is not None:
                 quota.products.add(product)
             if variation is not None:
+                quota.products.add(variation.product)
                 quota.variations.add(variation)
             return quota
 
@@ -684,6 +686,8 @@ def test_quota_status_distinguishes_product_and_variation_restrictions(organizer
         disabled_variation = product.variations.create(value='Inactive variation', active=False)
         date_disabled_variant = product.variations.create(value='Date disabled variation')
         quota_for('Variant disabled', variation=disabled_variation)
+        mixed_variant = quota_for('Mixed variant', variation=disabled_variation)
+        mixed_variant.products.add(public)
         quota_for('Variant date disabled', variation=date_disabled_variant)
         SubEventProductVariation.objects.create(subevent=date, variation=date_disabled_variant, disabled=True)
         # A future variation may already be on sale after the preceding one
@@ -707,6 +711,7 @@ def test_quota_status_distinguishes_product_and_variation_restrictions(organizer
         ('Date disabled', 'Disabled'),
         ('Variant disabled', 'Disabled'),
         ('Variant date disabled', 'Disabled'),
+        ('Mixed variant', 'Available'),
         ('Mixed', 'Available'),
         ('Next tier', 'Available'),
     ):
@@ -715,6 +720,11 @@ def test_quota_status_distinguishes_product_and_variation_restrictions(organizer
     assert rows['Disabled']['severity'] == rows['Future']['severity'] == rows['Hidden']['severity'] == 'default'
     assert {member['name']: member['status'] for member in rows['Mixed']['products']} == {
         'Inactive': 'Disabled',
+        'Public': None,
+    }
+    assert len(rows['Variant disabled']['products']) == 1
+    assert {member['name']: member['status'] for member in rows['Mixed variant']['products']} == {
+        'Variant ticket – Inactive variation': 'Disabled',
         'Public': None,
     }
     first_quota.refresh_from_db()
@@ -726,3 +736,62 @@ def test_quota_status_distinguishes_product_and_variation_restrictions(organizer
     assert mixed_row.select_one('.label-default').get_text(strip=True) == 'Disabled'
     other_response = organizer_client.get(dashboard_url(event), {'subevent': other_date.pk})
     assert other_response.context['ticket_dashboard']['sales_rows'][0]['status'] == 'Available'
+
+
+@pytest.mark.django_db
+def test_staged_quota_status_queries_do_not_scale_across_dates(organizer_client, event):
+    with scope(organizer=event.organizer, event=event):
+        event.has_subevents = True
+        event.save(update_fields=['has_subevents'])
+        product = event.products.create(name='Staged ticket', default_price=10, start_next_variation_on_sellout=True)
+        first = product.variations.create(value='First', position=1)
+        product.variations.create(value='Inactive intermediate', position=1, active=False)
+        future = product.variations.create(
+            value='Future', position=1, available_from=now() + datetime.timedelta(days=1)
+        )
+
+        def add_date(name, predecessor_capacity):
+            date = event.subevents.create(name=name, date_from=event.date_from)
+            predecessor = None
+            if predecessor_capacity is not None:
+                predecessor = event.quotas.create(
+                    name=f'{name} first tier', subevent=date, size=predecessor_capacity, close_when_sold_out=True
+                )
+                predecessor.products.add(product)
+                predecessor.variations.add(first)
+            next_quota = event.quotas.create(name=f'{name} next tier', subevent=date, size=10)
+            next_quota.products.add(product)
+            next_quota.variations.add(future)
+            return date, predecessor
+
+        _sold_date, sold_quota = add_date('Sold out', 0)
+        with CaptureQueriesContext(connection) as single_date_queries:
+            rows, _ = _quota_rows(event, None)
+        assert {row['name']: row['status'] for row in rows}['Sold out next tier'] == 'Available'
+
+        add_date('Still selling', 5)
+        reserved_date, _reserved_quota = add_date('Cart reserved', 1)
+        CartPosition.objects.create(
+            event=event,
+            cart_id='staged-reserved-cart',
+            subevent=reserved_date,
+            product=product,
+            variation=first,
+            price=10,
+            expires=now() + datetime.timedelta(hours=1),
+        )
+        add_date('No predecessor quota', None)
+        with CaptureQueriesContext(connection) as multiple_date_queries:
+            rows, _ = _quota_rows(event, None)
+        assert len(multiple_date_queries) <= len(single_date_queries)
+        statuses = {row['name']: row['status'] for row in rows}
+        assert statuses['Sold out next tier'] == 'Available'
+        assert statuses['Still selling next tier'] == 'Unavailable'
+        assert statuses['Cart reserved next tier'] == 'Unavailable'
+        assert statuses['No predecessor quota next tier'] == 'Available'
+        sold_quota.refresh_from_db()
+        assert not sold_quota.closed
+
+    response = organizer_client.get(dashboard_url(event))
+    assert response.status_code == 200
+    assert {row['name']: row['status'] for row in response.context['ticket_dashboard']['sales_rows']} == statuses

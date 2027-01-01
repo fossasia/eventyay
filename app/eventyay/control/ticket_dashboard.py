@@ -5,7 +5,7 @@ import json
 from decimal import Decimal
 from urllib.parse import urlencode
 
-from django.db.models import Count, Exists, OuterRef, Q, Sum, Value
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Sum, Value, prefetch_related_objects
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -64,7 +64,13 @@ def _quota_rows(event, subevent):
             'variations__product__event',
         )
     )
-    members = {q: [(p, None) for p in q.products.all()] + [(v.product, v) for v in q.variations.all()] for q in quotas}
+    members = {}
+    for quota in quotas:
+        variations = list(quota.variations.all())
+        variation_parents = {variation.product_id for variation in variations}
+        # QuotaForm stores each selected variation as well as its parent product.
+        members[quota] = [(product, None) for product in quota.products.all() if product.pk not in variation_parents]
+        members[quota].extend((variation.product, variation) for variation in variations)
     hidden_dependencies = {
         product.hidden_if_available
         for assignments in members.values()
@@ -93,6 +99,26 @@ def _quota_rows(event, subevent):
         else set()
     )
     now_dt = timezone.now()
+    future_stages = [
+        variation
+        for assignments in members.values()
+        for product, variation in assignments
+        if variation is not None
+        and product.start_next_variation_on_sellout
+        and variation.available_from
+        and variation.available_from > now_dt
+    ]
+    # Use the same quota snapshot for each predecessor, including when no quota
+    # is assigned on a particular date. Never query or close quotas per member.
+    prefetch_related_objects(
+        future_stages,
+        'product__variations',
+        Prefetch(
+            'product__variations__quotas',
+            queryset=event.quotas.filter(pk__in=[quota.pk for quota in quotas]),
+            to_attr='_prefetched_quotas',
+        ),
+    )
     availability = QuotaAvailability(full_results=True)
     availability.queue(*(set(quotas) | hidden_dependencies))
     availability.compute(now_dt=now_dt, close_quotas=False)

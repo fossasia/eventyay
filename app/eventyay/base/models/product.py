@@ -1121,13 +1121,19 @@ class ProductVariation(AdmissionValidityBoundMixin, models.Model):
             self.product.event.cache.clear()
 
     def _get_quotas(self, ignored_quotas=None, subevent=None):
-        check_quotas = set(
-            getattr(
-                self,
-                '_subevent_quotas',  # Utilize cache in product list
-                self.quotas.filter(subevent=subevent).select_related('subevent') if subevent else self.quotas.all(),
+        if hasattr(self, '_prefetched_quotas'):
+            # A multi-date snapshot can be filtered without another ORM query.
+            check_quotas = {
+                quota for quota in self._prefetched_quotas if subevent is None or quota.subevent_id == subevent.pk
+            }
+        else:
+            check_quotas = set(
+                getattr(
+                    self,
+                    '_subevent_quotas',  # Utilize cache in product list
+                    self.quotas.filter(subevent=subevent).select_related('subevent') if subevent else self.quotas.all(),
+                )
             )
-        )
         if ignored_quotas:
             check_quotas -= set(ignored_quotas)
         return check_quotas
