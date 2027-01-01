@@ -1,6 +1,7 @@
 import datetime
 import json
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 from bs4 import BeautifulSoup
@@ -8,10 +9,21 @@ from django.db import connection
 from django.test import RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.timezone import now
 from django_scopes import scope
 
-from eventyay.base.models import Checkin, Order, OrderPayment, OrderPosition, WaitingListEntry
+from eventyay.base.models import (
+    Checkin,
+    Event,
+    Order,
+    OrderPayment,
+    OrderPosition,
+    SubEventProduct,
+    SubEventProductVariation,
+    WaitingListEntry,
+)
+from eventyay.base.services.orders import deny_order, reactivate_order
 from eventyay.control.signals import event_dashboard_top, event_dashboard_widgets
 from eventyay.control.ticket_dashboard import _checkin_rows, filter_statistics_range
 
@@ -97,6 +109,11 @@ def test_tickets_dashboard_uses_shared_styles_and_preserves_metrics(organizer_cl
     assert soup.select_one('#ticket-note-title')
     assert soup.select_one('#ticket-log-heading')
     assert soup.select_one('a[href$="/logs/"]')
+    section_ids = [section.get('aria-labelledby') for section in soup.select('.tickets-dashboard > section')]
+    assert section_ids.index('ticket-checkin-title') < section_ids.index('ticket-analytics-title')
+    assert section_ids.index('ticket-analytics-title') < section_ids.index('ticket-note-title')
+    assert section_ids.index('ticket-note-title') < section_ids.index('ticket-log-heading')
+    assert soup.select_one('.tickets-dashboard details .dashboard.custom')
 
 
 @pytest.mark.django_db
@@ -476,9 +493,6 @@ def test_dashboard_distinct_order_counts_include_historical_canceled_positions(o
 
 @pytest.mark.django_db
 def test_pending_analytics_use_placement_date_and_current_status(organizer_client, event):
-    from django.utils import timezone
-    from zoneinfo import ZoneInfo
-
     placed = datetime.datetime(2026, 12, 10, 22, tzinfo=datetime.UTC)
     payment = placed + datetime.timedelta(days=2)
     with scope(organizer=event.organizer, event=event):
@@ -495,23 +509,41 @@ def test_pending_analytics_use_placement_date_and_current_status(organizer_clien
                 OrderPosition.objects.create(order=order, product=product, price=10)
             if status == Order.STATUS_PAID:
                 OrderPayment.objects.create(
-                    order=order, amount=10, provider='manual',
-                    state=OrderPayment.PAYMENT_STATE_CONFIRMED, payment_date=payment,
+                    order=order,
+                    amount=10,
+                    provider='manual',
+                    state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+                    payment_date=payment,
                 )
     local_placed = placed.astimezone(ZoneInfo('Asia/Kolkata')).date().isoformat()
     local_payment = payment.astimezone(ZoneInfo('Asia/Kolkata')).date().isoformat()
     with timezone.override('Asia/Kolkata'):
-        response = organizer_client.get(dashboard_url(event), {'latest': '1'})
+        with CaptureQueriesContext(connection) as queries:
+            response = organizer_client.get(dashboard_url(event), {'latest': '1'})
         assert response.status_code == 200
+        count_queries = [
+            query['sql']
+            for query in queries
+            if 'COUNT(' in query['sql']
+            and 'GROUP BY' in query['sql']
+            and '"base_orderposition"."product_id"' in query['sql']
+        ]
+        assert len(count_queries) == 1
+        assert 'FILTER (WHERE' in count_queries[0]
         days = {row['date']: row for row in json.loads(response.context['stats_obd_data'])}
         assert days[local_placed]['pending'] == 1
         assert days[local_placed]['paid'] == 0
         assert days[local_payment]['paid'] == 1
         assert days[local_payment]['pending'] == 0
         assert json.loads(response.context['stats_obp_data'])[0]['pending'] == 2
-        filtered = organizer_client.get(dashboard_url(event), {
-            'chart_range': 'custom', 'chart_from': local_placed, 'chart_to': local_placed,
-        })
+        filtered = organizer_client.get(
+            dashboard_url(event),
+            {
+                'chart_range': 'custom',
+                'chart_from': local_placed,
+                'chart_to': local_placed,
+            },
+        )
         assert json.loads(filtered.context['stats_obp_data'])[0]['pending'] == 2
         assert 'Pending orders' in filtered.content.decode()
 
@@ -544,7 +576,11 @@ def test_dashboard_quota_drilldown_matches_active_positions_and_permissions(orga
         make_order(Order.STATUS_CANCELED, [(product, None, first)])
         canceled_position_order = make_order(Order.STATUS_PAID, [(other, excluded, first)])
         OrderPosition.objects.create(
-            order=canceled_position_order, product=product, subevent=first, price=10, canceled=True,
+            order=canceled_position_order,
+            product=product,
+            subevent=first,
+            price=10,
+            canceled=True,
         )
         team.can_change_items = False
         team.save(update_fields=['can_change_items'])
@@ -555,7 +591,9 @@ def test_dashboard_quota_drilldown_matches_active_positions_and_permissions(orga
     assert row['pending'] == 1
     soup = BeautifulSoup(response.content, 'html.parser')
     for link, expected in (
-        ('ordered_url', {paid.pk, pending.pk}), ('paid_url', {paid.pk}), ('pending_url', {pending.pk})
+        ('ordered_url', {paid.pk, pending.pk}),
+        ('paid_url', {paid.pk}),
+        ('pending_url', {pending.pk}),
     ):
         assert soup.select_one(f'a[href="{row[link]}"]')
         result = organizer_client.get(row[link])
@@ -564,27 +602,32 @@ def test_dashboard_quota_drilldown_matches_active_positions_and_permissions(orga
 
 
 @pytest.mark.django_db
-def test_pending_analytics_refresh_on_denial_and_reactivation(organizer_client, event, settings):
-    from eventyay.base.models import Event
-    from eventyay.base.services.orders import deny_order, reactivate_order
-
+def test_pending_analytics_refresh_on_denial_and_reactivation(client, event, user, team, settings):
     settings.CACHES = {
+        **settings.CACHES,
         'default': {
             'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
             'LOCATION': 'ticket-pending-analytics-lifecycle',
-        }
+        },
     }
+    # CI stores sessions in the default cache. Authenticate after swapping
+    # the backend so the dashboard requests use the session in the new cache.
+    client.force_login(user)
     # The fixture's Event may have bound a DummyCache before this override.
     event = Event.objects.get(pk=event.pk)
     with scope(organizer=event.organizer, event=event):
         product = event.products.create(name='Ticket', admission=True, default_price=10)
         order = event.orders.create(
-            status=Order.STATUS_PENDING, datetime=now(), expires=now(), total=10, require_approval=True,
+            status=Order.STATUS_PENDING,
+            datetime=now(),
+            expires=now(),
+            total=10,
+            require_approval=True,
         )
         OrderPosition.objects.create(order=order, product=product, price=10)
 
     def pending_counts():
-        response = organizer_client.get(dashboard_url(event))
+        response = client.get(dashboard_url(event))
         assert response.status_code == 200
         return (
             sum(row['pending'] for row in json.loads(response.context['stats_obd_data'])),
@@ -602,3 +645,84 @@ def test_pending_analytics_refresh_on_denial_and_reactivation(organizer_client, 
     with scope(organizer=event.organizer, event=event):
         reactivate_order(order, force=True)
     assert pending_counts() == (1, 1)
+
+
+@pytest.mark.django_db
+def test_quota_status_distinguishes_product_and_variation_restrictions(organizer_client, event):
+    with scope(organizer=event.organizer, event=event):
+        event.has_subevents = True
+        event.save(update_fields=['has_subevents'])
+        date = event.subevents.create(name='Selected date', date_from=event.date_from)
+        other_date = event.subevents.create(name='Other date', date_from=event.date_to)
+
+        def quota_for(name, product=None, variation=None, subevent=date, size=10):
+            quota = event.quotas.create(name=name, size=size, subevent=subevent)
+            if product is not None:
+                quota.products.add(product)
+            if variation is not None:
+                quota.variations.add(variation)
+            return quota
+
+        visible = event.products.create(name='Visible', default_price=10)
+        inactive = event.products.create(name='Inactive', active=False, default_price=10)
+        future = event.products.create(
+            name='Future', available_from=now() + datetime.timedelta(days=1), default_price=10
+        )
+        past = event.products.create(name='Past', available_until=now() - datetime.timedelta(days=1), default_price=10)
+        hidden = event.products.create(name='Hidden ticket', hide_without_voucher=True, default_price=10)
+        quota_for('Disabled', product=inactive)
+        quota_for('Future', product=future)
+        quota_for('Past', product=past)
+        quota_for('Hidden', product=hidden)
+        quota_for('Other date', product=visible, subevent=other_date)
+        quota_for('Date disabled', product=visible)
+        SubEventProduct.objects.create(subevent=date, product=visible, disabled=True)
+        public = event.products.create(name='Public', default_price=10)
+        mixed = quota_for('Mixed', product=public)
+        mixed.products.add(inactive)
+        product = event.products.create(name='Variant ticket', default_price=10)
+        disabled_variation = product.variations.create(value='Inactive variation', active=False)
+        date_disabled_variant = product.variations.create(value='Date disabled variation')
+        quota_for('Variant disabled', variation=disabled_variation)
+        quota_for('Variant date disabled', variation=date_disabled_variant)
+        SubEventProductVariation.objects.create(subevent=date, variation=date_disabled_variant, disabled=True)
+        # A future variation may already be on sale after the preceding one
+        # sells out. Reporting must not auto-close that preceding quota.
+        staged = event.products.create(name='Staged', default_price=10, start_next_variation_on_sellout=True)
+        first = staged.variations.create(value='First', position=1)
+        opened = staged.variations.create(value='Next', position=2, available_from=now() + datetime.timedelta(days=1))
+        first_quota = quota_for('First tier', variation=first, size=0)
+        first_quota.close_when_sold_out = True
+        first_quota.save(update_fields=['close_when_sold_out'])
+        quota_for('Next tier', variation=opened)
+
+    response = organizer_client.get(dashboard_url(event), {'subevent': date.pk})
+    assert response.status_code == 200
+    rows = {row['name']: row for row in response.context['ticket_dashboard']['sales_rows']}
+    for name, status in (
+        ('Disabled', 'Disabled'),
+        ('Future', 'Unavailable'),
+        ('Past', 'Unavailable'),
+        ('Hidden', 'Hidden'),
+        ('Date disabled', 'Disabled'),
+        ('Variant disabled', 'Disabled'),
+        ('Variant date disabled', 'Disabled'),
+        ('Mixed', 'Available'),
+        ('Next tier', 'Available'),
+    ):
+        assert rows[name]['status'] == status
+    assert rows['Disabled']['remaining'] == 10
+    assert rows['Disabled']['severity'] == rows['Future']['severity'] == rows['Hidden']['severity'] == 'default'
+    assert {member['name']: member['status'] for member in rows['Mixed']['products']} == {
+        'Inactive': 'Disabled',
+        'Public': None,
+    }
+    first_quota.refresh_from_db()
+    assert not first_quota.closed
+    soup = BeautifulSoup(response.content, 'html.parser')
+    mixed_row = next(
+        row for row in soup.select('.td-activity-table tr') if row.find('th', scope='row') and 'Mixed' in row.get_text()
+    )
+    assert mixed_row.select_one('.label-default').get_text(strip=True) == 'Disabled'
+    other_response = organizer_client.get(dashboard_url(event), {'subevent': other_date.pk})
+    assert other_response.context['ticket_dashboard']['sales_rows'][0]['status'] == 'Available'

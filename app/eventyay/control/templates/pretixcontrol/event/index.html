@@ -83,46 +83,6 @@
     {% if can_view_orders %}
         {% include "pretixcontrol/event/dashboard/summary.html" %}
     {% endif %}
-    <div class="dashboard custom">
-        {% if not request.event.has_subevents or subevent %}
-            {% include "pretixcontrol/event/fragment_timeline.html" %}
-        {% endif %}
-        {% include "pretixcontrol/event/fragment_info_box.html" %}
-    </div>
-    {% if widgets %}
-    <div class="dashboard">
-        {% for w in widgets %}
-            <div class="widget-container widget-{{ w.display_size|default:"small" }} {% if w.lazy %}widget-lazy-loading{% endif %}" {% if w.lazy %}data-lazy-id="{{ w.lazy }}"{% endif %}>
-                {% if w.url %}{# backwards compatibility #}
-                    <a href="{{ w.url }}" class="widget">
-                        {% if w.lazy %}
-                            <span class="fa fa-cog fa-4x"></span>
-                        {% else %}
-                            {{ w.content|safe }}
-                        {% endif %}
-                    </a>
-                {% elif w.link %}
-                    <a href="{{ w.link }}" class="widget">
-                        {% if w.lazy %}
-                            <span class="fa fa-cog fa-4x"></span>
-                        {% else %}
-                            {{ w.content|safe }}
-                        {% endif %}
-                    </a>
-                {% else %}
-                    <div class="widget">
-                        {% if w.lazy %}
-                            <span class="fa fa-cog fa-4x"></span>
-                        {% else %}
-                            {{ w.content|safe }}
-                        {% endif %}
-                    </div>
-                {% endif %}
-            </div>
-        {% endfor %}
-    </div>
-    {% endif %}
-
     {% if can_view_orders %}
         <section class="td-section" aria-labelledby="ticket-analytics-title">
         <div class="td-section-heading"><h2 id="ticket-analytics-title" class="td-section-title"><span class="fa fa-bar-chart" aria-hidden="true"></span>{% trans "Analytics" %}</h2></div>
@@ -380,6 +340,49 @@
             </a>
         </div>
     </section>
+    <details class="td-section">
+        <summary>{% trans "Event timeline and organizer" %}</summary>
+    <div class="dashboard custom">
+        {% if not request.event.has_subevents or subevent %}
+            {% include "pretixcontrol/event/fragment_timeline.html" %}
+        {% endif %}
+        {% include "pretixcontrol/event/fragment_info_box.html" %}
+    </div>
+    </details>
+    {% if widgets %}
+    <div class="dashboard">
+        {% for w in widgets %}
+            <div class="widget-container widget-{{ w.display_size|default:"small" }} {% if w.lazy %}widget-lazy-loading{% endif %}" {% if w.lazy %}data-lazy-id="{{ w.lazy }}"{% endif %}>
+                {% if w.url %}{# backwards compatibility #}
+                    <a href="{{ w.url }}" class="widget">
+                        {% if w.lazy %}
+                            <span class="fa fa-cog fa-4x"></span>
+                        {% else %}
+                            {{ w.content|safe }}
+                        {% endif %}
+                    </a>
+                {% elif w.link %}
+                    <a href="{{ w.link }}" class="widget">
+                        {% if w.lazy %}
+                            <span class="fa fa-cog fa-4x"></span>
+                        {% else %}
+                            {{ w.content|safe }}
+                        {% endif %}
+                    </a>
+                {% else %}
+                    <div class="widget">
+                        {% if w.lazy %}
+                            <span class="fa fa-cog fa-4x"></span>
+                        {% else %}
+                            {{ w.content|safe }}
+                        {% endif %}
+                    </div>
+                {% endif %}
+            </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
     </div>
 
 {% endblock %}

@@ -12,7 +12,15 @@ from django.utils.dateparse import parse_date
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
 
-from eventyay.base.models import Order, OrderPosition, Product, Quota, WaitingListEntry
+from eventyay.base.models import (
+    Order,
+    OrderPosition,
+    Product,
+    Quota,
+    SubEventProduct,
+    SubEventProductVariation,
+    WaitingListEntry,
+)
 from eventyay.base.services.quotas import QuotaAvailability
 
 
@@ -26,22 +34,99 @@ def _total(values):
     return None if any(value is None for value in values) else sum(values)
 
 
+def _quota_member_state(product, variation, subevent, now_dt, disabled_products, disabled_variations, quota_cache):
+    subevent_id = subevent.pk if subevent else None
+    if not product.active or (subevent_id, product.pk) in disabled_products:
+        return 'disabled'
+    if variation is not None and (not variation.active or (subevent_id, variation.pk) in disabled_variations):
+        return 'disabled'
+    if not product.is_available_by_time(now_dt) or (
+        variation is not None
+        and not variation.is_available_by_time(now_dt, subevent=subevent, _quota_cache=quota_cache)
+    ):
+        return 'unavailable'
+    if product.hide_without_voucher or (
+        product.hidden_if_available_id
+        and quota_cache.get(product.hidden_if_available_id, (None, None))[0] == Quota.AVAILABILITY_OK
+    ):
+        return 'hidden'
+    return None
+
+
 def _quota_rows(event, subevent):
     quotas = event.quotas.all()
     if subevent is not None:
         quotas = quotas.filter(subevent=subevent)
-    quotas = list(quotas.select_related('subevent', 'event').prefetch_related('products', 'variations__product'))
+    quotas = list(
+        quotas.select_related('subevent', 'event').prefetch_related(
+            'products__hidden_if_available',
+            'variations__product__hidden_if_available',
+            'variations__product__event',
+        )
+    )
+    members = {q: [(p, None) for p in q.products.all()] + [(v.product, v) for v in q.variations.all()] for q in quotas}
+    hidden_dependencies = {
+        product.hidden_if_available
+        for assignments in members.values()
+        for product, _variation in assignments
+        if product.hidden_if_available_id and product.hidden_if_available.event_id == event.pk
+    }
+    date_ids = {q.subevent_id for q in quotas if q.subevent_id is not None}
+    disabled_products = (
+        set(
+            SubEventProduct.objects.filter(
+                subevent_id__in=date_ids,
+                disabled=True,
+            ).values_list('subevent_id', 'product_id')
+        )
+        if date_ids
+        else set()
+    )
+    disabled_variations = (
+        set(
+            SubEventProductVariation.objects.filter(
+                subevent_id__in=date_ids,
+                disabled=True,
+            ).values_list('subevent_id', 'variation_id')
+        )
+        if date_ids
+        else set()
+    )
+    now_dt = timezone.now()
     availability = QuotaAvailability(full_results=True)
-    availability.queue(*quotas)
-    availability.compute(close_quotas=False)
+    availability.queue(*(set(quotas) | hidden_dependencies))
+    availability.compute(now_dt=now_dt, close_quotas=False)
+    # The variation sellout rule can consult the same read-only quota snapshot.
+    quota_cache = {q.pk: result for q, result in availability.results.items()}
+    state_labels = {'disabled': _('Disabled'), 'unavailable': _('Unavailable'), 'hidden': _('Hidden')}
     rows = []
     for quota in quotas:
         status, left = availability.results[quota]
         paid = availability.count_paid_orders[quota]
         pending = availability.count_pending_orders[quota]
-        # Warn at 10% or less of finite capacity, but distinguish exhausted
-        # or temporarily reserved quotas and leave unlimited quotas alone.
-        low_capacity = not quota.closed and quota.size is not None and left is not None and 0 < left * 10 <= quota.size
+        product_states = [
+            (
+                str(product) if variation is None else f'{product} – {variation}',
+                _quota_member_state(
+                    product, variation, quota.subevent, now_dt, disabled_products, disabled_variations, quota_cache
+                ),
+            )
+            for product, variation in members[quota]
+        ]
+        states = {state for name, state in product_states}
+        # A shared quota can still be available when only some members are
+        # disabled. Keep member-specific restrictions visible in that case.
+        all_unavailable = not states or None not in states
+        unavailable_state = next(iter(states)) if len(states) == 1 else 'unavailable'
+        # Warn at 10% or less of finite capacity, leaving exhausted, unused
+        # and unlimited quotas out of the low-capacity warning.
+        low_capacity = (
+            not quota.closed
+            and not all_unavailable
+            and quota.size is not None
+            and left is not None
+            and 0 < left * 10 <= quota.size
+        )
         if quota.closed:
             label, severity = _('Closed'), 'default'
         elif status == Quota.AVAILABILITY_GONE:
@@ -50,6 +135,8 @@ def _quota_rows(event, subevent):
             label, severity = _('Reserved by orders'), 'warning'
         elif status == Quota.AVAILABILITY_RESERVED:
             label, severity = _('Reserved'), 'warning'
+        elif all_unavailable:
+            label, severity = state_labels[unavailable_state], 'default'
         elif quota.size is None:
             label, severity = _('Unlimited'), 'success'
         elif low_capacity:
@@ -60,8 +147,7 @@ def _quota_rows(event, subevent):
             {
                 'name': quota.name,
                 'subevent': quota.subevent,
-                'products': [str(product) for product in quota.products.all()]
-                + [f'{variation.product} – {variation}' for variation in quota.variations.all()],
+                'products': [{'name': name, 'status': state_labels.get(state)} for name, state in product_states],
                 'paid': paid,
                 'pending': pending,
                 'ordered': paid + pending,
@@ -72,8 +158,12 @@ def _quota_rows(event, subevent):
                 'low_capacity': low_capacity,
                 'url': _url(event, 'control:event.products.quotas.show', quota=quota.pk),
                 'ordered_url': _url(event, 'control:event.orders', filters={'quota': quota.pk, 'status': 'np'}),
-                'paid_url': _url(event, 'control:event.orders', filters={'quota': quota.pk, 'status': Order.STATUS_PAID}),
-                'pending_url': _url(event, 'control:event.orders', filters={'quota': quota.pk, 'status': Order.STATUS_PENDING}),
+                'paid_url': _url(
+                    event, 'control:event.orders', filters={'quota': quota.pk, 'status': Order.STATUS_PAID}
+                ),
+                'pending_url': _url(
+                    event, 'control:event.orders', filters={'quota': quota.pk, 'status': Order.STATUS_PENDING}
+                ),
             }
         )
     return rows, {
