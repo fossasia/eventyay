@@ -111,6 +111,8 @@ from eventyay.base.services.invoices import (
     invoice_pdf,
     invoice_pdf_task,
     invoice_qualified,
+    lock_order_for_invoice,
+    order_has_blocking_invoice,
     regenerate_invoice,
 )
 from eventyay.base.services.locking import LockTimeoutException
@@ -1883,13 +1885,8 @@ class OrderInvoiceCreate(OrderView):
 
     def post(self, *args, **kwargs):
         with transaction.atomic():
-            with scope(organizer=self.request.organizer, event=self.request.event):
-                order = Order.objects.select_for_update(of=OF_SELF).get(pk=self.order.pk)
-            has_inv = order.invoices.exists() and not (
-                order.status in (Order.STATUS_PAID, Order.STATUS_PENDING)
-                and order.invoices.filter(is_cancellation=True).count()
-                >= order.invoices.filter(is_cancellation=False).count()
-            )
+            order = lock_order_for_invoice(self.order)
+            has_inv = order_has_blocking_invoice(order)
             if self.request.event.settings.get('invoice_generate') not in (
                 'admin',
                 'user',
@@ -2006,27 +2003,29 @@ class OrderInvoiceReissue(OrderView):
     permission = 'can_change_orders'
 
     def post(self, *args, **kwargs):
-        try:
-            inv = self.order.invoices.get(pk=kwargs.get('id'))
-        except Invoice.DoesNotExist:
-            messages.error(self.request, _('Unknown invoice.'))
-        else:
-            if inv.canceled:
-                messages.error(self.request, _('The invoice has already been canceled.'))
-            elif inv.shredded:
-                messages.error(self.request, _('The invoice has been cleaned of personal data.'))
+        with transaction.atomic():
+            order = lock_order_for_invoice(self.order)
+            try:
+                inv = order.invoices.get(pk=kwargs.get('id'))
+            except Invoice.DoesNotExist:
+                messages.error(self.request, _('Unknown invoice.'))
             else:
-                c = generate_cancellation(inv)
-                if self.order.status != Order.STATUS_CANCELED:
-                    inv = generate_invoice(self.order)
+                if inv.canceled:
+                    messages.error(self.request, _('The invoice has already been canceled.'))
+                elif inv.shredded:
+                    messages.error(self.request, _('The invoice has been cleaned of personal data.'))
                 else:
-                    inv = c
-                self.order.log_action(
-                    'eventyay.event.order.invoice.reissued',
-                    user=self.request.user,
-                    data={'invoice': inv.pk},
-                )
-                messages.success(self.request, _('The invoice has been reissued.'))
+                    c = generate_cancellation(inv)
+                    if order.status != Order.STATUS_CANCELED:
+                        inv = generate_invoice(order)
+                    else:
+                        inv = c
+                    order.log_action(
+                        'eventyay.event.order.invoice.reissued',
+                        user=self.request.user,
+                        data={'invoice': inv.pk},
+                    )
+                    messages.success(self.request, _('The invoice has been reissued.'))
         return redirect(self.get_order_url())
 
     def get(self, *args, **kwargs):  # NOQA

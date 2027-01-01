@@ -1179,18 +1179,26 @@ class OffsettingProvider(BasePaymentProvider):
         return _('Balanced against orders: %s' % ', '.join(payment.info_data['orders']))
 
 
+# GiftCard uses BigAutoField primary keys.
+MAX_GIFT_CARD_ID = 2**63 - 1
+
+
 def parse_strict_gift_card_id(value):
     """Accept only integer IDs or digit-only strings; reject floats, bools, and other shapes."""
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, int):
-        return value
-    if isinstance(value, str) and value.isdigit():
+        pk = value
+    elif isinstance(value, str) and value.isdigit() and len(value) <= 19:
         try:
-            return int(value)
+            pk = int(value)
         except (ValueError, OverflowError):
             return None
-    return None
+    else:
+        return None
+    if pk < 1 or pk > MAX_GIFT_CARD_ID:
+        return None
+    return pk
 
 
 class GiftCardPayment(BasePaymentProvider):

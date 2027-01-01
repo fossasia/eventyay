@@ -1348,14 +1348,15 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
                     delete_cps.append(cp)
 
             errs = [{} for p in positions_data]
-            voucher_pks = {pos_data['voucher'].pk for pos_data in positions_data if pos_data.get('voucher')}
+            voucher_pks = frozenset(pos_data['voucher'].pk for pos_data in positions_data if pos_data.get('voucher'))
             locked_vouchers = {}
             if voucher_pks:
                 event = self.context['event']
+                voucher_qs = Voucher.objects.order_by('pk')
+                if not simulate:
+                    voucher_qs = voucher_qs.select_for_update(of=OF_SELF)
                 with scope(event=event, organizer=event.organizer):
-                    locked_vouchers = (
-                        Voucher.objects.select_for_update(of=OF_SELF).order_by('pk').in_bulk(voucher_pks)
-                    )
+                    locked_vouchers = voucher_qs.in_bulk(voucher_pks)
 
             for i, pos_data in enumerate(positions_data):
                 if pos_data.get('voucher'):

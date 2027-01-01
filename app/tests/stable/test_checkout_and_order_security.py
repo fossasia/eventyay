@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 import pytest
 from celery.exceptions import TimeoutError as CeleryTimeoutError
 from django.conf import settings as django_settings
+from django.contrib.auth import logout
 from django.core.cache import cache
 from django.core.cache.backends.locmem import LocMemCache
 from django.db import connection, transaction
@@ -109,6 +110,8 @@ def tasks(settings, mocker):
     def enqueue(task):
         def apply_async(args=(), kwargs=None, **options):
             pending = PendingTask(task, args, kwargs or {})
+            if options.get('task_id'):
+                pending.id = options['task_id']
             started[pending.id] = pending
             return pending
 
@@ -177,8 +180,6 @@ def test_checkout_task_owner_survives_overlapping_session_writes():
 def test_two_unknown_session_cookies_get_distinct_task_owners(settings, event):
     settings.SESSION_ENGINE = 'django.contrib.sessions.backends.cache'
     settings.HAS_CELERY = True
-    from eventyay.presale.views.checkout import is_checkout_task, remember_checkout_task
-
     sessions = []
     owners = []
     for key in ('dead-cookie-1', 'dead-cookie-2'):
@@ -195,12 +196,38 @@ def test_two_unknown_session_cookies_get_distinct_task_owners(settings, event):
     register_req = RequestFactory().post('/checkout/confirm/?ajax=1')
     register_req.session = sessions[0]
     register_req.event = event
-    remember_checkout_task(register_req, '', 'confirm', task_id)
+    checkout.remember_checkout_task(register_req, '', 'confirm', task_id)
     poll_req = RequestFactory().get(f'/checkout/confirm/?async_id={task_id}&ajax=1')
     poll_req.session = sessions[1]
     poll_req.event = event
     poll_req.COOKIES = {django_settings.SESSION_COOKIE_NAME: 'dead-cookie-2'}
-    assert not is_checkout_task(poll_req, '', 'confirm')
+    assert not checkout.is_checkout_task(poll_req, '', 'confirm')
+
+
+def test_logout_revokes_cookie_owner_recovery(user, event, settings):
+    settings.HAS_CELERY = True
+    session = SessionStore()
+    session.create()
+    old_key = session.session_key
+    req = RequestFactory().get('/')
+    req.session = session
+    req.user = user
+    req.COOKIES = {django_settings.SESSION_COOKIE_NAME: old_key}
+    req.event = event
+    owner = checkout_task_owner(req)
+    task_id = str(uuid.uuid4())
+    checkout.remember_checkout_task(req, '', 'confirm', task_id)
+
+    logout(req)
+
+    recovered = SessionStore()
+    recovered.create()
+    poll_req = RequestFactory().get(f'/checkout/confirm/?async_id={task_id}&ajax=1')
+    poll_req.session = recovered
+    poll_req.event = event
+    poll_req.COOKIES = {django_settings.SESSION_COOKIE_NAME: old_key}
+    assert checkout_task_owner(poll_req) != owner
+    assert not checkout.is_checkout_task(poll_req, '', 'confirm')
 
 
 def test_genuine_confirmation_poll_reaches_order(client, event, shop, ticket, tasks):
@@ -376,6 +403,9 @@ def test_api_payment_rejects_invalid_gift_card_info(organizer_client, api_orders
         {'gift_card': [1]},
         {'gift_card': 1.5},
         {'gift_card': '²'},
+        {'gift_card': 0},
+        {'gift_card': 2**63},
+        {'gift_card': '1' * 20},
         [],
         'text',
         7,
@@ -405,7 +435,7 @@ def test_api_order_validates_gift_card_payment_info(organizer_client, api_orders
             },
         )
 
-    for info in ({'gift_card': foreign_card.pk}, {'gift_card': 1.5}, []):
+    for info in ({'gift_card': foreign_card.pk}, {'gift_card': 1.5}, {'gift_card': '1' * 20}, []):
         response = create(info)
         assert response.status_code == 400
         assert 'payment_info' in response.json()
@@ -460,6 +490,13 @@ def test_api_order_rejects_voucher_deleted_after_validation(event, ticket, vouch
     with pytest.raises(ValidationError) as exc:
         save_order(serializer)
     assert 'voucher' in exc.value.detail['positions'][0]
+
+
+def test_api_order_simulate_refreshes_vouchers_without_row_lock(event, ticket, voucher):
+    order = validated_order(event, ticket, voucher, simulate=True).save()
+    assert order.code == 'PREVIEW'
+    voucher.refresh_from_db()
+    assert voucher.redeemed == 0
 
 
 def control_order_url(order):
@@ -526,3 +563,30 @@ def test_invoice_creation_locks_order_and_creates_one_invoice(organizer_client, 
     assert organizer_client.post(url).status_code == 302
     assert order.invoices.count() == 1
     assert len(depths) == 1 and depths[0] > outer_depth
+
+
+def test_api_invoice_creation_locks_order(organizer_client, event, order, api_orders):
+    event.settings.set('invoice_generate', 'admin')
+    url = f'{api_orders}{order.code}/create_invoice/'
+    with CaptureQueriesContext(connection) as queries:
+        assert organizer_client.post(url).status_code == 201
+    sql = [q['sql'] for q in queries.captured_queries]
+    lock = next(i for i, q in enumerate(sql) if f'FROM "{Order._meta.db_table}"' in q and 'FOR UPDATE' in q)
+    invoice_checks = [i for i, q in enumerate(sql) if f'FROM "{Invoice._meta.db_table}"' in q]
+    assert invoice_checks and lock < invoice_checks[0]
+    assert organizer_client.post(url).status_code == 400
+    assert order.invoices.count() == 1
+
+
+def test_invoice_reissue_locks_order(organizer_client, event, order):
+    event.settings.set('invoice_generate', 'admin')
+    with scope(event=event, organizer=event.organizer):
+        invoice = generate_invoice(order, trigger_pdf=False)
+    url = f'{control_order_url(order)}invoices/{invoice.pk}/reissue'
+    with CaptureQueriesContext(connection) as queries:
+        assert organizer_client.post(url).status_code == 302
+    sql = [q['sql'] for q in queries.captured_queries]
+    lock = next(i for i, q in enumerate(sql) if f'FROM "{Order._meta.db_table}"' in q and 'FOR UPDATE' in q)
+    invoice_checks = [i for i, q in enumerate(sql) if f'FROM "{Invoice._meta.db_table}"' in q]
+    assert invoice_checks and lock < invoice_checks[0]
+    assert order.invoices.count() == 3

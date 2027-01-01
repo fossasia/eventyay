@@ -35,7 +35,7 @@ from eventyay.base.services.tasks import TransactionAwareTask
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.base.signals import invoice_line_text, periodic_task
 from eventyay.celery_app import app
-from eventyay.helpers.database import rolledback_transaction
+from eventyay.helpers.database import OF_SELF, rolledback_transaction
 from eventyay.helpers.models import modelcopy
 
 logger = logging.getLogger(__name__)
@@ -297,6 +297,19 @@ def regenerate_invoice(invoice: Invoice):
         invoice = build_invoice(invoice)
     invoice_pdf(invoice.pk)
     return invoice
+
+
+def lock_order_for_invoice(order: Order) -> Order:
+    with scope(event=order.event, organizer=order.event.organizer):
+        return Order.objects.select_for_update(of=OF_SELF).get(pk=order.pk)
+
+
+def order_has_blocking_invoice(order: Order) -> bool:
+    return order.invoices.exists() and not (
+        order.status in (Order.STATUS_PAID, Order.STATUS_PENDING)
+        and order.invoices.filter(is_cancellation=True).count()
+        >= order.invoices.filter(is_cancellation=False).count()
+    )
 
 
 def generate_invoice(order: Order, trigger_pdf=True):
