@@ -151,7 +151,8 @@ def test_confirmation_poll_survives_session_key_rotation(client, event, shop, ti
     client.force_login(user)
 
     task.finish()
-    order = event.orders.get()
+    with scope(event=event, organizer=event.organizer):
+        order = event.orders.get()
     order_path = f'{shop}order/{order.code}/{order.secret}/'
     assert location(client.get(poll_url, secure=True)) == order_path
 
@@ -217,8 +218,9 @@ def test_genuine_confirmation_poll_reaches_order(client, event, shop, ticket, ta
     assert client.get(f'{poll_url}&ajax=1', secure=True).json()['ready'] is False
 
     task.finish()
-    assert not CartPosition.objects.filter(event=event).exists()
-    order = event.orders.get()
+    with scope(event=event, organizer=event.organizer):
+        assert not CartPosition.objects.filter(event=event).exists()
+        order = event.orders.get()
     order_path = f'{shop}order/{order.code}/{order.secret}/'
     assert urlsplit(client.get(f'{poll_url}&ajax=1', secure=True).json()['redirect']).path == order_path
     # The binding survives the cart reset that follows a successful order.
@@ -234,7 +236,8 @@ def test_genuine_ajax_confirmation_poll(client, event, shop, ticket, tasks):
     tasks[data['async_id']].finish()
     result = client.get(data['check_url'], secure=True).json()
     assert result['success'] is True
-    assert event.orders.get().secret in result['redirect']
+    with scope(event=event, organizer=event.organizer):
+        assert event.orders.get().secret in result['redirect']
 
 
 def test_genuine_widget_confirmation_poll(client, event, shop, ticket, tasks):
