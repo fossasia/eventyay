@@ -154,7 +154,7 @@ def test_signup_server_side_password_validation_remains_enforced(client, setting
     )
 
     assert response.status_code == 200
-    assert 'password1' in response.context['form'].errors
+    assert 'password1' in response.context_data['form'].errors
     assert not User.objects.filter(email='alice.smith@example.com').exists()
 
 
