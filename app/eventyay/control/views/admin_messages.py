@@ -1024,6 +1024,7 @@ TEMPLATE_PREVIEW_CONTEXT = {
     'event_team': 'https://eventyay.com/orga/event/fossasia/summit-2026/settings/team/',
     'event_url': 'https://eventyay.com/fossasia/summit-2026/',
     'expire_date': 'October 15, 2026',
+    'full_submission_content': 'Title: Building Open Source Communities; Abstract: A practical proposal about collaboration.',
     'instance': 'eventyay',
     'invitation_link': 'https://eventyay.com/invite/demo-token/',
     'mail_count': '120',
