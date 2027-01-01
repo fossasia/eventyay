@@ -1,3 +1,5 @@
+import gc
+import time
 import uuid
 from datetime import timedelta
 from decimal import Decimal
@@ -8,7 +10,7 @@ import pytest
 from celery.exceptions import TimeoutError as CeleryTimeoutError
 from django.conf import settings as django_settings
 from django.contrib.auth import login, logout
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.core.cache.backends.locmem import LocMemCache
 from django.db import connection, transaction
 from django.contrib.sessions.backends.cache import SessionStore
@@ -25,9 +27,9 @@ from eventyay.base.services.cart import set_cart_addons
 from eventyay.base.services.invoices import generate_invoice
 from eventyay.base.services.orders import perform_order
 from eventyay.helpers.security import (
+    CHECKOUT_TASK_OWNER_ROTATION_GRACE,
     CHECKOUT_TASK_OWNER_SESSION_KEY,
     checkout_task_owner,
-    limit_checkout_task_owner_cookie_recovery,
 )
 from eventyay.presale.views import checkout
 from eventyay.presale.views.cart import generate_cart_id
@@ -223,6 +225,7 @@ def test_logout_revokes_cookie_owner_recovery(user, event, settings):
     checkout.remember_checkout_task(req, '', 'confirm', task_id)
 
     logout(req)
+    gc.collect()
 
     recovered = SessionStore()
     recovered.create()
@@ -248,12 +251,17 @@ def test_login_keeps_rotated_session_and_limits_old_cookie_recovery(user, event,
     checkout.remember_checkout_task(req, '', 'confirm', task_id)
 
     login(req, user, backend='django.contrib.auth.backends.ModelBackend')
+    gc.collect()
     poll_after_login = RequestFactory().get(f'/checkout/confirm/?async_id={task_id}&ajax=1')
     poll_after_login.session = req.session
     poll_after_login.event = event
     poll_after_login.COOKIES = {django_settings.SESSION_COOKIE_NAME: old_key}
     assert checkout_task_owner(poll_after_login) == owner
     assert checkout.is_checkout_task(poll_after_login, '', 'confirm')
+
+    cache_key = caches['default'].make_key(f'checkout_task_owner:{old_key}')
+    expires_at = caches['default']._expire_info[cache_key]
+    assert expires_at - time.time() <= CHECKOUT_TASK_OWNER_ROTATION_GRACE
 
     inflight = SessionStore()
     inflight_req = RequestFactory().get(f'/checkout/confirm/?async_id={task_id}&ajax=1')
@@ -262,16 +270,12 @@ def test_login_keeps_rotated_session_and_limits_old_cookie_recovery(user, event,
     inflight_req.COOKIES = {django_settings.SESSION_COOKIE_NAME: old_key}
     assert checkout_task_owner(inflight_req) == owner
     assert checkout.is_checkout_task(inflight_req, '', 'confirm')
+    assert CHECKOUT_TASK_OWNER_SESSION_KEY not in inflight
 
-    limit_checkout_task_owner_cookie_recovery(req, timeout=0)
-    expired = SessionStore()
-    expired.create()
-    poll_req = RequestFactory().get(f'/checkout/confirm/?async_id={task_id}&ajax=1')
-    poll_req.session = expired
-    poll_req.event = event
-    poll_req.COOKIES = {django_settings.SESSION_COOKIE_NAME: old_key}
-    assert checkout_task_owner(poll_req) != owner
-    assert not checkout.is_checkout_task(poll_req, '', 'confirm')
+    cache.delete(f'checkout_task_owner:{old_key}')
+    assert checkout_task_owner(inflight_req) != owner
+    assert not checkout.is_checkout_task(inflight_req, '', 'confirm')
+    assert checkout.is_checkout_task(poll_after_login, '', 'confirm')
 
 
 def test_genuine_confirmation_poll_reaches_order(client, event, shop, ticket, tasks):
