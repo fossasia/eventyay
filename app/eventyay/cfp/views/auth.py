@@ -5,6 +5,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponseRedirect
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -91,7 +92,22 @@ class RecoverView(FormView):
         return super().dispatch(request, *args, **kwargs)
 
     def form_valid(self, form):
-        self.user.change_password(form.cleaned_data['password'])
+        with transaction.atomic():
+            try:
+                self.user = User.objects.select_for_update().get(
+                    pk=self.user.pk,
+                    pw_reset_token=self.kwargs.get('token'),
+                    pw_reset_time__gte=now() - dt.timedelta(days=1),
+                )
+            except User.DoesNotExist:
+                messages.error(self.request, phrases.cfp.auth_reset_fail)
+                return redirect(
+                    reverse(
+                        'cfp:event.reset',
+                        kwargs={'organizer': self.request.event.organizer.slug, 'event': self.request.event.slug},
+                    )
+                )
+            self.user.change_password(form.cleaned_data['password'])
         for invitation in self.user.speaker_invitations.filter(
             status=SpeakerInvitationStates.PENDING
         ):
