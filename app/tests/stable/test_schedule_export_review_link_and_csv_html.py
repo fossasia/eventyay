@@ -34,8 +34,38 @@ from eventyay.orga.forms.speaker import SpeakerExportForm
 
 
 def parse_csv_response(response) -> list[dict[str, str]]:
-    text = response.content.decode('utf-8')
+    text = response.content.decode('utf-8-sig')
     return list(csv.DictReader(StringIO(text)))
+
+
+@pytest.mark.django_db
+def test_csv_export_adds_one_utf8_bom_and_preserves_unicode(event):
+    with scope(event=event):
+        form = ScheduleExportForm(event=event)
+        form.cleaned_data = {'data_delimiter': 'comma'}
+        response = form.csv_export(
+            [
+                {
+                    'Title': 'Don’t record this session.',
+                    'Speaker': 'José',
+                    'Reviewer': 'François',
+                    'City': '東京',
+                }
+            ]
+        )
+
+    assert response.content.startswith(b'\xef\xbb\xbf')
+    assert response.content.count(b'\xef\xbb\xbf') == 1
+    rows = parse_csv_response(response)
+    assert list(rows[0]) == ['Title', 'Speaker', 'Reviewer', 'City']
+    assert rows == [
+        {
+            'Title': 'Don’t record this session.',
+            'Speaker': 'José',
+            'Reviewer': 'François',
+            'City': '東京',
+        }
+    ]
 
 
 def create_organizer_user(organizer, email='export-orga@example.com'):
@@ -194,7 +224,10 @@ def test_session_csv_strips_html_preserves_structure_and_keeps_json_and_db_raw(o
         assert raw_data[0]['Abstract'] == raw_abstract
         assert raw_data[0]['Description'] == raw_description
 
-        csv_rows = parse_csv_response(csv_form.export_data())
+        csv_response = csv_form.export_data()
+        assert csv_response.content.startswith(b'\xef\xbb\xbf')
+        assert csv_response.content.count(b'\xef\xbb\xbf') == 1
+        csv_rows = parse_csv_response(csv_response)
         assert len(csv_rows) == 1
         row = csv_rows[0]
 
@@ -220,7 +253,9 @@ def test_session_csv_strips_html_preserves_structure_and_keeps_json_and_db_raw(o
             },
         )
         assert json_form.is_valid(), json_form.errors
-        json_rows = json.loads(json_form.export_data().content.decode('utf-8'))
+        json_response = json_form.export_data()
+        assert not json_response.content.startswith(b'\xef\xbb\xbf')
+        json_rows = json.loads(json_response.content.decode('utf-8'))
         assert json_rows[0]['Abstract'] == raw_abstract
         assert json_rows[0]['Description'] == raw_description
         assert json_rows[0]['Notes'] == raw_notes
@@ -257,7 +292,10 @@ def test_speaker_biography_csv_strips_html_and_keeps_json_raw(organizer, event):
             data={'target': 'all', 'export_format': 'csv', 'data_delimiter': 'comma', 'biography': 'on'},
         )
         assert csv_form.is_valid(), csv_form.errors
-        csv_rows = parse_csv_response(csv_form.export_data())
+        csv_response = csv_form.export_data()
+        assert csv_response.content.startswith(b'\xef\xbb\xbf')
+        assert csv_response.content.count(b'\xef\xbb\xbf') == 1
+        csv_rows = parse_csv_response(csv_response)
         assert csv_rows[0]['Biography'] == 'Mathematician & pioneer.\n\nSee profile (https://ada.example).'
 
         json_form = SpeakerExportForm(
@@ -265,7 +303,9 @@ def test_speaker_biography_csv_strips_html_and_keeps_json_raw(organizer, event):
             data={'target': 'all', 'export_format': 'json', 'biography': 'on'},
         )
         assert json_form.is_valid(), json_form.errors
-        json_rows = json.loads(json_form.export_data().content.decode('utf-8'))
+        json_response = json_form.export_data()
+        assert not json_response.content.startswith(b'\xef\xbb\xbf')
+        json_rows = json.loads(json_response.content.decode('utf-8'))
         assert json_rows[0]['Biography'] == raw_bio
 
         profile.refresh_from_db()
@@ -291,7 +331,10 @@ def test_review_text_csv_strips_html_and_keeps_json_raw(organizer, event):
             data={'target': 'all', 'export_format': 'csv', 'text': 'on'},
         )
         assert csv_form.is_valid(), csv_form.errors
-        csv_rows = parse_csv_response(csv_form.export_data())
+        csv_response = csv_form.export_data()
+        assert csv_response.content.startswith(b'\xef\xbb\xbf')
+        assert csv_response.content.count(b'\xef\xbb\xbf') == 1
+        csv_rows = parse_csv_response(csv_response)
         assert csv_rows[0]['Text'] == 'Strong technical depth!\n\n- Clear examples\n- Good pacing'
 
         json_form = ReviewExportForm(
@@ -300,7 +343,9 @@ def test_review_text_csv_strips_html_and_keeps_json_raw(organizer, event):
             data={'target': 'all', 'export_format': 'json', 'text': 'on'},
         )
         assert json_form.is_valid(), json_form.errors
-        json_rows = json.loads(json_form.export_data().content.decode('utf-8'))
+        json_response = json_form.export_data()
+        assert not json_response.content.startswith(b'\xef\xbb\xbf')
+        json_rows = json.loads(json_response.content.decode('utf-8'))
         assert json_rows[0]['Text'] == raw_review
 
         review.refresh_from_db()

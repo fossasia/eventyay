@@ -29,10 +29,14 @@
 				.user(v-for="(option, index) of autocomplete.options", :key="option.id", :class="{selected: index === autocomplete.selected}", :title="option.profile.display_name", @mouseover="selectMention(index)", @click.stop="handleMention")
 					avatar(:user="option", :size="24")
 					.name {{ option.profile.display_name }}
+				.no-results(v-if="!autocomplete.options.length && !autocomplete.failed && !autocomplete.loading")
+					span(v-if="autocomplete.minimumSearchChars", v-text="$t('Enter at least {{count}} characters to search.', {count: autocomplete.minimumSearchChars})")
+					span(v-if="!autocomplete.minimumSearchChars") {{ $t('No people found. People with a private profile may not be listed.') }}
 				button.load-more(v-if="autocomplete.nextPage", type="button", :disabled="autocomplete.loading", @click.stop="loadMoreMentionResults")
 					bunt-progress-circular(v-if="autocomplete.loading", size="small", role="status", :aria-label="$t('Loading')")
 					template(v-else) {{ $t('More') }}
-			bunt-progress-circular(v-else, size="small", role="status", :aria-label="$t('Loading')")
+			.no-results(v-if="autocomplete.failed", role="alert") {{ $t('An error occurred. Please try again.') }}
+			bunt-progress-circular(v-else-if="!autocomplete.options", size="small", role="status", :aria-label="$t('Loading')")
 </template>
 <script>
 /* global ENV_DEVELOPMENT */
@@ -345,6 +349,8 @@ export default {
 						options: null,
 						selected: 0,
 						loading: false,
+						failed: false,
+						minimumSearchChars: 0,
 						nextPage: null,
 					}
 				} else {
@@ -358,6 +364,10 @@ export default {
 
 		scheduleMentionSearch (search) {
 			window.clearTimeout(this.autocompleteSearchTimeout)
+			// Show the spinner instead of the previous "No people found" while searching again
+			if (!this.autocomplete.options?.length) this.autocomplete.options = null
+			this.autocomplete.failed = false
+			this.autocomplete.minimumSearchChars = 0
 			const sequence = ++this.autocompleteSearchSequence
 			this.autocompleteSearchTimeout = window.setTimeout(() => {
 				this.loadMentionResults(search, 1, sequence)
@@ -367,6 +377,7 @@ export default {
 		async loadMentionResults (search, page, sequence = ++this.autocompleteSearchSequence) {
 			if (!this.autocomplete || this.autocomplete.type !== 'mention' || this.autocomplete.search !== search) return
 			this.autocomplete.loading = true
+			this.autocomplete.failed = false
 			try {
 				const newPage = await api.call('user.list.search', { search_term: search, page, include_banned: false })
 				if (sequence !== this.autocompleteSearchSequence || !this.autocomplete || this.autocomplete.search !== search) return
@@ -376,7 +387,15 @@ export default {
 				if (page === 1) {
 					this.autocomplete.selected = 0
 				}
+				this.autocomplete.minimumSearchChars = newPage.minimumSearchChars || 0
 				this.autocomplete.nextPage = newPage.isLastPage ? null : page + 1
+			} catch (error) {
+				console.error('Failed to search for people to mention', error)
+				if (this.autocomplete && sequence === this.autocompleteSearchSequence) {
+					this.autocomplete.failed = true
+					// The people listed so far belong to the previous search, unless only "More" failed
+					if (page === 1) this.autocomplete.options = null
+				}
 			} finally {
 				if (this.autocomplete && sequence === this.autocompleteSearchSequence) {
 					this.autocomplete.loading = false
@@ -662,7 +681,7 @@ export default {
 		width: 240px
 		display: flex
 		flex-direction: column
-		height: calc(32px * 20)
+		max-height: calc(32px * 20)
 		overflow-y: auto
 		.user
 			display: flex
@@ -681,6 +700,10 @@ export default {
 				padding: 1px
 			.name
 				ellipsis()
+		.no-results
+			padding: 8px 12px
+			color: $clr-secondary-text-light
+			font-size: 14px
 		.load-more
 			height: 32px
 			flex-shrink: 0
