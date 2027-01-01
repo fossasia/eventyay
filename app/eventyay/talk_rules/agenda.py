@@ -402,14 +402,23 @@ def can_view_private_testmode_speaker_names(user, event, request=None):
             return False
         if request and is_admin_mode_active(request):
             return True
-        if request and user.has_active_staff_session(request.session.session_key):
+        if (
+            request
+            and getattr(user, 'is_authenticated', False)
+            and user.has_active_staff_session(request.session.session_key)
+        ):
             return True
         if getattr(user, 'is_administrator', False) or getattr(user, 'admin_mode_active', False):
             return True
-        return bool(
-            orga_can_change_submissions(user, event_obj)
-            or (is_reviewer(user, event_obj) and can_view_speaker_names(user, event_obj))
-        )
+        if not getattr(user, 'is_authenticated', False):
+            return False
+        permissions = user.get_permissions_for_event(event_obj)
+        if 'can_change_submissions' in permissions:
+            return True
+        if 'is_reviewer' not in permissions:
+            return False
+        review_phase = event_obj.active_review_phase
+        return bool(review_phase and review_phase.can_see_speaker_names)
 
 
 def can_list_released_schedule_speakers(user, event, request=None):

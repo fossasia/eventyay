@@ -256,9 +256,12 @@ def test_speakers_list_blocked_when_featured_visible_without_schedule(client, ev
 
 @pytest.mark.django_db
 def test_speakers_list_available_to_organiser_in_private_testmode(
-    organizer_client, event, room
+    organizer_client, event, room, team
 ):
     """Organisers can view scheduled speakers while talks are in private test mode."""
+    team.can_change_submissions = True
+    team.save(update_fields=['can_change_submissions'])
+
     with scope(event=event):
         user = User.objects.create_user(
             email='featured-orga-private@example.com',

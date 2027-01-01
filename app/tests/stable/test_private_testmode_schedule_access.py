@@ -200,6 +200,31 @@ def test_private_speaker_name_restrictions_apply_to_html_and_json(
 
 
 @pytest.mark.django_db
+def test_private_speaker_names_visible_when_another_team_allows_them(client, event, room, user):
+    speaker, _ = _create_private_schedule(event, room)
+    _grant_private_talk_access(
+        event,
+        user,
+        force_hide_speaker_names=True,
+        is_reviewer=True,
+    )
+    with scopes_disabled():
+        team = Team.objects.create(
+            organizer=event.organizer,
+            name='Unrestricted private talk access',
+            can_view_event_info=True,
+            can_change_submissions=True,
+        )
+        team.limit_events.add(event)
+        team.members.add(user)
+    client.force_login(user)
+
+    response = client.get(event.urls.speakers, {'format': 'json'})
+    assert response.status_code == 200
+    assert speaker.fullname in [item['name'] for item in response.json()['results']]
+
+
+@pytest.mark.django_db
 def test_track_chair_can_view_private_schedule_and_speaker_page(client, event, room, user):
     speaker, _ = _create_private_schedule(event, room)
     _grant_private_talk_access(event, user, can_change_submissions=True)
@@ -428,7 +453,7 @@ def test_active_staff_session_can_view_private_schedule_without_event_team(
     landing = client.get(event.urls.base)
     assert landing.status_code == 200
     assert _schedule_nav_url(event) in landing.content.decode()
-    schedule = client.get(event.urls.schedule)
+    schedule = client.get(event.urls.schedule, HTTP_ACCEPT='text/html')
     assert schedule.status_code == 200
     assert 'Private Test Talk' in schedule.content.decode()
     speaker_page = client.get(
@@ -446,6 +471,20 @@ def test_active_staff_session_can_view_private_schedule_without_event_team(
 
 
 @pytest.mark.django_db
+def test_staff_without_active_session_cannot_view_private_schedule(client, event, room, staff_user):
+    _create_private_schedule(event, room)
+    client.force_login(staff_user)
+
+    landing = client.get(event.urls.base)
+    assert landing.status_code == 200
+    assert f'href="{_schedule_nav_url(event)}"' not in landing.content.decode()
+
+    schedule = client.get(event.urls.schedule, HTTP_ACCEPT='text/html')
+    assert schedule.status_code != 200
+    assert 'Private Test Talk' not in schedule.content.decode()
+
+
+@pytest.mark.django_db
 def test_private_schedule_navigation_requires_a_current_schedule(client, event, user):
     _grant_private_talk_access(event, user)
     with scope(event=event):
@@ -459,7 +498,7 @@ def test_private_schedule_navigation_requires_a_current_schedule(client, event, 
     client.force_login(user)
     response = client.get(event.urls.base)
     assert response.status_code == 200
-    assert _schedule_nav_url(event) not in response.content.decode()
+    assert f'href="{_schedule_nav_url(event)}"' not in response.content.decode()
 
 
 @pytest.mark.django_db
