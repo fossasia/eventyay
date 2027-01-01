@@ -656,11 +656,13 @@ class Submission(GenerateCode, PretalxModel):
         from .mail import MailTemplateRoles
 
         template = self.event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
-        template_text = copy.deepcopy(template.text)
         locale = self.get_email_locale(person.locale)
         with override(locale):
             raw_text = str(template.text)
             if 'full_submission_content' not in find_placeholder_names(raw_text):
+                # Render the fallback on a separate instance of the same persisted
+                # template. Never save an old snapshot over concurrent organizer edits.
+                template = copy.copy(template)
                 if is_tiptap_email_html(raw_text):
                     template.text = (
                         raw_text
@@ -688,10 +690,6 @@ class Submission(GenerateCode, PretalxModel):
             commit=True,  # Send immediately, but save a record
             locale=self.get_email_locale(person.locale),
         )
-        template.refresh_from_db()
-        if template.text != template_text:
-            template.text = template_text
-            template.save()
         if self.event.mail_settings['mail_on_new_submission']:
             orga_mails = self.event.create_orga_notice_mails(
                 MailTemplateRoles.NEW_SUBMISSION_INTERNAL,

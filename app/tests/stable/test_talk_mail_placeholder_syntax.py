@@ -439,6 +439,39 @@ def test_send_initial_mails_renders_explicit_and_fallback_full_submission_conten
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize('fallback_body', ['Original acknowledgment', '<p>Original acknowledgment</p>'])
+def test_new_submission_fallback_preserves_concurrent_template_edit(event, user, fallback_body):
+    with scope(event=event):
+        submission_type = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        submission = Submission.objects.create(
+            event=event, submission_type=submission_type, title='My Great Talk', abstract='A detailed abstract.'
+        )
+        submission.speakers.add(user)
+        template = event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
+        template.text = fallback_body
+        template.save()
+        send_mail = MailTemplate.to_mail
+
+        def edit_during_send(instance, *args, **kwargs):
+            mail = send_mail(instance, *args, **kwargs)
+            if instance.pk == template.pk:
+                # Simulate an organizer saving new text after this mail has been
+                # rendered, but before send_initial_mails returns.
+                MailTemplate.objects.filter(pk=template.pk).update(text=LazyI18nString({'en': 'New organizer text'}))
+            return mail
+
+        with mock.patch.object(MailTemplate, 'to_mail', autospec=True, side_effect=edit_during_send):
+            submission.send_initial_mails(person=user)
+
+        template.refresh_from_db()
+        assert str(template.text) == 'New organizer text'
+        mail = QueuedMail.objects.filter(template=template).latest('pk')
+        assert 'Original acknowledgment' in mail.text
+        assert 'My Great Talk' in mail.text
+        assert 'New organizer text' not in mail.text
+
+
+@pytest.mark.django_db
 def test_tiptap_mail_applies_format_spec_before_html_escaping(event, user):
     """Format specs like ``{submission_title:.3}`` operate on unescaped text before escaping."""
     with scope(event=event):
@@ -472,6 +505,14 @@ def test_tiptap_mail_applies_format_spec_before_html_escaping(event, user):
     assert 'A&amp;a' not in mail.text
     assert '<strong>' in mail.text
     assert '**' not in mail.text
+
+
+def test_html_mail_keeps_compound_field_names_literal():
+    # Attribute and item traversal are intentionally not part of the mail
+    # placeholder grammar. Do not expose arbitrary context object attributes.
+    body = '<p>{submission.title} {submission[title]} {event_name}</p>'
+    context = {'submission': SimpleNamespace(title='Private attribute'), 'event_name': 'Demo'}
+    assert format_html_email_body(body, context) == '<p>{submission.title} {submission[title]} Demo</p>'
 
 
 def test_tiptap_mail_keeps_numeric_values_for_format_specs():
@@ -575,7 +616,11 @@ def test_new_submission_preview_context_resolves_full_submission_content_only_fo
     assert scoped_resp.status_code == 200
     scoped_html = scoped_resp.json()['html']
     assert '{full_submission_content}' not in scoped_html
-    assert scoped_html.count('<strong>') >= 3
+    # Each of the three placements (raw token, chip with token, chip with
+    # label only) must render both fields from the preview sample.
+    assert scoped_html.count('This Is a Proposal Title') == 3
+    assert scoped_html.count('An abstract of the proposal') == 3
+    assert scoped_html.count('<strong>') == 6
     assert '**' not in scoped_html
 
     unrelated_resp = orga_client.post(
@@ -647,7 +692,11 @@ def test_new_submission_preview_ascii_conversion_matches_unicode_markdown(orga_c
             secure=True,
         )
     assert resp.status_code == 200
-    assert resp.json()['html'] == format_html_email_body(body, {'full_submission_content': raw_sample})
+    rendered = resp.json()['html']
+    assert rendered == format_html_email_body(body, {'full_submission_content': raw_sample})
+    assert r'\xe9' in rendered
+    assert 'Café' not in rendered
+    assert rendered.isascii()
 
 
 @pytest.mark.django_db
