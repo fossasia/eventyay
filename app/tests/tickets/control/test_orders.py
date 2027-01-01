@@ -37,6 +37,7 @@ from eventyay.base.models import (
 from eventyay.base.exporters.orderlist import OrderListExporter, OrderPositionListExporter
 from eventyay.base.payment import PaymentException
 from eventyay.control.forms.orders import CancelForm, EventCancelForm, ExporterForm
+from eventyay.helpers.security import CHECKOUT_TASK_OWNER_SESSION_KEY
 from eventyay.base.services.invoices import (
     generate_cancellation,
     generate_invoice,
@@ -3255,7 +3256,7 @@ def test_invoice_download_forms(client, env):
         data = {field['name']: field['value'] for field in form.select('input[name]')}
         response = client.post(target, data)
         assert response.status_code == 302
-        cached = CachedFile.objects.get(session_key=client.session.session_key, filename__endswith=(
+        cached = CachedFile.objects.get(session_key=client.session[CHECKOUT_TASK_OWNER_SESSION_KEY], filename__endswith=(
             '.zip' if data['exporter'] == 'invoices' else '.xlsx'
         ))
         assert response.url == reverse('cachedfile.download', kwargs={'id': cached.pk})

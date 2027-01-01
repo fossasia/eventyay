@@ -5,7 +5,7 @@ from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from bs4 import BeautifulSoup
@@ -17,6 +17,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.cache import SessionStore
 from django.core.cache import cache, caches
+from django.core.cache.backends.locmem import LocMemCache
 from django.core.exceptions import PermissionDenied
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -328,14 +329,27 @@ def test_widget_cart_async_poll_uses_real_cart_binding(event, allow_all_entitlem
     task_result.successful.return_value = True
     mocker.patch.object(add_products_to_cart, 'apply_async', side_effect=honor_task_id(task_result))
     mocker.patch('eventyay.base.views.tasks.AsyncResult', return_value=task_result)
+    widget_cache = LocMemCache(f'widget-cart-async-{uuid.uuid4()}', {})
+    mocker.patch('eventyay.presale.views.cart.widget_data_cache', widget_cache)
 
     cart_add = f'/{event.organizer.slug}/{event.slug}/widget/abcdefghij123456/cart/add?ajax=1'
     owner_client = Client()
     started = owner_client.post(cart_add, {f'item_{product.pk}': '1'}, secure=True)
     assert started.status_code == 200
     check_url = started.json()['check_url']
+    parsed = urlparse(check_url)
+    query = parse_qs(parsed.query)
+    async_id = query['async_id'][0]
+    cart_id = query['take_cart_id'][0]
+    assert widget_cache.get(f'cart_async_task_{async_id}') == cart_id
     assert owner_client.get(check_url, secure=True).json()['success'] is True
-    assert Client().get(check_url, secure=True).status_code == 403
+
+    bare_poll = f'{parsed.path}?async_id={async_id}&ajax=1'
+    assert Client().get(bare_poll, secure=True).status_code == 403
+    assert Client().get(f'{bare_poll}&take_cart_id=wrong-cart-id', secure=True).status_code == 403
+    widget_poll = Client().get(check_url, secure=True)
+    assert widget_poll.status_code == 200
+    assert widget_poll.json()['success'] is True
 
 
 @patch('eventyay.api.views.exporters.get_object_or_404')
