@@ -589,6 +589,8 @@ Order position endpoints
    :<json object answers: If questions are supported/required, you may/must supply a mapping of question IDs to their
                           respective answers. The answers should always be strings. In case of (multiple-)choice-type
                           answers, the string should contain the (comma-separated) IDs of the selected options.
+                          Send an empty string to clear a previously saved answer to an optional text question.
+                          Omit the question ID to leave its answer unchanged.
 
    **Example request**:
 
