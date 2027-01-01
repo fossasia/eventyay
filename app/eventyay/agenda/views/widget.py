@@ -8,6 +8,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.contrib.staticfiles import finders
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.templatetags.static import static
+from django.urls import reverse
 from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import condition
 from i18nfield.utils import I18nJSONEncoder
@@ -333,11 +334,14 @@ def widget_script(request, organizer=None, event=None, **kwargs):
     # IMPORTANT: this endpoint is typically embedded cross-origin. A relative /static/ URL would
     # resolve against the embedding page's origin, not ours. We therefore build an absolute URL
     # based on the current script's URL at runtime.
-    from django.urls import reverse
     if request.event:
         module_src = reverse('agenda:widget.schedule.chunk', kwargs={'organizer': request.organizer.slug, 'event': request.event.slug, 'filename': 'pretalx-schedule.js'})
     else:
         module_src = static(WIDGET_PATH)
+    etag = widget_js_etag(request)
+    if etag and etag != 'missing':
+        separator = '&' if '?' in module_src else '?'
+        module_src = f'{module_src}{separator}v={etag}'
 
     loader = (
         "(function(){"
@@ -356,14 +360,15 @@ def widget_script(request, organizer=None, event=None, **kwargs):
         "for(var j=0;j<drop.length;j++){style.removeProperty(drop[j]);}"
         "}"
         "function isolateScheduleElement(element){"
-        "if(!element||!element.parentNode||String(element.tagName)!=='PRETALX-SCHEDULE'){return;}"
+        "var tag=element&&element.tagName?String(element.tagName):'';"
+        "if(!element||!element.parentNode||(tag!=='PRETALX-SCHEDULE'&&tag!=='EVENTYAY-SCHEDULE')){return;}"
         "var rootNode=element.getRootNode?element.getRootNode():document;"
         "if(rootNode&&rootNode.host){return;}"
         "if(typeof document.createElement('eventyay-widget-host').attachShadow!=='function'){return;}"
         "var host=document.createElement('eventyay-widget-host');"
         "var shadow=host.attachShadow({mode:'open'});"
         "var reset=document.createElement('style');"
-        "reset.textContent=':host{display:block}pretalx-schedule{display:block;color:#0d0f10;background:#fff}';"
+        "reset.textContent=':host{display:block}pretalx-schedule,eventyay-schedule{display:block;color:#0d0f10;background:#fff}';"
         "shadow.appendChild(reset);"
         "keepScheduleStyle(element, host);"
         "element.parentNode.insertBefore(host,element);"
@@ -371,7 +376,7 @@ def widget_script(request, organizer=None, event=None, **kwargs):
         "}"
         "function isolateSchedules(root){"
         "if(!root||!root.querySelectorAll){return;}"
-        "var nodes=root.querySelectorAll('pretalx-schedule');"
+        "var nodes=root.querySelectorAll('pretalx-schedule, eventyay-schedule');"
         "for(var i=0;i<nodes.length;i++){isolateScheduleElement(nodes[i]);}"
         "}"
         "try{"
@@ -383,7 +388,7 @@ def widget_script(request, organizer=None, event=None, **kwargs):
         "for(var j=0;j<added.length;j++){"
         "var node=added[j];"
         "if(!node||node.nodeType!==1){continue;}"
-        "if(node.tagName==='PRETALX-SCHEDULE'){isolateScheduleElement(node);}"
+        "if(node.tagName==='PRETALX-SCHEDULE'||node.tagName==='EVENTYAY-SCHEDULE'){isolateScheduleElement(node);}"
         "else{isolateSchedules(node);}"
         "}"
         "}"

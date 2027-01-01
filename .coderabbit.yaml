@@ -9,8 +9,13 @@ reviews:
   path_instructions:
     - path: "**/*"
       instructions: |
-        Treat `agents.md` as the canonical policy file for this repository.
+        Treat `agents.md` as the canonical authoring policy file for this repository.
         Verify every pull request follows the applicable requirements in that file.
+
+    - path: "**/*"
+      instructions: |
+        Treat `.github/skills/code-review/SKILL.md` as the canonical PR-review policy.
+        Enforce its checklists for logging privacy, migrations/schema safety, i18n and `.pot`/`.po` hygiene, AJAX/async contracts, frontend/CSS hard rules, cross-cutting platform practices, user-flow-first tests, and engineering quality on every PR.
 
     - path: "**/*"
       instructions: |
@@ -21,3 +26,4 @@ knowledge_base:
   code_guidelines:
     filePatterns:
       - "agents.md"
+      - ".github/skills/code-review/SKILL.md"
