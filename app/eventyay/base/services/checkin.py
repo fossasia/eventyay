@@ -375,8 +375,7 @@ def _save_answers(op, answers, given_answers):
             if q in answers:
                 written = True
                 answers[q].delete()
-            else:
-                continue
+            continue
         if isinstance(a, QuestionOption):
             if q in answers:
                 qa = answers[q]
