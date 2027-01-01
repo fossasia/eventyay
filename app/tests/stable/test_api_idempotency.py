@@ -2,12 +2,13 @@ import json
 from datetime import timedelta
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import JsonResponse
 from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.api.middleware import IdempotencyMiddleware
-from eventyay.base.models import Device, Order
+from eventyay.base.models import CachedFile, Device, Order
 
 
 @pytest.mark.parametrize('status', [409, 429, 503])
@@ -185,6 +186,27 @@ def test_keyed_ticket_check_retry_is_bound_to_body(client, organizer, event):
     assert first.json()['code'] == 'TCKAAA'
     assert other.status_code == 200
     assert other.json()['code'] == 'TCKBBB'
+
+
+@pytest.mark.django_db
+def test_keyed_large_session_upload_replays_through_api(client, user):
+    client.force_login(user)
+    payload = b'%PDF-1.4\n' + (b'x' * (3 * 1024 * 1024))
+    headers = {'X-Idempotency-Key': 'large-upload-flow'}
+    first = client.post(
+        '/api/v1/upload',
+        {'file': SimpleUploadedFile('large.pdf', payload, content_type='application/pdf')},
+        headers=headers,
+    )
+    retry = client.post(
+        '/api/v1/upload',
+        {'file': SimpleUploadedFile('large.pdf', payload, content_type='application/pdf')},
+        headers=headers,
+    )
+    assert first.status_code == 201
+    assert retry.status_code == 201
+    assert retry.json()['id'] == first.json()['id']
+    assert CachedFile.objects.count() == 1
 
 
 def test_large_keyed_upload_is_not_rejected_by_idempotency_body_digest(db, rf, settings):
