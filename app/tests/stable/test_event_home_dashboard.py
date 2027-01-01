@@ -145,6 +145,34 @@ def test_home_ticket_data_scopes_selected_subevent_and_date_range(organizer_clie
 
 
 @override_settings(SITE_URL='https://testserver')
+def test_home_ticket_product_mix_accounts_for_remaining_products(organizer_client, event):
+    with scope(event=event, organizer=event.organizer):
+        order = Order.objects.create(
+            event=event,
+            email='mix@example.org',
+            total=Decimal('70'),
+            status=Order.STATUS_PAID,
+            expires=now() + timedelta(days=1),
+        )
+        for index in range(7):
+            product = Product.objects.create(event=event, name=f'Product {index}', default_price=Decimal('10'))
+            OrderPosition.objects.create(order=order, product=product, price=Decimal('10'), positionid=index + 1)
+
+    response = organizer_client.get(home_url(event), {'metric': 'products', 'range': '7'})
+    assert response.status_code == 200
+    analytics = response.context['home_dashboard']['analytics']
+    assert analytics['product_mix_total'] == 7
+    rows = analytics['product_mix']
+    assert len(rows) == 6
+    assert [str(row['label']) for row in rows[:5]] == [f'Product {index}' for index in range(5)]
+    assert all(row['value'] == 1 and row['share'] == '14%' for row in rows[:5])
+    assert str(rows[-1]['label']) == 'Other'
+    assert rows[-1]['value'] == 2
+    assert rows[-1]['share'] == '29%'
+    assert sum(row['value'] for row in rows) == analytics['product_mix_total']
+
+
+@override_settings(SITE_URL='https://testserver')
 def test_talk_only_member_has_no_ticket_data_and_track_scoped_counts(client, user, event):
     with scope(event=event, organizer=event.organizer):
         event.settings.set('create_for', 'all')

@@ -207,6 +207,10 @@ def ticket_summary(event, selected, cutoff, timezone):
         for row in product_rows
         if row['product_id'] in products
     ]
+    product_mix_total = mix.count()
+    other_count = product_mix_total - sum(row['value'] for row in product_mix)
+    if other_count:
+        product_mix.append({'label': _('Other'), 'value': other_count})
     return {
         **counts,
         'revenue': revenue,
@@ -216,7 +220,7 @@ def ticket_summary(event, selected, cutoff, timezone):
             revenue_rows, 'value', event, start=cutoff, end=now().astimezone(timezone).date()
         ),
         'product_mix': chart_distribution(product_mix),
-        'product_mix_total': sum(row['value'] for row in product_mix),
+        'product_mix_total': product_mix_total,
     }
 
 
