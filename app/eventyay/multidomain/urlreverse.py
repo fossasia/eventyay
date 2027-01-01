@@ -237,6 +237,11 @@ def generate_video_token_url(event: Event, uid_token: str | None, position: Orde
         ),
     }
     token = jwt.encode(payload, event.settings.venueless_secret, algorithm='HS256')
+    return build_video_token_url(event, token)
+
+
+def build_video_token_url(event: Event, token: str) -> str:
+    """Apply the configured video host/custom token URL for runtime and previews."""
     baseurl = cast(str, event.settings.venueless_url)
     if '{token}' in baseurl:
         return baseurl.format(token=token)

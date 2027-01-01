@@ -9,7 +9,7 @@ from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
 from i18nfield.fields import I18nCharField, I18nTextField
 
-from eventyay.base.email import get_email_context
+from eventyay.base.email import get_available_placeholders, get_email_context
 from eventyay.mail.context import get_mail_context
 from eventyay.base.models.auth import User
 from eventyay.base.models.event import Event
@@ -333,7 +333,26 @@ class EmailQueue(models.Model):
                 kwargs['position'] = position
             if position_or_address is not None:
                 kwargs['position_or_address'] = position_or_address
-            return get_email_context(**kwargs)
+            context = get_email_context(**kwargs)
+            if position is None:
+                # A verified order contact can receive an order-only message even
+                # when all tickets have been cancelled. The composer also accepts
+                # position placeholders: expand them to empty rather than display
+                # raw tokens or borrow another attendee's ticket. Keep existing
+                # order-level fallbacks, such as the legacy {url}, intact.
+                available = get_available_placeholders(
+                    self.event, ['event', 'order', 'position', 'position_or_address']
+                )
+                for name, placeholder in available.items():
+                    if 'position' in placeholder.required_context:
+                        context.setdefault(name, '')
+                if order is not None:
+                    # An order with no valid ticket must not send QR codes or video
+                    # links tied to a cancelled position.
+                    for name in ('ticket_qr', 'order_qr', 'download_tickets_pdf', 'join_online_event'):
+                        if name in available:
+                            context[name] = ''
+            return context
         except (AttributeError, KeyError, TypeError, ValueError) as e:
             logger.exception('Error while generating email context')
             recipient.error = f'Context error: {e}'
@@ -378,6 +397,8 @@ class EmailQueue(models.Model):
             if position is None:
                 continue
             order = orders[position.order_id]
+            if order.status == Order.STATUS_CANCELED:
+                continue
             attendee_email = (position.attendee_email or '').strip().lower()
             if attendee_email == email or is_order_contact(order) or (
                 not attendee_email and (order.email or '').strip().lower() == email
@@ -387,6 +408,7 @@ class EmailQueue(models.Model):
         # A real order-contact email may use another active ticket belonging to
         # that buyer. Never do this for attendee-specific mail, even if the
         # recipient happens to be the buyer as well.
+        order_without_position = None
         for order_id in recipient.orders:
             order = orders.get(order_id)
             if order is None:
@@ -394,17 +416,24 @@ class EmailQueue(models.Model):
             if is_order_contact(order) or (
                 mode is None and not recipient.positions and (order.email or '').strip().lower() == email
             ):
-                active_positions = list(
-                    order.positions.select_related('product', 'order__event').order_by('positionid')
-                )
-                position = next((pos for pos in active_positions if pos.generate_ticket), None)
-                if active_positions:
-                    return order, position or active_positions[0]
-                if not recipient.positions:
-                    return order, None
-        return None, None
+                if order.status != Order.STATUS_CANCELED:
+                    active_positions = list(
+                        order.positions.select_related('product', 'order__event').order_by('positionid')
+                    )
+                    position = next((pos for pos in active_positions if pos.generate_ticket), None)
+                    if active_positions:
+                        return order, position or active_positions[0]
+                # A buyer who was explicitly selected still has a legitimate
+                # order context even if it no longer contains a valid ticket.
+                if order_without_position is None:
+                    order_without_position = order
+        return order_without_position, None
 
     def _send_to_recipient(self, recipient, subject, message, async_send=True):
+        with scope(event=self.event, organizer=self.event.organizer):
+            return self._send_scoped_recipient(recipient, subject, message, async_send=async_send)
+
+    def _send_scoped_recipient(self, recipient, subject, message, async_send=True):
         email = recipient.email
         if not email:
             return False

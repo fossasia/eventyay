@@ -1,5 +1,6 @@
 import json
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 import pytest
 from django.core import mail as djmail
@@ -7,10 +8,11 @@ from django.utils import timezone
 from django.utils.safestring import SafeData
 from django_scopes import scope, scopes_disabled
 
-from eventyay.base.email import get_available_placeholders
+from eventyay.base.email import get_available_placeholders, get_email_context
 from eventyay.base.models import Order, OrderPosition, Product, Team
 from eventyay.control.forms.orders import OrderMailForm
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholders
+from eventyay.multidomain.urlreverse import build_join_video_url
 from eventyay.plugins.sendmail import views as sendmail_views
 from eventyay.plugins.sendmail.forms import EmailQueueEditForm, TeamMailForm, TicketMailTemplateForm
 from eventyay.plugins.sendmail.models import EmailQueue, EmailQueueFilter, EmailQueueToUser, Recipients
@@ -161,20 +163,42 @@ def test_ticket_mail_template_accepts_attendee_name_placeholder(event):
 
 
 @pytest.mark.django_db
-def test_ticket_mail_preview_includes_online_event_button(event, settings):
-    settings.SITE_URL = 'https://eventyay.example'
-    with scope(event=event):
-        event.settings.set('venueless_url', 'https://video.example.com/')
+@pytest.mark.parametrize(
+    ('video_url', 'expected_host', 'custom_token'),
+    [
+        ('https://eventyay.example/', 'eventyay.example', False),
+        ('https://video.example.com/', 'video.example.com', False),
+        ('https://video.example.com/custom/join?token={token}', 'video.example.com', True),
+    ],
+)
+def test_ticket_mail_preview_includes_online_event_button(
+    event, settings, order, video_url, expected_host, custom_token
+):
+    settings.SITE_URL = 'https://eventyay.example/'
+    with scope(organizer=event.organizer, event=event):
+        event.settings.set('venueless_url', video_url)
         event.settings.set('venueless_issuer', 'issuer')
         event.settings.set('venueless_audience', 'audience')
         event.settings.set('venueless_secret', 'a-test-secret-that-is-at-least-32-bytes')
+        event.settings.set('venueless_all_products', True)
+        product = Product.objects.create(event=event, name='Ticket', default_price=10, active=True)
+        OrderPosition.all.create(order=order, product=product, price=10, attendee_email=order.email)
 
-    preview = get_available_placeholders(event, ['event', 'order'])['join_online_event'].render_sample(event)
-    expected_url = f'https://eventyay.example/{event.organizer.slug}/{event.slug}/video/#token='
-    assert isinstance(preview, SafeData)
-    assert f'<a href="{expected_url}' in preview
-    assert 'class="button"' in preview
-    assert 'Join online event' in preview
+        preview = get_available_placeholders(event, ['event', 'order'])['join_online_event'].render_sample(event)
+        runtime = build_join_video_url(event, order)
+
+        if custom_token:
+            prefix = f'https://{expected_host}/custom/join?token='
+        else:
+            prefix = f'https://{expected_host}/{event.organizer.slug}/{event.slug}/video/#token='
+        assert isinstance(preview, SafeData)
+        assert f'<a href="{prefix}' in preview
+        assert 'class="button"' in preview
+        assert 'Join online event' in preview
+        assert runtime.startswith(prefix)
+        sample = str(preview).split('href="', 1)[1].split('"', 1)[0]
+        assert urlsplit(sample).path == urlsplit(runtime).path
+        assert sample != runtime  # Preview does not reveal a signed attendee token.
 
 
 @pytest.mark.django_db
@@ -183,8 +207,8 @@ def test_queued_ticket_mail_edit_accepts_position_placeholders(event, user):
         queued = EmailQueue.objects.create(
             event=event,
             user=user,
-            subject='Hello {attendee_name}',
-            message='Your ticket: {ticket_url}',
+            subject='Original {attendee_name}',
+            message='Original ticket: {ticket_url}',
         )
         EmailQueueToUser.objects.create(mail=queued, email='attendee@example.org')
         form = EmailQueueEditForm(
@@ -199,8 +223,8 @@ def test_queued_ticket_mail_edit_accepts_position_placeholders(event, user):
         assert form.is_valid(), form.errors
         form.save()
         queued.refresh_from_db()
-        assert '{attendee_name}' in str(queued.subject)
-        assert '{ticket_url}' in str(queued.message)
+        assert str(queued.subject) == 'Hello {attendee_name}'
+        assert str(queued.message) == 'Your ticket: {ticket_url}'
 
 
 @pytest.mark.django_db
@@ -231,6 +255,7 @@ def test_queued_ticket_mail_preview_renders_position_placeholders(mail_client, e
     assert 'John Doe' in html
     assert '{attendee_name}' not in html
     assert '{ticket_url}' not in html
+    assert '/ticket/F8VVL/123/' in html
 
 
 @pytest.mark.django_db
@@ -275,6 +300,7 @@ def test_ticket_mail_preview_and_test_include_position_context(mail_client, even
         assert 'John Doe' in html
         assert '{attendee_name}' not in html
         assert '{ticket_url}' not in html
+        assert '/ticket/F8VVL/123/' in html
 
 
 @pytest.mark.django_db
@@ -433,6 +459,73 @@ def test_queued_ticket_mail_pairs_order_with_selected_position(event, user):
         assert f'/order/{order_b.code}/{order_b.secret}/' in body
         assert f'/order/{order_a.code}/' not in body
         assert f'/ticket/{order_b.code}/{position_b.positionid}/' in body
+
+
+@pytest.mark.django_db
+def test_combined_context_explicit_urls_and_legacy_alias_preserve_caller_parameters(event, order):
+    with scope(organizer=event.organizer, event=event):
+        product = Product.objects.create(event=event, name='Ticket', default_price=10, active=True)
+        position = OrderPosition.all.create(order=order, product=product, price=10, attendee_email=order.email)
+        parameters = ['event', 'order', 'position']
+        available = get_available_placeholders(event, parameters)
+        assert parameters == ['event', 'order', 'position']
+        assert available['url'].required_context == ['event', 'position']
+        context = get_email_context(event=event, order=order, position=position)
+        assert context['url'] == context['ticket_url']
+        assert f'/ticket/{order.code}/{position.positionid}/' in context['ticket_url']
+        assert f'/order/{order.code}/{order.secret}/' in context['order_url']
+        assert context['order_url'] != context['ticket_url']
+        order_only = get_email_context(event=event, order=order)
+        assert order_only['url'] == order_only['order_url']
+        assert get_available_placeholders(event, ['event', 'order'])['url'].required_context == ['order', 'event']
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('state', ['no_positions', 'position_cancelled', 'order_cancelled'])
+@pytest.mark.parametrize('mode', [Recipients.ORDERS, Recipients.BOTH])
+def test_order_contact_mail_without_active_position_renders_safe_empty_fallback(event, user, order, state, mode):
+    # Queue data is collected before cancellation; send only to a verified order contact.
+    with scope(organizer=event.organizer, event=event):
+        if state != 'no_positions':
+            product = Product.objects.create(event=event, name='Ticket', default_price=10, active=True)
+            position = OrderPosition.all.create(
+                order=order,
+                product=product,
+                price=10,
+                attendee_email='attendee@example.org',
+                attendee_name_parts={'_legacy': 'Canceled attendee'},
+            )
+        queued = _queue_position_mail(event, user, order, mode)
+        buyer = queued.recipients.get(email=order.email)
+        form = TicketMailTemplateForm(
+            event=event, data={'subject_0': 'Hello {attendee_name}', 'text_0': 'Ticket: {ticket_url}'}
+        )
+        assert form.is_valid(), form.errors
+        queued.message = 'Order: {order_url} Alias: {url} Name:[{attendee_name}] Ticket:[{ticket_url}] QR:[{ticket_qr}]'
+        queued.save(update_fields=['message'])
+        if state == 'position_cancelled':
+            position.canceled = True
+            position.save(update_fields=['canceled'])
+        elif state == 'order_cancelled':
+            order.status = Order.STATUS_CANCELED
+            order.save(update_fields=['status'])
+            position.refresh_from_db()
+            assert not position.canceled  # Cancelled orders can retain positions.
+        queued.scheduled_at = timezone.now() - timedelta(seconds=1)
+        queued.save(update_fields=['scheduled_at'])
+    # Scheduled jobs can execute outside request scope.
+    djmail.outbox.clear()
+    queued.send(async_send=False)
+    buyer.refresh_from_db()
+    assert buyer.sent and not buyer.error
+    assert len(djmail.outbox) == 1
+    sent = djmail.outbox[0]
+    assert sent.to == [order.email]
+    assert sent.subject.strip() == 'Hello'
+    assert 'Name:[] Ticket:[] QR:[]' in sent.body
+    assert f'/order/{order.code}/{order.secret}/' in sent.body
+    assert '/ticket/' not in sent.body
+    assert 'Canceled attendee' not in sent.body
 
 
 def _queue_position_mail(event, user, order, mode, positions=()):

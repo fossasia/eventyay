@@ -549,8 +549,9 @@ def get_best_name(position_or_address, parts=False):
 
 
 def generate_sample_video_url(event: Event):
-    sample_token = secrets.token_urlsafe(16)
-    return f'{settings.SITE_URL}/{event.organizer.slug}/{event.slug}/video/#token={sample_token}'
+    from eventyay.multidomain.urlreverse import build_video_token_url
+
+    return build_video_token_url(event, secrets.token_urlsafe(16))
 
 
 def render_qr_code_img(payload: str, *, alt: str, size: int = 160) -> str:
