@@ -5,6 +5,7 @@ import time
 import uuid
 from urllib.parse import urlparse
 
+import idna
 import jwt
 import requests
 from django.conf import settings
@@ -120,7 +121,7 @@ def validate_loungemesh_server_url(
         return _res(False, _("Production server URLs must use secure https://."))
 
     # Check for localhost / loopback aliases
-    if allow_private and is_local_host:
+    if allow_private and lowered_host in ("localhost", "127.0.0.1", "::1"):
         return _res(True, "ok", "127.0.0.1" if lowered_host != "::1" else "::1")
 
     try:
@@ -154,6 +155,25 @@ def validate_loungemesh_server_url(
     return _res(True, "ok", first_ip or (addr_info[0][4][0] if addr_info else None))
 
 
+def _build_host_header(base_url: str) -> str:
+    parsed = urlparse(base_url)
+    hostname = parsed.hostname or ""
+    if not hostname:
+        return parsed.netloc
+    if ":" in hostname:
+        ascii_host = f"[{hostname}]"
+    else:
+        try:
+            ascii_host = idna.encode(hostname, uts46=True).decode("ascii")
+        except (idna.IDNAError, UnicodeError):
+            ascii_host = hostname
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    return f"{ascii_host}:{port}" if port is not None else ascii_host
+
+
 def test_loungemesh_server_connection(url: str, api_secret: str, timeout: float = 5.0) -> tuple[bool, str]:
     """
     Test connectivity and shared secret authentication against a LoungeMesh server.
@@ -170,6 +190,7 @@ def test_loungemesh_server_connection(url: str, api_secret: str, timeout: float 
     base_url = normalize_server_url(url)
     verify_url = f"{base_url}/api/integration/verify"
     headers = {
+        "Host": _build_host_header(base_url),
         "x-service-secret": api_secret.strip(),
         "User-Agent": "Eventyay-LoungeMesh-Verifier/1.0",
     }
