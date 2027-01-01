@@ -1,7 +1,11 @@
+import json
+import re
+from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
+
+import pytest
 from django.core.exceptions import PermissionDenied
 from django.test import RequestFactory
-import pytest
 
 from eventyay.base.services.announcement import is_announcements_enabled
 from eventyay.multidomain.views import VideoAdminRedirectView, VideoSPAView
@@ -602,6 +606,69 @@ def test_live_features_existing_saved_settings_preserved():
     assert data_empty['live_features']['kiosks'] is False
     assert data_empty['live_features']['direct_messaging'] is False
     assert data_empty['live_features']['announcements'] is False
+
+
+@pytest.mark.django_db
+def test_video_spa_view_attendee_injects_login_url_without_server_redirect(monkeypatch):
+    factory = RequestFactory()
+    request = factory.get('/demo-org/demo-event/video/rooms/42')
+    request.user = MagicMock()
+    request.user.is_authenticated = False
+    request.session = MagicMock()
+    request.session.session_key = None
+
+    fake_event = MagicMock()
+    fake_event.pk = 1
+    fake_event.slug = 'demo-event'
+    fake_event.organizer.slug = 'demo-org'
+    fake_event.config = {}
+    fake_event.locale = 'en'
+    fake_event.name = 'Demo Event'
+    fake_event.date_from = None
+    fake_event.date_to = None
+    fake_event.visible_logo_url = ''
+    fake_event.visible_header_image_url = ''
+    fake_event.external_auth_url = None
+    fake_event.feature_flags = {}
+    fake_event.urls.base = '/demo-org/demo-event/'
+    fake_event.urls.video_base = '/demo-org/demo-event/video/'
+    fake_event.urls.changelog = '/demo-org/demo-event/changelog/'
+    fake_event.settings.create_for = 'both'
+    fake_event.settings.talk_schedule_public = True
+    fake_event.settings.show_date_to = True
+    fake_event.settings.show_times = True
+    fake_event.settings.get.return_value = False
+    fake_event.get_plugins.return_value = []
+    fake_event.current_schedule = None
+    fake_event.schedules.filter.return_value.order_by.return_value.first.return_value = None
+    fake_event.schedules.filter.return_value.order_by.return_value.values_list.return_value = []
+
+    monkeypatch.setattr(
+        'eventyay.multidomain.views.Event.objects.select_related',
+        lambda *args: MagicMock(get=lambda **kwargs: fake_event),
+    )
+    monkeypatch.setattr('eventyay.multidomain.views.scope', lambda **kwargs: nullcontext())
+    monkeypatch.setattr('eventyay.multidomain.views.build_public_schedule_exporters', lambda *args, **kwargs: [])
+    monkeypatch.setattr('eventyay.multidomain.views.build_video_theme_for_event', lambda event: {})
+    monkeypatch.setattr('eventyay.multidomain.views.public_video_header_context', lambda event: {})
+    monkeypatch.setattr('eventyay.multidomain.views.get_video_provider_visibility', lambda: {})
+    monkeypatch.setattr('eventyay.multidomain.views.get_event_timezone_name', lambda event: 'UTC')
+    monkeypatch.setattr('eventyay.multidomain.views.get_ui_language_options', lambda: [])
+    monkeypatch.setattr('eventyay.multidomain.views.profile_dropdown_plugin_links', lambda req: [])
+    monkeypatch.setattr('eventyay.multidomain.views.check_has_active_staff_session', lambda u, s: False)
+    monkeypatch.setattr('eventyay.multidomain.views.is_meetup_event', lambda event: False)
+    monkeypatch.setattr('eventyay.multidomain.views.safe_reverse', lambda name, **kw: '/login/' if name == 'auth.login' else '/stub/')
+
+    view = VideoSPAView.as_view(is_organizer=False)
+    response = view(request, organizer='demo-org', event='demo-event')
+    assert response.status_code == 200
+    body = response.content.decode('utf-8')
+    match = re.search(r'window\.eventyay=(\{.*?\})</script>', body)
+    assert match is not None
+    payload = json.loads(match.group(1))
+    assert payload['loginUrl'] == '/login/'
+    assert payload['isAuthenticated'] is False
+
 
 
 

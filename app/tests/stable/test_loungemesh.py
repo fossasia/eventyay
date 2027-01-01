@@ -2,7 +2,7 @@ import asyncio
 import json
 import time
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import jwt
 import pytest
@@ -1370,4 +1370,198 @@ def test_loungemesh_session_bound_host_and_verified_identity(test_setup, monkeyp
             assert claims_token["sub"] == str(c_token.user.pk)
 
         asyncio.run(run_scenarios())
+
+
+def test_connection_testing_preserves_host_header():
+    with (
+        patch(
+            "eventyay.base.services.loungemesh.validate_loungemesh_server_url",
+            return_value=(True, "ok", "104.21.41.202"),
+        ),
+        patch("eventyay.base.services.loungemesh.requests.Session.get") as mock_get,
+    ):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"ok": True, "service": "loungemesh"}
+        mock_get.return_value = mock_resp
+
+        ok, msg = svc_test_loungemesh_server_connection("https://loungemesh.com", "secret123")
+        assert ok is True
+        assert msg == "ok"
+        sent_headers = mock_get.call_args.kwargs["headers"]
+        assert sent_headers["Host"] == "loungemesh.com"
+        assert sent_headers["x-service-secret"] == "secret123"
+
+        # IDNA hostname preserves ASCII authority and explicit port
+        ok, msg = svc_test_loungemesh_server_connection("https://例子.中国:8443", "secret123")
+        assert ok is True
+        assert mock_get.call_args.kwargs["headers"]["Host"] == "xn--fsqu00a.xn--fiqs8s:8443"
+
+        # IDNA 2008 sharp-s hostname matches Requests' prepared hostname
+        ok, msg = svc_test_loungemesh_server_connection("https://faß.de:8443", "secret123")
+        assert ok is True
+        assert mock_get.call_args.kwargs["headers"]["Host"] == "xn--fa-hia.de:8443"
+
+        # IPv6 literal preserves brackets and explicit port
+        ok, msg = svc_test_loungemesh_server_connection("http://[::1]:8780", "secret123")
+        assert ok is True
+        assert mock_get.call_args.kwargs["headers"]["Host"] == "[::1]:8780"
+
+
+def test_validate_loungemesh_host_docker_internal_uses_dns():
+    fake_addrinfo = [(2, 1, 6, "", ("192.168.65.254", 0))]
+    with (
+        override_settings(VIDEO_SERVER_ALLOW_PRIVATE_HOSTS=True),
+        patch("eventyay.base.services.loungemesh.socket.getaddrinfo", return_value=fake_addrinfo) as mock_gai,
+    ):
+        ok, msg, ip = validate_loungemesh_server_url("http://host.docker.internal:8780", return_ip=True)
+        assert ok is True
+        assert msg == "ok"
+        assert ip == "192.168.65.254"
+        mock_gai.assert_called_once_with("host.docker.internal", None)
+
+
+@pytest.mark.django_db
+def test_two_separate_organizer_accounts_join_simultaneously(test_setup, monkeypatch):
+    from types import SimpleNamespace
+    from urllib.parse import parse_qs, urlparse
+
+    import jwt
+
+    from eventyay.base.models import Team
+    from eventyay.features.live.modules.auth import AuthModule
+
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+
+    organizer = test_setup["organizer"]
+    event = test_setup["event"]
+    room = test_setup["room"]
+    server = test_setup["server"]
+    server.active = True
+    server.save()
+
+    if not event.trait_grants:
+        event.trait_grants = {}
+    event.save()
+
+    org_team = Team.objects.create(
+        organizer=organizer,
+        name="LoungeMesh Hosts",
+        all_events=True,
+        can_change_event_settings=True,
+        can_video_manage_content=True,
+        can_video_moderate=True,
+    )
+    orga_a = User.objects.create(
+        email="orga-a@example.com",
+        fullname="Organizer A",
+        is_active=True,
+    )
+    orga_b = User.objects.create(
+        email="orga-b@example.com",
+        fullname="Organizer B",
+        is_active=True,
+    )
+    org_team.members.add(orga_a, orga_b)
+
+    class LiveConsumer:
+        def __init__(self, platform_user, session_key):
+            self.event = event
+            self.user = None
+            self.platform_user = None
+            self.platform_user_id = None
+            self.session_key = None
+            self.platform_auth_checked = False
+            self.is_organizer = False
+            self.socket_id = f"sock-{platform_user.pk}"
+            self.channel_name = f"chan-{platform_user.pk}"
+            self.room_cache = {str(room.id): room}
+            self.channel_cache = {}
+            self.sent_data = None
+            self.channel_layer = MagicMock()
+            self.channel_layer.group_add = AsyncMock()
+            self.channel_layer.group_discard = AsyncMock()
+            self.channel_layer.group_send = AsyncMock()
+            self.scope = {
+                "user": platform_user,
+                "session": SimpleNamespace(session_key=session_key),
+                "query_string": b"organizer=1",
+            }
+
+        async def send_json(self, data):
+            pass
+
+        async def send_success(self, data):
+            self.sent_data = data
+
+        async def send_error(self, code, message=None):
+            raise AssertionError(f"Unexpected error: {code} {message}")
+
+    def decode_grant(join_url):
+        token = parse_qs(urlparse(join_url).query)["grant"][0]
+        return jwt.decode(token, server.api_secret, algorithms=["HS256"], audience="loungemesh")
+
+    def sync_to_async_mock(func):
+        async def wrapper(*args, **kwargs):
+            return func(*args, **kwargs)
+        return wrapper
+
+    class DummyRedis:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def hgetall(self, key):
+            return {}
+
+        async def eval(self, *args):
+            return []
+
+    from django.db import connections
+
+    main_conn = connections["default"]
+
+    with (
+        patch.object(connections.__class__, "__getitem__", return_value=main_conn),
+        patch("channels.db.database_sync_to_async", sync_to_async_mock),
+        patch("eventyay.base.models.event.database_sync_to_async", sync_to_async_mock),
+        patch("eventyay.base.models.auth.database_sync_to_async", sync_to_async_mock),
+        patch("eventyay.base.models.cache.database_sync_to_async", sync_to_async_mock),
+        patch("eventyay.features.live.decorators.database_sync_to_async", sync_to_async_mock),
+        patch("eventyay.features.live.modules.auth.database_sync_to_async", sync_to_async_mock),
+        patch("eventyay.features.live.modules.loungemesh.database_sync_to_async", sync_to_async_mock),
+        patch("eventyay.features.live.modules.auth.aredis", return_value=DummyRedis()),
+        patch("eventyay.features.live.modules.auth.register_user_connection", new_callable=AsyncMock),
+        patch("eventyay.features.live.modules.auth.get_user_connection_count", new_callable=AsyncMock, return_value=1),
+        patch("eventyay.base.services.chat.ChatService.enforce_forced_joins", new_callable=AsyncMock),
+        patch.object(room, "refresh_from_db_if_outdated", new_callable=AsyncMock),
+    ):
+        async def run():
+            c_a = LiveConsumer(orga_a, "sess-orga-a")
+            c_b = LiveConsumer(orga_b, "sess-orga-b")
+
+            await AuthModule(c_a).login({"is_organizer": True})
+            await AuthModule(c_b).login({"is_organizer": True})
+
+            await LoungeMeshModule(c_a).room_url({"room": str(room.id)})
+            await LoungeMeshModule(c_b).room_url({"room": str(room.id)})
+
+            assert c_a.sent_data["role"] == "host"
+            assert c_a.sent_data["moderator"] is True
+            assert c_b.sent_data["role"] == "host"
+            assert c_b.sent_data["moderator"] is True
+
+            claims_a = decode_grant(c_a.sent_data["url"])
+            claims_b = decode_grant(c_b.sent_data["url"])
+            assert claims_a["sub"] != claims_b["sub"]
+            assert claims_a["role"] == "host"
+            assert claims_b["role"] == "host"
+            assert claims_a["single_user"] is False
+            assert claims_b["single_user"] is False
+            assert claims_a["singleUser"] is False
+            assert claims_b["singleUser"] is False
+
+        asyncio.run(run())
 
