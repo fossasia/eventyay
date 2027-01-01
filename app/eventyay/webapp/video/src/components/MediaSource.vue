@@ -121,6 +121,8 @@ const iframeEl = ref(null);
 const languageIframeUrl = ref(null);
 const isUnmounted = ref(false);
 const consentBlockedUrl = ref(null);
+const isPlayingTranslationVideo = ref(false);
+const activeTranslationVideoId = ref(null);
 // Prevents overlapping initializeIframe runs (e.g. store watcher + consent handler)
 // from both passing the iframeEl guard before the first await.
 let iframeInitInProgress = false;
@@ -231,6 +233,7 @@ const isScheduleDrivenStage = computed(() =>
 const shouldUseLivestream = computed(() => {
 	if (isRoomDisabled.value) return false;
 	if (!props.room || !module.value) return false;
+	if (isPlayingTranslationVideo.value && activeTranslationVideoId.value) return false;
 	if (isScheduleDrivenStage.value) {
 		return props.room?.currentStream?.stream_type === STREAM_TYPE_HLS;
 	}
@@ -251,14 +254,15 @@ const scheduleAwaitingStream = computed(() => (
 const iframeOffline = computed(() => {
 	if (!props.room || !module.value) return false;
 	if (shouldUseLivestream.value) return false;
+	if (isPlayingTranslationVideo.value && activeTranslationVideoId.value) return false;
 
 	const isScheduleDriven = isScheduleDrivenStage.value;
 	const currentStream = isScheduleDriven ? props.room?.currentStream : null;
 	const streamType = currentStream?.stream_type;
 	const moduleType = module.value.type;
 	if (isScheduleDriven && !currentStream?.url) return true;
-	const isYouTube = streamType === STREAM_TYPE_YOUTUBE || moduleType === 'livestream.youtube';
-	const isVimeo = streamType === STREAM_TYPE_VIMEO || moduleType === 'livestream.vimeo';
+	const isYouTube = isScheduleDriven ? streamType === STREAM_TYPE_YOUTUBE : moduleType === 'livestream.youtube';
+	const isVimeo = isScheduleDriven ? streamType === STREAM_TYPE_VIMEO : moduleType === 'livestream.vimeo';
 
 	if (!isYouTube && !isVimeo) return false;
 
@@ -485,8 +489,6 @@ watch(
 	}
 )
 
-const isPlayingTranslationVideo = ref(false);
-const activeTranslationVideoId = ref(null);
 let interpretationUpdateToken = 0;
 
 watch(activeInterpretation, applyInterpretation);
@@ -727,6 +729,7 @@ function subscribeToVimeoPlayerEvents() {
 
 const showVimeoPlayControl = computed(() => {
 	if (!iframeEl.value || props.background || shouldUseLivestream.value) return false;
+	if (isPlayingTranslationVideo.value && activeTranslationVideoId.value) return false;
 	const streamType = isScheduleDrivenStage.value ? props.room?.currentStream?.stream_type : null;
 	const isVimeo = streamType === STREAM_TYPE_VIMEO || module.value?.type === 'livestream.vimeo';
 	if (!isVimeo) return false;
@@ -1054,7 +1057,12 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 		const isScheduleDriven = isScheduleDrivenStage.value;
 		const currentStream = isScheduleDriven ? props.room?.currentStream : null;
 		const streamType = currentStream?.stream_type;
-		const effectiveModuleType = streamType === STREAM_TYPE_YOUTUBE
+		const activeInterpVideoId = activeInterpretation.value?.useVideo && (activeInterpretation.value?.url || activeInterpretation.value?.youtube_id)
+			? normalizeYoutubeVideoId(activeInterpretation.value.url || activeInterpretation.value.youtube_id)
+			: null;
+		const effectiveModuleType = activeInterpVideoId
+			? 'livestream.youtube'
+			: streamType === STREAM_TYPE_YOUTUBE
 			? 'livestream.youtube'
 			: streamType === STREAM_TYPE_VIMEO
 			? 'livestream.vimeo'
@@ -1111,9 +1119,7 @@ async function initializeIframe(mute, skipConsentCheck = false) {
 			case 'livestream.youtube': {
 				isYouTube = true;
 				let ytid;
-				const translationVideoId = activeInterpretation.value?.useVideo && activeInterpretation.value?.url
-					? normalizeYoutubeVideoId(activeInterpretation.value.url)
-					: null;
+				const translationVideoId = activeInterpVideoId;
 				if (translationVideoId) {
 					ytid = translationVideoId;
 					isPlayingTranslationVideo.value = true;
