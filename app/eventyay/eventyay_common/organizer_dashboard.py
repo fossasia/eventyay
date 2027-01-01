@@ -599,6 +599,7 @@ def build_event_action_cards(
                     is_draft=False,
                     is_system_notice=False,
                 )
+                .filter(Q(scheduled_at__isnull=True) | Q(scheduled_at__lte=now))
                 .values('event_id')
                 .annotate(total=Count('pk'))
             ):

@@ -14,6 +14,7 @@ from eventyay.api.serializers.schedule import TalkSlotSerializer
 from eventyay.base.models import (
     Event,
     Order,
+    QueuedMail,
     ReviewPhase,
     Room,
     Submission,
@@ -280,3 +281,46 @@ def test_unscheduled_card_disappears_after_placing_hidden_copied_wip_slot(
         assert placed.room_id == room.pk
 
     assert 'Unscheduled sessions' not in _dashboard_cards(organizer_client, organizer)
+
+
+@pytest.mark.django_db
+@override_settings(EVENTYAY_OBLIGATORY_2FA=False, SITE_URL='https://testserver')
+def test_pending_email_action_excludes_future_scheduled_mail(organizer_client, organizer, event, team):
+    now = timezone.now()
+    with scopes_disabled():
+        event.live = True
+        event.save()
+        team.can_change_submissions = True
+        team.save()
+
+        def queued_mail(**kwargs):
+            return QueuedMail.objects.create(
+                event=event,
+                to='attendee@example.invalid',
+                subject='Test queued email',
+                text='Test body',
+                **kwargs,
+            )
+
+        future = queued_mail(scheduled_at=now + timedelta(days=1))
+
+    assert 'Pending emails' not in _dashboard_cards(organizer_client, organizer)
+
+    with scopes_disabled():
+        immediate = queued_mail()
+        due = queued_mail(scheduled_at=now - timedelta(minutes=1))
+        queued_mail(is_draft=True)
+        queued_mail(is_system_notice=True)
+        queued_mail(sent=now)
+
+    pending = _dashboard_cards(organizer_client, organizer)['Pending emails']
+    assert pending['count'] == 2
+    assert pending['cta_url'] == str(event.orga_urls.outbox)
+
+    with scopes_disabled():
+        QueuedMail.objects.filter(pk__in=[immediate.pk, due.pk]).update(sent=now)
+        future.refresh_from_db()
+        assert future.sent is None
+        assert future.scheduled_at > now
+
+    assert 'Pending emails' not in _dashboard_cards(organizer_client, organizer)
