@@ -44,8 +44,9 @@ const fitOpenDropdowns = function() {
     ].join(',')).forEach(function(menu) {
         menu.style.setProperty('--dropdown-max-width', `${maxWidth}px`);
         if (menu.classList.contains('select2-dropdown')) {
-            const fieldWidth = menu.style.getPropertyValue('--select2-field-width')
-                || (menu.style.width && menu.style.width !== 'max-content' ? menu.style.width : '0px');
+            const fieldWidth = (menu.style.width && menu.style.width !== 'max-content')
+                ? menu.style.width
+                : (menu.style.getPropertyValue('--select2-field-width') || '0px');
             menu.style.setProperty('--select2-field-width', fieldWidth);
             // Override Select2's inline field width without a CSS !important rule.
             menu.style.width = 'max-content';
