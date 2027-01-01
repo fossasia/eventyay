@@ -13,7 +13,7 @@ from eventyay.control.forms.orders import OrderMailForm
 from eventyay.helpers.placeholders import escape_stray_braces, find_malformed_placeholders, find_placeholders
 from eventyay.plugins.sendmail import views as sendmail_views
 from eventyay.plugins.sendmail.forms import EmailQueueEditForm, TeamMailForm, TicketMailTemplateForm
-from eventyay.plugins.sendmail.models import EmailQueue, EmailQueueToUser
+from eventyay.plugins.sendmail.models import EmailQueue, EmailQueueFilter, EmailQueueToUser, Recipients
 
 
 # The subject and message from the #6251 review recording.
@@ -433,6 +433,125 @@ def test_queued_ticket_mail_pairs_order_with_selected_position(event, user):
         assert f'/order/{order_b.code}/{order_b.secret}/' in body
         assert f'/order/{order_a.code}/' not in body
         assert f'/ticket/{order_b.code}/{position_b.positionid}/' in body
+
+
+def _queue_position_mail(event, user, order, mode, positions=()):
+    queued = EmailQueue.objects.create(
+        event=event,
+        user=user,
+        subject='Hello {attendee_name}',
+        message='Your ticket: {ticket_url}',
+        scheduled_at=timezone.now() + timedelta(hours=1),
+    )
+    EmailQueueFilter.objects.create(
+        mail=queued,
+        recipients=mode,
+        orders=[order.pk],
+        individual_attendees=[position.pk for position in positions],
+    )
+    queued.populate_to_users()
+    return queued
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('other_ticket', [False, True])
+@pytest.mark.parametrize('mode', [Recipients.ATTENDEES, Recipients.INDIVIDUAL, Recipients.BOTH])
+def test_scheduled_attendee_mail_skips_cancelled_ticket(event, user, order, other_ticket, mode):
+    with scope(organizer=event.organizer, event=event):
+        product = Product.objects.create(event=event, name='Ticket', default_price=10, active=True)
+        position = OrderPosition.all.create(
+            order=order,
+            product=product,
+            price=10,
+            attendee_email='cancelled@example.org',
+            attendee_name_parts={'_legacy': 'Cancelled Attendee'},
+        )
+        if other_ticket:
+            other = OrderPosition.all.create(
+                order=order,
+                product=product,
+                price=10,
+                attendee_email='remaining@example.org',
+                positionid=2,
+                attendee_name_parts={'_legacy': 'Remaining Attendee'},
+            )
+        queued = _queue_position_mail(event, user, order, mode, [position])
+        recipient = queued.recipients.get(email='cancelled@example.org')
+        assert recipient.positions == [position.pk]
+        position.canceled = True
+        position.save(update_fields=['canceled'])
+        queued.scheduled_at = timezone.now() - timedelta(seconds=1)
+        queued.save(update_fields=['scheduled_at'])
+        djmail.outbox.clear()
+        queued.send(async_send=False)
+
+        recipient.refresh_from_db()
+        assert not recipient.sent
+        assert 'No matching active ticket' in recipient.error
+        assert all('cancelled@example.org' not in sent.to for sent in djmail.outbox)
+        if other_ticket and mode != Recipients.INDIVIDUAL:
+            sent = next(sent for sent in djmail.outbox if sent.to == ['remaining@example.org'])
+            assert sent.subject == 'Hello Remaining Attendee'
+            assert '{ticket_url}' not in sent.body
+            assert f'/ticket/{order.code}/{other.positionid}/' in sent.body
+
+
+@pytest.mark.django_db
+def test_scheduled_individual_mail_cannot_fall_back_when_attendee_is_buyer(event, user, order):
+    with scope(organizer=event.organizer, event=event):
+        product = Product.objects.create(event=event, name='Ticket', default_price=10, active=True)
+        position = OrderPosition.all.create(order=order, product=product, price=10, attendee_email=order.email)
+        OrderPosition.all.create(
+            order=order, product=product, price=10, positionid=2, attendee_email='other@example.org'
+        )
+        queued = _queue_position_mail(event, user, order, Recipients.INDIVIDUAL, [position])
+        position.canceled = True
+        position.save(update_fields=['canceled'])
+        queued.scheduled_at = timezone.now() - timedelta(seconds=1)
+        queued.save(update_fields=['scheduled_at'])
+        djmail.outbox.clear()
+        queued.send(async_send=False)
+
+        assert not djmail.outbox
+        recipient = queued.recipients.get()
+        assert not recipient.sent
+        assert 'No matching active ticket' in recipient.error
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('mode', [Recipients.ORDERS, Recipients.BOTH])
+def test_scheduled_order_contact_mail_can_use_remaining_ticket(event, user, order, mode):
+    with scope(organizer=event.organizer, event=event):
+        product = Product.objects.create(event=event, name='Ticket', default_price=10, active=True)
+        first = OrderPosition.all.create(
+            order=order,
+            product=product,
+            price=10,
+            attendee_email='first@example.org',
+            attendee_name_parts={'_legacy': 'First Attendee'},
+        )
+        remaining = OrderPosition.all.create(
+            order=order,
+            product=product,
+            price=10,
+            attendee_email='remaining@example.org',
+            positionid=2,
+            attendee_name_parts={'_legacy': 'Remaining Attendee'},
+        )
+        queued = _queue_position_mail(event, user, order, mode)
+        first.canceled = True
+        first.save(update_fields=['canceled'])
+        queued.scheduled_at = timezone.now() - timedelta(seconds=1)
+        queued.save(update_fields=['scheduled_at'])
+        djmail.outbox.clear()
+        queued.send(async_send=False)
+
+        sent = next(sent for sent in djmail.outbox if sent.to == [order.email])
+        assert sent.subject == 'Hello Remaining Attendee'
+        assert '{ticket_url}' not in sent.body
+        assert f'/ticket/{order.code}/{remaining.positionid}/' in sent.body
+        assert f'/ticket/{order.code}/{first.positionid}/' not in sent.body
+        assert queued.recipients.get(email=order.email).sent
 
 
 @pytest.mark.django_db

@@ -326,15 +326,6 @@ class EmailQueue(models.Model):
 
             # Only pass keys that are present. ``position=None`` still counts as
             # provided to get_email_context and would break position placeholders.
-            if order is not None and position is None:
-                positions = list(
-                    order.positions.select_related('product', 'order__event').order_by('positionid')
-                )
-                position = next((pos for pos in positions if pos.generate_ticket), None) or (
-                    positions[0] if positions else None
-                )
-                position_or_address = position_or_address or position
-
             kwargs = {'event': self.event}
             if order is not None:
                 kwargs['order'] = order
@@ -358,23 +349,74 @@ class EmailQueue(models.Model):
         self.scheduled_at = None
         self.save(update_fields=["sent_at", "scheduled_at"])
 
+    def _resolve_recipient_order_position(self, recipient):
+        """Use only active, event-scoped positions that still belong to this recipient."""
+        email = recipient.email.strip().lower()
+        filters = getattr(self, 'filters_data', None)
+        mode = (filters.recipients or Recipients.ORDERS) if filters else None
+        orders = {order.pk: order for order in Order.objects.filter(pk__in=recipient.orders, event=self.event)}
+        positions = {
+            position.pk: position
+            for position in OrderPosition.objects.filter(
+                pk__in=recipient.positions,
+                order__event=self.event,
+                order_id__in=orders,
+            ).select_related('product', 'order__event')
+        }
+
+        def is_order_contact(order):
+            return (
+                mode in (Recipients.ORDERS, Recipients.BOTH)
+                and (order.email or '').strip().lower() == email
+            )
+
+        # Preserve the stored position order, but pair each position with its
+        # actual order. Attendee modes may also use the order email for a
+        # position that has no attendee email.
+        for position_id in recipient.positions:
+            position = positions.get(position_id)
+            if position is None:
+                continue
+            order = orders[position.order_id]
+            attendee_email = (position.attendee_email or '').strip().lower()
+            if attendee_email == email or is_order_contact(order) or (
+                not attendee_email and (order.email or '').strip().lower() == email
+            ):
+                return order, position
+
+        # A real order-contact email may use another active ticket belonging to
+        # that buyer. Never do this for attendee-specific mail, even if the
+        # recipient happens to be the buyer as well.
+        for order_id in recipient.orders:
+            order = orders.get(order_id)
+            if order is None:
+                continue
+            if is_order_contact(order) or (
+                mode is None and not recipient.positions and (order.email or '').strip().lower() == email
+            ):
+                active_positions = list(
+                    order.positions.select_related('product', 'order__event').order_by('positionid')
+                )
+                position = next((pos for pos in active_positions if pos.generate_ticket), None)
+                if active_positions:
+                    return order, position or active_positions[0]
+                if not recipient.positions:
+                    return order, None
+        return None, None
+
     def _send_to_recipient(self, recipient, subject, message, async_send=True):
         email = recipient.email
         if not email:
             return False
 
-        order_id = recipient.orders[0] if recipient.orders else None
-        position_id = recipient.positions[0] if recipient.positions else None
-
-        order = Order.objects.filter(pk=order_id, event=self.event).first() if order_id else None
-        position = OrderPosition.objects.filter(pk=position_id).first() if position_id else None
-        if position is not None and (order is None or position.order_id != order.pk):
-            # orders and positions are stored from unordered sets, so the first entries can
-            # belong to different orders. Keep order-level placeholders such as {order_url}
-            # consistent with the ticket used for {ticket_url}.
-            position_order = Order.objects.filter(pk=position.order_id, event=self.event).first()
-            if position_order is not None:
-                order = position_order
+        if self.composing_for == ComposingFor.ATTENDEES:
+            order, position = self._resolve_recipient_order_position(recipient)
+            if (recipient.positions or recipient.orders) and order is None:
+                recipient.error = str(_('No matching active ticket or order contact remains for this recipient.'))
+                recipient.save(update_fields=['error'])
+                return False
+        else:
+            order, position = None, None
 
         try:
             ia = order.invoice_address if order else None
