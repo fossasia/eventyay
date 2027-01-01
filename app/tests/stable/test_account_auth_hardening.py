@@ -54,6 +54,21 @@ def test_user_save_clears_reset_token_on_event_user_email_change(event):
 
 
 @pytest.mark.django_db
+def test_user_save_clears_reset_token_when_blank_email_changes():
+    user = User.objects.create(email=None, fullname='No Email')
+    user.pw_reset_token = 'blank-email-token'
+    user.pw_reset_time = now() + timedelta(hours=2)
+    user.save(update_fields=['pw_reset_token', 'pw_reset_time'])
+
+    user.email = 'now-set@example.com'
+    user.save(update_fields=['email'])
+
+    user.refresh_from_db()
+    assert user.pw_reset_token is None
+    assert user.pw_reset_time is None
+
+
+@pytest.mark.django_db
 def test_partial_wikimedia_save_keeps_reset_token_when_email_is_stale(user):
     user.pw_reset_token = 'fresh-reset-token'
     user.pw_reset_time = now() + timedelta(hours=2)

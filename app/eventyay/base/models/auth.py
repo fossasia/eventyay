@@ -529,7 +529,7 @@ class User(
         if email_persisted and old_identity:
             old_email = (old_identity[0] or '').strip()
             new_email = (self.email or '').strip()
-            if old_email and old_email != new_email:
+            if old_email != new_email:
                 self.pw_reset_token = None
                 self.pw_reset_time = None
                 if update_fields is not None:
