@@ -150,6 +150,22 @@ def test_email_saved_as_the_name_only_shows_as_a_permitted_field(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize('tab', ['base', 'speakers', 'reviews'])
+def test_old_email_saved_as_the_name_counts_as_missing(event, speaker, submission, tab):
+    speaker.fullname = SPEAKER_EMAIL
+    speaker.email = 'changed@example.org'
+    speaker.save(update_fields=['fullname', 'email'])
+    with scope(event=event):
+        SpeakerProfile.objects.filter(event=event, user=speaker).update(display_name=SPEAKER_EMAIL)
+    client = client_in_team(event, is_reviewer=True, force_hide_speaker_emails=True)
+
+    page = get_page(client, getattr(submission.orga_urls, tab))
+
+    assert SPEAKER_EMAIL not in str(page)
+    assert heading_speaker(page) == NO_NAME
+
+
+@pytest.mark.django_db
 def test_speaker_added_with_the_email_as_the_name_shows_the_placeholder(event, submission):
     invited_email = 'invited@example.org'
     client = client_in_team(event, can_change_submissions=True, force_hide_speaker_emails=True)
@@ -199,6 +215,8 @@ def test_organiser_sees_the_email_as_a_labelled_field(event, submission):
         ('Ana Account', 'Ana at A', 'Ana at A'),
         ('Ana Account', '   ', 'Ana Account'),
         ('Ana Account', SPEAKER_EMAIL, 'Ana Account'),
+        ('Ana Account', 'old@example.org', 'Ana Account'),
+        ('', 'Ana @ FOSSASIA', 'Ana @ FOSSASIA'),
     ],
 )
 def test_speaker_with_a_name_is_shown_without_the_note(event, speaker, submission, account_name, event_name, shown):

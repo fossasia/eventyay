@@ -5,6 +5,7 @@ from pathlib import Path
 
 from django.core.exceptions import SuspiciousFileOperation, ValidationError
 from django.core.files import File
+from django.core.validators import validate_email
 from django.db import DatabaseError, models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
@@ -44,11 +45,19 @@ SPEAKER_NAME_NOT_PROVIDED = _('Speaker name not provided')
 
 
 def clean_speaker_name(name, email) -> str:
-    """``name`` without extra spaces, or an empty string when it is only the account's email."""
+    """``name`` without extra spaces, or an empty string when it is only an email address.
+
+    Any address counts, because the account's email may have changed since the name was saved.
+    """
     name = (name or '').strip()
+    # The validator rejects some account emails, such as user@intranet.
     if email and name.casefold() == email.casefold():
         return ''
-    return name
+    try:
+        validate_email(name)
+    except ValidationError:
+        return name
+    return ''
 
 
 def safe_path_part(value, fallback='speaker'):
