@@ -24,6 +24,7 @@ from eventyay.api.serializers.product import (
 )
 from eventyay.base.channels import get_all_sales_channels
 from eventyay.base.decimal import round_decimal
+from eventyay.base.payment import parse_strict_gift_card_id
 from eventyay.common.forms.other_choice import join_choice_answer_labels
 from eventyay.base.i18n import language
 from eventyay.base.models import (
@@ -1133,9 +1134,10 @@ def validate_gift_card_payment_info(info: str | None, organizer: Organizer, fiel
         raise ValidationError({field: gettext_lazy('Gift card payment information must be a JSON object.')})
     if 'gift_card' not in data:
         return
-    try:
-        organizer.accepted_gift_cards.get(pk=data['gift_card'])
-    except (GiftCard.DoesNotExist, ValueError, TypeError, OverflowError):
+    gift_card_id = parse_strict_gift_card_id(data['gift_card'])
+    if gift_card_id is None:
+        raise ValidationError({field: gettext_lazy('This gift card is not known.')})
+    if not organizer.accepted_gift_cards.filter(pk=gift_card_id).exists():
         raise ValidationError({field: gettext_lazy('This gift card is not known.')})
 
 

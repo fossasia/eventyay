@@ -1179,6 +1179,17 @@ class OffsettingProvider(BasePaymentProvider):
         return _('Balanced against orders: %s' % ', '.join(payment.info_data['orders']))
 
 
+def parse_strict_gift_card_id(value):
+    """Accept only integer IDs or digit-only strings; reject floats, bools, and other shapes."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.isdigit():
+        return int(value)
+    return None
+
+
 class GiftCardPayment(BasePaymentProvider):
     identifier = 'giftcard'
     verbose_name = _('Gift card')
@@ -1212,11 +1223,12 @@ class GiftCardPayment(BasePaymentProvider):
         return get_template('pretixcontrol/giftcards/checkout_confirm.html').render({})
 
     def _get_gift_card(self, gc_pk):
-        if not gc_pk:
+        gc_pk = parse_strict_gift_card_id(gc_pk)
+        if gc_pk is None:
             return None
         try:
             gc = GiftCard.objects.get(pk=gc_pk)
-        except (GiftCard.DoesNotExist, ValueError, TypeError):
+        except GiftCard.DoesNotExist:
             return None
         if not gc.accepted_by(self.event.organizer):
             return None

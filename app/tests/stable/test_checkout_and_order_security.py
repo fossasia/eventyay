@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 
 import pytest
 from celery.exceptions import TimeoutError as CeleryTimeoutError
+from django.conf import settings as django_settings
+from django.core.cache import cache
 from django.core.cache.backends.locmem import LocMemCache
 from django.db import connection, transaction
 from django.contrib.sessions.backends.cache import SessionStore
@@ -33,6 +35,16 @@ pytestmark = pytest.mark.django_db
 def site(settings, allow_all_entitlements):
     settings.SITE_URL = 'https://testserver'
     settings.SITE_NETLOC = 'testserver'
+    settings.CACHES = {
+        **settings.CACHES,
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'checkout-order-security',
+        },
+    }
+    cache.clear()
+    yield
+    cache.clear()
 
 
 @pytest.fixture
@@ -159,6 +171,32 @@ def test_checkout_task_owner_survives_overlapping_session_writes():
     req2 = RequestFactory().get('/')
     req2.session = SessionStore(session.session_key)
     assert checkout_task_owner(req2) == owner
+
+
+def test_two_unknown_session_cookies_get_distinct_task_owners(settings):
+    settings.SESSION_ENGINE = 'django.contrib.sessions.backends.cache'
+    from eventyay.base.views.tasks import _is_session_task, _register_session_task
+
+    sessions = []
+    owners = []
+    for key in ('dead-cookie-1', 'dead-cookie-2'):
+        session = SessionStore(key)
+        req = RequestFactory().post('/checkout/confirm/?ajax=1')
+        req.session = session
+        req.COOKIES = {django_settings.SESSION_COOKIE_NAME: key}
+        owners.append(checkout_task_owner(req))
+        sessions.append(session)
+
+    assert owners[0] and owners[1] and owners[0] != owners[1]
+
+    task_id = str(uuid.uuid4())
+    register_req = RequestFactory().post('/checkout/confirm/?ajax=1')
+    register_req.session = sessions[0]
+    _register_session_task(register_req, task_id)
+    poll_req = RequestFactory().get(f'/checkout/confirm/?async_id={task_id}&ajax=1')
+    poll_req.session = sessions[1]
+    poll_req.COOKIES = {django_settings.SESSION_COOKIE_NAME: 'dead-cookie-2'}
+    assert not _is_session_task(poll_req, task_id)
 
 
 def test_genuine_confirmation_poll_reaches_order(client, event, shop, ticket, tasks):
@@ -307,7 +345,7 @@ def test_giftcard_details_only_expose_accepted_cards(event, order, own_card, for
     payment.info_data = {'gift_card': own_card.pk}
     assert provider.api_payment_details(payment)['gift_card']['secret'] == own_card.secret
 
-    for card_id in (foreign_card.pk, 'not-a-number', None):
+    for card_id in (foreign_card.pk, 'not-a-number', 1.5, None):
         payment.info_data = {'gift_card': card_id}
         assert provider.api_payment_details(payment) == {}
         assert provider.payment_control_render(None, payment) == ''
@@ -326,7 +364,15 @@ def test_api_payment_accepts_own_gift_card(organizer_client, api_orders, order, 
 
 
 def test_api_payment_rejects_invalid_gift_card_info(organizer_client, api_orders, order, foreign_card):
-    for info in ({'gift_card': foreign_card.pk}, {'gift_card': 'abc'}, {'gift_card': [1]}, [], 'text', 7):
+    for info in (
+        {'gift_card': foreign_card.pk},
+        {'gift_card': 'abc'},
+        {'gift_card': [1]},
+        {'gift_card': 1.5},
+        [],
+        'text',
+        7,
+    ):
         response = create_payment(organizer_client, api_orders, order, provider='giftcard', info=info)
         assert response.status_code == 400, info
         assert 'info' in response.json()
@@ -352,7 +398,7 @@ def test_api_order_validates_gift_card_payment_info(organizer_client, api_orders
             },
         )
 
-    for info in ({'gift_card': foreign_card.pk}, []):
+    for info in ({'gift_card': foreign_card.pk}, {'gift_card': 1.5}, []):
         response = create(info)
         assert response.status_code == 400
         assert 'payment_info' in response.json()

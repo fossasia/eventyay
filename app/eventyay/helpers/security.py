@@ -24,6 +24,10 @@ CHECKOUT_TASK_OWNER_SESSION_KEY = '_checkout_task_owner'
 _CHECKOUT_TASK_OWNER_CACHE_PREFIX = 'checkout_task_owner:'
 
 
+def _checkout_task_owner_cache_key(session_key: str) -> str:
+    return f'{_CHECKOUT_TASK_OWNER_CACHE_PREFIX}{session_key}'
+
+
 def checkout_task_owner(request: HttpRequest) -> str:
     """
     Stable principal for async checkout/task authorization across session key rotation.
@@ -33,26 +37,39 @@ def checkout_task_owner(request: HttpRequest) -> str:
     """
     if not hasattr(request, 'session'):
         return ''
-    if not request.session.session_key:
-        request.session.create()
 
+    # Loading the session may clear session_key for unknown or expired cookies.
     owner = request.session.get(CHECKOUT_TASK_OWNER_SESSION_KEY)
+
+    session_key = request.session.session_key
+    if not session_key:
+        request.session.create()
+        session_key = request.session.session_key
+    if not session_key:
+        return ''
+
     if owner:
-        cache.set(
-            f'{_CHECKOUT_TASK_OWNER_CACHE_PREFIX}{request.session.session_key}',
-            owner,
-            CHECKOUT_TASK_OWNER_TIMEOUT,
-        )
+        cache.set(_checkout_task_owner_cache_key(session_key), owner, CHECKOUT_TASK_OWNER_TIMEOUT)
         return owner
 
-    cache_key = f'{_CHECKOUT_TASK_OWNER_CACHE_PREFIX}{request.session.session_key}'
-    owner = cache.get(cache_key)
+    owner = cache.get(_checkout_task_owner_cache_key(session_key))
     if owner:
         request.session[CHECKOUT_TASK_OWNER_SESSION_KEY] = owner
         request.session.modified = True
         return owner
 
+    # After rotation the cookie can still reference the old key while the cache mirrors the owner.
+    cookie_session_key = request.COOKIES.get(settings.SESSION_COOKIE_NAME)
+    if cookie_session_key and cookie_session_key != session_key:
+        owner = cache.get(_checkout_task_owner_cache_key(cookie_session_key))
+        if owner:
+            request.session[CHECKOUT_TASK_OWNER_SESSION_KEY] = owner
+            request.session.modified = True
+            cache.set(_checkout_task_owner_cache_key(session_key), owner, CHECKOUT_TASK_OWNER_TIMEOUT)
+            return owner
+
     owner = secrets.token_hex(16)
+    cache_key = _checkout_task_owner_cache_key(session_key)
     if not cache.add(cache_key, owner, CHECKOUT_TASK_OWNER_TIMEOUT):
         owner = cache.get(cache_key) or owner
     request.session[CHECKOUT_TASK_OWNER_SESSION_KEY] = owner
@@ -66,7 +83,7 @@ def get_user_agent_hash(request: HttpRequest) -> str:
 
 # Raises:
 # - SessionInvalid: when the session is invalid and should be cleared.
-# - SessionReauthRequired: when the session is still valid but the user should be asked to re-authenticate.
+# - SessionReauthRequired: when the session is still valid but the user should be re-authenticated.
 def assert_session_valid(request: HttpRequest) -> bool:
     now = time.time()
 
@@ -103,4 +120,3 @@ class OneLineWarningFilter(logging.Filter):
         record.levelno = logging.WARNING
         record.levelname = 'WARNING'
         return True
-
