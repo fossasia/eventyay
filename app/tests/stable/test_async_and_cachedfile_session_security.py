@@ -484,7 +484,10 @@ def test_compose_attachment_survives_account_settings_save(organizer_client, use
 
 
 @pytest.fixture
-def token_client(team):
+def token_client(team, allow_all_entitlements):
+    team.can_view_orders = True
+    team.all_events = True
+    team.save()
     api_client = APIClient()
     token = team.tokens.create(name='Export API')
     api_client.credentials(HTTP_AUTHORIZATION='Token ' + token.token)
@@ -493,19 +496,22 @@ def token_client(team):
 
 @pytest.mark.django_db
 def test_api_export_download_bound_to_run_principal(token_client, team, organizer, event, mocker):
-    async_result = MagicMock(id=str(uuid.uuid4()))
-    mocker.patch.object(export, 'apply_async', return_value=async_result)
+    def fake_apply_async(*args, task_id=None, **kwargs):
+        return MagicMock(id=task_id or str(uuid.uuid4()))
+
+    mocker.patch.object(export, 'apply_async', side_effect=fake_apply_async)
 
     run_url = f'/api/v1/organizers/{organizer.slug}/events/{event.slug}/exporters/orderlist/run/'
     run_response = token_client.post(run_url, data={'_format': 'xlsx'}, format='json')
     assert run_response.status_code == status.HTTP_202_ACCEPTED
     download_path = urlparse(run_response.data['download']).path
+    async_id = download_path.rstrip('/').split('/')[-2]
 
     other = APIClient()
     other.credentials(HTTP_AUTHORIZATION='Token ' + team.tokens.create(name='Other').token)
     assert other.get(download_path).status_code == status.HTTP_410_GONE
 
-    wrong_async = download_path.replace(async_result.id, str(uuid.uuid4()))
+    wrong_async = download_path.replace(async_id, str(uuid.uuid4()))
     assert token_client.get(wrong_async).status_code == status.HTTP_410_GONE
 
     cf = CachedFile.objects.get()
@@ -589,7 +595,8 @@ def test_checkout_confirm_poll_after_login(client, event, user, checkout_shop_ti
 
     client.force_login(user)
     task.finish()
-    order = event.orders.get()
+    with scope(event=event, organizer=event.organizer):
+        order = event.orders.get()
     order_path = f'{shop}order/{order.code}/{order.secret}/'
     follow = client.get(poll_url, secure=True)
     assert follow.status_code == 302
