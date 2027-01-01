@@ -186,6 +186,9 @@ export default {
 			if (!this.config) return null
 			return inferType(this.config)
 		},
+		supportsInterpretationStreams () {
+			return this.inferredType?.id === 'stage'
+		},
 		promptTitle () {
 			if (this.mode !== 'chat') return this.$t('Edit Room')
 			return this.$t('Edit Chat Channel')
@@ -216,7 +219,9 @@ export default {
 	},
 	async created () {
 		await this.fetchConfig()
-		await this.loadInterpretationLanguageStreams()
+		if (this.supportsInterpretationStreams) {
+			await this.loadInterpretationLanguageStreams()
+		}
 	},
 	methods: {
 		async fetchConfig () {
@@ -234,7 +239,10 @@ export default {
 			}
 		},
 		async loadInterpretationLanguageStreams () {
-			if (!this.config?.id) return
+			if (!this.config?.id || !this.supportsInterpretationStreams) {
+				this.interpretationAdmin.streamsLoadFailed = false
+				return
+			}
 			this.interpretationAdmin.streamsLoadFailed = false
 			try {
 				const data = await fetchInterpretationLanguageStreams(
@@ -333,6 +341,7 @@ export default {
 					await this.$refs.settings.saveStreamSchedules(roomId)
 				}
 				if (
+					this.supportsInterpretationStreams &&
 					this.interpretationAdmin.usePluginStreams &&
 					roomId &&
 					this.interpretationAdmin.loaded &&
