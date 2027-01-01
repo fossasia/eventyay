@@ -1186,7 +1186,10 @@ def parse_strict_gift_card_id(value):
     if isinstance(value, int):
         return value
     if isinstance(value, str) and value.isdigit():
-        return int(value)
+        try:
+            return int(value)
+        except (ValueError, OverflowError):
+            return None
     return None
 
 

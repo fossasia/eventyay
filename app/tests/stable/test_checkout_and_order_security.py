@@ -173,9 +173,10 @@ def test_checkout_task_owner_survives_overlapping_session_writes():
     assert checkout_task_owner(req2) == owner
 
 
-def test_two_unknown_session_cookies_get_distinct_task_owners(settings):
+def test_two_unknown_session_cookies_get_distinct_task_owners(settings, event):
     settings.SESSION_ENGINE = 'django.contrib.sessions.backends.cache'
-    from eventyay.base.views.tasks import _is_session_task, _register_session_task
+    settings.HAS_CELERY = True
+    from eventyay.presale.views.checkout import is_checkout_task, remember_checkout_task
 
     sessions = []
     owners = []
@@ -192,11 +193,13 @@ def test_two_unknown_session_cookies_get_distinct_task_owners(settings):
     task_id = str(uuid.uuid4())
     register_req = RequestFactory().post('/checkout/confirm/?ajax=1')
     register_req.session = sessions[0]
-    _register_session_task(register_req, task_id)
+    register_req.event = event
+    remember_checkout_task(register_req, '', 'confirm', task_id)
     poll_req = RequestFactory().get(f'/checkout/confirm/?async_id={task_id}&ajax=1')
     poll_req.session = sessions[1]
+    poll_req.event = event
     poll_req.COOKIES = {django_settings.SESSION_COOKIE_NAME: 'dead-cookie-2'}
-    assert not _is_session_task(poll_req, task_id)
+    assert not is_checkout_task(poll_req, '', 'confirm')
 
 
 def test_genuine_confirmation_poll_reaches_order(client, event, shop, ticket, tasks):
@@ -369,6 +372,7 @@ def test_api_payment_rejects_invalid_gift_card_info(organizer_client, api_orders
         {'gift_card': 'abc'},
         {'gift_card': [1]},
         {'gift_card': 1.5},
+        {'gift_card': '²'},
         [],
         'text',
         7,
