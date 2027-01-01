@@ -243,7 +243,7 @@ class ExportForm(forms.Form):
         writer = csv.DictWriter(output, fieldnames=data[0].keys())
         writer.writeheader()
         writer.writerows(data)
-        content = output.getvalue()
+        content = f'\ufeff{output.getvalue()}'
         return HttpResponse(
             content,
             content_type='text/plain; charset=utf-8',
