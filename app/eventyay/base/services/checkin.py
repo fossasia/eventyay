@@ -368,10 +368,14 @@ class RequiredQuestionsError(Exception):
         super().__init__(msg)
 
 
+def _is_empty_answer(value):
+    return value is None or value == '' or value == []
+
+
 def _save_answers(op, answers, given_answers):
     written = False
     for q, a in given_answers.items():
-        if not a:
+        if _is_empty_answer(a):
             if q in answers:
                 written = True
                 answers[q].delete()
@@ -543,7 +547,10 @@ def perform_checkin(
     if checkin_questions:
         answers = {a.question: a for a in op.answers.all()}
         for q in checkin_questions:
-            if q.required and q not in given_answers and q not in answers:
+            if q.required and (
+                (q in given_answers and _is_empty_answer(given_answers[q]))
+                or (q not in given_answers and q not in answers)
+            ):
                 require_answers.append(q)
 
         _save_answers(op, answers, given_answers)
