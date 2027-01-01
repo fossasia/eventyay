@@ -2,6 +2,7 @@
 Tests for organizer control panel and event management pages.
 These require authentication and organizer team membership.
 """
+
 import re
 from urllib.parse import urlparse
 
@@ -11,81 +12,61 @@ from django.test import override_settings
 from django.urls import reverse
 from django_scopes import scope
 
-
-@pytest.mark.django_db
-class TestOrganizerPages:
-    """Test organizer/control panel pages."""
-
-    def test_organizer_login_page_loads(self, client):
-        """Test that organizer login page is accessible."""
-        # Try accessing the orga base URL
-        response = client.get('/orga/')
-        # Should redirect to login or show login page
-        assert response.status_code in [200, 302]
-
-    def test_organizer_dashboard_requires_auth(self, client, organizer):
-        """Test that organizer dashboard requires authentication."""
-        url = f'/orga/organizer/{organizer.slug}/'
-        response = client.get(url)
-        # Should redirect to login
-        assert response.status_code == 302
-        # Verify redirect is to login page
-        redirect_path = urlparse(response.url).path
-        # Depending on deployment, auth routes may live under /login/ or /orga/login/.
-        assert (
-            redirect_path.startswith('/login')
-            or redirect_path.startswith('/orga/login')
-        )
-
-    def test_organizer_dashboard_with_auth(self, organizer_client, organizer):
-        """Test organizer dashboard accessible for team members."""
-        url = f'/orga/organizer/{organizer.slug}/'
-        response = organizer_client.get(url)
-        # Should load or redirect to appropriate page
-        assert response.status_code in [200, 302]
-        if response.status_code == 302:
-            # Should redirect to event list or dashboard, not login
-            redirect_path = urlparse(response.url).path
-            assert not (redirect_path.startswith('/login') or redirect_path.startswith('/orga/login'))
-
-    def test_event_list_with_auth(self, organizer_client):
-        response = organizer_client.get('/orga/event/')
-        assert response.status_code == 200
+from eventyay.base.models import Event
+from eventyay.base.models.auth import StaffSession
+from eventyay.base.models.log import LogEntry
+from eventyay.base.settings import GlobalSettingsObject
 
 
 @pytest.mark.django_db
-class TestEventManagement:
-    """Test event management pages."""
+@pytest.mark.parametrize('route', ['orga:organizer.dashboard', 'orga:event.dashboard'])
+def test_dashboard_requires_login(client, event, route):
+    kwargs = {'organizer': event.organizer.slug}
+    if route == 'orga:event.dashboard':
+        kwargs['event'] = event.slug
+    response = client.get(reverse(route, kwargs=kwargs))
+    assert response.status_code == 302
+    assert urlparse(response.url).path in ('/login/', '/orga/login/')
 
-    def test_event_dashboard_requires_auth(self, client, organizer, event):
-        """Test event dashboard requires authentication."""
-        url = f'/orga/event/{organizer.slug}/{event.slug}/'
-        response = client.get(url)
-        # Route may not exist in all configurations, but if it does it should require auth.
-        if response.status_code == 404:
-            pytest.skip('Event dashboard route not present in this configuration')
-        assert response.status_code == 302
-        redirect_path = urlparse(response.url).path
-        assert (
-            redirect_path.startswith('/login')
-            or redirect_path.startswith('/orga/login')
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('route', ['orga:event.list', 'orga:organizer.dashboard'])
+def test_team_member_sees_event_on_dashboard(organizer_client, event, route):
+    kwargs = {'organizer': event.organizer.slug} if route == 'orga:organizer.dashboard' else {}
+    response = organizer_client.get(reverse(route, kwargs=kwargs))
+    assert response.status_code == 200
+    assert event in response.context['current_orga_events']
+
+
+@pytest.mark.django_db
+@override_settings(SITE_URL='https://testserver', SITE_NETLOC='testserver', EVENTYAY_OBLIGATORY_2FA=False)
+def test_organizer_dashboard_reflects_only_events_available_to_the_team(organizer_client, team, organizer, event):
+    with scope(event=event, organizer=organizer):
+        draft = Event.objects.create(
+            organizer=organizer, name='Draft', slug='draft', live=False, date_from=event.date_from
         )
+        team.all_events = False
+        team.save(update_fields=['all_events'])
+        team.limit_events.add(draft)
 
-    def test_event_dashboard_with_auth(self, organizer_client, organizer, event):
-        """Test event dashboard loads for team members."""
-        url = f'/orga/event/{organizer.slug}/{event.slug}/'
-        response = organizer_client.get(url)
-        if response.status_code == 404:
-            pytest.skip('Event dashboard route not present in this configuration')
-        # Should load dashboard or redirect to a valid page
-        assert response.status_code in [200, 302]
-        if response.status_code == 302:
-            # Should not redirect back to login
-            redirect_path = urlparse(response.url).path
-            assert not (
-                redirect_path.startswith('/login')
-                or redirect_path.startswith('/orga/login')
-            )
+    url = reverse('eventyay_common:organizer.dashboard', kwargs={'organizer': organizer.slug})
+    restricted = organizer_client.get(url, {'refresh': '1'})
+    assert restricted.status_code == 200
+    assert restricted.context['is_onboarding'] is True
+    assert restricted.context['total_events'] == 1
+    assert [row['name'] for row in restricted.context['portfolio_events']] == [str(draft.name)]
+
+    with scope(event=event, organizer=organizer):
+        team.limit_events.add(event)
+    expanded = organizer_client.get(url, {'refresh': '1'})
+    assert expanded.status_code == 200
+    assert expanded.context['is_onboarding'] is False
+    assert expanded.context['total_events'] == 2
+    portfolio = expanded.context['portfolio_events']
+    assert [(row['name'], row['is_draft']) for row in portfolio] == [(str(event.name), False), (str(draft.name), True)]
+    assert portfolio[0]['dashboard_url'] == reverse(
+        'eventyay_common:event.index', kwargs={'organizer': organizer.slug, 'event': event.slug}
+    )
 
 
 @pytest.mark.django_db
@@ -118,35 +99,21 @@ def test_checkin_list_copy_preserves_popup_fields(organizer_client, event):
 
 
 @pytest.mark.django_db
-class TestAdminPages:
-    """Test admin interface pages."""
+def test_admin_dashboard_requires_staff_session(client, staff_user):
+    url = reverse('eventyay_admin:admin.dashboard')
+    response = client.get(url)
+    assert response.status_code == 302
+    assert urlparse(response.url).path == '/login/'
 
-    def test_admin_index_requires_staff(self, client):
-        """Test admin index requires staff permission."""
-        response = client.get('/admin/')
-        # Should redirect to login
-        assert response.status_code == 302
-
-    def test_admin_index_with_staff(self, staff_client):
-        """Test admin index loads for staff users."""
-        response = staff_client.get('/admin/')
-        # Some deployments require a sudo step for /admin/
-        assert response.status_code in [200, 302]
-
-    def test_admin_dashboard(self, staff_client):
-        """Test admin dashboard page."""
-        response = staff_client.get('/orga/admin/')
-        if response.status_code == 404:
-            pytest.skip('Orga admin route not present in this configuration')
-        # Should load admin dashboard or redirect appropriately
-        assert response.status_code in [200, 302]
+    client.force_login(staff_user)
+    response = client.get(url)
+    assert response.status_code == 302
+    assert urlparse(response.url).path == reverse('control:user.sudo')
 
 
 @pytest.fixture
 def admin_client(db, staff_client, staff_user):
     """Staff client with an active sudo/staff session for admin views."""
-    from eventyay.base.models.auth import StaffSession
-
     session = staff_client.session
     session.save()
     StaffSession.objects.create(
@@ -166,8 +133,6 @@ class TestEventAdminToken:
         assert not (event.config or {}).get('JWT_secrets')
 
     def test_admin_token_creates_secret_on_post(self, admin_client, event):
-        from eventyay.base.models.log import LogEntry
-
         response = admin_client.post(f'/admin/video/events/{event.pk}/admin')
         assert response.status_code == 302
         event.refresh_from_db()
@@ -181,23 +146,18 @@ class TestGlobalSettingsEmail:
 
     def test_test_email_requires_staff(self, client):
         """Test test email endpoint requires staff permission."""
-        from django.urls import reverse
+
         url = reverse('eventyay_admin:admin.global.settings.test_email')
         response = client.post(url, {'test_email': 'test@example.com'})
         assert response.status_code == 302
 
     def test_test_email_rejects_invalid_recipients(self, admin_client):
-        from django.urls import reverse
         url = reverse('eventyay_admin:admin.global.settings.test_email')
         response = admin_client.post(url, {'test_email': 'invalid-email'})
         assert response.status_code == 302
         assert response['Location'].endswith('#tab-email')
 
     def test_test_email_invalid_sender(self, admin_client):
-        from django.urls import reverse
-
-        from eventyay.base.settings import GlobalSettingsObject
-
         gs = GlobalSettingsObject()
         gs.settings.set('mail_from', 'invalid-email')
 
@@ -207,12 +167,9 @@ class TestGlobalSettingsEmail:
         assert response['Location'].endswith('#tab-email')
 
     def test_test_email_smtp_unreachable(self, admin_client, monkeypatch, caplog):
-        from django.urls import reverse
-
-        from eventyay.base.settings import GlobalSettingsObject
-
         def mock_open(self):
-            raise OSError("Network is unreachable")
+            raise OSError('Network is unreachable')
+
         monkeypatch.setattr('eventyay.base.email.CustomSMTPBackend.open', mock_open)
 
         gs = GlobalSettingsObject()

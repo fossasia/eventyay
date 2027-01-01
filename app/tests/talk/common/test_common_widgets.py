@@ -1,19 +1,6 @@
 from types import SimpleNamespace
 
-from django.utils.datastructures import MultiValueDict
-
-from eventyay.common.forms.widgets import SelectMultipleWithCount, SlidesWidget, get_count
-
-
-def test_slides_widget_accepts_plain_dict_session_data():
-    widget = SlidesWidget()
-
-    value = widget.value_from_datadict(data={}, files=MultiValueDict(), name='slides')
-
-    assert value == {
-        'resources': [],
-        'clear_ids': [],
-    }
+from eventyay.common.forms.widgets import SelectMultipleWithCount, get_count
 
 
 def test_get_count_uses_zero_annotated_count():

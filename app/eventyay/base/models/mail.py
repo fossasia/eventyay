@@ -368,7 +368,7 @@ class MailTemplate(PretalxModel):
             for identifier, placeholder in role_placeholders.items():
                 if identifier in default_context or not callable(getattr(placeholder, '_func', None)):
                     continue
-                if all(required in context_kwargs for required in placeholder.required_context):
+                if all(context_kwargs.get(required) is not None for required in placeholder.required_context):
                     default_context[identifier] = placeholder.render(context_kwargs)
             default_context.update(context or {})
             context = default_context
@@ -458,19 +458,13 @@ class MailTemplate(PretalxModel):
                 lambda submission: submission.orga_urls.base.full(),
                 'https://eventyay.example.com/orga/event/org/democon/submissions/124ABCD/',
             )
-        elif self.role == MailTemplateRoles.NEW_SUBMISSION:
-            placeholders['full_submission_content'] = SimpleFunctionalMailTextPlaceholder(
-                'full_submission_content',
-                [],
-                None,
-                _('The proposal details'),
-                _('The full proposal content'),
-            )
         elif self.role == MailTemplateRoles.SUBMISSION_WITHDRAWN:
             placeholders.update(_withdraw_orga_placeholders())
-        elif self.role == MailTemplateRoles.EVENT_CREATED:
-            placeholders.update(_orga_lifecycle_placeholders())
-        elif self.role in (MailTemplateRoles.CFP_CLOSED, MailTemplateRoles.EVENT_OVER):
+        elif self.role in (
+            MailTemplateRoles.EVENT_CREATED,
+            MailTemplateRoles.CFP_CLOSED,
+            MailTemplateRoles.EVENT_OVER,
+        ):
             placeholders.update(_orga_lifecycle_placeholders())
         elif self.role == MailTemplateRoles.SPEAKER_VOUCHER:
             placeholders['voucher_code'] = SimpleFunctionalMailTextPlaceholder(

@@ -20,9 +20,9 @@ from .placeholders import SimpleFunctionalMailTextPlaceholder
 
 
 def get_mail_context(**kwargs):
+    # Explicit None is equivalent to missing context for callable placeholders.
+    kwargs = {key: value for key, value in kwargs.items() if value is not None}
     event = kwargs.get('event')
-    if event is None:
-        kwargs.pop('event', None)
     if 'submission' in kwargs and 'slot' not in kwargs:
         slot = kwargs['submission'].slot
         if slot and slot.start and slot.room:

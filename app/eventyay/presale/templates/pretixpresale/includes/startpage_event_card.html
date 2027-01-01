@@ -17,14 +17,18 @@
     {% if event.is_ongoing %}
         <span class="startpage-event-ongoing">{% trans "Ongoing" %}</span>
     {% endif %}
-    <a class="startpage-event-media" href="{{ event_url }}">
+    {% if discovery_homepage %}
+        <div class="startpage-event-media">
+    {% else %}
+        <a class="startpage-event-media" href="{{ event_url }}">
+    {% endif %}
         {% if event_image_url %}
             <img src="{{ event_image_url }}"
                  {% if event_image_url_small and event_image_url_small != event_image_url %}
                      srcset="{{ event_image_url_small }} 400w, {{ event_image_url }} 800w"
                      sizes="(max-width: 600px) 100vw, 400px"
                  {% endif %}
-                 alt="{{ event.name|event_localize }}"
+                 alt="{% if not discovery_homepage %}{{ event.name|event_localize }}{% endif %}"
                  width="800"
                  height="450"
                  decoding="async"
@@ -34,15 +38,23 @@
                 <i class="fa fa-calendar"></i>
             </div>
         {% endif %}
-    </a>
+    {% if discovery_homepage %}
+        </div>
+    {% else %}
+        </a>
+    {% endif %}
     <div class="startpage-event-body">
         <h3 class="startpage-event-title">
             <a href="{{ event_url }}">{{ event.name|event_localize }}</a>
         </h3>
         <div class="startpage-event-meta">
+            {% if discovery_homepage %}
+                <span class="startpage-event-date">{{ event.get_date_range_display }}</span>
+            {% else %}
             <a class="startpage-event-date event-public-text-link" href="{{ event_url }}">
                 {{ event.get_date_range_display }}
             </a>
+            {% endif %}
             {% if event.location %}
                 <span class="startpage-event-location">
                     <i class="fa fa-map-marker" aria-hidden="true"></i>
@@ -52,16 +64,25 @@
         </div>
     </div>
     <div class="startpage-event-footer">
+        {% if not discovery_homepage %}
         <a class="btn btn-primary" href="{{ event_url }}">
             {% trans "View event" %}
         </a>
+        {% endif %}
         {% if event.has_component_testmode %}
             <span class="startpage-testmode-badge" title="{% trans 'Test mode enabled' %}">
                 <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
                 {% trans 'Test Mode' %}
             </span>
         {% endif %}
-        <button class="startpage-event-share" type="button" data-url="{{ event_url_abs }}" data-share-image-signature="{{ share_image_signature|default:''|escape }}" data-share-label="{% trans 'Share event' %}" aria-label="{% trans 'Share event' %}" title="{% trans 'Share event' %}">
+        {% if discovery_homepage %}
+            {% blocktranslate with name=event.name|event_localize asvar share_label %}Share event “{{ name }}”{% endblocktranslate %}
+        {% else %}
+            {% translate 'Share event' as share_label %}
+        {% endif %}
+        <button class="startpage-event-share" type="button" data-url="{{ event_url_abs }}"
+                data-share-image-signature="{{ share_image_signature|default:''|escape }}"
+                data-share-label="{{ share_label }}" aria-label="{{ share_label }}" title="{{ share_label }}">
             <i class="fa fa-share-alt" aria-hidden="true"></i>
         </button>
     </div>

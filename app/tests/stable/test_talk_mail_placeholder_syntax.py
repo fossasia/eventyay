@@ -144,6 +144,26 @@ def test_new_submission_internal_orga_url_renders_without_sender_override(event,
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
+    ('role', 'placeholder'),
+    [
+        (MailTemplateRoles.NEW_SUBMISSION_INTERNAL, 'orga_url'),
+        (MailTemplateRoles.SUBMISSION_WITHDRAWN, 'speaker'),
+    ],
+)
+def test_role_placeholder_ignores_explicit_none_required_context(event, role, placeholder):
+    template = MailTemplate(event=event, role=role, subject='Notice', text='Value: {' + placeholder + '}')
+    with scope(event=event):
+        queued = template.to_mail(
+            user='orga@example.com',
+            event=event,
+            context_kwargs={'submission': None, 'user': None},
+            commit=False,
+        )
+    assert queued.text == 'Value: '
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
     ('identifier', 'suffix'),
     [
         ('event_url', '/'),

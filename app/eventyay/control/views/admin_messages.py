@@ -1055,7 +1055,6 @@ TEMPLATE_PREVIEW_CONTEXT = {
     'talk_count': '20',
     'team': 'Organisers',
     'title': 'New order placed',
-    'full_submission_content': 'Building Open Source Communities\nA proposal about sustainable communities.',
     'orga_url': 'https://eventyay.com/orga/event/fossasia/summit-2026/submissions/ABC12/',
     'total_with_currency': 'EUR 49.00',
     'url': 'https://eventyay.com/fossasia/summit-2026/order/ABC12/',

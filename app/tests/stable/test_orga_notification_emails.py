@@ -1,13 +1,14 @@
 """Organizer notification recipients match new-proposal mail resolution (#8000)."""
 
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
-from kombu.exceptions import OperationalError as KombuOperationalError
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils.timezone import now
 from django_scopes import scope
+from kombu.exceptions import OperationalError as KombuOperationalError
 
 from eventyay.base.models import ActivityLog, QueuedMail, Submission, SubmissionStates, SubmissionType, Team, User
 from eventyay.base.models.mail import MailTemplateRoles
@@ -171,6 +172,51 @@ def test_periodic_event_services_does_not_mark_sent_without_recipients(event, or
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('age', 'should_send'),
+    [
+        (timedelta(seconds=-1), False),
+        (timedelta(0), True),
+        (timedelta(days=1), True),
+        (timedelta(days=1, seconds=1), False),
+    ],
+)
+def test_event_created_notice_uses_earliest_log(event, team, age, should_send):
+    with scope(event=event):
+        recent = event.log_entries.create(content_object=event, action_type='updated')
+        earlier = event.log_entries.create(content_object=event, action_type='created')
+        created_at = recent.timestamp - timedelta(hours=1)
+        event.log_entries.filter(pk=earlier.pk).update(timestamp=created_at)
+
+        with patch('eventyay.event.services.now', return_value=created_at + age):
+            task_periodic_event_services(event.slug)
+
+        notices = QueuedMail.objects.filter(event=event, template__role=MailTemplateRoles.EVENT_CREATED)
+        assert notices.exists() == should_send
+
+
+@pytest.mark.django_db
+def test_sent_event_created_notice_skips_log_and_allows_other_notices(event, team):
+    with scope(event=event):
+        event.settings.sent_mail_event_created = True
+        event.log_entries.create(content_object=event, action_type='created')
+        event.cfp.deadline = now() - timedelta(hours=1)
+        event.cfp.save(update_fields=['deadline'])
+        event.date_from = now() - timedelta(days=3)
+        event.date_to = now() - timedelta(days=2)
+        event.save(update_fields=['date_from', 'date_to'])
+        schedule = event.schedules.create(version='v1', published=event.date_from)
+        schedule.talks.create(is_visible=True)
+
+        with CaptureQueriesContext(connection) as queries:
+            task_periodic_event_services(event.slug)
+
+        assert not any(f'FROM "{ActivityLog._meta.db_table}"' in query['sql'] for query in queries)
+        roles = QueuedMail.objects.filter(event=event).values_list('template__role', flat=True)
+        assert sorted(roles) == [MailTemplateRoles.CFP_CLOSED, MailTemplateRoles.EVENT_OVER]
+
+
+@pytest.mark.django_db
 def test_stage_has_sent_mails_excludes_orga_system_notices(event, team, user):
     event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED)
     assert _build_stage_check_cache(event)['has_sent_mails'] is False
@@ -314,12 +360,22 @@ def test_event_created_orga_notice_renders_count_placeholders(event, team, user)
             'Counts: {submission_count}/{talk_count}/{review_count}/{schedule_count}/{mail_count}'
         )
         template.save(update_fields=['text'])
+        # A recent creation log makes the periodic task enqueue the organizer notice.
+        event.log_entries.create(content_object=event, action_type='created')
+        stype = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        Submission.objects.create(
+            event=event, title='A sample proposal', submission_type=stype, state=SubmissionStates.SUBMITTED
+        )
         expected = event._orga_notice_stats_context()
+        assert expected['submission_count'] > 0
 
-    mails = event.send_orga_notice_from_template(MailTemplateRoles.EVENT_CREATED, stats=True)
-
-    assert len(mails) == 1
-    assert mails[0].text == 'Counts: {}/{}/{}/{}/{}'.format(
+    task_periodic_event_services(event.slug)
+    event = event.__class__.objects.get(pk=event.pk)
+    assert event.settings.sent_mail_event_created
+    with scope(event=event):
+        queued = QueuedMail.objects.get(event=event, template__role=MailTemplateRoles.EVENT_CREATED)
+    assert queued.to == user.email
+    assert queued.text == 'Counts: {}/{}/{}/{}/{}'.format(
         expected['submission_count'],
         expected['talk_count'],
         expected['review_count'],
