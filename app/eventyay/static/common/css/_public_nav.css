@@ -3,6 +3,10 @@ html {
   scrollbar-gutter: stable;
 }
 
+html:has(#voucher-redemption) {
+  scrollbar-gutter: auto;
+}
+
 .presale-sticky-tabs-wrap {
   position: sticky;
   top: 0;
