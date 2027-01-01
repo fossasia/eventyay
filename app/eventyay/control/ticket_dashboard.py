@@ -5,7 +5,7 @@ import json
 from decimal import Decimal
 from urllib.parse import urlencode
 
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Q, Sum, Value
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -33,7 +33,7 @@ def _quota_rows(event, subevent):
     quotas = list(quotas.select_related('subevent', 'event').prefetch_related('products', 'variations__product'))
     availability = QuotaAvailability(full_results=True)
     availability.queue(*quotas)
-    availability.compute()
+    availability.compute(close_quotas=False)
     rows = []
     for quota in quotas:
         status, left = availability.results[quota]
@@ -82,20 +82,38 @@ def _quota_rows(event, subevent):
     }
 
 
+def _batch_position_counts(queries):
+    # UNION ALL the list-specific counts, not all individual attendees, so
+    # even a large event returns just one count per list in a single query.
+    grouped = [
+        queryset.order_by()
+        .values('order__event_id')
+        .annotate(dashboard_count=Count('pk'), dashboard_list=Value(list_id))
+        .values_list('dashboard_list', 'dashboard_count')
+        for list_id, queryset in queries
+    ]
+    if not grouped:
+        return {}
+    return dict(grouped[0].union(*grouped[1:], all=True) if len(grouped) > 1 else grouped[0])
+
+
 def _checkin_rows(event, subevent):
     checkin_lists = event.checkin_lists.all()
     if subevent is not None:
         checkin_lists = checkin_lists.filter(subevent=subevent)
+    checkin_lists = list(checkin_lists.select_related('subevent', 'event'))
+    # Keep list-specific eligibility and entry/exit semantics without a
+    # separate database round trip per list. The selected-date view includes
+    # only that date's lists, matching the existing tickets dashboard.
+    eligible = [(cl.pk, cl.positions) for cl in checkin_lists]
+    inside = [(cl.pk, cl.positions_inside) for cl in checkin_lists]
+    totals = _batch_position_counts(eligible)
+    present_counts = _batch_position_counts(inside)
     rows = []
-    eligible, inside = [], []
-    for checkin_list in checkin_lists.select_related('subevent', 'event'):
-        # Reuse the list's own eligibility and entry/exit semantics, including
-        # pending orders, restricted products, and exit scans.
-        positions = checkin_list.positions.order_by().values_list('pk', flat=True)
-        present = checkin_list.positions_inside.order_by().values_list('pk', flat=True)
-        total, checked_in = positions.count(), present.count()
-        eligible.append(positions)
-        inside.append(present)
+    for checkin_list in checkin_lists:
+        total = totals.get(checkin_list.pk, 0)
+        checked_in = present_counts.get(checkin_list.pk, 0)
+        url = _url(event, 'control:event.orders.checkinlists.show', list=checkin_list.pk)
         rows.append(
             {
                 'name': checkin_list.name,
@@ -103,13 +121,16 @@ def _checkin_rows(event, subevent):
                 'checked_in': checked_in,
                 'total': total,
                 'percent': round(100 * checked_in / total, 1) if total else 0,
-                'url': _url(event, 'control:event.orders.checkinlists.show', list=checkin_list.pk),
+                'url': url,
+                'present_url': f'{url}?status=2',
             }
         )
     # A position may belong to multiple lists. Count it only once across lists.
     if len(rows) > 1:
-        total = eligible[0].union(*eligible[1:]).count()
-        checked_in = inside[0].union(*inside[1:]).count()
+        eligible_ids = [qs.order_by().values_list('pk', flat=True) for _, qs in eligible]
+        inside_ids = [qs.order_by().values_list('pk', flat=True) for _, qs in inside]
+        total = eligible_ids[0].union(*eligible_ids[1:]).count()
+        checked_in = inside_ids[0].union(*inside_ids[1:]).count()
     elif rows:
         total, checked_in = rows[0]['total'], rows[0]['checked_in']
     else:
@@ -170,7 +191,8 @@ def ticket_dashboard_context(event, subevent=None):
             'paid_link': _url(event, 'control:event.orders', filters={**filters, 'status': 'p'}),
             'revenue_link': _url(event, 'control:event.orders.overview', filters=filters),
             'waiting_link': _url(event, 'control:event.orders.waitinglist', filters={**filters, 'status': 'w'}),
-            'checkin_link': _url(event, 'control:event.orders.checkinlists'),
+            'checkin_link': _url(event, 'control:event.orders.checkinlists', filters=filters),
+            'quotas_link': _url(event, 'control:event.products.quotas', filters=filters),
         }
 
 

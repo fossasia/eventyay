@@ -18,7 +18,7 @@
     {% trans 'Tickets dashboard' as dashboard_title %}
     {% include 'common/includes/header_nav.html' with header_title=dashboard_title header_event_subtitle=True header_component_link='pretixcontrol/event/component_link.html' %}
     <div class="td-dashboard tickets-dashboard">
-    {% eventsignal request.event "eventyay.control.signals.event_dashboard_top" request=request subevent=subevent %}
+    {% eventsignal request.event "eventyay.control.signals.event_dashboard_top" request=request %}
     {% if dashboard_actions or actions %}
         <section class="td-section" aria-labelledby="ticket-action-heading">
             <div class="td-section-heading">

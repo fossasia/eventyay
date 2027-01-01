@@ -67,7 +67,7 @@ NUM_WIDGET = '<div class="numwidget"><span class="num">{num}</span><span class="
 
 @receiver(signal=event_dashboard_widgets)
 def base_widgets(sender, subevent=None, lazy=False, **kwargs):
-    if kwargs.get('structured'):
+    if getattr(kwargs.get('request'), '_structured_ticket_dashboard', False):
         return []
     if not lazy:
         prodc = (
@@ -256,14 +256,14 @@ def waitinglist_widgets(sender, subevent=None, lazy=False, **kwargs):
             }
         )
 
-    if kwargs.get('structured'):
+    if getattr(kwargs.get('request'), '_structured_ticket_dashboard', False):
         return [widget for widget in widgets if widget.get('lazy') != 'waitinglist-length']
     return widgets
 
 
 @receiver(signal=event_dashboard_widgets)
 def quota_widgets(sender, subevent=None, lazy=False, **kwargs):
-    if kwargs.get('structured'):
+    if getattr(kwargs.get('request'), '_structured_ticket_dashboard', False):
         return []
     widgets = []
     quotas = sender.quotas.filter(subevent=subevent)
@@ -302,7 +302,7 @@ def quota_widgets(sender, subevent=None, lazy=False, **kwargs):
 
 @receiver(signal=event_dashboard_widgets)
 def shop_state_widget(sender, **kwargs):
-    if kwargs.get('structured'):
+    if getattr(kwargs.get('request'), '_structured_ticket_dashboard', False):
         return []
     request = kwargs.get('request')
     is_common = bool(request and request.path.startswith('/common/'))
@@ -366,7 +366,7 @@ def shop_state_widget(sender, **kwargs):
 
 @receiver(signal=event_dashboard_widgets)
 def checkin_widget(sender, subevent=None, lazy=False, **kwargs):
-    if kwargs.get('structured'):
+    if getattr(kwargs.get('request'), '_structured_ticket_dashboard', False):
         return []
     widgets = []
     qs = sender.checkin_lists.filter(subevent=subevent)
@@ -425,6 +425,7 @@ def welcome_wizard_widget(sender, **kwargs):
 
 
 def event_index(request, organizer, event):
+    request._structured_ticket_dashboard = True
     subevent = None
     if request.GET.get('subevent', '') != '' and request.event.has_subevents:
         i = request.GET.get('subevent', '')
@@ -452,7 +453,6 @@ def event_index(request, organizer, event):
             subevent=subevent,
             lazy=True,
             request=request,
-            structured=True,
         ):
             widgets.extend(result)
 
@@ -595,7 +595,7 @@ def event_index(request, organizer, event):
                 'description': ngettext(
                     '%(count)s quota is sold out.', '%(count)s quotas are sold out.', sold_out
                 ) % {'count': sold_out},
-                'url': reverse('control:event.products.quotas', kwargs=kw), 'button': _('View quotas'),
+                'url': ctx['ticket_dashboard']['quotas_link'], 'button': _('View quotas'),
             })
 
         low_capacity = sum(row['low_capacity'] for row in ctx['ticket_dashboard']['sales_rows'])
@@ -606,7 +606,7 @@ def event_index(request, organizer, event):
                     '%(count)s quota has at most 10%% of capacity remaining.',
                     '%(count)s quotas have at most 10%% of capacity remaining.', low_capacity
                 ) % {'count': low_capacity},
-                'url': reverse('control:event.products.quotas', kwargs=kw), 'button': _('View quotas'),
+                'url': ctx['ticket_dashboard']['quotas_link'], 'button': _('View quotas'),
             })
 
     for a in ctx['actions']:
@@ -631,6 +631,7 @@ def event_index(request, organizer, event):
 
 
 def event_index_widgets_lazy(request, organizer, event):
+    request._structured_ticket_dashboard = request.GET.get('dashboard') == 'tickets'
     subevent = None
     if request.GET.get('subevent', '') != '' and request.event.has_subevents:
         i = request.GET.get('subevent', '')
@@ -650,7 +651,6 @@ def event_index_widgets_lazy(request, organizer, event):
             subevent=subevent,
             lazy=False,
             request=request,
-            structured=request.GET.get('dashboard') == 'tickets',
         ):
             widgets.extend(result)
 

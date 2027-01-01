@@ -107,10 +107,11 @@ class QuotaAvailability:
     def queue(self, *quota):
         self._queue += quota
 
-    def compute(self, now_dt=None, allow_cache=False, allow_cache_stale=False):
+    def compute(self, now_dt=None, allow_cache=False, allow_cache_stale=False, *, close_quotas=True):
         """
         Compute the queued quotas. If ``allow_cache`` is set, results may also be taken from a cache that might
         be a few minutes outdated. In this case, you may not rely on the results in the ``count_*`` properties.
+        Set ``close_quotas=False`` for read-only reporting that should not change the quota state.
         """
         now_dt = now_dt or now()
         quotas = list(set(self._queue))
@@ -163,7 +164,8 @@ class QuotaAvailability:
             ):
                 self.results[q] = resp
 
-        self._close(quotas)
+        if close_quotas:
+            self._close(quotas)
         self._write_cache(quotas, now_dt)
 
     def _write_cache(self, quotas, now_dt):

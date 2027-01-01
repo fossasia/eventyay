@@ -4,14 +4,16 @@ from decimal import Decimal
 
 import pytest
 from bs4 import BeautifulSoup
+from django.db import connection
 from django.test import RequestFactory
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import Checkin, Order, OrderPayment, OrderPosition, WaitingListEntry
-from eventyay.control.signals import event_dashboard_widgets
-from eventyay.control.ticket_dashboard import filter_statistics_range
+from eventyay.control.signals import event_dashboard_top, event_dashboard_widgets
+from eventyay.control.ticket_dashboard import _checkin_rows, filter_statistics_range
 
 
 @pytest.fixture(autouse=True)
@@ -127,6 +129,8 @@ def test_tickets_dashboard_series_and_filtered_links(organizer_client, event):
     assert [row['name'] for row in filtered['checkin_rows']] == [str(second.name)]
     assert f'subevent={second.pk}' in filtered['waiting_link']
     assert f'subevent={second.pk}' in filtered['orders_link']
+    assert f'subevent={second.pk}' in filtered['checkin_link']
+    assert f'subevent={second.pk}' in filtered['quotas_link']
 
 
 @pytest.mark.django_db
@@ -267,3 +271,95 @@ def test_low_capacity_warning_excludes_unlimited_closed_and_sold_out(organizer_c
     assert 'Low-capacity quotas' in actions
     assert 'Sold-out quotas' in actions
     assert actions['Low-capacity quotas']['url'].endswith('/quotas/')
+
+
+@pytest.mark.django_db
+def test_existing_plugin_receiver_signatures_work(organizer_client, event):
+    def widget_receiver(signal, sender, subevent, lazy, request):
+        return [{'content': 'Legacy receiver widget', 'display_size': 'small', 'lazy': 'legacy-widget'}]
+
+    def top_receiver(signal, sender, request):
+        return 'Legacy top extension'
+
+    widget_receiver.__module__ = top_receiver.__module__ = 'eventyay.control.views.dashboards'
+    event_dashboard_widgets.connect(widget_receiver, weak=False)
+    event_dashboard_top.connect(top_receiver, weak=False)
+    try:
+        response = organizer_client.get(dashboard_url(event))
+        assert response.status_code == 200
+        assert b'data-lazy-id="legacy-widget"' in response.content
+        assert b'Legacy top extension' in response.content
+        lazy = organizer_client.get(dashboard_url(event) + 'widgets.json', {'dashboard': 'tickets'})
+        assert lazy.status_code == 200
+        assert any(w['content'] == 'Legacy receiver widget' for w in lazy.json()['widgets'])
+    finally:
+        event_dashboard_widgets.disconnect(widget_receiver)
+        event_dashboard_top.disconnect(top_receiver)
+
+
+@pytest.mark.django_db
+def test_checkin_counts_batch_without_per_list_queries(event, ticket_sales):
+    with scope(organizer=event.organizer, event=event):
+        for index in range(10):
+            event.checkin_lists.create(name=f'Additional list {index}')
+        event.checkin_lists.create(name='Empty list', all_products=False)
+        with CaptureQueriesContext(connection) as queries:
+            rows, totals = _checkin_rows(event, None)
+        assert len(queries) <= 5
+        assert len(rows) == 13
+        assert totals == {'checked_in': 1, 'total': 3, 'percent': 33.3}
+        by_name = {row['name']: row for row in rows}
+        assert by_name['Empty list']['total'] == 0
+        assert by_name['Empty list']['checked_in'] == 0
+        for row in by_name.values():
+            cl = event.checkin_lists.get(name=row['name'])
+            assert row['total'] == cl.positions.count()
+            assert row['checked_in'] == cl.positions_inside.count()
+
+
+@pytest.mark.django_db
+def test_read_only_dashboard_does_not_close_quota(organizer_client, event):
+    with scope(organizer=event.organizer, event=event):
+        product = event.products.create(name='Ticket', default_price=20)
+        quota = event.quotas.create(name='Auto-close quota', size=1, close_when_sold_out=True)
+        quota.products.add(product)
+        order = event.orders.create(status=Order.STATUS_PAID, expires=now(), total=20)
+        OrderPosition.objects.create(order=order, product=product, price=20)
+        quota.refresh_from_db()
+        assert not quota.closed
+    response = organizer_client.get(dashboard_url(event))
+    assert response.status_code == 200
+    quota.refresh_from_db()
+    assert not quota.closed
+    assert response.context['ticket_dashboard']['sales_rows'][0]['remaining'] == 0
+
+
+@pytest.mark.django_db
+def test_dashboard_excludes_canceled_positions_and_keeps_date_scope(organizer_client, event):
+    with scope(organizer=event.organizer, event=event):
+        event.has_subevents = True
+        event.save(update_fields=['has_subevents'])
+        product = event.products.create(name='Ticket', admission=True, default_price=20)
+        selected = event.subevents.create(name='Selected date', date_from=event.date_from)
+        other = event.subevents.create(name='Other date', date_from=event.date_to)
+        order = event.orders.create(status=Order.STATUS_PAID, expires=now(), total=20)
+        OrderPosition.objects.create(order=order, product=product, subevent=selected, price=20)
+        OrderPosition.objects.create(order=order, product=product, subevent=selected, price=20, canceled=True)
+        OrderPosition.objects.create(order=order, product=product, subevent=other, price=20)
+        event.quotas.create(name='Global quota', size=10).products.add(product)
+        selected_quota = event.quotas.create(name='Selected quota', size=10, subevent=selected)
+        selected_quota.products.add(product)
+        event.checkin_lists.create(name='Global list')
+        event.checkin_lists.create(name='Selected list', subevent=selected)
+    response = organizer_client.get(dashboard_url(event), {'subevent': selected.pk})
+    summary = response.context['ticket_dashboard']
+    assert summary['attendees'] == {'ordered': 1, 'paid': 1}
+    assert summary['revenue'] == 20
+    assert [row['name'] for row in summary['sales_rows']] == ['Selected quota']
+    assert [row['name'] for row in summary['checkin_rows']] == ['Selected list']
+    row = summary['checkin_rows'][0]
+    assert row['total'] == 1
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert soup.select_one(f'a[href="{row["present_url"]}"]')
+    assert summary['checkin_link'].endswith(f'?subevent={selected.pk}')
+    assert summary['quotas_link'].endswith(f'?subevent={selected.pk}')
