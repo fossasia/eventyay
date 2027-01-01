@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 from celery.exceptions import TimeoutError as CeleryTimeoutError
 from django import forms
 from django.conf import settings
+from django.contrib.auth import logout
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.backends.cache import SessionStore
@@ -59,7 +60,13 @@ def task_result(settings, mocker):
     result = MagicMock(id=str(uuid.uuid4()), info=3, state='PENDING')
     result.ready.return_value = False
     result.successful.return_value = True
-    mocker.patch.object(assign_automatically, 'apply_async', return_value=result)
+
+    def apply_async(*args, **kwargs):
+        if kwargs.get('task_id'):
+            result.id = kwargs['task_id']
+        return result
+
+    mocker.patch.object(assign_automatically, 'apply_async', side_effect=apply_async)
     mocker.patch('eventyay.base.views.tasks.AsyncResult', return_value=result)
     return result
 
@@ -134,8 +141,17 @@ def test_started_task_can_only_be_polled_by_its_session(organizer_client, user, 
     assert polled.json()['success'] is True
 
 
+def honor_task_id(result):
+    def apply_async(*args, **kwargs):
+        if kwargs.get('task_id'):
+            result.id = kwargs['task_id']
+        return result
+
+    return apply_async
+
+
 def test_task_started_by_async_form_view_is_bound_to_session(task_result, mocker):
-    mocker.patch.object(SampleAsyncFormView.async_execute, 'apply_async', return_value=task_result)
+    mocker.patch.object(SampleAsyncFormView.async_execute, 'apply_async', side_effect=honor_task_id(task_result))
     view = SampleAsyncFormView()
     view.request = make_request(RequestFactory().post('/task/?ajax=1'), SessionStore())
     view.kwargs = {}
@@ -209,6 +225,29 @@ def test_owner_recovered_from_cookie_after_session_rotation(task_result):
 
 
 @pytest.mark.django_db
+def test_logout_revokes_cookie_owner_recovery(user, task_result):
+    session = SessionStore()
+    session.create()
+    old_key = session.session_key
+    request = make_request(RequestFactory().get('/'), session)
+    request.user = user
+    request.COOKIES = {settings.SESSION_COOKIE_NAME: old_key}
+    owner = checkout_task_owner(request)
+    start_task(session)
+
+    logout(request)
+
+    recovered = SessionStore()
+    recovered.create()
+    recovered_req = RequestFactory().get('/')
+    recovered_req.session = recovered
+    recovered_req.COOKIES = {settings.SESSION_COOKIE_NAME: old_key}
+    assert checkout_task_owner(recovered_req) != owner
+    with pytest.raises(PermissionDenied):
+        poll_task(recovered, task_result.id)
+
+
+@pytest.mark.django_db
 def test_guest_without_session_can_poll_own_task(client, settings, event, paid_order, task_result, mocker):
     event.tickets_published = True
     event.save(update_fields=['tickets_published'])
@@ -216,7 +255,7 @@ def test_guest_without_session_can_poll_own_task(client, settings, event, paid_o
     event.settings.set('cancel_allow_user', True)
     with scope(event=event, organizer=event.organizer):
         Order.objects.filter(pk=paid_order.pk).update(status=Order.STATUS_PENDING)
-    mocker.patch.object(cancel_order, 'apply_async', return_value=task_result)
+    mocker.patch.object(cancel_order, 'apply_async', side_effect=honor_task_id(task_result))
     url = f'/{event.organizer.slug}/{event.slug}/order/{paid_order.code}/{paid_order.secret}/cancel/do'
 
     started = client.post(url, secure=True)
@@ -242,7 +281,7 @@ def test_widget_cart_async_poll_uses_real_cart_binding(event, allow_all_entitlem
     task_result = MagicMock(id=str(uuid.uuid4()))
     task_result.ready.return_value = True
     task_result.successful.return_value = True
-    mocker.patch.object(add_products_to_cart, 'apply_async', return_value=task_result)
+    mocker.patch.object(add_products_to_cart, 'apply_async', side_effect=honor_task_id(task_result))
     mocker.patch('eventyay.base.views.tasks.AsyncResult', return_value=task_result)
 
     cart_add = f'/{event.organizer.slug}/{event.slug}/widget/abcdefghij123456/cart/add?ajax=1'
@@ -571,6 +610,8 @@ def checkout_tasks(settings, mocker):
 
     def apply_async(args=(), kwargs=None, **options):
         pending = _PendingCheckoutTask(perform_order, args, kwargs)
+        if options.get('task_id'):
+            pending.id = options['task_id']
         started[pending.id] = pending
         return pending
 

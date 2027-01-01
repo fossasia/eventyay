@@ -22,10 +22,32 @@ class SessionReauthRequired(Exception):  # NOQA: N818
 CHECKOUT_TASK_OWNER_TIMEOUT = 24 * 60 * 60
 CHECKOUT_TASK_OWNER_SESSION_KEY = '_checkout_task_owner'
 _CHECKOUT_TASK_OWNER_CACHE_PREFIX = 'checkout_task_owner:'
+_CHECKOUT_TASK_OWNER_REVOKED_PREFIX = 'checkout_task_owner_revoked:'
 
 
 def _checkout_task_owner_cache_key(session_key: str) -> str:
     return f'{_CHECKOUT_TASK_OWNER_CACHE_PREFIX}{session_key}'
+
+
+def _checkout_task_owner_revoked_key(session_key: str) -> str:
+    return f'{_CHECKOUT_TASK_OWNER_REVOKED_PREFIX}{session_key}'
+
+
+def _session_keys_for_owner(request: HttpRequest) -> set[str]:
+    keys: set[str] = set()
+    if hasattr(request, 'session') and request.session.session_key:
+        keys.add(request.session.session_key)
+    cookie_session_key = request.COOKIES.get(settings.SESSION_COOKIE_NAME)
+    if cookie_session_key:
+        keys.add(cookie_session_key)
+    return keys
+
+
+def revoke_checkout_task_owner(request: HttpRequest) -> None:
+    """Drop cookie-recovery mappings so a stolen pre-logout cookie cannot reattach the owner."""
+    for session_key in _session_keys_for_owner(request):
+        cache.delete(_checkout_task_owner_cache_key(session_key))
+        cache.set(_checkout_task_owner_revoked_key(session_key), True, CHECKOUT_TASK_OWNER_TIMEOUT)
 
 
 def checkout_task_owner(request: HttpRequest) -> str:
@@ -60,7 +82,11 @@ def checkout_task_owner(request: HttpRequest) -> str:
 
     # After rotation the cookie can still reference the old key while the cache mirrors the owner.
     cookie_session_key = request.COOKIES.get(settings.SESSION_COOKIE_NAME)
-    if cookie_session_key and cookie_session_key != session_key:
+    if (
+        cookie_session_key
+        and cookie_session_key != session_key
+        and cache.get(_checkout_task_owner_revoked_key(cookie_session_key)) is not True
+    ):
         owner = cache.get(_checkout_task_owner_cache_key(cookie_session_key))
         if owner:
             request.session[CHECKOUT_TASK_OWNER_SESSION_KEY] = owner

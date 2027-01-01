@@ -1,5 +1,6 @@
 import logging
 import re
+import uuid
 
 import celery.exceptions
 from celery.result import AsyncResult
@@ -187,14 +188,17 @@ class AsyncAction(AsyncMixin):
         if not isinstance(self.task, app.Task):
             raise TypeError('Method has no task attached')
 
-        options = {'headers': task_headers} if task_headers else {}
+        task_id = str(uuid.uuid4())
+        options = {'task_id': task_id}
+        if task_headers:
+            options['headers'] = task_headers
+        # Bind ownership before enqueueing so a cache failure cannot leave a running unbound task.
+        _register_session_task(self.request, task_id)
         try:
             res = self.task.apply_async(args=args, kwargs=kwargs, **options)
         except ConnectionError:
             # Task very likely not yet sent, due to redis restarting etc. Let's try once again
             res = self.task.apply_async(args=args, kwargs=kwargs, **options)
-
-        _register_session_task(self.request, res.id)
 
         if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
             data = self._return_ajax_result(res)
@@ -284,13 +288,13 @@ class AsyncFormView(AsyncMixin, FormView):
         if hasattr(self.request, 'event'):
             kwargs['event'] = self.request.event.pk
 
+        task_id = str(uuid.uuid4())
+        _register_session_task(self.request, task_id)
         try:
-            res = type(self).async_execute.apply_async(kwargs=kwargs)
+            res = type(self).async_execute.apply_async(kwargs=kwargs, task_id=task_id)
         except ConnectionError:
             # Task very likely not yet sent, due to redis restarting etc. Let's try once again
-            res = type(self).async_execute.apply_async(kwargs=kwargs)
-
-        _register_session_task(self.request, res.id)
+            res = type(self).async_execute.apply_async(kwargs=kwargs, task_id=task_id)
 
         if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
             data = self._return_ajax_result(res)
