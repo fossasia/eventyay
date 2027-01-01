@@ -9,6 +9,7 @@ from django.core import mail as djmail
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.test import override_settings
+from django.utils.timezone import now
 from django_scopes import scope
 
 from eventyay.base.models import (
@@ -869,8 +870,12 @@ class TestCoSpeakerInviteHardening:
             req._messages = FallbackStorage(req)
             req.LANGUAGE_CODE = 'en'
 
+            late_speaker.pw_reset_token = 'late-speaker-reset'
+            late_speaker.pw_reset_time = now()
+            late_speaker.save(update_fields=['pw_reset_token', 'pw_reset_time'])
+
             view = RecoverView()
-            view.request = req
+            view.setup(req, token=late_speaker.pw_reset_token)
             view.user = late_speaker
             form_mock = type('FormMock', (), {'cleaned_data': {'password': 'newpassword123'}})()
             view.form_valid(form_mock)

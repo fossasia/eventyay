@@ -513,6 +513,30 @@ class User(
         # prior negative miss cannot hide a newly registered account).
         account_hash_refresh = None
         account_hash_invalidate = None
+        email_persisted = not is_new and (update_fields is None or 'email' in update_fields)
+        old_identity = None
+        if email_persisted or (
+            self.event_id is None
+            and not is_new
+            and (update_fields is None or any(field in update_fields for field in ('email', 'wikimedia_username')))
+        ):
+            old_identity = (
+                type(self)
+                .objects.filter(pk=self.pk)
+                .values_list('email', 'wikimedia_username')
+                .first()
+            )
+        if email_persisted and old_identity:
+            old_email = (old_identity[0] or '').strip()
+            new_email = (self.email or '').strip()
+            if old_email and old_email != new_email:
+                self.pw_reset_token = None
+                self.pw_reset_time = None
+                if update_fields is not None:
+                    kwargs['update_fields'] = set(update_fields) | {
+                        'pw_reset_token',
+                        'pw_reset_time',
+                    }
         if self.event_id is None:
             identity_fields = ('email', 'wikimedia_username')
             touches_identity = update_fields is None or any(
@@ -524,32 +548,18 @@ class User(
                 if is_new:
                     if new_email:
                         account_hash_refresh = (new_email, new_wiki)
-                else:
-                    old = (
-                        type(self)
-                        .objects.filter(pk=self.pk)
-                        .values_list('email', 'wikimedia_username')
-                        .first()
-                    )
-                    if old:
-                        old_email = (old[0] or '').strip()
-                        old_wiki = (old[1] or '').strip()
-                        if old_email != new_email or old_wiki != new_wiki:
-                            stale = set()
-                            if old_email and old_email != new_email:
-                                stale.add(old_email)
-                                self.pw_reset_token = None
-                                self.pw_reset_time = None
-                                if update_fields is not None:
-                                    kwargs['update_fields'] = set(update_fields) | {
-                                        'pw_reset_token',
-                                        'pw_reset_time',
-                                    }
-                            account_hash_invalidate = stale or None
-                            if new_email:
-                                account_hash_refresh = (new_email, new_wiki)
-                            elif stale:
-                                account_hash_invalidate = stale
+                elif old_identity:
+                    old_email = (old_identity[0] or '').strip()
+                    old_wiki = (old_identity[1] or '').strip()
+                    if old_email != new_email or old_wiki != new_wiki:
+                        stale = set()
+                        if old_email and old_email != new_email:
+                            stale.add(old_email)
+                        account_hash_invalidate = stale or None
+                        if new_email:
+                            account_hash_refresh = (new_email, new_wiki)
+                        elif stale:
+                            account_hash_invalidate = stale
 
         should_invalidate_avatar_caches = not is_new and (
             update_fields is None
