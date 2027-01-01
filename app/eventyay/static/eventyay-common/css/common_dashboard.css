@@ -1818,6 +1818,10 @@ body:has(.td-dashboard) #page-content {
   background: var(--td-green-soft);
   color: var(--td-green)
 }
+.td-activity-badge.type-pending {
+  background: #fff8e6;
+  color: #93600b
+}
 .td-activity-badge.type-schedule {
   background: var(--td-purple-soft);
   color: var(--td-purple)

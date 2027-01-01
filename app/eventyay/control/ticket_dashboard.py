@@ -71,6 +71,9 @@ def _quota_rows(event, subevent):
                 'severity': severity,
                 'low_capacity': low_capacity,
                 'url': _url(event, 'control:event.products.quotas.show', quota=quota.pk),
+                'ordered_url': _url(event, 'control:event.orders', filters={'quota': quota.pk, 'status': 'np'}),
+                'paid_url': _url(event, 'control:event.orders', filters={'quota': quota.pk, 'status': Order.STATUS_PAID}),
+                'pending_url': _url(event, 'control:event.orders', filters={'quota': quota.pk, 'status': Order.STATUS_PENDING}),
             }
         )
     return rows, {
@@ -264,7 +267,11 @@ def filter_statistics_range(request, context):
                 positions = positions.filter(subevent=context['subevent'])
             counts = (
                 positions.values('product')
-                .annotate(ordered=Count('pk'), paid=Count('pk', filter=Q(order__status=Order.STATUS_PAID)))
+                .annotate(
+                    ordered=Count('pk'),
+                    paid=Count('pk', filter=Q(order__status=Order.STATUS_PAID)),
+                    pending=Count('pk', filter=Q(order__status=Order.STATUS_PENDING)),
+                )
                 .order_by()
             )
             names = {product.pk: str(product) for product in event.products.all()}
@@ -280,6 +287,7 @@ def filter_statistics_range(request, context):
                         'product_short': short_name,
                         'ordered': row['ordered'],
                         'paid': row['paid'],
+                        'pending': row['pending'],
                     }
                 )
             context['stats_obp_data'] = json.dumps(data)

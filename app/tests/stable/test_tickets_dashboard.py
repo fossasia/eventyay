@@ -472,3 +472,133 @@ def test_dashboard_distinct_order_counts_include_historical_canceled_positions(o
         orders = organizer_client.get(link)
         assert orders.status_code == 200
         assert {order.pk for order in orders.context['orders']} == expected
+
+
+@pytest.mark.django_db
+def test_pending_analytics_use_placement_date_and_current_status(organizer_client, event):
+    from django.utils import timezone
+    from zoneinfo import ZoneInfo
+
+    placed = datetime.datetime(2026, 12, 10, 22, tzinfo=datetime.UTC)
+    payment = placed + datetime.timedelta(days=2)
+    with scope(organizer=event.organizer, event=event):
+        event.settings.timezone = 'Asia/Kolkata'
+        product = event.products.create(name='Ticket', admission=True, default_price=10)
+        for status, amount in (
+            (Order.STATUS_PENDING, 2),
+            (Order.STATUS_PAID, 1),
+            (Order.STATUS_EXPIRED, 1),
+            (Order.STATUS_CANCELED, 1),
+        ):
+            order = event.orders.create(status=status, datetime=placed, expires=now(), total=10)
+            for _ in range(amount):
+                OrderPosition.objects.create(order=order, product=product, price=10)
+            if status == Order.STATUS_PAID:
+                OrderPayment.objects.create(
+                    order=order, amount=10, provider='manual',
+                    state=OrderPayment.PAYMENT_STATE_CONFIRMED, payment_date=payment,
+                )
+    local_placed = placed.astimezone(ZoneInfo('Asia/Kolkata')).date().isoformat()
+    local_payment = payment.astimezone(ZoneInfo('Asia/Kolkata')).date().isoformat()
+    with timezone.override('Asia/Kolkata'):
+        response = organizer_client.get(dashboard_url(event), {'latest': '1'})
+        assert response.status_code == 200
+        days = {row['date']: row for row in json.loads(response.context['stats_obd_data'])}
+        assert days[local_placed]['pending'] == 1
+        assert days[local_placed]['paid'] == 0
+        assert days[local_payment]['paid'] == 1
+        assert days[local_payment]['pending'] == 0
+        assert json.loads(response.context['stats_obp_data'])[0]['pending'] == 2
+        filtered = organizer_client.get(dashboard_url(event), {
+            'chart_range': 'custom', 'chart_from': local_placed, 'chart_to': local_placed,
+        })
+        assert json.loads(filtered.context['stats_obp_data'])[0]['pending'] == 2
+        assert 'Pending orders' in filtered.content.decode()
+
+
+@pytest.mark.django_db
+def test_dashboard_quota_drilldown_matches_active_positions_and_permissions(organizer_client, event, team):
+    with scope(organizer=event.organizer, event=event):
+        event.has_subevents = True
+        event.save(update_fields=['has_subevents'])
+        first = event.subevents.create(name='First', date_from=event.date_from)
+        second = event.subevents.create(name='Second', date_from=event.date_to)
+        product = event.products.create(name='Plain', admission=True, default_price=10)
+        other = event.products.create(name='Other', admission=True, default_price=10)
+        variant = other.variations.create(value='Included', default_price=10)
+        excluded = other.variations.create(value='Excluded', default_price=10)
+        quota = event.quotas.create(name='First quota', size=10, subevent=first)
+        quota.products.add(product)
+        quota.variations.add(variant)
+
+        def make_order(status, positions):
+            order = event.orders.create(status=status, datetime=now(), expires=now(), total=10)
+            for p, v, d in positions:
+                OrderPosition.objects.create(order=order, product=p, variation=v, subevent=d, price=10)
+            return order
+
+        paid = make_order(Order.STATUS_PAID, [(product, None, first)])
+        pending = make_order(Order.STATUS_PENDING, [(other, variant, first)])
+        make_order(Order.STATUS_PAID, [(product, None, second), (other, excluded, first)])
+        make_order(Order.STATUS_EXPIRED, [(product, None, first)])
+        make_order(Order.STATUS_CANCELED, [(product, None, first)])
+        canceled_position_order = make_order(Order.STATUS_PAID, [(other, excluded, first)])
+        OrderPosition.objects.create(
+            order=canceled_position_order, product=product, subevent=first, price=10, canceled=True,
+        )
+        team.can_change_items = False
+        team.save(update_fields=['can_change_items'])
+    response = organizer_client.get(dashboard_url(event))
+    row = response.context['ticket_dashboard']['sales_rows'][0]
+    assert row['ordered'] == 2
+    assert row['paid'] == 1
+    assert row['pending'] == 1
+    soup = BeautifulSoup(response.content, 'html.parser')
+    for link, expected in (
+        ('ordered_url', {paid.pk, pending.pk}), ('paid_url', {paid.pk}), ('pending_url', {pending.pk})
+    ):
+        assert soup.select_one(f'a[href="{row[link]}"]')
+        result = organizer_client.get(row[link])
+        assert result.status_code == 200
+        assert {order.pk for order in result.context['orders']} == expected
+
+
+@pytest.mark.django_db
+def test_pending_analytics_refresh_on_denial_and_reactivation(organizer_client, event, settings):
+    from eventyay.base.models import Event
+    from eventyay.base.services.orders import deny_order, reactivate_order
+
+    settings.CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'ticket-pending-analytics-lifecycle',
+        }
+    }
+    # The fixture's Event may have bound a DummyCache before this override.
+    event = Event.objects.get(pk=event.pk)
+    with scope(organizer=event.organizer, event=event):
+        product = event.products.create(name='Ticket', admission=True, default_price=10)
+        order = event.orders.create(
+            status=Order.STATUS_PENDING, datetime=now(), expires=now(), total=10, require_approval=True,
+        )
+        OrderPosition.objects.create(order=order, product=product, price=10)
+
+    def pending_counts():
+        response = organizer_client.get(dashboard_url(event))
+        assert response.status_code == 200
+        return (
+            sum(row['pending'] for row in json.loads(response.context['stats_obd_data'])),
+            sum(row['pending'] for row in json.loads(response.context['stats_obp_data'])),
+        )
+
+    assert pending_counts() == (1, 1)
+    with scope(organizer=event.organizer, event=event):
+        assert event.cache.get('statistics_obd_data_v2_all') is not None
+        assert event.cache.get('statistics_obp_data_v2_all') is not None
+        deny_order(order, send_mail=False)
+        assert event.cache.get('statistics_obd_data_v2_all') is None
+        assert event.cache.get('statistics_obp_data_v2_all') is None
+    assert pending_counts() == (0, 0)
+    with scope(organizer=event.organizer, event=event):
+        reactivate_order(order, force=True)
+    assert pending_counts() == (1, 1)

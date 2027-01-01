@@ -3,7 +3,7 @@ import json
 from decimal import Decimal
 
 import dateutil.rrule
-from django.db.models import Count, DateTimeField, Max, Min, OuterRef, Subquery
+from django.db.models import Count, DateTimeField, Max, Min, OuterRef, Q, Subquery
 from django.utils import timezone
 from eventyay.base.models import (
     Product,
@@ -63,18 +63,21 @@ def get_statistics_context(request, subevent=None):
     )
 
     # Orders by day
-    obd_data = cache.get('statistics_obd_data' + ckey)
+    obd_data = cache.get('statistics_obd_data_v2_' + ckey)
     if not obd_data:
         oqs = Order.objects.annotate(payment_date=Subquery(p_date, output_field=DateTimeField()))
         if subevent:
             oqs = oqs.filter(all_positions__subevent_id=subevent, all_positions__canceled=False).distinct()
 
         ordered_by_day = {}
-        for o in oqs.filter(event=request.event).values('datetime'):
+        pending_by_day = {}
+        for o in oqs.filter(event=request.event).values('pk', 'datetime', 'status'):
             day = o['datetime'].astimezone(tz).date()
             ordered_by_day[day] = ordered_by_day.get(day, 0) + 1
+            if o['status'] == Order.STATUS_PENDING:
+                pending_by_day[day] = pending_by_day.get(day, 0) + 1
         paid_by_day = {}
-        for o in oqs.filter(event=request.event, payment_date__isnull=False).values('payment_date'):
+        for o in oqs.filter(event=request.event, payment_date__isnull=False).values('pk', 'payment_date'):
             day = o['payment_date'].astimezone(tz).date()
             paid_by_day[day] = paid_by_day.get(day, 0) + 1
 
@@ -93,14 +96,15 @@ def get_statistics_context(request, subevent=None):
                     'date': d.strftime('%Y-%m-%d'),
                     'ordered': ordered_by_day.get(d, 0),
                     'paid': paid_by_day.get(d, 0),
+                    'pending': pending_by_day.get(d, 0),
                 }
             )
 
         obd_data = json.dumps(data)
-        cache.set('statistics_obd_data' + ckey, obd_data)
+        cache.set('statistics_obd_data_v2_' + ckey, obd_data)
 
     # Orders by product
-    obp_data = cache.get('statistics_obp_data' + ckey)
+    obp_data = cache.get('statistics_obp_data_v2_' + ckey)
     if not obp_data:
         opqs = OrderPosition.objects
         if subevent:
@@ -111,14 +115,15 @@ def get_statistics_context(request, subevent=None):
                 opqs.filter(order__event=request.event).values('product').annotate(cnt=Count('id')).order_by()
             )
         }
-        num_paid = {
-            p['product']: p['cnt']
-            for p in (
-                opqs.filter(order__event=request.event, order__status=Order.STATUS_PAID)
-                .values('product')
-                .annotate(cnt=Count('id'))
-                .order_by()
+        counts = {
+            p['product']: p
+            for p in opqs.filter(order__event=request.event)
+            .values('product')
+            .annotate(
+                paid=Count('id', filter=Q(order__status=Order.STATUS_PAID)),
+                pending=Count('id', filter=Q(order__status=Order.STATUS_PENDING)),
             )
+            .order_by()
         }
         product_names = {i.id: str(i) for i in Product.objects.filter(event=request.event)}
         obp_data = json.dumps(
@@ -129,12 +134,13 @@ def get_statistics_context(request, subevent=None):
                     'product': product_names[product],
                     'product_short': product_names[product] if len(product_names[product]) < 15 else (product_names[product][:15] + '…'),
                     'ordered': cnt,
-                    'paid': num_paid.get(product, 0),
+                    'paid': counts[product]['paid'],
+                    'pending': counts[product]['pending'],
                 }
                 for product, cnt in num_ordered.items()
             ]
         )
-        cache.set('statistics_obp_data' + ckey, obp_data)
+        cache.set('statistics_obp_data_v2_' + ckey, obp_data)
 
     rev_data = cache.get('statistics_rev_data' + ckey)
     if not rev_data:

@@ -138,11 +138,12 @@
                     <p aria-label="{% trans 'Chart legend' %}">
                         <span class="td-activity-badge type-session">{% trans "Placed orders" %}</span>
                         <span class="td-activity-badge type-accepted">{% trans "Paid orders" %}</span>
+                        <span class="td-activity-badge type-pending">{% trans "Pending orders" %}</span>
                     </p>
                     <p class="help-block">
                         <small>
                             {% blocktrans trimmed %}
-                                Orders paid in multiple payments are shown with the date of their last payment.
+                                Pending orders are grouped by the date they were placed. Orders paid in multiple payments are shown with the date of their last payment.
                             {% endblocktrans %}
                         </small>
                     </p>
@@ -183,6 +184,7 @@
                     <p aria-label="{% trans 'Chart legend' %}">
                         <span class="td-activity-badge type-session">{% trans "Placed orders" %}</span>
                         <span class="td-activity-badge type-accepted">{% trans "Paid orders" %}</span>
+                        <span class="td-activity-badge type-pending">{% trans "Pending orders" %}</span>
                     </p>
                 </div>
             </div>

@@ -68,9 +68,9 @@
                 {% if row.subevent and not subevent %}<div class="text-muted">{{ row.subevent.name }} · {{ row.subevent.get_date_range_display }}</div>{% endif %}
                 {% if row.products %}<div class="text-muted">{{ row.products|join:', ' }}</div>{% endif %}
               </th>
-              <td>{% if can_change_items %}<a href="{{ row.url }}">{{ row.ordered }}</a>{% else %}{{ row.ordered }}{% endif %}</td>
-              <td>{% if can_change_items %}<a href="{{ row.url }}">{{ row.paid }}</a>{% else %}{{ row.paid }}{% endif %}</td>
-              <td>{% if can_change_items %}<a href="{{ row.url }}">{{ row.pending }}</a>{% else %}{{ row.pending }}{% endif %}</td>
+              <td>{% if can_view_orders %}<a href="{{ row.ordered_url }}">{{ row.ordered }}</a>{% else %}{{ row.ordered }}{% endif %}</td>
+              <td>{% if can_view_orders %}<a href="{{ row.paid_url }}">{{ row.paid }}</a>{% else %}{{ row.paid }}{% endif %}</td>
+              <td>{% if can_view_orders %}<a href="{{ row.pending_url }}">{{ row.pending }}</a>{% else %}{{ row.pending }}{% endif %}</td>
               <td>{{ row.remaining|default_if_none:'∞' }}</td><td>{{ row.capacity|default_if_none:'∞' }}</td>
               <td><span class="label label-{{ row.severity }}">{{ row.status }}</span></td>
             </tr>
