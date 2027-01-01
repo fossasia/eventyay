@@ -9,10 +9,10 @@ $widget-alert-danger-bg: #f2dede;
 $widget-alert-danger-border: #ebccd1;
 $widget-alert-danger-text: #a94442;
 
-.pretix-widget-hidden {
+.eventyay-widget-hidden, .pretix-widget-hidden {
   display: none;
 }
-.pretix-widget, .pretix-widget-alert-box {
+.eventyay-widget, .pretix-widget, .pretix-widget-alert-box {
   a {
     color: $link-color;
     text-decoration: none;
@@ -110,7 +110,7 @@ $widget-alert-danger-text: #a94442;
     }
   }
 }
-.pretix-widget {
+.eventyay-widget, .pretix-widget {
   margin: 10px 0;
   padding: 0 10px;
   border: 1px solid rgba(0, 0, 0, 0.15);
@@ -133,7 +133,7 @@ $widget-alert-danger-text: #a94442;
     cursor: pointer;
   }
 
-  .pretix-widget-info-message {
+  .eventyay-widget-info-message, .pretix-widget-info-message {
     padding: 10px;
     text-align: left;
     margin: 10px 0;
@@ -752,6 +752,8 @@ $widget-alert-danger-text: #a94442;
   fill: $brand-primary;
 }
 
+.eventyay-widget.eventyay-widget-mobile,
+.eventyay-widget.pretix-widget-mobile,
 .pretix-widget.pretix-widget-mobile {
   button, input[type="button"] {
     min-height: 44px;

@@ -4,10 +4,14 @@ Tests for API endpoints.
 
 import pytest
 from django.contrib.auth.models import AnonymousUser
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django_scopes import scope
+from rest_framework.test import APIClient
 
+from eventyay.api.serializers.event import EventSerializer
 from eventyay.api.serializers.feedback import FeedbackSerializer
-from eventyay.base.models import Feedback, Organizer, Submission, SubmissionType, User
+from eventyay.base.models import Event, Feedback, Organizer, Submission, SubmissionType, User
 
 
 @pytest.mark.django_db
@@ -39,6 +43,26 @@ class TestAPIEndpoints:
         assert swagger_script_response.status_code == 200
         assert swagger_script_response['Content-Type'].startswith('application/javascript')
         assert redoc_response.status_code == 200
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('event_timezone', [None, 'Asia/Tokyo'])
+def test_cached_event_timezone_skips_organizer_lookup(event, settings, django_assert_num_queries, event_timezone):
+    settings.CACHES = {
+        'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'api-event-timezone'}
+    }
+    field = EventSerializer().fields['timezone']
+    with scope(event=event):
+        event.organizer.settings.timezone = 'Europe/Paris'
+        if event_timezone:
+            event.settings.timezone = event_timezone
+        expected = event_timezone or 'Europe/Paris'
+        assert field.get_attribute(Event.objects.get(pk=event.pk)) == expected
+
+        fresh_event = Event.objects.get(pk=event.pk)
+        assert fresh_event.cache.get('timezone_name') == expected
+        with django_assert_num_queries(0):
+            assert field.get_attribute(fresh_event) == expected
 
 
 @pytest.fixture
@@ -106,6 +130,54 @@ def test_feedback_serializer_without_authenticated_request_excludes_private_repl
     with scope(event=event):
         data = FeedbackSerializer(parent, context=context).data
     assert [reply['id'] for reply in data['replies']] == [public_reply.pk]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('author_count', [1, 10])
+def test_feedback_list_loads_authors_with_parents(event, user, feedback_thread, author_count: int) -> None:
+    parent, _, _ = feedback_thread
+    with scope(event=event):
+        expected_codes = {parent.pk: parent.author.code}
+        for index in range(author_count - 1):
+            author = User.objects.create_user(email=f'author-{index}@example.com', fullname=f'Author {index}')
+            feedback = Feedback.objects.create(talk=parent.talk, author=author, review=f'Comment {index}')
+            expected_codes[feedback.pk] = author.code
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    url = f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/feedback/'
+    with CaptureQueriesContext(connection) as queries:
+        response = client.get(url)
+
+    assert response.status_code == 200
+    assert {row['id']: row['author']['code'] for row in response.json()['results']} == expected_codes
+    # Permission checks join users to teams. Count only standalone user lookups.
+    author_reads = [q for q in queries if f'FROM "{User._meta.db_table}" WHERE' in q['sql']]
+    assert not author_reads
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('is_organizer', [False, True])
+def test_feedback_list_missing_and_private_authors(
+    authenticated_client, event, feedback_thread, team, is_organizer: bool
+) -> None:
+    parent, _, _ = feedback_thread
+    with scope(event=event):
+        anonymous = Feedback.objects.create(talk=parent.talk, review='No author')
+        private = Feedback.objects.create(talk=parent.talk, author=parent.author, review='Private', is_public=False)
+        if is_organizer:
+            team.can_change_submissions = True
+            team.save(update_fields=['can_change_submissions'])
+
+    url = f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/feedback/'
+    response = authenticated_client.get(url)
+    assert response.status_code == 200
+    authors = {row['id']: row['author'] for row in response.json()['results']}
+    assert authors[anonymous.pk] is None
+    if is_organizer:
+        assert authors[private.pk] is None
+    else:
+        assert private.pk not in authors
 
 
 @pytest.mark.django_db

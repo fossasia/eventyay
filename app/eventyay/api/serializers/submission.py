@@ -18,6 +18,7 @@ from eventyay.base.models.submission import Submission
 from eventyay.base.models.tag import Tag
 from eventyay.base.models.track import Track
 from eventyay.base.models.type import SubmissionType
+from eventyay.talk_rules.agenda import early_public_speaker_profiles
 from eventyay.talk_rules.orga import can_view_speaker_names, is_reviewer_only_for_event
 from eventyay.talk_rules.submission import can_list_submissions, get_request_team
 
@@ -203,7 +204,10 @@ class SubmissionSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             )
         ):
             return []
-        profiles = SpeakerProfile.objects.filter(event=self.event, user__in=obj.speakers.all()).distinct()
+        if self.context.get('early_public_read'):
+            profiles = early_public_speaker_profiles(self.event).filter(user__in=obj.speakers.all())
+        else:
+            profiles = SpeakerProfile.objects.filter(event=self.event, user__in=obj.speakers.all()).distinct()
         if serializer := self.get_extra_flex_field('speakers', profiles):
             return serializer.data
         speakers = getattr(obj, 'api_speakers', None)
