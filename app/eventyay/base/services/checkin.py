@@ -371,7 +371,7 @@ class RequiredQuestionsError(Exception):
 def _save_answers(op, answers, given_answers):
     written = False
     for q, a in given_answers.items():
-        if not a:
+        if a is None or (isinstance(a, (str, list)) and not a):
             if q in answers:
                 written = True
                 answers[q].delete()

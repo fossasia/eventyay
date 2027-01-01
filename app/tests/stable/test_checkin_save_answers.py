@@ -89,3 +89,29 @@ def test_perform_checkin_deletes_cleared_multi_choice_answer(event, position, cl
     perform_checkin(position, clist, {question: []}, questions_supported=True, force=True)
 
     assert not position.answers.filter(question=question).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ('qtype', 'initial', 'updated', 'expected'),
+    [
+        (Question.TYPE_NUMBER, '5', Decimal('0'), '0'),
+        (Question.TYPE_BOOLEAN, 'True', False, 'False'),
+    ],
+)
+def test_perform_checkin_preserves_valid_falsey_answers(
+    event, position, clist, qtype, initial, updated, expected
+):
+    question = event.questions.create(
+        question='Count or flag?',
+        type=qtype,
+        required=False,
+        ask_during_checkin=True,
+    )
+    question.products.add(position.product)
+    position.answers.create(question=question, answer=initial)
+
+    perform_checkin(position, clist, {question: updated}, questions_supported=True, force=True)
+
+    stored = position.answers.get(question=question)
+    assert stored.answer == expected
