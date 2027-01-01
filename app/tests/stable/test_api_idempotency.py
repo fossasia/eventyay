@@ -1,9 +1,13 @@
 import json
+from datetime import timedelta
 
 import pytest
 from django.http import JsonResponse
+from django.utils.timezone import now
+from django_scopes import scope
 
 from eventyay.api.middleware import IdempotencyMiddleware
+from eventyay.base.models import Device, Order
 
 
 @pytest.mark.parametrize('status', [409, 429, 503])
@@ -97,6 +101,90 @@ def test_device_initialize_replay_is_bound_when_authorization_header_is_present(
     other = second(rf.post('/api/v1/device/initialize', data={'token': 'token-b'}, headers=headers))
     assert other.status_code == 201
     assert json.loads(other.content) == {'api_token': 'device-b'}
+
+
+def test_ticket_check_replay_is_bound_when_authorization_header_is_present(db, rf):
+    headers = {'X-Idempotency-Key': 'ticket-check', 'Authorization': 'Token ignored'}
+    first = IdempotencyMiddleware(lambda request: JsonResponse({'code': 'AAAAA'}, status=200))
+    second = IdempotencyMiddleware(lambda request: JsonResponse({'code': 'BBBBB'}, status=200))
+    path = '/api/v1/org/event/ticket-check'
+    first_response = first(rf.post(path, data={'email': 'a@example.com', 'code': 'AAAAA'}, headers=headers))
+    other = second(rf.post(path, data={'email': 'b@example.com', 'code': 'BBBBB'}, headers=headers))
+    assert json.loads(first_response.content) == {'code': 'AAAAA'}
+    assert other.status_code == 200
+    assert json.loads(other.content) == {'code': 'BBBBB'}
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures('allow_all_entitlements')
+def test_keyed_device_initialize_replays_through_api(client, organizer):
+    details = {
+        'hardware_brand': 'Samsung',
+        'hardware_model': 'Galaxy S',
+        'software_brand': 'Check-in',
+        'software_version': '4.0.0',
+    }
+    with scope(organizer=organizer):
+        device_a = Device.objects.create(name='Desk A', organizer=organizer, all_events=True)
+        device_b = Device.objects.create(name='Desk B', organizer=organizer, all_events=True)
+        payload_a = {**details, 'token': device_a.initialization_token}
+        payload_b = {**details, 'token': device_b.initialization_token}
+
+    headers = {'X-Idempotency-Key': 'init-flow'}
+    first = client.post('/api/v1/device/initialize', payload_a, headers=headers)
+    replay = client.post('/api/v1/device/initialize', payload_a, headers=headers)
+    other = client.post('/api/v1/device/initialize', payload_b, headers=headers)
+    assert first.status_code == 200
+    assert replay.status_code == 200
+    assert replay.json()['api_token'] == first.json()['api_token']
+    assert other.status_code == 200
+    assert other.json()['api_token'] != first.json()['api_token']
+
+
+@pytest.mark.django_db
+def test_keyed_ticket_check_retry_is_bound_to_body(client, organizer, event):
+    with scope(event=event):
+        Order.objects.create(
+            event=event,
+            code='TCKAAA',
+            email='buyer-a@example.com',
+            status=Order.STATUS_PAID,
+            secret='ticketchecksecreta',
+            datetime=now(),
+            expires=now() + timedelta(days=1),
+            total=0,
+            locale='en',
+        )
+        Order.objects.create(
+            event=event,
+            code='TCKBBB',
+            email='buyer-b@example.com',
+            status=Order.STATUS_PAID,
+            secret='ticketchecksecretb',
+            datetime=now(),
+            expires=now() + timedelta(days=1),
+            total=0,
+            locale='en',
+        )
+
+    path = f'/api/v1/{organizer.slug}/{event.slug}/ticket-check'
+    headers = {'X-Idempotency-Key': 'ticket-flow', 'Authorization': 'Token ignored'}
+    first = client.post(
+        path,
+        data={'email': 'buyer-a@example.com', 'code': 'TCKAAA'},
+        content_type='application/json',
+        headers=headers,
+    )
+    other = client.post(
+        path,
+        data={'email': 'buyer-b@example.com', 'code': 'TCKBBB'},
+        content_type='application/json',
+        headers=headers,
+    )
+    assert first.status_code == 200
+    assert first.json()['code'] == 'TCKAAA'
+    assert other.status_code == 200
+    assert other.json()['code'] == 'TCKBBB'
 
 
 def test_large_keyed_upload_is_not_rejected_by_idempotency_body_digest(db, rf, settings):

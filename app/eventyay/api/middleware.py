@@ -33,9 +33,11 @@ class IdempotencyMiddleware:
         auth_hash_parts = [authorization, session_cookie]
         scheme_parts = authorization.split(None, 1)
         scheme = scheme_parts[0].lower() if scheme_parts else ''
-        # Device initialize authenticates from the body and ignores Authorization.
-        # Session- or token-authenticated retries stay keyed by credential, not body.
-        if request.path_info.rstrip('/').endswith('/device/initialize') or (
+        # Device initialize and ticket-check authenticate from the body and ignore
+        # Authorization and session cookies. Other session- or token-authenticated
+        # retries stay keyed by credential, not body.
+        path = request.path_info.rstrip('/')
+        if path.endswith('/device/initialize') or path.endswith('/ticket-check') or (
             scheme not in ('bearer', 'token', 'device') and not session_cookie
         ):
             try:

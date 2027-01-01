@@ -8,6 +8,13 @@ from eventyay.api.serializers.speaker import SpeakerSerializer
 from eventyay.api.webhooks import get_all_webhook_events
 
 
+class SpeakerSerializerWithoutAvatarUrl(SpeakerSerializer):
+    def get_fields(self):
+        fields = super().get_fields()
+        fields.pop('avatar_url', None)
+        return fields
+
+
 def test_event_deleted_webhook_label_is_distinct():
     events = get_all_webhook_events()
     assert 'pretix.event.deleted' in events
@@ -27,4 +34,6 @@ def test_speaker_serializer_handles_missing_avatar_url(event):
         event.cfp.fields = fields
         event.cfp.save(update_fields=['fields'])
         serializer = SpeakerSerializer(context={'request': request})
+        missing_avatar = SpeakerSerializerWithoutAvatarUrl(context={'request': request})
     assert 'avatar_url' not in serializer.fields
+    assert 'avatar_url' not in missing_avatar.fields
