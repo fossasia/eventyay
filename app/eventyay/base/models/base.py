@@ -53,9 +53,9 @@ class CachedFile(models.Model):
     ) -> bool:
         if not principal and not django_session_key:
             return False
-        if principal and cache.get(self._session_grant_key(principal)):
+        if principal and cache.get(self._session_grant_key(principal)) is True:
             return True
-        if django_session_key and cache.get(self._session_grant_key(django_session_key)):
+        if django_session_key and cache.get(self._session_grant_key(django_session_key)) is True:
             return True
         if not self.session_key:
             return False

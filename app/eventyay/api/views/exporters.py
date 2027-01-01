@@ -29,10 +29,10 @@ from eventyay.helpers.http import ChunkBasedFileResponse
 class ExportersMixin:
     def _get_export_session_key(self):
         req = self.request
-        if req.user.is_authenticated:
-            principal = f'User-{req.user.pk}'
-        elif req.auth is not None:
+        if req.auth is not None:
             principal = f'{type(req.auth).__name__}-{req.auth.pk}'
+        elif req.user.is_authenticated:
+            principal = f'User-{req.user.pk}'
         else:
             principal = 'anon'
         event = getattr(req, 'event', None)
