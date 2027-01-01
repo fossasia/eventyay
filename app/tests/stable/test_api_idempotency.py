@@ -81,11 +81,42 @@ def test_unauthenticated_replay_is_bound_to_request_body(db, rf):
     second = IdempotencyMiddleware(lambda request: JsonResponse({'api_token': 'device-b'}, status=201))
     first_response = first(rf.post('/api/v1/device/initialize', data={'token': 'token-a'}, headers=headers))
     assert json.loads(first_response.content) == {'api_token': 'device-a'}
-    replay = first(rf.post('/api/v1/device/initialize', data={'token': 'token-a'}, headers=headers))
+    replay = second(rf.post('/api/v1/device/initialize', data={'token': 'token-a'}, headers=headers))
     assert json.loads(replay.content) == {'api_token': 'device-a'}
     other = second(rf.post('/api/v1/device/initialize', data={'token': 'token-b'}, headers=headers))
     assert other.status_code == 201
     assert json.loads(other.content) == {'api_token': 'device-b'}
+
+
+def test_device_initialize_replay_is_bound_when_authorization_header_is_present(db, rf):
+    headers = {'X-Idempotency-Key': 'device-init', 'Authorization': 'Basic ignored'}
+    first = IdempotencyMiddleware(lambda request: JsonResponse({'api_token': 'device-a'}, status=201))
+    second = IdempotencyMiddleware(lambda request: JsonResponse({'api_token': 'device-b'}, status=201))
+    first_response = first(rf.post('/api/v1/device/initialize', data={'token': 'token-a'}, headers=headers))
+    assert json.loads(first_response.content) == {'api_token': 'device-a'}
+    other = second(rf.post('/api/v1/device/initialize', data={'token': 'token-b'}, headers=headers))
+    assert other.status_code == 201
+    assert json.loads(other.content) == {'api_token': 'device-b'}
+
+
+def test_large_keyed_upload_is_not_rejected_by_idempotency_body_digest(rf, settings):
+    settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 16
+    called = {'count': 0}
+
+    def handler(request):
+        called['count'] += 1
+        return JsonResponse({'ok': True}, status=201)
+
+    middleware = IdempotencyMiddleware(handler)
+    request = rf.post(
+        '/api/upload/',
+        data=b'x' * 64,
+        content_type='application/octet-stream',
+        headers={'X-Idempotency-Key': 'upload'},
+    )
+    response = middleware(request)
+    assert response.status_code == 201
+    assert called['count'] == 1
 
 
 @pytest.mark.parametrize(('method', 'path'), [('get', '/api/orders/'), ('post', '/control/login')])

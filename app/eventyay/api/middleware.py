@@ -2,6 +2,7 @@ import json
 from hashlib import sha1
 
 from django.conf import settings
+from django.core.exceptions import RequestDataTooBig
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.urls import resolve
@@ -29,9 +30,20 @@ class IdempotencyMiddleware:
 
         authorization = request.headers.get('Authorization', '')
         auth_hash_parts = [authorization, request.COOKIES.get(settings.SESSION_COOKIE_NAME, '')]
-        if not authorization:
-            # Body-authenticated calls such as device initialize have no Authorization header.
-            auth_hash_parts.append(sha1(request.body or b'').hexdigest())
+        scheme = authorization.split(None, 1)[0].lower() if authorization else ''
+        # Device initialize authenticates from the body and ignores Authorization.
+        # Other calls without a recognized auth scheme are also bound to the body.
+        if request.path_info.rstrip('/').endswith('/device/initialize') or scheme not in (
+            'bearer',
+            'token',
+            'device',
+        ):
+            try:
+                body = request.body or b''
+            except RequestDataTooBig:
+                # Keep large keyed uploads working; skip replay rather than reject the body.
+                return self.get_response(request)
+            auth_hash_parts.append(sha1(body).hexdigest())
         auth_hash = sha1(':'.join(auth_hash_parts).encode()).hexdigest()
         idempotency_key = request.headers.get('X-Idempotency-Key', '')
 
