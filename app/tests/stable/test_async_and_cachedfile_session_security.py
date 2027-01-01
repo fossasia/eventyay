@@ -287,6 +287,10 @@ def test_login_keeps_rotated_session_and_limits_old_cookie_recovery(user, task_r
         poll_task(inflight, task_result.id)
     assert poll_task(request.session, task_result.id).status_code == 200
 
+    post_login_file = make_cached_file(owner)
+    assert post_login_file.is_allowed_for_session(checkout_task_owner(request))
+    assert not post_login_file.is_allowed_for_session(checkout_task_owner(inflight_req))
+
 
 @pytest.mark.django_db
 def test_guest_without_session_can_poll_own_task(client, settings, event, paid_order, task_result, mocker):
