@@ -505,15 +505,17 @@ def event_index(request, organizer, event):
         ctx.update(get_statistics_context(request, subevent=subevent))
         filter_statistics_range(request, ctx)
 
-    ctx['has_overpaid_orders'] = (
-        can_view_orders
-        and Order.annotate_overpayments(request.event.orders)
+    ctx['overpaid_order_count'] = (
+        Order.annotate_overpayments(request.event.orders, results=False, refunds=False)
         .filter(
             Q(~Q(status=Order.STATUS_CANCELED) & Q(pending_sum_t__lt=0))
             | Q(Q(status=Order.STATUS_CANCELED) & Q(pending_sum_rc__lt=0))
         )
-        .exists()
+        .count()
+        if can_view_orders
+        else 0
     )
+    ctx['has_overpaid_orders'] = bool(ctx['overpaid_order_count'])
     ctx['has_pending_orders_with_full_payment'] = (
         can_view_orders
         and Order.annotate_overpayments(request.event.orders)
@@ -537,9 +539,12 @@ def event_index(request, organizer, event):
             ),
         ).exists()
     )
-    ctx['has_pending_approvals'] = (
-        can_view_orders and request.event.orders.filter(status=Order.STATUS_PENDING, require_approval=True).exists()
+    ctx['pending_approval_count'] = (
+        request.event.orders.filter(status=Order.STATUS_PENDING, require_approval=True).count()
+        if can_view_orders
+        else 0
     )
+    ctx['has_pending_approvals'] = bool(ctx['pending_approval_count'])
     ctx['has_cancellation_requests'] = (
         can_view_orders and CancellationRequest.objects.filter(order__event=request.event).exists()
     )
@@ -550,10 +555,11 @@ def event_index(request, organizer, event):
         card for flag, card in (
             ('has_overpaid_orders', {
                 'title': _('Overpaid orders detected'), 'severity': 'danger', 'icon': 'fa-warning',
-                'description': _(
-                    'Review overpayments, for example from duplicate payment attempts, '
-                    'and consider refunding the extra amount.'
-                ),
+                'description': ngettext(
+                    '%(count)s order is overpaid. Review the payment and consider refunding the extra amount.',
+                    '%(count)s orders are overpaid. Review the payments and consider refunding the extra amounts.',
+                    ctx['overpaid_order_count'],
+                ) % {'count': ctx['overpaid_order_count']},
                 'url': order_url + '?status=overpaid', 'button': _('Show overpaid orders'),
             }),
             ('has_failed_payments', {
@@ -573,7 +579,11 @@ def event_index(request, organizer, event):
             }),
             ('has_pending_approvals', {
                 'title': _('Pending approvals'), 'severity': 'warning', 'icon': 'fa-clock-o',
-                'description': _('There are orders awaiting your approval.'),
+                'description': ngettext(
+                    '%(count)s order is awaiting your approval.',
+                    '%(count)s orders are awaiting your approval.',
+                    ctx['pending_approval_count'],
+                ) % {'count': ctx['pending_approval_count']},
                 'url': order_url + '?status=pa', 'button': _('Show orders pending approval'),
             }),
             ('has_pending_orders_with_full_payment', {

@@ -363,3 +363,112 @@ def test_dashboard_excludes_canceled_positions_and_keeps_date_scope(organizer_cl
     assert soup.select_one(f'a[href="{row["present_url"]}"]')
     assert summary['checkin_link'].endswith(f'?subevent={selected.pk}')
     assert summary['quotas_link'].endswith(f'?subevent={selected.pk}')
+
+
+@pytest.mark.django_db
+def test_dashboard_warning_counts_match_order_filters_and_permissions(organizer_client, event, team):
+    with scope(organizer=event.organizer, event=event):
+
+        def make_order(status=Order.STATUS_PAID, approval=False, price=20):
+            return event.orders.create(status=status, expires=now(), total=price, require_approval=approval)
+
+        def record_payment(order, amount):
+            order.payments.create(state=OrderPayment.PAYMENT_STATE_CONFIRMED, amount=amount, provider='manual')
+
+        paid = make_order()
+        # Multiple successful payment attempts must still count as one order.
+        record_payment(paid, 15)
+        record_payment(paid, 15)
+        canceled = make_order(Order.STATUS_CANCELED)
+        record_payment(canceled, 20)
+        exact = make_order()
+        record_payment(exact, 20)
+        approval_a = make_order(Order.STATUS_PENDING, approval=True)
+        approval_b = make_order(Order.STATUS_PENDING, approval=True)
+        make_order(Order.STATUS_PENDING)
+        make_order(Order.STATUS_EXPIRED, approval=True)
+        other = event.organizer.events.create(name='Other event', slug='other-alert-event', date_from=now())
+        other_pending = other.orders.create(status=Order.STATUS_PENDING, expires=now(), total=20, require_approval=True)
+        record_payment(other_pending, 30)
+
+    response = organizer_client.get(dashboard_url(event))
+    assert response.status_code == 200
+    assert response.context['overpaid_order_count'] == 2
+    assert response.context['pending_approval_count'] == 2
+    cards = {card['url'].split('status=')[-1]: card for card in response.context['dashboard_actions']}
+    assert str(cards['overpaid']['description']).startswith('2 orders are overpaid.')
+    assert str(cards['pa']['description']) == '2 orders are awaiting your approval.'
+    for status, expected in (
+        ('overpaid', {paid.pk, canceled.pk}),
+        ('pa', {approval_a.pk, approval_b.pk}),
+    ):
+        orders = organizer_client.get(cards[status]['url'])
+        assert orders.status_code == 200
+        assert {order.pk for order in orders.context['orders']} == expected
+    soup = BeautifulSoup(response.content, 'html.parser')
+    assert '2 orders are overpaid.' in soup.select_one('a[href$="?status=overpaid"]').parent.get_text()
+    assert '2 orders are awaiting your approval.' in soup.select_one('a[href$="?status=pa"]').parent.get_text()
+
+    team.can_view_orders = False
+    team.can_change_orders = False
+    team.save(update_fields=['can_view_orders', 'can_change_orders'])
+    hidden = organizer_client.get(dashboard_url(event))
+    assert hidden.status_code == 200
+    assert hidden.context['overpaid_order_count'] == 0
+    assert hidden.context['pending_approval_count'] == 0
+    assert not hidden.context['has_overpaid_orders']
+    assert not hidden.context['has_pending_approvals']
+    assert 'ticket_dashboard' not in hidden.context
+    assert b'2 orders are overpaid.' not in hidden.content
+
+
+@pytest.mark.django_db
+def test_dashboard_distinct_order_counts_include_historical_canceled_positions(organizer_client, event):
+    with scope(organizer=event.organizer, event=event):
+        event.has_subevents = True
+        event.save(update_fields=['has_subevents'])
+        selected = event.subevents.create(name='Selected date', date_from=event.date_from)
+        other = event.subevents.create(name='Other date', date_from=event.date_to)
+        product = event.products.create(name='Admission', admission=True, default_price=20)
+
+        def order_for(status, dates, canceled_positions=False):
+            order = event.orders.create(status=status, expires=now(), total=20)
+            for date in dates:
+                OrderPosition.all.create(
+                    order=order, product=product, subevent=date, price=20, canceled=canceled_positions
+                )
+            return order
+
+        paid = order_for(Order.STATUS_PAID, [selected, selected, other])
+        pending = order_for(Order.STATUS_PENDING, [selected, selected])
+        canceled = order_for(Order.STATUS_CANCELED, [selected, selected, other], canceled_positions=True)
+        order_for(Order.STATUS_CANCELED, [other], canceled_positions=True)
+        # A paid order with only historical positions for the selected date
+        # must not count as paid or canceled for that date.
+        partially_canceled = order_for(Order.STATUS_PAID, [selected], canceled_positions=True)
+        OrderPosition.objects.create(order=partially_canceled, product=product, subevent=other, price=20)
+        order_for(Order.STATUS_PENDING, [other])
+        order_for(Order.STATUS_EXPIRED, [selected])
+        unrelated = event.organizer.events.create(name='Other event', slug='other-count-event', date_from=now())
+        unrelated.orders.create(status=Order.STATUS_CANCELED, expires=now(), total=20)
+
+    all_dates = organizer_client.get(dashboard_url(event))
+    assert all_dates.status_code == 200
+    assert all_dates.context['ticket_dashboard']['order_counts'] == {'paid': 2, 'pending': 2, 'canceled': 2}
+    selected_response = organizer_client.get(dashboard_url(event), {'subevent': selected.pk})
+    assert selected_response.status_code == 200
+    summary = selected_response.context['ticket_dashboard']
+    assert summary['order_counts'] == {'paid': 1, 'pending': 1, 'canceled': 1}
+    assert summary['attendees'] == {'ordered': 4, 'paid': 2}
+    soup = BeautifulSoup(selected_response.content, 'html.parser')
+    for key, expected in (
+        ('paid_link', {paid.pk}),
+        ('pending_link', {pending.pk}),
+        ('canceled_link', {canceled.pk}),
+    ):
+        link = summary[key]
+        assert f'subevent={selected.pk}' in link
+        assert any(a.get_text(strip=True) == '1' for a in soup.select(f'a[href="{link}"]'))
+        orders = organizer_client.get(link)
+        assert orders.status_code == 200
+        assert {order.pk for order in orders.context['orders']} == expected

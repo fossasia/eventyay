@@ -495,10 +495,10 @@ class EventOrderFilterForm(OrderFilterForm):
                 ).distinct()
 
         if fdata.get('subevent'):
-            qs = qs.filter(
-                all_positions__subevent=fdata.get('subevent'),
-                all_positions__canceled=False,
-            ).distinct()
+            # Match the product filter: fully canceled orders have only
+            # historical positions, so keep them when filtering canceled orders.
+            position_filter = {} if fdata.get('status') == Order.STATUS_CANCELED else {'all_positions__canceled': False}
+            qs = qs.filter(all_positions__subevent=fdata.get('subevent'), **position_filter).distinct()
 
         if fdata.get('question') and fdata.get('answer') is not None:
             q = fdata.get('question')

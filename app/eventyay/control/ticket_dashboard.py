@@ -5,7 +5,7 @@ import json
 from decimal import Decimal
 from urllib.parse import urlencode
 
-from django.db.models import Count, Q, Sum, Value
+from django.db.models import Count, Exists, OuterRef, Q, Sum, Value
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -142,6 +142,24 @@ def _checkin_rows(event, subevent):
     }
 
 
+def _order_counts(event, subevent):
+    orders = event.orders.all()
+    if subevent is not None:
+        # Canceled orders retain historical positions, unlike the active
+        # positions used by the attendee and quota metrics.
+        active_positions = OrderPosition.objects.filter(order=OuterRef('pk'), subevent=subevent)
+        historical_positions = OrderPosition.all.filter(order=OuterRef('pk'), subevent=subevent)
+        orders = orders.filter(
+            (Q(status=Order.STATUS_CANCELED) & Exists(historical_positions))
+            | (~Q(status=Order.STATUS_CANCELED) & Exists(active_positions))
+        )
+    return orders.aggregate(
+        paid=Count('pk', filter=Q(status=Order.STATUS_PAID)),
+        pending=Count('pk', filter=Q(status=Order.STATUS_PENDING)),
+        canceled=Count('pk', filter=Q(status=Order.STATUS_CANCELED)),
+    )
+
+
 def ticket_dashboard_context(event, subevent=None):
     with scope(organizer=event.organizer, event=event):
         positions = OrderPosition.objects.filter(order__event=event)
@@ -180,6 +198,7 @@ def ticket_dashboard_context(event, subevent=None):
         return {
             'shop_status': shop_status,
             'attendees': attendees,
+            'order_counts': _order_counts(event, subevent),
             'revenue': total_revenue or Decimal('0.00'),
             'waiting_list': waiting_list.count(),
             'active_products': active_products,
@@ -188,7 +207,9 @@ def ticket_dashboard_context(event, subevent=None):
             'checkin_rows': checkin_rows,
             'checkin_total': checkin_total,
             'orders_link': _url(event, 'control:event.orders', filters={**filters, 'status': 'np'}),
-            'paid_link': _url(event, 'control:event.orders', filters={**filters, 'status': 'p'}),
+            'paid_link': _url(event, 'control:event.orders', filters={**filters, 'status': Order.STATUS_PAID}),
+            'pending_link': _url(event, 'control:event.orders', filters={**filters, 'status': Order.STATUS_PENDING}),
+            'canceled_link': _url(event, 'control:event.orders', filters={**filters, 'status': Order.STATUS_CANCELED}),
             'revenue_link': _url(event, 'control:event.orders.overview', filters=filters),
             'waiting_link': _url(event, 'control:event.orders.waitinglist', filters={**filters, 'status': 'w'}),
             'checkin_link': _url(event, 'control:event.orders.checkinlists', filters=filters),

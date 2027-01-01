@@ -41,6 +41,13 @@
     <h2 id="ticket-capacity-title" class="td-section-title"><span class="fa fa-ticket" aria-hidden="true"></span>{% trans 'Sales and capacity' %}</h2>
   </div>
   <p>{% trans 'Active products' %}: {% if can_change_items %}<a href="{% url 'control:event.products' organizer=request.organizer.slug event=request.event.slug %}">{{ ticket_dashboard.active_products }}</a>{% else %}{{ ticket_dashboard.active_products }}{% endif %}</p>
+  <p>
+    <strong>{% trans 'Orders' %}:</strong>
+    <span class="text-nowrap">{% trans 'Paid' %}: <a href="{{ ticket_dashboard.paid_link }}">{{ ticket_dashboard.order_counts.paid }}</a></span> ·
+    <span class="text-nowrap">{% trans 'Pending' %}: <a href="{{ ticket_dashboard.pending_link }}">{{ ticket_dashboard.order_counts.pending }}</a></span> ·
+    <span class="text-nowrap">{% trans 'Canceled (fully)' %}: <a href="{{ ticket_dashboard.canceled_link }}">{{ ticket_dashboard.order_counts.canceled }}</a></span>
+  </p>
+  <p class="help-block">{% trans 'Order counts are distinct orders; the quota table below counts ticket positions.' %}</p>
   {% if ticket_dashboard.sales_rows %}
     <div class="td-activity-table-wrap" tabindex="0" role="region" aria-label="{% trans 'Sales and capacity' %}">
       <table class="td-activity-table">
