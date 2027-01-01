@@ -24,7 +24,7 @@ from eventyay.base.models import (
     SubEventProductVariation,
     WaitingListEntry,
 )
-from eventyay.base.services.orders import deny_order, reactivate_order
+from eventyay.base.services.orders import OrderError, deny_order, extend_order, reactivate_order
 from eventyay.control.signals import event_dashboard_top, event_dashboard_widgets
 from eventyay.control.ticket_dashboard import _checkin_rows, _quota_rows, filter_statistics_range
 
@@ -646,6 +646,83 @@ def test_pending_analytics_refresh_on_denial_and_reactivation(client, event, use
     with scope(organizer=event.organizer, event=event):
         reactivate_order(order, force=True)
     assert pending_counts() == (1, 1)
+
+
+@pytest.mark.django_db
+def test_pending_analytics_refresh_on_expired_order_extension(client, event, user, team, settings):
+    settings.CACHES = {
+        **settings.CACHES,
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'ticket-pending-analytics-extension',
+        },
+    }
+    client.force_login(user)
+    event = Event.objects.get(pk=event.pk)
+    with scope(organizer=event.organizer, event=event):
+        event.has_subevents = True
+        event.save(update_fields=['has_subevents'])
+        first = event.subevents.create(name='First date', date_from=event.date_from)
+        second = event.subevents.create(name='Second date', date_from=event.date_to)
+        product = event.products.create(name='Admission', admission=True, default_price=10)
+
+        def expired_order(date, capacity):
+            quota = event.quotas.create(name=str(date.name), subevent=date, size=capacity)
+            quota.products.add(product)
+            order = event.orders.create(
+                status=Order.STATUS_EXPIRED,
+                datetime=now() - datetime.timedelta(days=2),
+                expires=now() - datetime.timedelta(days=1),
+                total=10,
+            )
+            OrderPosition.objects.create(order=order, product=product, subevent=date, price=10)
+            return order
+
+        expired = expired_order(first, 10)
+        unavailable = expired_order(second, 0)
+
+    def pending_counts(date=None):
+        params = {'subevent': date.pk} if date else {}
+        response = client.get(dashboard_url(event), params)
+        assert response.status_code == 200
+        return (
+            sum(row['pending'] for row in json.loads(response.context['stats_obd_data'])),
+            sum(row['pending'] for row in json.loads(response.context['stats_obp_data'])),
+            response.context['ticket_dashboard']['order_counts']['pending'],
+        )
+
+    keys = [
+        f'{chart}{suffix}'
+        for chart in ('statistics_obd_data_v2_', 'statistics_obp_data_v2_')
+        for suffix in ('all', first.pk, second.pk)
+    ]
+    for date in (None, first, second):
+        assert pending_counts(date) == (0, 0, 0)
+    with scope(organizer=event.organizer, event=event):
+        assert all(event.cache.get(key) is not None for key in keys)
+        # Rejected extensions must leave the order status and cache intact.
+        with pytest.raises(OrderError):
+            extend_order(expired, now() - datetime.timedelta(days=1))
+        with pytest.raises(OrderError):
+            extend_order(unavailable, now() + datetime.timedelta(days=1))
+        assert all(event.cache.get(key) is not None for key in keys)
+        expired.refresh_from_db()
+        unavailable.refresh_from_db()
+        assert expired.status == unavailable.status == Order.STATUS_EXPIRED
+        extend_order(expired, now() + datetime.timedelta(days=1))
+        expired.refresh_from_db()
+        assert expired.status == Order.STATUS_PENDING
+        assert all(event.cache.get(key) is None for key in keys)
+
+    assert pending_counts() == (1, 1, 1)
+    assert pending_counts(first) == (1, 1, 1)
+    assert pending_counts(second) == (0, 0, 0)
+    # Extending an already-pending order doesn't add another order.
+    with scope(organizer=event.organizer, event=event):
+        extend_order(expired, now() + datetime.timedelta(days=2))
+    assert pending_counts() == (1, 1, 1)
+    assert pending_counts(first) == (1, 1, 1)
+    assert pending_counts(second) == (0, 0, 0)
 
 
 @pytest.mark.django_db

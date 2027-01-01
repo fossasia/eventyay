@@ -91,6 +91,7 @@ from eventyay.base.signals import (
     order_denied,
     order_expired,
     order_fee_calculation,
+    order_modified,
     order_paid,
     order_placed,
     order_split,
@@ -257,6 +258,8 @@ def extend_order(order: Order, new_date: datetime, force: bool = False, user: Us
                 change(was_expired=True)
             else:
                 raise OrderError(is_available)
+
+    order_modified.send(order.event, order=order)
 
 
 @transaction.atomic
