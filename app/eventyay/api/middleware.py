@@ -27,11 +27,12 @@ class IdempotencyMiddleware:
         if not request.headers.get('X-Idempotency-Key'):
             return self.get_response(request)
 
-        auth_hash_parts = '{}:{}'.format(
-            request.headers.get('Authorization', ''),
-            request.COOKIES.get(settings.SESSION_COOKIE_NAME, ''),
-        )
-        auth_hash = sha1(auth_hash_parts.encode()).hexdigest()
+        authorization = request.headers.get('Authorization', '')
+        auth_hash_parts = [authorization, request.COOKIES.get(settings.SESSION_COOKIE_NAME, '')]
+        if not authorization:
+            # Body-authenticated calls such as device initialize have no Authorization header.
+            auth_hash_parts.append(sha1(request.body or b'').hexdigest())
+        auth_hash = sha1(':'.join(auth_hash_parts).encode()).hexdigest()
         idempotency_key = request.headers.get('X-Idempotency-Key', '')
 
         with transaction.atomic():

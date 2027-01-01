@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from django.http import JsonResponse
 
@@ -71,6 +73,19 @@ def test_replay_is_isolated_by_key_credentials_and_session(db, rf, settings):
     assert deny(unkeyed).status_code == 403
     rf.cookies[settings.SESSION_COOKIE_NAME] = 'another-session'
     assert deny(rf.post(path, headers=headers)).status_code == 403
+
+
+def test_unauthenticated_replay_is_bound_to_request_body(db, rf):
+    headers = {'X-Idempotency-Key': 'device-init'}
+    first = IdempotencyMiddleware(lambda request: JsonResponse({'api_token': 'device-a'}, status=201))
+    second = IdempotencyMiddleware(lambda request: JsonResponse({'api_token': 'device-b'}, status=201))
+    first_response = first(rf.post('/api/v1/device/initialize', data={'token': 'token-a'}, headers=headers))
+    assert json.loads(first_response.content) == {'api_token': 'device-a'}
+    replay = first(rf.post('/api/v1/device/initialize', data={'token': 'token-a'}, headers=headers))
+    assert json.loads(replay.content) == {'api_token': 'device-a'}
+    other = second(rf.post('/api/v1/device/initialize', data={'token': 'token-b'}, headers=headers))
+    assert other.status_code == 201
+    assert json.loads(other.content) == {'api_token': 'device-b'}
 
 
 @pytest.mark.parametrize(('method', 'path'), [('get', '/api/orders/'), ('post', '/control/login')])
