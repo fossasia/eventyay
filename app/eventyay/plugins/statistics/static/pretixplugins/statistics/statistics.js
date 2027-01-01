@@ -25,7 +25,7 @@ $(function () {
         xkey: 'date',
         ykeys: ['ordered', 'paid', 'pending'],
         labels: [gettext('Placed orders'), gettext('Paid orders'), gettext('Pending orders')],
-        lineColors: ['#2185d0', '#50a167', '#e09618'],
+        lineColors: ['#2185d0', '#50a167', '#93600b'],
         smooth: false,
         resize: true,
         fillOpacity: 0.3,
@@ -49,7 +49,7 @@ $(function () {
         xkey: 'item_short',
         ykeys: ['ordered', 'paid', 'pending'],
         labels: [gettext('Placed orders'), gettext('Paid orders'), gettext('Pending orders')],
-        barColors: ['#2185d0', '#50a167', '#e09618'],
+        barColors: ['#2185d0', '#50a167', '#93600b'],
         hoverCallback: function (index, options, content, row) {
             console.log(content);
             var $c = $("<div>" + content + "</div>");

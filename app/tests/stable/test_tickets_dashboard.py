@@ -872,3 +872,53 @@ def test_staged_quota_status_queries_do_not_scale_across_dates(organizer_client,
     response = organizer_client.get(dashboard_url(event))
     assert response.status_code == 200
     assert {row['name']: row['status'] for row in response.context['ticket_dashboard']['sales_rows']} == statuses
+
+
+@pytest.mark.django_db
+def test_hidden_quota_dependencies_do_not_scale_event_queries_on_selected_date(organizer_client, event):
+    with scope(organizer=event.organizer, event=event):
+        event.has_subevents = True
+        event.save(update_fields=['has_subevents'])
+        selected = event.subevents.create(name='Selected', date_from=event.date_from)
+        other = event.subevents.create(name='Other', date_from=event.date_from)
+        main_quota = event.quotas.create(name='Selected quota', subevent=selected, size=10)
+
+        def add_member(name, capacity, with_variation=False):
+            dependency = event.quotas.create(name=f'{name} dependency', subevent=other, size=capacity)
+            alternate = event.products.create(name=f'{name} alternate', default_price=10)
+            dependency.products.add(alternate)
+            product = event.products.create(name=name, default_price=10, hidden_if_available=dependency)
+            main_quota.products.add(product)
+            if with_variation:
+                variation = product.variations.create(value='Morning')
+                main_quota.variations.add(variation)
+
+        add_member('Hidden direct', 10)
+        add_member('Hidden variant', 10, with_variation=True)
+        with CaptureQueriesContext(connection) as initial:
+            rows, _ = _quota_rows(event, selected)
+        assert len(rows) == 1
+        assert rows[0]['status'] == 'Hidden'
+
+        add_member('Visible direct', 0)
+        add_member('Visible variant', 0, with_variation=True)
+        with CaptureQueriesContext(connection) as expanded:
+            rows, _ = _quota_rows(event, selected)
+        # Availability must not perform a separate event lookup for each
+        # dependency on an unselected date.
+        assert len(expanded) <= len(initial)
+        assert len(rows) == 1
+        assert rows[0]['status'] == 'Available'
+        statuses = {item['name']: item['status'] for item in rows[0]['products']}
+        assert statuses == {
+            'Hidden direct': 'Hidden',
+            'Hidden variant – Morning': 'Hidden',
+            'Visible direct': None,
+            'Visible variant – Morning': None,
+        }
+
+    response = organizer_client.get(dashboard_url(event), {'subevent': selected.pk})
+    assert response.status_code == 200
+    dashboard_rows = response.context['ticket_dashboard']['sales_rows']
+    assert len(dashboard_rows) == 1
+    assert {item['name']: item['status'] for item in dashboard_rows[0]['products']} == statuses

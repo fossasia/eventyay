@@ -59,8 +59,8 @@ def _quota_rows(event, subevent):
         quotas = quotas.filter(subevent=subevent)
     quotas = list(
         quotas.select_related('subevent', 'event').prefetch_related(
-            'products__hidden_if_available',
-            'variations__product__hidden_if_available',
+            Prefetch('products__hidden_if_available', queryset=Quota.objects.select_related('event')),
+            Prefetch('variations__product__hidden_if_available', queryset=Quota.objects.select_related('event')),
             'variations__product__event',
         )
     )
