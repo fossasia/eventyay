@@ -12,32 +12,48 @@
     </div>
   </header>
 
-  {% if has_organiser_role or can_create_event %}
-    <section class="common-dashboard__section rd-toolbar" aria-label="{% trans 'Go to event' %}">
-      {% if has_organiser_role %}
-        <div class="cd-search rd-toolbar__search">
-          <div class="cd-search__field cd-search__field--typeahead">
-            <span class="fa fa-search cd-search__icon" aria-hidden="true"></span>
-            <div class="dropdown-container">
-              <label class="sr-only" for="dashboard_query">{% trans 'Go to event' %}</label>
-              <input type="text" class="form-control cd-search__input" id="dashboard_query"
-                     placeholder="{% trans 'Go to event' %}"
-                     data-typeahead-query autofocus>
-              <ul data-event-typeahead data-source="{% url 'control:events.typeahead' %}" data-typeahead-field="#dashboard_query"
-                  class="event-dropdown dropdown-menu">
-              </ul>
-            </div>
+  <section class="common-dashboard__section rd-toolbar" aria-label="{% if has_managed_access %}{% trans 'Go to event' %}{% else %}{% trans 'Search events' %}{% endif %}">
+    {% if has_managed_access %}
+      <div class="cd-search rd-toolbar__search">
+        <div class="cd-search__field cd-search__field--typeahead">
+          <span class="fa fa-search cd-search__icon" aria-hidden="true"></span>
+          <div class="dropdown-container">
+            <label class="sr-only" for="dashboard_query">{% trans 'Go to event' %}</label>
+            <input type="text" class="form-control cd-search__input" id="dashboard_query"
+                   placeholder="{% trans 'Go to event' %}"
+                   data-typeahead-query autofocus>
+            <ul data-event-typeahead data-source="{% url 'control:events.typeahead' %}" data-typeahead-field="#dashboard_query"
+                class="event-dropdown dropdown-menu">
+            </ul>
           </div>
         </div>
-      {% endif %}
-      {% if can_create_event and create_event_url %}
-        <a class="btn btn-primary rd-create-btn" href="{{ create_event_url }}">
-          <span class="fa fa-plus" aria-hidden="true"></span>
-          {% trans 'Create event' %}
-        </a>
-      {% endif %}
-    </section>
-  {% endif %}
+      </div>
+    {% elif search_events_url %}
+      <form class="cd-search rd-toolbar__search" action="{{ search_events_url }}" method="get" role="search">
+        <label class="sr-only" for="dashboard-event-search">{% trans 'Search events' %}</label>
+        <div class="cd-search__field">
+          <span class="fa fa-search cd-search__icon" aria-hidden="true"></span>
+          <input
+            id="dashboard-event-search"
+            type="search"
+            name="q"
+            class="form-control cd-search__input"
+            placeholder="{% trans 'Search events by name, organiser, location, or topic' %}"
+            autocomplete="off"
+          >
+          <button type="submit" class="btn btn-primary cd-search__submit">
+            {% trans 'Search' %}
+          </button>
+        </div>
+      </form>
+    {% endif %}
+    {% if can_create_event and create_event_url %}
+      <a class="btn btn-primary rd-create-btn" href="{{ create_event_url }}">
+        <span class="fa fa-plus" aria-hidden="true"></span>
+        {% trans 'Create event' %}
+      </a>
+    {% endif %}
+  </section>
 
   {% if next_up %}
     <section class="common-dashboard__section" aria-labelledby="dashboard-next-up-title">
@@ -104,8 +120,10 @@
         </div>
         {% if attention_count > 1 %}
           <div class="rd-carousel-controls" data-carousel-controls aria-label="{% trans 'Attention items navigation' %}">
-            <span class="rd-carousel-status" data-carousel-status aria-live="polite">
-              1 / {{ attention_count }}
+            <span class="rd-carousel-status" data-carousel-status
+                  data-status-template="{% trans '__current__ / __total__' %}"
+                  aria-live="polite">
+              {% blocktrans with current=1 total=attention_count %}{{ current }} / {{ total }}{% endblocktrans %}
             </span>
             <button type="button" class="btn btn-default btn-sm rd-carousel-btn"
                     data-carousel-prev

@@ -56,7 +56,7 @@ def user_has_sessions_or_proposals(user: User) -> bool:
     if not user.is_authenticated:
         return False
     with scopes_disabled():
-        return Submission.objects.filter(speakers=user).exclude(state=SubmissionStates.DELETED).exists()
+        return Submission.all_objects.filter(speakers=user).exclude(state=SubmissionStates.DELETED).exists()
 
 
 def user_has_organised_events(user: User, request: HttpRequest | None = None) -> bool:
@@ -314,6 +314,8 @@ def _video_module_action(event: Event, request: HttpRequest) -> dict[str, Any]:
 def build_managed_event_card(event: Event, request: HttpRequest, *, review_only: bool) -> dict[str, Any]:
     with scope(event=event):
         card = _base_event_card(event)
+        card['event_id'] = event.pk
+        card['sort_date'] = event.date_from
         card['url'] = managed_event_entry_url(event, review_only=review_only)
         card['module_actions'] = [
             _ticket_module_action(event, request),

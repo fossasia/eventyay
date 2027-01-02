@@ -197,6 +197,10 @@
   gap: 0.45rem;
 }
 
+.rd-carousel-controls[hidden] {
+  display: none;
+}
+
 .rd-carousel-status {
   font-size: 1.25rem;
   font-weight: 600;
@@ -351,7 +355,7 @@
 /* 3-column role-conditional summary panels */
 .rd-role-panels {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 1.5rem;
   width: 100%;
 }

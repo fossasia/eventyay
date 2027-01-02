@@ -23,16 +23,20 @@ class MyOrdersView(PaginationMixin, ListView):
     def filter_form(self):
         return UserOrderFilterForm(self.request.GET, user=self.request.user, request=self.request)
 
-    def get_queryset(self):
+    @cached_property
+    def _has_verified_email(self) -> bool:
         user = self.request.user
         if not user.is_authenticated or not user.email:
-            return Order.objects.none()
-        has_verified_email = EmailAddress.objects.filter(
+            return False
+        return EmailAddress.objects.filter(
             user=user,
             email__iexact=user.email,
             verified=True,
         ).exists()
-        if not has_verified_email:
+
+    def get_queryset(self):
+        user = self.request.user
+        if not self._has_verified_email:
             return Order.objects.none()
         qs = Order.objects.filter(Q(email__iexact=user.email)).select_related('event').order_by('-datetime')
 
@@ -53,8 +57,12 @@ class MyOrdersView(PaginationMixin, ListView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        user = self.request.user
         ctx['filter_form'] = self.filter_form
         ctx['has_active_filters'] = self.filter_form.has_active_filters()
+        ctx['email_verification_required'] = bool(
+            user.is_authenticated and user.email and not self._has_verified_email
+        )
         return ctx
 
     def get(self, request, *args, **kwargs):
