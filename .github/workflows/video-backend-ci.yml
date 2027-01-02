@@ -1,17 +1,11 @@
 name: Video & Backend CI
 
 on:
+  merge_group:
+    types: [checks_requested]
   pull_request:
     branches: [dev]
-    paths:
-      - "app/eventyay/webapp/video/**"
-      - "app/**.py"
-      - "app/**/**.py"
-      - "app/pyproject.toml"
-      - "app/uv.lock"
-      - "app/tests/stable/.test_durations"
-      - ".github/workflows/video-backend-ci.yml"
-      - ".github/actions/migrated-test-db/**"
+    # Required checks must be reported for every PR, including docs-only changes.
 
 env:
   PYTHON_VERSION: "3.12"
@@ -182,14 +176,17 @@ jobs:
     name: Integration tests (pytest)
     runs-on: ubuntu-latest
     needs: pytest-integration
-    # A skipped check satisfies branch protection. Only queue a runner to
-    # report an unsuccessful matrix, and let superseded runs cancel cleanly.
-    if: ${{ !cancelled() && needs.pytest-integration.result != 'success' }}
+    # Always report an explicit result for the required merge queue check.
+    if: ${{ always() }}
     steps:
-      - name: Report unsuccessful shards
+      - name: Report integration test result
+        env:
+          MATRIX_RESULT: ${{ needs.pytest-integration.result }}
         run: |
-          echo "::error::Integration test matrix result was ${{ needs.pytest-integration.result }}"
-          exit 1
+          if [ "$MATRIX_RESULT" != "success" ]; then
+            echo "::error::Integration test matrix result was $MATRIX_RESULT"
+            exit 1
+          fi
 
   backend-smoke:
     name: Backend smoke test (healthcheck)

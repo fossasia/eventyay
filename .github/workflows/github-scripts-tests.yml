@@ -6,6 +6,8 @@
 name: GitHub scripts tests
 
 on:
+  merge_group:
+    types: [checks_requested]
   pull_request:
     paths:
       - ".github/scripts/**"
@@ -42,7 +44,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
 
       # Python helpers (test_durations_drift.py). The pytest-split version matches app/uv.lock.
-      - run: uvx --with pytest-split==0.11.0 python -m unittest discover -s .github/scripts -p '*_test.py' -v
+      - run: uvx --with pytest-split==0.11.0 --with pyyaml==6.0.3 python -m unittest discover -s .github/scripts -p '*_test.py' -v
 
       - name: Migrated test database cache key
         run: .github/actions/migrated-test-db/cache-key.test.sh
