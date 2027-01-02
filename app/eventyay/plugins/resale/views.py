@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
@@ -180,16 +181,22 @@ class ResaleSellView(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        price = self.position.price
-        form = kwargs.get('form') or self.get_form()
-        if form.is_bound and form.is_valid():
-            price = form.cleaned_data['price']
-        fee, payout = calculate_seller_payout(self.request.event, price)
+        max_price = max_allowed_price(self.position)
+        form = ctx['form']
+        price = max_price
+        if form.is_bound:
+            form.is_valid()
+            price = form.cleaned_data.get('price')
+        fee, payout = (None, None)
+        if price is not None and price > 0:
+            fee, payout = calculate_seller_payout(self.request.event, price)
         ctx.update(
             {
                 'order': self.order,
                 'position': self.position,
                 'original_price': self.position.price,
+                'max_price': max_price,
+                'currency_places': settings.CURRENCY_PLACES.get(self.request.event.currency, 2),
                 'fee': fee,
                 'payout': payout,
             }

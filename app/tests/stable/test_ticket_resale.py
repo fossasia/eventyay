@@ -381,7 +381,10 @@ def test_complete_resale_tags_seller_and_buyer_orders(resale_event, paid_positio
 
 
 @pytest.mark.django_db
-def test_complete_resale_discounted_retains_paid_minus_payout(resale_event, paid_position, ticket_product):
+@pytest.mark.parametrize('percentage_cap', [False, True])
+def test_complete_resale_discounted_retains_paid_minus_payout(
+    resale_event, paid_position, ticket_product, percentage_cap
+):
     """Discounted asking price: retain paid_credit - payout, not only the fee."""
     with scope(organizer=resale_event.organizer, event=resale_event):
         seller_order = paid_position.order
@@ -392,7 +395,11 @@ def test_complete_resale_discounted_retains_paid_minus_payout(resale_event, paid
             provider='manual',
             payment_date=now(),
         )
+        if percentage_cap:
+            resale_event.settings.set('resale_max_price_mode', 'percent')
+            resale_event.settings.set('resale_max_price_percent', Decimal('75.00'))
         listing = create_listing(event=resale_event, position=paid_position, price=Decimal('150.00'))
+        assert listing.original_price == Decimal('200.00')
         reserve_listing(listing=listing, session_key='buyer-a')
         listing.refresh_from_db()
 
@@ -871,3 +878,117 @@ def test_resale_paid_callback_scope_restoration(resale_event, paid_position, tic
     )
     signals.complete_resale_on_payment(sender=wrong_event, order=order)
     assert len(calls) == 2
+
+
+@pytest.mark.django_db
+def test_configurable_resale_price_cap_settings_and_seller(
+    resale_event, paid_position, organizer_client, client, team, settings, allow_all_entitlements
+):
+    from django.urls import reverse
+
+    settings.SITE_URL = 'https://testserver'
+    event = resale_event
+    order = paid_position.order
+    with scope(organizer=event.organizer, event=event):
+        event.live = True
+        event.tickets_published = True
+        event.save(update_fields=['live', 'tickets_published'])
+        event.settings.set('require_registered_account_for_tickets', False)
+        team.can_change_event_settings = True
+        team.save(update_fields=['can_change_event_settings'])
+
+    settings_url = reverse('plugins:resale:settings', kwargs={'organizer': event.organizer.slug, 'event': event.slug})
+    payload = {
+        'resale_enabled': 'on',
+        'resale_fee_mode': 'fixed',
+        'resale_fee_fixed': '5.00',
+        'resale_fee_percent': '0.00',
+        'resale_max_price_mode': 'percent',
+        'resale_max_price_percent': '75.00',
+        'resale_reservation_minutes': '30',
+    }
+    response = organizer_client.get(settings_url)
+    assert response.status_code == 200
+    assert response.context['form'].initial['resale_max_price_mode'] == 'original'
+    for invalid in ('', '0', '-1', '101', 'NaN', 'Infinity'):
+        response = organizer_client.post(settings_url, {**payload, 'resale_max_price_percent': invalid})
+        assert response.status_code == 200
+        assert 'resale_max_price_percent' in response.context['form'].errors
+    for invalid in ('', 'unknown'):
+        response = organizer_client.post(settings_url, {**payload, 'resale_max_price_mode': invalid})
+        assert response.status_code == 200
+        assert 'resale_max_price_mode' in response.context['form'].errors
+    assert organizer_client.post(settings_url, payload).status_code == 302
+    with scope(organizer=event.organizer, event=event):
+        event = Event.objects.get(pk=event.pk)
+        assert event.settings.get('resale_max_price_mode') == 'percent'
+        assert event.settings.get('resale_max_price_percent') == Decimal('75.00')
+        team.can_change_event_settings = False
+        team.save(update_fields=['can_change_event_settings'])
+    assert organizer_client.post(settings_url, {**payload, 'resale_max_price_percent': '50'}).status_code == 403
+
+    client.logout()
+    sell_url = f'/{event.organizer.slug}/{event.slug}/order/{order.code}/{order.secret}/resale/sell/{paid_position.pk}/'
+    response = client.get(sell_url)
+    assert response.status_code == 200
+    assert response.context['original_price'] == Decimal('200')
+    assert response.context['form'].initial['price'] == Decimal('150')
+    assert response.context['max_price'] == Decimal('150')
+    assert response.context['fee'] == Decimal('5')
+    assert response.context['payout'] == Decimal('145')
+    for invalid in ('150.01', 'NaN', 'Infinity'):
+        response = client.post(sell_url, {'price': invalid, 'confirm': 'on'})
+        assert response.status_code == 200
+        assert 'price' in response.context['form'].errors
+        assert response.context['payout'] is None
+        assert not ResaleListing.objects.filter(position=paid_position).exists()
+    assert client.post(sell_url, {'price': '150', 'confirm': 'on'}).status_code == 302
+    listing = ResaleListing.objects.get(position=paid_position)
+    assert listing.price == Decimal('150')
+    assert listing.original_price == Decimal('200')
+    assert listing.seller_payout == Decimal('145')
+
+
+@pytest.mark.django_db
+def test_resale_cap_rounds_down_and_preserves_agreed_price(resale_event, paid_position, ticket_product):
+    from eventyay.plugins.resale.services import max_allowed_price
+
+    event = resale_event
+    with scope(organizer=event.organizer, event=event):
+        assert max_allowed_price(paid_position) == Decimal('200')
+        event.currency = 'JPY'
+        event.save(update_fields=['currency'])
+        event.settings.set('resale_max_price_mode', 'percent')
+        event.settings.set('resale_max_price_percent', Decimal('75.25'))
+        assert max_allowed_price(paid_position) == Decimal('150')
+        for invalid in ('150.01', 'NaN', 'Infinity', '0.01'):
+            with pytest.raises(ResaleError):
+                create_listing(event=event, position=paid_position, price=Decimal(invalid))
+
+        listing = create_listing(event=event, position=paid_position, price=Decimal('150'))
+        assert listing.original_price == Decimal('200')
+        assert listing.seller_payout == Decimal('145')
+        event.settings.set('resale_max_price_percent', Decimal('50'))
+        assert reserve_listing(listing=listing, session_key='buyer').price == Decimal('150')
+        listing = release_reservation(listing=listing)
+        withdraw_listing(listing=listing)
+        paid_position.refresh_from_db()
+        with pytest.raises(ResaleError):
+            create_listing(event=event, position=paid_position, price=Decimal('101'))
+        relisted = create_listing(event=event, position=paid_position, price=Decimal('100'))
+        assert relisted.pk == listing.pk
+        assert relisted.original_price == Decimal('200')
+        assert relisted.seller_payout == Decimal('95')
+
+        withdraw_listing(listing=relisted)
+        for invalid in ('0', '101', 'NaN', 'Infinity', 'broken'):
+            event.settings.set('resale_max_price_percent', invalid)
+            assert max_allowed_price(paid_position) == 0
+            with pytest.raises(ResaleError):
+                create_listing(event=event, position=paid_position, price=Decimal('1'))
+        event.settings.set('resale_max_price_percent', Decimal('0.01'))
+        assert max_allowed_price(paid_position) == 0
+        with pytest.raises(ResaleError):
+            create_listing(event=event, position=paid_position, price=Decimal('1'))
+        event.settings.set('resale_max_price_mode', 'unknown')
+        assert max_allowed_price(paid_position) == 0

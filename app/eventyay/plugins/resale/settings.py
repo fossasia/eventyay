@@ -18,6 +18,7 @@ settings_hierarkey.add_default('resale_fee_percent', '0.00', Decimal)
 settings_hierarkey.add_default('resale_available_from', None, datetime)
 settings_hierarkey.add_default('resale_available_until', None, datetime)
 settings_hierarkey.add_default('resale_max_price_mode', 'original', str)
+settings_hierarkey.add_default('resale_max_price_percent', '100.00', Decimal)
 settings_hierarkey.add_default('resale_reservation_minutes', '30', int)
 
 FEE_MODE_FIXED = 'fixed'
@@ -28,7 +29,11 @@ FEE_MODE_CHOICES = (
 )
 
 MAX_PRICE_ORIGINAL = 'original'
-MAX_PRICE_CHOICES = ((MAX_PRICE_ORIGINAL, _('Original purchase price')),)
+MAX_PRICE_PERCENT = 'percent'
+MAX_PRICE_CHOICES = (
+    (MAX_PRICE_ORIGINAL, _('Original purchase price')),
+    (MAX_PRICE_PERCENT, _('Percentage of original purchase price')),
+)
 
 
 def marketplace_is_open(event) -> bool:

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import logging
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from uuid import uuid4
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Sum
 from django.utils.timezone import now
@@ -19,6 +20,8 @@ from .models import ResaleListing
 from .settings import (
     FEE_MODE_FIXED,
     FEE_MODE_PERCENT,
+    MAX_PRICE_ORIGINAL,
+    MAX_PRICE_PERCENT,
     eligible_product_ids,
     marketplace_is_open,
     reservation_ttl,
@@ -91,7 +94,22 @@ def calculate_seller_payout(event, price: Decimal) -> tuple[Decimal, Decimal]:
 
 
 def max_allowed_price(position: OrderPosition) -> Decimal:
-    return quantize_money(position.price, position.order.event.currency)
+    event = position.order.event
+    mode = event.settings.get('resale_max_price_mode', as_type=str)
+    if mode == MAX_PRICE_ORIGINAL:
+        percent = Decimal('100')
+    elif mode == MAX_PRICE_PERCENT:
+        try:
+            percent = Decimal(event.settings.get('resale_max_price_percent', as_type=str))
+        except (TypeError, ValueError, InvalidOperation):
+            return Decimal('0')
+        if not percent.is_finite() or not Decimal('0') < percent <= Decimal('100'):
+            return Decimal('0')
+    else:
+        # Do not allow listing above a missing or unrecognized configured cap.
+        return Decimal('0')
+    places = settings.CURRENCY_PLACES.get(event.currency, 2)
+    return (position.price * percent / Decimal('100')).quantize(Decimal('1').scaleb(-places), ROUND_DOWN)
 
 
 def position_has_checkin(position: OrderPosition) -> bool:
@@ -169,22 +187,28 @@ def create_listing(*, event, position: OrderPosition, price: Decimal) -> ResaleL
         if not ok:
             raise ResaleError(reason)
 
-        price = quantize_money(price, event.currency)
         max_price = max_allowed_price(position)
-        if price <= Decimal('0.00'):
+        try:
+            price = Decimal(price)
+        except (TypeError, ValueError, InvalidOperation) as exc:
+            raise ResaleError(_('Enter a valid resale price.')) from exc
+        if not price.is_finite() or price <= Decimal('0.00'):
             raise ResaleError(_('The resale price must be greater than zero.'))
         if price > max_price:
             raise ResaleError(
-                _('The resale price cannot exceed the original purchase price of {price}.').format(price=max_price)
+                _('The resale price cannot exceed the maximum resale price of {price}.').format(price=max_price)
             )
 
+        price = quantize_money(price, event.currency)
+        if price <= Decimal('0.00'):
+            raise ResaleError(_('The resale price must be greater than zero.'))
         fee, payout = calculate_seller_payout(event, price)
         existing = getattr(position, 'resale_listing', None)
         if existing is not None and existing.status == ResaleListing.STATUS_WITHDRAWN:
             listing = ResaleListing.objects.select_for_update().get(pk=existing.pk, event=event)
             listing.seller_order = position.order
             listing.price = price
-            listing.original_price = max_price
+            listing.original_price = position.price
             listing.fee_amount = fee
             listing.seller_payout = payout
             listing.status = ResaleListing.STATUS_AVAILABLE
@@ -204,7 +228,7 @@ def create_listing(*, event, position: OrderPosition, price: Decimal) -> ResaleL
                 position=position,
                 seller_order=position.order,
                 price=price,
-                original_price=max_price,
+                original_price=position.price,
                 fee_amount=fee,
                 seller_payout=payout,
                 status=ResaleListing.STATUS_AVAILABLE,

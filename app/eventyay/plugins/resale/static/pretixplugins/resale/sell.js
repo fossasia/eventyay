@@ -9,22 +9,29 @@ if (form) {
     const fixed = Number(form.dataset.feeFixed || "0")
     const percent = Number(form.dataset.feePercent || "0")
     const currency = form.dataset.currency || ""
+    const places = Number(form.dataset.currencyPlaces || "2")
+    const maxPrice = Number(form.dataset.maxPrice)
+    const factor = 10 ** places
 
     const formatMoney = (value) => {
         try {
-            return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || "EUR" }).format(value)
+            return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || "EUR", minimumFractionDigits: places, maximumFractionDigits: places }).format(value)
         } catch {
-            return `${value.toFixed(2)} ${currency}`.trim()
+            return `${value.toFixed(places)} ${currency}`.trim()
         }
     }
 
     const refresh = () => {
         const price = Number(priceInput?.value || "0")
-        if (!Number.isFinite(price) || price <= 0) return
+        if (!Number.isFinite(price) || price <= 0 || price > maxPrice || !priceInput?.checkValidity()) {
+            if (feeEl) feeEl.textContent = "—"
+            if (payoutEl) payoutEl.textContent = "—"
+            return
+        }
         let fee = mode === "percent" ? (price * percent) / 100 : fixed
         fee = Math.min(fee, price)
-        fee = Math.round(fee * 100) / 100
-        const payout = Math.round((price - fee) * 100) / 100
+        fee = Math.round(fee * factor) / factor
+        const payout = Math.round((price - fee) * factor) / factor
         if (feeEl) feeEl.textContent = formatMoney(fee)
         if (payoutEl) {
             payoutEl.replaceChildren()

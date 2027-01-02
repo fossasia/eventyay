@@ -10,7 +10,7 @@ from eventyay.base.forms import SettingsForm
 from eventyay.base.models import Product
 from eventyay.helpers.money import change_decimal_field
 
-from .settings import FEE_MODE_CHOICES, MAX_PRICE_CHOICES
+from .settings import FEE_MODE_CHOICES, MAX_PRICE_CHOICES, MAX_PRICE_PERCENT
 
 
 class ResaleSettingsForm(SettingsForm):
@@ -64,7 +64,18 @@ class ResaleSettingsForm(SettingsForm):
     resale_max_price_mode = forms.ChoiceField(
         label=_('Maximum resale price'),
         choices=MAX_PRICE_CHOICES,
-        help_text=_('By default sellers may not ask more than the original purchase price.'),
+        help_text=_('Applies to new listings and relisted tickets only. Existing listings keep their agreed prices.'),
+    )
+    resale_max_price_percent = forms.DecimalField(
+        label=_('Maximum percentage of original purchase price'),
+        min_value=Decimal('0.01'),
+        max_value=Decimal('100.00'),
+        decimal_places=2,
+        max_digits=5,
+        required=False,
+        help_text=_(
+            'Required when the percentage limit is selected. The original purchase price is always an upper limit.'
+        ),
     )
     resale_reservation_minutes = forms.IntegerField(
         label=_('Buyer reservation period (minutes)'),
@@ -89,6 +100,11 @@ class ResaleSettingsForm(SettingsForm):
 
     def clean(self):
         cleaned = super().clean()
+        if cleaned.get('resale_max_price_mode') == MAX_PRICE_PERCENT:
+            if 'resale_max_price_percent' in cleaned and cleaned['resale_max_price_percent'] is None:
+                self.add_error('resale_max_price_percent', _('Enter a percentage greater than zero and up to 100.'))
+        elif cleaned.get('resale_max_price_percent') is None and 'resale_max_price_percent' in cleaned:
+            cleaned['resale_max_price_percent'] = Decimal('100.00')
         opens = cleaned.get('resale_available_from')
         closes = cleaned.get('resale_available_until')
         if opens and closes and closes <= opens:
@@ -126,6 +142,7 @@ class ResaleSellForm(forms.Form):
             change_decimal_field(self.fields['price'], currency)
         if max_price is not None:
             self.fields['price'].max_value = max_price
+            self.fields['price'].widget.attrs['max'] = str(max_price)
             self.fields['price'].help_text = _('Maximum: {price}').format(price=max_price)
 
     def clean_price(self):
@@ -134,6 +151,6 @@ class ResaleSellForm(forms.Form):
             raise forms.ValidationError(_('The resale price must be greater than zero.'))
         if self.max_price is not None and price > self.max_price:
             raise forms.ValidationError(
-                _('The price cannot exceed the original purchase price of {price}.').format(price=self.max_price)
+                _('The price cannot exceed the maximum resale price of {price}.').format(price=self.max_price)
             )
         return price
