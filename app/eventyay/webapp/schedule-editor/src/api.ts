@@ -66,6 +66,14 @@ export function isPermissionDenied(error: unknown): boolean {
   return error instanceof HTTPError && error.status === 403
 }
 
+/** Log this instead of the error: the message of an HTTPError can contain the response body. */
+export function loggableError(error: unknown): { error: string; status?: number } {
+  return {
+    error: error instanceof Error ? error.name : 'unknown',
+    ...(error instanceof HTTPError && { status: error.status }),
+  }
+}
+
 const api = {
   getOrgaEventBase(): string {
     return getApiConfig().baseUrl

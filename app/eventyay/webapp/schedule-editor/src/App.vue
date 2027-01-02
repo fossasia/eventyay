@@ -313,7 +313,7 @@ import GridSchedule from '~/components/GridSchedule.vue'
 import TalkSession from '~/components/Session.vue'
 import ShiftSession from '~/teamshifts-adapter/Session.vue'
 import ConfirmDialog from '~/teamshifts-adapter/ConfirmDialog.vue'
-import api, { isPermissionDenied } from '~/api'
+import api, { isPermissionDenied, loggableError } from '~/api'
 import { resolveMode, getCapabilities } from '~/teamshifts-adapter'
 import type { Capabilities } from '~/teamshifts-adapter/types'
 import { getLocalizedString } from '~/utils'
@@ -569,7 +569,7 @@ async function onConfirmDialogConfirm() {
       confirmDialogAction = null
     } catch (error) {
       // The dialog stays open, so keep the action for a retry. Cancel settles the promise.
-      console.error('Confirmed action failed', { title: confirmDialogTitle.value, error })
+      console.error('Confirmed action failed', { title: confirmDialogTitle.value, ...loggableError(error) })
       confirmDialogError.value = (isPermissionDenied(error) && confirmDialogDeniedMessage)
         || $t('An error occurred. Please try again.')
     } finally {
@@ -1464,7 +1464,7 @@ async function editorSave(): Promise<void> {
       }
     }
   } catch (error) {
-    console.error('Failed to save session', { id: activeEditor.id, error })
+    console.error('Failed to save session', { id: activeEditor.id, ...loggableError(error) })
     const message = mode === 'shifts' && isPermissionDenied(error)
       ? $t('You do not have permission to save this shift. Ask an organizer to check your Team Shifts permissions.')
       : $t('Failed to save. Please try again.')
@@ -1542,7 +1542,7 @@ async function deleteShiftById(id: number): Promise<boolean> {
       try {
         await fetchAdditionalScheduleData()
       } catch (error) {
-        console.error('Failed to refresh schedule after delete', { id, error })
+        console.error('Failed to refresh schedule after delete', { id, ...loggableError(error) })
       }
     },
   })
