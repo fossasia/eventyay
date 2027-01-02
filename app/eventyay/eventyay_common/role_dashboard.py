@@ -564,6 +564,27 @@ def _build_sessions_summary(submissions: list[Submission]) -> list[dict[str, Any
     return rows
 
 
+def _build_organising_summary(
+    upcoming_managed_events: list[Event],
+    *,
+    review_only_ids: frozenset[int],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for event in upcoming_managed_events[:TICKETS_SUMMARY_LIMIT]:
+        is_review_only = event.pk in review_only_ids
+        with scope(event=event):
+            rows.append(
+                {
+                    'name': str(event.name),
+                    'date_range': _event_date_range(event),
+                    'location': _event_location_label(event),
+                    'status_badge': _managed_event_status_badge(event),
+                    'url': managed_event_entry_url(event, review_only=is_review_only),
+                }
+            )
+    return rows
+
+
 def _build_organiser_spaces(user: User) -> list[dict[str, Any]]:
     organizers = list(
         Organizer.objects.filter(teams__members=user)
@@ -697,6 +718,10 @@ def build_role_aware_dashboard_context(request: HttpRequest, annotated_qs_factor
     )
     my_tickets = _build_tickets_summary(orders)
     my_sessions = _build_sessions_summary(submissions)
+    organising_events = _build_organising_summary(
+        upcoming_managed_events,
+        review_only_ids=review_only_ids,
+    )
     organiser_spaces = _build_organiser_spaces(user)
     recent_activity = _build_recent_activity(
         orders=orders,
@@ -743,6 +768,7 @@ def build_role_aware_dashboard_context(request: HttpRequest, annotated_qs_factor
             'all_upcoming_events': all_upcoming_events,
             'my_tickets': my_tickets,
             'my_sessions': my_sessions,
+            'organising_events': organising_events,
             'organiser_spaces': organiser_spaces,
             'recent_activity': recent_activity,
             'orders_url': _safe_reverse('eventyay_common:orders'),
