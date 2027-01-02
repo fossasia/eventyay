@@ -2,6 +2,7 @@ import json
 from hashlib import sha1
 
 from django.conf import settings
+from django.core.exceptions import RequestDataTooBig
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.urls import resolve
@@ -27,12 +28,27 @@ class IdempotencyMiddleware:
         if not request.headers.get('X-Idempotency-Key'):
             return self.get_response(request)
 
-        auth_hash_parts = '{}:{}'.format(
-            request.headers.get('Authorization', ''),
-            request.COOKIES.get(settings.SESSION_COOKIE_NAME, ''),
-        )
-        auth_hash = sha1(auth_hash_parts.encode()).hexdigest()
+        authorization = request.headers.get('Authorization', '')
+        session_cookie = request.COOKIES.get(settings.SESSION_COOKIE_NAME, '')
+        auth_hash_parts = [authorization, session_cookie]
+        scheme_parts = authorization.split(None, 1)
+        scheme = scheme_parts[0].lower() if scheme_parts else ''
+        # Device initialize and ticket-check authenticate from the body and ignore
+        # Authorization and session cookies. Other session- or token-authenticated
+        # retries stay keyed by credential, not body.
+        path = request.path_info.rstrip('/')
+        if path.endswith('/device/initialize') or path.endswith('/ticket-check') or (
+            scheme not in ('bearer', 'token', 'device') and not session_cookie
+        ):
+            try:
+                body = request.body or b''
+            except RequestDataTooBig:
+                return self.get_response(request)
+            auth_hash_parts.append(sha1(body).hexdigest())
+        auth_hash = sha1(':'.join(auth_hash_parts).encode()).hexdigest()
         idempotency_key = request.headers.get('X-Idempotency-Key', '')
+        if len(idempotency_key) > 190 or len(request.path) > 255:
+            return self.get_response(request)
 
         with transaction.atomic():
             call, created = ApiCall.objects.select_for_update().get_or_create(
