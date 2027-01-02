@@ -43,6 +43,7 @@ export default {
 				placement: this.placement,
 				strategy: this.strategy,
 				modifiers: [
+					{ name: 'preventOverflow', options: { padding: 8, altAxis: true } },
 					{
 						name: 'offset',
 						options: {
@@ -65,14 +66,21 @@ export default {
 		z-index: 850
 		display: flex
 		flex-direction: column
-		min-width: 240px
+		min-width: unquote('min(240px, calc(100vw - 32px))')
+		max-width: calc(100vw - 32px)
+		max-height: calc(100dvh - 16px)
+		overflow-y: auto
+		box-sizing: border-box
 		padding: 4px 0
 		> *:not(.not-menu-item) // HACK
 			flex: none
-			height: 32px
+			min-height: 32px
 			font-size: 16px
-			line-height: 32px
-			padding: 0 0 0 16px
+			line-height: 1.25
+			padding: 6px 16px
+			white-space: normal
+			word-break: normal
+			overflow-wrap: break-word
 			user-select: none
 			&:not(.divider)
 				cursor: pointer

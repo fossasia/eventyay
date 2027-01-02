@@ -803,6 +803,7 @@ input.password_strength {
 /* choices.js / enhanced selects */
 .choices {
   width: 100%;
+  min-width: 0;
   margin-bottom: 0;
   position: relative;
   
@@ -855,6 +856,11 @@ input.password_strength {
       font-size: 1rem;
       display: inline-flex;
       align-items: center;
+      min-width: 0;
+      max-width: calc(100% - 4px);
+      white-space: normal;
+      word-break: normal;
+      overflow-wrap: break-word;
       border-radius: var(--size-border-radius);
       color: var(--color-text-input);
       background-color: var(--color-bg);
@@ -871,6 +877,7 @@ input.password_strength {
       button {
         position: relative;
         display: flex;
+        flex-shrink: 0;
         align-items: center;
         justify-content: center;
         border: none;
@@ -896,6 +903,10 @@ input.password_strength {
   &[data-type*="select-one"] {
     .choices__inner {
       padding-bottom: 0;
+    }
+    .choices__list--single .choices__item {
+      margin-inline: 0;
+      max-width: 100%;
     }
     &:after {
       border-color: var(--color-grey) transparent transparent;
@@ -925,6 +936,9 @@ input.password_strength {
     }
   }
   .choices__list.choices__list--multiple {
+    min-width: 0;
+    max-width: 100%;
+
     .choices__item {
       padding: 2px 5px 2px 2px;
       box-shadow: var(--shadow-checkbox);
@@ -934,6 +948,14 @@ input.password_strength {
     }
   }
   .choices__list.choices__list--dropdown {
+    /* Keep normal word boundaries and grow beyond narrow filter fields. */
+    width: max-content;
+    min-width: min(100%, var(--dropdown-max-width, calc(100vw - 32px)));
+    max-width: min(36rem, var(--dropdown-max-width, calc(100vw - 32px)));
+    inset-inline-start: 0;
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: break-word;
     z-index: 500;
     border-bottom-right-radius: var(--size-border-radius);
     border-bottom-left-radius: var(--size-border-radius);

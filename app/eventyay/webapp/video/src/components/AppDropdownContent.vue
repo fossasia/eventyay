@@ -38,14 +38,16 @@ export default {
   left: 0;
   right: 0;
   width: 100%;
-  max-width: none;
-  min-width: 400px;
+  max-width: calc(100vw - 32px);
+  min-width: min(400px, calc(100vw - 32px));
   border: 1px solid rgba(0, 0, 0, 0.38);
   background-color: #fff;
   z-index: 1000;
   max-height: 350px;
   overflow-y: auto;
   padding-bottom: 10px;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 .dropdown-content .checkbox-line {
   margin: 8px;
@@ -66,20 +68,21 @@ export default {
 .checkbox-text {
   margin-left: 10px;
   flex: 1;
+  min-width: 0;
   white-space: normal;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: normal;
+  overflow-wrap: break-word;
   text-align: left;
 }
 
 @media (max-width: 480px) {
   .dropdown-content {
-    width: 70vw;
-    left: 5vw;
+    width: min(350px, calc(100vw - 32px));
+    left: 8px;
     right: auto;
-    max-width: calc(100% - 40px);
-    min-width: 350px;
-    margin-left: -20px;
+    max-width: calc(100vw - 32px);
+    min-width: 0;
+    margin-left: 0;
     position: fixed;
   }
 }

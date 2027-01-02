@@ -129,21 +129,22 @@ export default {
 			try {
 				this.popper = createPopper(this.$refs.shell, this.$refs.menu, {
 					placement: 'top-start',
+					onFirstUpdate: this.scrollToHighlight,
 					strategy: 'fixed',
 					modifiers: [
 						{ name: 'offset', options: { offset: [0, 4] } },
 						{ name: 'flip', options: { fallbackPlacements: ['bottom-start'] } },
 						{ name: 'preventOverflow', options: { padding: 8 } },
 						{
-							name: 'sameWidth',
+							name: 'minimumWidth',
 							enabled: true,
 							phase: 'beforeWrite',
 							requires: ['computeStyles'],
 							fn: ({ state }) => {
-								state.styles.popper.width = `${state.rects.reference.width}px`
+								state.styles.popper.minWidth = `${Math.min(state.rects.reference.width, document.documentElement.clientWidth - 16)}px`
 							},
 							effect: ({ state }) => {
-								state.elements.popper.style.width = `${state.elements.reference.offsetWidth}px`
+								state.elements.popper.style.minWidth = `${Math.min(state.elements.reference.offsetWidth, document.documentElement.clientWidth - 16)}px`
 							}
 						}
 					]
@@ -163,6 +164,9 @@ export default {
 		selectLanguage(language) {
 			this.internalSelectedLanguage = language
 			this.closeMenu()
+		},
+		scrollToHighlight() {
+			this.$refs.menu?.querySelector('.highlight')?.scrollIntoView({ block: 'nearest' })
 		},
 		onToggleKeydown(event) {
 			if (event.key === 'Escape' && this.menuOpen) {
@@ -190,6 +194,7 @@ export default {
 				const count = this.languageOptions.length
 				if (!count) return
 				this.highlightedIndex = (this.highlightedIndex + delta + count) % count
+				this.$nextTick(this.scrollToHighlight)
 			}
 		}
 	}
@@ -208,7 +213,7 @@ export default {
 		position: relative
 		display: inline-flex
 		align-items: center
-		height: 26px
+		min-height: 26px
 		padding: 0 6px
 		border: 1px solid var(--clr-grey-300, #cbd5e1)
 		border-radius: 5px
@@ -238,9 +243,13 @@ export default {
 		width: 100%
 		justify-content: space-between
 		.value
-			white-space: nowrap
+			min-width: 0
+			white-space: normal
+			word-break: normal
+			overflow-wrap: break-word
 			color: var(--clr-text-primary, #1e293b)
 		.mdi-menu-down
+			flex-shrink: 0
 			font-size: 16px
 			line-height: 16px
 			color: var(--clr-text-secondary, #64748b)
@@ -258,6 +267,8 @@ ul.language-menu
 	overflow-x: hidden
 	overflow-y: auto
 	max-height: 200px
+	width: max-content
+	max-width: calc(100vw - 32px)
 	background: var(--clr-surface, #ffffff)
 	border: 1px solid var(--clr-grey-300, #cbd5e1)
 	border-radius: 5px
@@ -269,19 +280,20 @@ ul.language-menu
 	color: var(--clr-text-primary, #1e293b)
 	li
 		display: block
+		flex-shrink: 0
 		box-sizing: border-box
 		margin: 0
-		height: 26px
-		padding: 0 6px
+		min-height: 26px
+		padding: 5px 6px
 		list-style: none
 		font-size: 11px
 		font-weight: 500
-		line-height: 26px
+		line-height: 16px
 		color: var(--clr-text-primary, #1e293b)
 		background: transparent
-		white-space: nowrap
-		overflow: hidden
-		text-overflow: ellipsis
+		white-space: normal
+		word-break: normal
+		overflow-wrap: break-word
 		cursor: pointer
 		border-radius: 4px
 		&:hover,

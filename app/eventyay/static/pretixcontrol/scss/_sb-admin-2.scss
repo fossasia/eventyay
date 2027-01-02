@@ -146,8 +146,8 @@ body {
       top: 100%;
       margin-top: 6px;
 
-      min-width: 160px;
-      max-width: 400px;
+      min-width: unquote("min(160px, var(--dropdown-max-width, calc(100vw - 32px)))");
+      max-width: unquote("min(400px, var(--dropdown-max-width, calc(100vw - 32px)))");
       max-height: 400px;
 
       padding: 0;
@@ -189,9 +189,9 @@ body {
         background: transparent;
 
         text-align: left;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        white-space: normal;
+        word-break: normal;
+        overflow-wrap: break-word;
 
         color: #333;
         cursor: pointer;

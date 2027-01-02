@@ -684,9 +684,9 @@ onBeforeUnmount(() => {
 		font: inherit
 		font-size: 15px
 		font-weight: 400
-		overflow: hidden
-		text-overflow: ellipsis
-		white-space: nowrap
+		white-space: normal
+		word-break: normal
+		overflow-wrap: break-word
 		color: var(--clr-primary, #2185d0)
 		cursor: pointer
 		text-decoration: none
@@ -970,7 +970,9 @@ onBeforeUnmount(() => {
 				font-size: 15px
 				font-weight: 400
 				text-decoration: none
-				white-space: nowrap
+				white-space: normal
+				word-break: normal
+				overflow-wrap: break-word
 				transition: color 0.15s ease-in-out, background-color 0.15s ease-in-out
 				i
 					flex: 0 0 auto
@@ -986,9 +988,6 @@ onBeforeUnmount(() => {
 				.menu-item-label
 					flex: 1 1 auto
 					min-width: 0
-					white-space: nowrap
-					text-overflow: ellipsis
-					overflow: hidden
 			.menu-item-parent
 				position: relative
 			.submenu-caret
@@ -1077,13 +1076,17 @@ onBeforeUnmount(() => {
 				display: none
 			.fa-caret-down
 				margin-left: 0
+		.language-menu
+			position: static
 		.language-dropdown
-			right: 4px
-			max-width: calc(100vw - 12px)
+			right: 8px
+			max-width: calc(100vw - 32px)
+			box-sizing: border-box
 		.user-section
 			.profile-dropdown
 				right: 4px
-				max-width: calc(100vw - 12px)
+				max-width: calc(100vw - 32px)
+				box-sizing: border-box
 				.profile-submenu
 					position: static
 					right: auto
