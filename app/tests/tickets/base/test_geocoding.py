@@ -202,6 +202,36 @@ class TestGeocodeAddress:
         assert results == [{'formatted': BANGKOK_ADDRESS, **BANGKOK_COORDS}]
 
 
+class TestVenueMapLinks:
+    def test_builds_coordinate_links(self):
+        links = geocoding.build_venue_map_links(
+            BANGKOK_ADDRESS,
+            BANGKOK_COORDS,
+            15,
+        )
+
+        assert 'openstreetmap.org/directions' in links['directions']
+        assert 'route=%3B13.6989%2C100.5858' in links['directions']
+        assert 'openstreetmap.org/?' in links['larger_map']
+        assert 'mlat=13.6989' in links['larger_map']
+        assert 'mlon=100.5858' in links['larger_map']
+        assert '#map=15/13.6989/100.5858' in links['larger_map']
+
+    def test_builds_address_links_without_coordinates(self):
+        links = geocoding.build_venue_map_links(BANGKOK_ADDRESS, None, 15)
+
+        assert 'openstreetmap.org/directions' in links['directions']
+        assert 'route=%3BTrue+Digital+Park' in links['directions']
+        assert 'openstreetmap.org/search?' in links['larger_map']
+        assert 'True+Digital+Park' in links['larger_map']
+
+    def test_returns_no_links_without_address_or_coordinates(self):
+        assert geocoding.build_venue_map_links(None, None, 15) == {
+            'directions': '',
+            'larger_map': '',
+        }
+
+
 class TestResolveVenueMapCoordinates:
     @pytest.mark.django_db
     def test_uses_stored_coordinates_when_valid(self, geocoding_event):

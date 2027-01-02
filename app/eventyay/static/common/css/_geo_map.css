@@ -1,9 +1,8 @@
 /*
- * Shared size of the event geolocation map.
+ * Shared base size of the organizer event geolocation map.
  *
- * Used by the map in the organizer event settings and by the maps on the
- * public event and meetup pages. Both pages must get the same box at the
- * same screen width, so that the saved zoom level shows the same area.
+ * Used by the map in the organizer event settings. Public maps use a
+ * deliberate full-width override in venue-map.css.
  *
  * The widths below are chosen so that the box fits in the narrowest of these
  * pages (the organizer settings form, next to the sidebar) at every width:
