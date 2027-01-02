@@ -306,10 +306,17 @@ class Voucher(LoggedModel):
         )
 
     @staticmethod
-    def clean_value_and_budget(data):
+    def clean_value_and_budget(data, *, require_value=True):
         value = data.get('value')
         price_mode = data.get('price_mode')
         budget = data.get('budget')
+
+        if (
+            require_value
+            and price_mode in (PriceModeChoices.SET, PriceModeChoices.SUBTRACT, PriceModeChoices.PERCENT)
+            and value is None
+        ):
+            raise ValidationError({'value': _('Please enter a value for this price effect.')})
 
         if value is not None:
             if value < Decimal('0.00'):
