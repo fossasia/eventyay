@@ -55,7 +55,8 @@
     {% include "orga/includes/review_filter_form.html" %}
 
     <div data-ajax-results-region>
-    <form method="post">
+    {# On reload or Back, browsers can restore old scores by row position over the saved selections. #}
+    <form method="post" autocomplete="off">
         {% csrf_token %}
         <div class="table-responsive-sm">
             <table class="table table-sm review-table table-flip table-sticky">
@@ -162,6 +163,8 @@
                                             <option value="" {% if user_score_id is None %}selected{% endif %}>
                                                 {% translate "No score" %}
                                             </option>
+                                        {% elif user_score_id is None %}
+                                            <option value="" selected disabled>{% translate "No score" %}</option>
                                         {% endif %}
                                         {% for score in category.scores.all %}
                                             <option value="{{ score.pk }}" {% if score.pk == user_score_id %}selected{% endif %}>

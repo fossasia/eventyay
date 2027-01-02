@@ -191,7 +191,10 @@ def test_plugin_widgets_are_retained(organizer_client, event):
     try:
         response = organizer_client.get(dashboard_url(event))
         assert response.status_code == 200
-        assert b'Custom plugin dashboard widget' in response.content
+        soup = BeautifulSoup(response.content, 'html.parser')
+        widgets = soup.select('.tickets-dashboard .event-overview-widgets')
+        assert len(widgets) == 1
+        assert widgets[0].get_text(strip=True).count('Custom plugin dashboard widget') == 1
         assert b'id="ticket-action-heading"' not in response.content
     finally:
         event_dashboard_widgets.disconnect(receiver)

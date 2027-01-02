@@ -350,7 +350,7 @@
     </div>
     </details>
     {% if widgets %}
-    <div class="dashboard">
+    <div class="dashboard event-overview-widgets">
         {% for w in widgets %}
             <div class="widget-container widget-{{ w.display_size|default:"small" }} {% if w.lazy %}widget-lazy-loading{% endif %}" {% if w.lazy %}data-lazy-id="{{ w.lazy }}"{% endif %}>
                 {% if w.url %}{# backwards compatibility #}

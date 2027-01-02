@@ -1,13 +1,15 @@
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django_scopes import scope
+from pytest_django.asserts import assertHTMLEqual
 
-from eventyay.common.templatetags.event_tags import can_list_schedule, can_view_featured_sessions_public
-from eventyay.common.templatetags.copyable import copyable
-from eventyay.common.templatetags.html_signal import html_signal
 from eventyay.base.templatetags.rich_text import rich_text
+from eventyay.common.templatetags.copyable import copyable
+from eventyay.common.templatetags.event_tags import can_list_schedule, can_view_featured_sessions_public
+from eventyay.common.templatetags.html_signal import html_signal
 from eventyay.common.templatetags.times import times
 from eventyay.common.templatetags.xmlescape import xmlescape
+
 
 @pytest.mark.parametrize(
     "number,output",
@@ -67,26 +69,13 @@ def test_common_templatetag_rich_text(text, richer_text, noopener):
     assert ('target="_blank"' in result) is noopener
 
 
-@pytest.mark.parametrize(
-    "value,copy",
-    (
-        ('"foo', '"foo'),
-        (
-            "foo",
-            """
-    <span data-destination="foo"
-            class="copyable-text"
-            data-toggle="tooltip"
-            data-placement="top"
-            title="Copy"
-    >
-        foo
-    </span>""",
-        ),
-    ),
-)
-def test_common_templatetag_copyable(value, copy):
-    assert copyable(value) == copy
+@pytest.mark.parametrize(('value', 'escaped'), [('foo', 'foo'), ('"foo', '&quot;foo')])
+def test_common_templatetag_copyable(value, escaped):
+    assertHTMLEqual(
+        copyable(value),
+        f'<span data-destination="{escaped}" class="copyable-text" role="button" tabindex="0" '
+        f'data-toggle="tooltip" data-placement="top" title="Copy">{escaped}</span>',
+    )
 
 
 @pytest.mark.django_db

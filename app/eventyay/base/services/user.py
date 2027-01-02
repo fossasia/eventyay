@@ -17,11 +17,12 @@ from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim, Uppe
 from django.db.models.lookups import Exact
 from django.db.transaction import atomic, on_commit
 from django.utils.timezone import now
-from django_scopes import scopes_disabled
+from django_scopes import scope, scopes_disabled
 from redis.exceptions import RedisError
 
 from eventyay.base.models import AuditLog
 from eventyay.base.models.auth import PRIVATE_PROFILE_KEYS, User, public_profile
+from eventyay.base.models.chat import ChatEvent, Membership
 from eventyay.base.models.event import EventView
 from eventyay.base.models.orders import Order, OrderPosition
 from eventyay.base.models.room import AnonymousInvite, RoomView
@@ -818,6 +819,18 @@ def platform_user_for_video_user(video_user):
         return User.objects.filter(event__isnull=True, email__iexact=email).first()
 
 
+def account_desktop_notification_settings_for_video_user(video_user):
+    """Saved desktop notification settings for the linked platform account, if any."""
+    if video_user is None:
+        return None
+    if not video_user.event_id:
+        return video_user.desktop_notification_settings()
+    platform_user = platform_user_for_video_user(video_user)
+    if platform_user is None:
+        return None
+    return platform_user.desktop_notification_settings()
+
+
 def account_fullname_for_video_user(video_user):
     """Account full name for the nav and for moderation. Empty when there is no account."""
     if video_user is None:
@@ -1048,7 +1061,7 @@ def _account_personas(platform_user, current=None):
 
 
 def _persona_update_payload(user, account_name):
-    if getattr(user, "_account_fullname", None) is None:
+    if account_name is not None and getattr(user, "_account_fullname", None) is None:
         user._account_fullname = account_name or ""
     config = user.event.config if user.event_id and user.event is not None else None
     trait_badges_map = config.get("trait_badges_map") if isinstance(config, dict) else None
@@ -1073,7 +1086,8 @@ def _schedule_persona_refresh(user, account_name, revision=None):
                 fresh_user = User.objects.filter(pk=user_pk).select_related("event").first()
             if fresh_user is None:
                 return
-            fresh_user._account_fullname = account_name or ""
+            if account_name is not None:
+                fresh_user._account_fullname = account_name or ""
             payload = _persona_update_payload(fresh_user, account_name)
             if revision is not None:
                 payload["profile_revision"] = revision
@@ -1091,6 +1105,14 @@ def _schedule_persona_refresh(user, account_name, revision=None):
 
     send.persona_profile_refresh = True
     on_commit(send)
+
+
+def schedule_account_desktop_notification_refresh(platform_user):
+    """Push saved desktop notification settings to connected video personas."""
+    if platform_user is None or platform_user.event_id:
+        return
+    for user in account_video_users(platform_user):
+        _schedule_persona_refresh(user, None)
 
 
 def _fanout_public_identity(platform_user, identity, current=None, personas=None, notify_all=False):
@@ -1859,6 +1881,57 @@ def unblock_user(event, blocking_user: User, blocked_user_id) -> bool:
     return True
 
 
+def _chat_contacts_q(user, event=None):
+    """Match people visible in chats the requester can still read."""
+    event = event or user.event
+    with scope(event=event):
+        readable_room_ids = []
+        legacy_member_room_ids = []
+        for room in event.rooms.filter(deleted=False, channel__isnull=False):
+            native = next((m for m in (room.module_config or []) if m["type"] == "chat.native"), None)
+            if native is None or not event.has_permission(user=user, permission=Permission.ROOM_CHAT_READ, room=room):
+                continue
+            readable_room_ids.append(room.pk)
+            # Historical memberships lack forced-join provenance. Only use them where
+            # the room's membership events are actually visible in chat history.
+            config = native.get("config")
+            volatile = isinstance(config, dict) and config.get("volatile", False)
+            if not room.force_join and not volatile:
+                legacy_member_room_ids.append(room.pk)
+
+        direct_enabled = (event.config or {}).get("live_features", {}).get("direct_messaging", False)
+        eligible_channels = Q(channel__room__in=readable_room_ids)
+        sender_channels = Q(channel__room__in=readable_room_ids)
+        if direct_enabled:
+            eligible_channels |= Q(channel__room__isnull=True)
+        joined_channel_ids = Membership.objects.filter(
+            eligible_channels,
+            channel__event=event,
+            user=user,
+            hidden=False,
+        ).values("channel_id")
+        if direct_enabled:
+            sender_channels |= Q(channel__room__isnull=True, channel_id__in=joined_channel_ids)
+
+        # Member-based discovery needs a shared membership, and room members
+        # must not have been added automatically. DM members are unaffected.
+        member_ids = Membership.objects.filter(channel_id__in=joined_channel_ids, volatile=False).filter(
+            Q(channel__room__isnull=True)
+            | Q(joined_by_force=False)
+            | Q(joined_by_force__isnull=True, channel__room__in=legacy_member_room_ids)
+        ).values("user_id")
+        # Room-chat history can be read without joining it. Only real original,
+        # non-deleted messages reveal their authors, not edits or member events.
+        sender_ids = ChatEvent.objects.filter(
+            sender_channels,
+            channel__event=event,
+            event_type="channel.message",
+            replaces__isnull=True,
+            sender__isnull=False,
+        ).exclude(content__type="deleted").values("sender_id")
+    return (Q(id__in=member_ids) | Q(id__in=sender_ids)) & ~Q(id=user.id)
+
+
 def admin_user_search_q(search_term):
     """Admin-only user search; the queryset must be annotated with ``id_text``."""
     return (
@@ -1882,6 +1955,8 @@ def list_users(
     include_banned=True,
     include_admin_info=False,
     include_private=False,
+    requesting_user=None,
+    event=None,
 ) -> object:
     qs = (
         User.objects.filter(
@@ -1893,7 +1968,10 @@ def list_users(
         .exclude(profile__display_name__exact="")
     )
     if not include_private:
-        qs = qs.filter(show_publicly=True)
+        visible = Q(show_publicly=True)
+        if requesting_user:
+            visible |= _chat_contacts_q(requesting_user, event=event)
+        qs = qs.filter(visible)
     if not include_banned:
         qs = qs.exclude(moderation_state=User.ModerationState.BANNED)
     if badge:
