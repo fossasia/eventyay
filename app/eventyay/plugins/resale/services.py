@@ -106,6 +106,13 @@ def is_position_eligible(
     require_open: bool = True,
 ) -> tuple[bool, str]:
     """Return (ok, reason) for whether a position may be listed or traded."""
+    if position.order.event_id != event.pk:
+        return False, _('This ticket does not belong to this event.')
+    with scope(organizer=event.organizer, event=event):
+        return _is_position_eligible(event, position, ignore_listing=ignore_listing, require_open=require_open)
+
+
+def _is_position_eligible(event, position, *, ignore_listing, require_open):
     if require_open and not marketplace_is_open(event):
         return False, _('The ticket marketplace is not open.')
     if position.canceled:
@@ -174,7 +181,7 @@ def create_listing(*, event, position: OrderPosition, price: Decimal) -> ResaleL
         fee, payout = calculate_seller_payout(event, price)
         existing = getattr(position, 'resale_listing', None)
         if existing is not None and existing.status == ResaleListing.STATUS_WITHDRAWN:
-            listing = ResaleListing.objects.select_for_update().get(pk=existing.pk)
+            listing = ResaleListing.objects.select_for_update().get(pk=existing.pk, event=event)
             listing.seller_order = position.order
             listing.price = price
             listing.original_price = max_price
@@ -217,26 +224,37 @@ def create_listing(*, event, position: OrderPosition, price: Decimal) -> ResaleL
 
 @transaction.atomic
 def withdraw_listing(*, listing: ResaleListing) -> ResaleListing:
-    listing = ResaleListing.objects.select_for_update().select_related('seller_order').get(pk=listing.pk)
-    if listing.status == ResaleListing.STATUS_RESERVED:
-        raise ResaleError(_('This listing is currently reserved and cannot be withdrawn.'))
-    if listing.status == ResaleListing.STATUS_SOLD:
-        raise ResaleError(_('This listing has already been sold.'))
-    if listing.status == ResaleListing.STATUS_WITHDRAWN:
+    event = listing.event
+    with scope(organizer=event.organizer, event=event):
+        listing = (
+            ResaleListing.objects.select_for_update().select_related('seller_order').get(pk=listing.pk, event=event)
+        )
+        if listing.status == ResaleListing.STATUS_RESERVED:
+            raise ResaleError(_('This listing is currently reserved and cannot be withdrawn.'))
+        if listing.status == ResaleListing.STATUS_SOLD:
+            raise ResaleError(_('This listing has already been sold.'))
+        if listing.status == ResaleListing.STATUS_WITHDRAWN:
+            return listing
+        listing.status = ResaleListing.STATUS_WITHDRAWN
+        listing.withdrawn_at = now()
+        listing.reserved_until = None
+        listing.reserved_session = ''
+        listing.reservation_token = ''
+        listing.save(
+            update_fields=[
+                'status',
+                'withdrawn_at',
+                'reserved_until',
+                'reserved_session',
+                'reservation_token',
+                'updated',
+            ]
+        )
+        listing.seller_order.log_action(
+            'eventyay.plugins.resale.listing.withdrawn',
+            data={'listing': listing.pk, 'position': listing.position_id},
+        )
         return listing
-    listing.status = ResaleListing.STATUS_WITHDRAWN
-    listing.withdrawn_at = now()
-    listing.reserved_until = None
-    listing.reserved_session = ''
-    listing.reservation_token = ''
-    listing.save(
-        update_fields=['status', 'withdrawn_at', 'reserved_until', 'reserved_session', 'reservation_token', 'updated']
-    )
-    listing.seller_order.log_action(
-        'eventyay.plugins.resale.listing.withdrawn',
-        data={'listing': listing.pk, 'position': listing.position_id},
-    )
-    return listing
 
 
 @transaction.atomic
@@ -246,39 +264,16 @@ def release_reservation(*, listing: ResaleListing, session_key: str | None = Non
     When ``session_key`` is provided, clear only the exact reservation generation
     represented by the supplied listing snapshot.
     """
-    expected_token = listing.reservation_token
-    listing = ResaleListing.objects.select_for_update().get(pk=listing.pk)
-    if listing.status != ResaleListing.STATUS_RESERVED:
-        return listing
-    if session_key is not None and (
-        listing.reserved_session != session_key or listing.reservation_token != expected_token
-    ):
-        return listing
-    listing.status = ResaleListing.STATUS_AVAILABLE
-    listing.reserved_until = None
-    listing.reserved_session = ''
-    listing.reservation_token = ''
-    listing.buyer_order = None
-    listing.save(
-        update_fields=['status', 'reserved_until', 'reserved_session', 'reservation_token', 'buyer_order', 'updated']
-    )
-    return listing
-
-
-@transaction.atomic
-def release_expired_reservations(event=None) -> int:
-    qs = ResaleListing.objects.select_for_update().filter(
-        status=ResaleListing.STATUS_RESERVED,
-        reserved_until__lte=now(),
-    )
-    if event is not None:
-        qs = qs.filter(event=event)
-    released = 0
-    for listing in qs:
-        listing.seller_order.log_action(
-            'eventyay.plugins.resale.reservation.expired',
-            data={'listing': listing.pk, 'expired_at': listing.reserved_until.isoformat()},
-        )
+    event = listing.event
+    with scope(organizer=event.organizer, event=event):
+        expected_token = listing.reservation_token
+        listing = ResaleListing.objects.select_for_update().get(pk=listing.pk, event=event)
+        if listing.status != ResaleListing.STATUS_RESERVED:
+            return listing
+        if session_key is not None and (
+            listing.reserved_session != session_key or listing.reservation_token != expected_token
+        ):
+            return listing
         listing.status = ResaleListing.STATUS_AVAILABLE
         listing.reserved_until = None
         listing.reserved_session = ''
@@ -294,17 +289,55 @@ def release_expired_reservations(event=None) -> int:
                 'updated',
             ]
         )
-        released += 1
-    return released
+        return listing
+
+
+@transaction.atomic
+def release_expired_reservations(event) -> int:
+    with scope(organizer=event.organizer, event=event):
+        qs = ResaleListing.objects.select_for_update().filter(
+            event=event,
+            status=ResaleListing.STATUS_RESERVED,
+            reserved_until__lte=now(),
+        )
+        released = 0
+        for listing in qs:
+            listing.seller_order.log_action(
+                'eventyay.plugins.resale.reservation.expired',
+                data={'listing': listing.pk, 'expired_at': listing.reserved_until.isoformat()},
+            )
+            listing.status = ResaleListing.STATUS_AVAILABLE
+            listing.reserved_until = None
+            listing.reserved_session = ''
+            listing.reservation_token = ''
+            listing.buyer_order = None
+            listing.save(
+                update_fields=[
+                    'status',
+                    'reserved_until',
+                    'reserved_session',
+                    'reservation_token',
+                    'buyer_order',
+                    'updated',
+                ]
+            )
+            released += 1
+        return released
 
 
 @transaction.atomic
 def reserve_listing(*, listing: ResaleListing, session_key: str) -> ResaleListing:
+    event = listing.event
+    with scope(organizer=event.organizer, event=event):
+        return _reserve_listing(event=event, listing=listing, session_key=session_key)
+
+
+def _reserve_listing(*, event, listing, session_key):
     release_expired_reservations(listing.event)
     listing = (
         ResaleListing.objects.select_for_update()
         .select_related('position', 'position__product', 'position__order', 'event')
-        .get(pk=listing.pk)
+        .get(pk=listing.pk, event=event)
     )
     if not marketplace_is_open(listing.event):
         raise ResaleError(_('The ticket marketplace is not open.'))
@@ -356,10 +389,18 @@ def _buyer_owns_listing(listing: ResaleListing, buyer_order: Order, buyer_positi
 @transaction.atomic
 def complete_resale(*, listing: ResaleListing, buyer_order: Order, buyer_position: OrderPosition) -> ResaleListing:
     """Invalidate the seller ticket and refund the seller after buyer payment."""
+    event = listing.event
+    if buyer_order.event_id != event.pk:
+        raise ResaleError(_('This purchase does not belong to this event.'))
+    with scope(organizer=event.organizer, event=event):
+        return _complete_resale(event=event, listing=listing, buyer_order=buyer_order, buyer_position=buyer_position)
+
+
+def _complete_resale(*, event, listing, buyer_order, buyer_position):
     listing = (
         ResaleListing.objects.select_for_update()
         .select_related('position', 'position__product', 'position__order', 'seller_order', 'event')
-        .get(pk=listing.pk)
+        .get(pk=listing.pk, event=event)
     )
     if listing.status == ResaleListing.STATUS_SOLD:
         if listing.buyer_order_id == buyer_order.pk and listing.buyer_position_id == buyer_position.pk:
@@ -563,16 +604,14 @@ def _refund_seller(listing: ResaleListing) -> None:
 
 def eligible_available_listings_qs(event):
     """Stored available listings whose original paid ticket remains eligible for display."""
-    return (
-        ResaleListing.objects.filter(
-            event=event,
-            status=ResaleListing.STATUS_AVAILABLE,
-            position__canceled=False,
-            seller_order__status=Order.STATUS_PAID,
-            seller_order_id=F('position__order_id'),
-        )
-        .exclude(position__checkins__isnull=False)
-    )
+    return ResaleListing.objects.filter(
+        event=event,
+        status=ResaleListing.STATUS_AVAILABLE,
+        position__canceled=False,
+        seller_order__status=Order.STATUS_PAID,
+        seller_order_id=F('position__order_id'),
+        seller_order__event=event,
+    ).exclude(position__checkins__isnull=False)
 
 
 def available_listings_qs(event):
@@ -587,7 +626,7 @@ def available_listings_qs(event):
 def seller_listings_for_order(order: Order):
     """All listings for a seller order, including withdrawn (for status monitoring)."""
     return (
-        ResaleListing.objects.filter(seller_order=order)
+        ResaleListing.objects.filter(event=order.event, seller_order=order)
         .select_related('position', 'position__product', 'position__variation')
         .order_by('-updated', '-pk')
     )

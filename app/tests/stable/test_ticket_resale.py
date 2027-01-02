@@ -5,9 +5,19 @@ from decimal import Decimal
 
 import pytest
 from django.utils.timezone import now
-from django_scopes import scope
+from django_scopes import ScopeError, get_scope, scope
 
-from eventyay.base.models import Order, OrderPayment, OrderPosition, OrderRefund, Product, Quota, Voucher
+from eventyay.base.models import (
+    Event,
+    Order,
+    OrderPayment,
+    OrderPosition,
+    OrderRefund,
+    Organizer,
+    Product,
+    Quota,
+    Voucher,
+)
 from eventyay.base.payment import ManualPayment
 from eventyay.plugins.resale.forms import ResaleSellForm
 from eventyay.plugins.resale.models import ResaleListing
@@ -745,3 +755,119 @@ def test_organizer_overview_settings_permission(
     links = soup.select(f'.resale-overview a[href="{reverse("plugins:resale:settings", kwargs=kwargs)}"]')
     assert len(links) == (3 if can_change_settings else 0)
     assert not soup.select('.resale-overview form button')
+
+
+@pytest.mark.django_db
+def test_resale_service_scope_outside_request(resale_event, paid_position):
+    # A management task or signal need not have the request's scope set.
+    with pytest.raises(ScopeError):
+        OrderPosition.objects.filter(pk=paid_position.pk).exists()
+    listing = create_listing(event=resale_event, position=paid_position, price=Decimal('180.00'))
+    assert is_position_eligible(resale_event, paid_position, ignore_listing=listing)[0]
+    reserved = reserve_listing(listing=listing, session_key='outside-request')
+    assert reserved.status == ResaleListing.STATUS_RESERVED
+    available = release_reservation(listing=reserved)
+    assert available.status == ResaleListing.STATUS_AVAILABLE
+    assert withdraw_listing(listing=available).status == ResaleListing.STATUS_WITHDRAWN
+    assert get_scope().get('organizer') is None
+
+
+@pytest.mark.django_db
+def test_resale_service_scope_event_isolation(resale_event, paid_position):
+    other_org = Organizer.objects.create(name='Another organizer', slug='otherrscope')
+    foreign_event = Event.objects.create(
+        organizer=other_org,
+        name='Foreign event',
+        slug='foreign',
+        date_from=resale_event.date_from,
+        currency=resale_event.currency,
+        locale='en',
+        is_public=True,
+        live=True,
+    )
+    sibling_event = Event.objects.create(
+        organizer=resale_event.organizer,
+        name='Sibling event',
+        slug='sibling',
+        date_from=resale_event.date_from,
+        currency=resale_event.currency,
+        locale='en',
+        is_public=True,
+        live=True,
+    )
+    for event in (foreign_event, sibling_event):
+        with scope(organizer=event.organizer, event=event):
+            event.plugins = resale_event.plugins
+            event.save(update_fields=['plugins'])
+            event.settings.set('resale_enabled', True)
+            product = Product.objects.create(
+                event=event, name='Other ticket', admission=True, default_price=Decimal('200')
+            )
+            other_order = Order.objects.create(
+                event=event,
+                status=Order.STATUS_PAID,
+                expires=now() + timedelta(days=1),
+                total=Decimal('200'),
+                email='buyer@example.com',
+                datetime=now(),
+                locale='en',
+            )
+            other_position = OrderPosition.objects.create(order=other_order, product=product, price=Decimal('200'))
+        assert not is_position_eligible(event, paid_position)[0]
+        with pytest.raises(OrderPosition.DoesNotExist):
+            create_listing(event=event, position=paid_position, price=Decimal('180'))
+        other = create_listing(event=event, position=other_position, price=Decimal('180'))
+        hold = reserve_listing(listing=other, session_key='other-buyer')
+        ResaleListing.objects.filter(pk=hold.pk).update(reserved_until=now() - timedelta(minutes=1))
+        original = (
+            create_listing(event=resale_event, position=paid_position, price=Decimal('180'))
+            if not ResaleListing.objects.filter(position=paid_position).exists()
+            else ResaleListing.objects.get(position=paid_position)
+        )
+        assert set(available_listings_qs(resale_event).values_list('pk', flat=True)) == {original.pk}
+        hold.refresh_from_db()
+        assert hold.status == ResaleListing.STATUS_RESERVED
+        with pytest.raises(ResaleError):
+            complete_resale(listing=original, buyer_order=other_order, buyer_position=other_position)
+        assert release_expired_reservations(event) == 1
+        hold.refresh_from_db()
+        assert hold.status == ResaleListing.STATUS_AVAILABLE
+    assert get_scope().get('organizer') is None
+
+
+@pytest.mark.django_db
+def test_resale_paid_callback_scope_restoration(resale_event, paid_position, ticket_product, monkeypatch):
+    from eventyay.plugins.resale import signals
+
+    listing = create_listing(event=resale_event, position=paid_position, price=Decimal('180'))
+    listing = reserve_listing(listing=listing, session_key='for-callback')
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        order, position = _buyer_for_reservation(resale_event, ticket_product, listing)
+    calls = []
+
+    def fake_complete_resale(**kwargs):
+        assert get_scope()['organizer'] == resale_event.organizer
+        assert get_scope()['event'] == resale_event
+        assert OrderPosition.objects.filter(pk=position.pk).exists()
+        calls.append(kwargs)
+
+    monkeypatch.setattr(signals, 'complete_resale', fake_complete_resale)
+    signals.complete_resale_on_payment(sender=resale_event, order=order)
+    assert len(calls) == 1
+    assert calls[0] == {'listing': listing, 'buyer_order': order, 'buyer_position': position}
+    assert get_scope().get('organizer') is None
+    with scope(organizer=resale_event.organizer, event=resale_event, extra='preserve'):
+        previous = get_scope().copy()
+        signals.complete_resale_on_payment(sender=resale_event, order=order)
+        assert get_scope() == previous
+    assert len(calls) == 2
+    wrong_event = Event.objects.create(
+        organizer=resale_event.organizer,
+        name='Wrong sender',
+        slug='wrong-sender',
+        date_from=resale_event.date_from,
+        currency=resale_event.currency,
+        locale='en',
+    )
+    signals.complete_resale_on_payment(sender=wrong_event, order=order)
+    assert len(calls) == 2

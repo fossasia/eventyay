@@ -313,39 +313,42 @@ def release_terminated_order_reservations(sender, order=None, **kwargs):
 def complete_resale_on_payment(sender, order=None, **kwargs):
     if not order:
         return
-    pairs = _listing_ids_from_order(order)
-    if not pairs:
+    if order.event_id != sender.pk:
         return
+    with scope(organizer=sender.organizer, event=sender):
+        pairs = _listing_ids_from_order(order)
+        if not pairs:
+            return
 
-    for listing_id, buyer_position in pairs:
-        try:
-            listing = ResaleListing.objects.select_related('position').get(pk=listing_id, event=sender)
-        except ResaleListing.DoesNotExist:
-            continue
-        try:
-            complete_resale(listing=listing, buyer_order=order, buyer_position=buyer_position)
-        except ResaleError as exc:
-            logger.warning(
-                'Resale completion rejected for listing %s on order %s: %s',
-                listing_id,
-                order.code,
-                exc,
-            )
-            listing.refresh_from_db()
-            # Any rejection (sold to someone else, expired reservation, lost hold) must
-            # not leave this buyer with a paid ticket for a listing they do not own.
-            owns_sale = (
-                listing.status == ResaleListing.STATUS_SOLD
-                and listing.buyer_order_id == order.pk
-                and listing.buyer_position_id == buyer_position.pk
-            )
-            if not owns_sale:
-                _invalidate_rejected_buyer_position(order, buyer_position, listing_id)
-        except OrderError:
-            logger.exception('Failed to complete resale for listing %s on order %s', listing_id, order.code)
-        except Exception:
-            logger.exception(
-                'Unexpected error completing resale for listing %s on order %s',
-                listing_id,
-                order.code,
-            )
+        for listing_id, buyer_position in pairs:
+            try:
+                listing = ResaleListing.objects.select_related('position').get(pk=listing_id, event=sender)
+            except ResaleListing.DoesNotExist:
+                continue
+            try:
+                complete_resale(listing=listing, buyer_order=order, buyer_position=buyer_position)
+            except ResaleError as exc:
+                logger.warning(
+                    'Resale completion rejected for listing %s on order %s: %s',
+                    listing_id,
+                    order.code,
+                    exc,
+                )
+                listing.refresh_from_db()
+                # Any rejection (sold to someone else, expired reservation, lost hold) must
+                # not leave this buyer with a paid ticket for a listing they do not own.
+                owns_sale = (
+                    listing.status == ResaleListing.STATUS_SOLD
+                    and listing.buyer_order_id == order.pk
+                    and listing.buyer_position_id == buyer_position.pk
+                )
+                if not owns_sale:
+                    _invalidate_rejected_buyer_position(order, buyer_position, listing_id)
+            except OrderError:
+                logger.exception('Failed to complete resale for listing %s on order %s', listing_id, order.code)
+            except Exception:
+                logger.exception(
+                    'Unexpected error completing resale for listing %s on order %s',
+                    listing_id,
+                    order.code,
+                )
