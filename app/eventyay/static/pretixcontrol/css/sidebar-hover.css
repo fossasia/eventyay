@@ -19,6 +19,12 @@
   body.sidebar-motion:not(.sidebar-minimized) .sidebar {
     transition-delay: 0s;
   }
+  body.sidebar-motion .sidebar-backdrop {
+    transition: opacity 0.2s, visibility 0s linear 0.2s;
+  }
+  body.sidebar-motion:not(.sidebar-minimized) .sidebar-backdrop {
+    transition-delay: 0s;
+  }
 }
 
 /* On phones, draw the closed drawer like the open one, so it slides out
@@ -27,6 +33,9 @@
   body.sidebar-minimized .sidebar {
     width: 250px;
     visibility: hidden;
+  }
+  html.rtl .sidebar {
+    box-shadow: -2px 0 5px rgba(0, 0, 0, 0.2);
   }
   body.sidebar-minimized .sidebar .nav > li > a .sidebar-text {
     display: inline-block;
@@ -43,6 +52,36 @@
     flex-grow: 1;
     overflow: hidden;
     margin-left: 2px;
+  }
+  body:not(.sidebar-minimized) .sidebar-backdrop {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+}
+
+.sidebar-backdrop {
+  position: fixed;
+  top: var(--navbar-height, 50px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.4);
+  z-index: 11;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@media (min-width: 768px) {
+  .sidebar-backdrop {
+    display: none !important;
+  }
+}
+
+@media print {
+  .sidebar-backdrop {
+    display: none !important;
   }
 }
 

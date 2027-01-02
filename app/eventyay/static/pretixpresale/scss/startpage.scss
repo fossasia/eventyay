@@ -177,17 +177,38 @@ html.rtl .startpage-sidebar-open .startpage-sidebar {
 }
 
 .startpage-sidebar-backdrop {
-  background: rgba(0, 0, 0, 0.25);
+  background-color: rgba(0, 0, 0, 0.4);
   bottom: 0;
   left: 0;
+  opacity: 0;
+  pointer-events: none;
   position: fixed;
   right: 0;
   top: var(--navbar-height, 50px);
+  visibility: hidden;
   z-index: 1080;
 }
 
-.startpage-sidebar-backdrop[hidden] {
-  display: none;
+.startpage-sidebar-open .startpage-sidebar-backdrop {
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .startpage-sidebar-backdrop {
+    transition: opacity 0.2s, visibility 0s linear 0.2s;
+  }
+
+  .startpage-sidebar-open .startpage-sidebar-backdrop {
+    transition-delay: 0s;
+  }
+}
+
+@media print {
+  .startpage-sidebar-backdrop {
+    display: none !important;
+  }
 }
 
 /* Wins over .navbar-top-links li { display: inline-block } so the row centers vertically */
