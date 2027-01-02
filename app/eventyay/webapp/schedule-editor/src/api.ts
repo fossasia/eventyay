@@ -54,6 +54,18 @@ interface AssignmentResponse {
   status: string
 }
 
+/** An error response from the server. Keeps the status so that callers can explain a denied request. */
+export class HTTPError extends Error {
+  constructor(readonly status: number, detail: string) {
+    super(`HTTP error ${status}: ${detail}`)
+    this.name = 'HTTPError'
+  }
+}
+
+export function isPermissionDenied(error: unknown): boolean {
+  return error instanceof HTTPError && error.status === 403
+}
+
 const api = {
   getOrgaEventBase(): string {
     return getApiConfig().baseUrl
@@ -71,6 +83,7 @@ const api = {
     return match ? match[2] : null
   },
 
+  /** @throws {HTTPError} when the response has an error status or is not JSON */
   async http<T>(verb: string, url: string, body: HttpRequestBody): Promise<T> {
     const headers: Record<string, string> = {}
     if (body) headers['Content-Type'] = 'application/json'
@@ -102,14 +115,21 @@ const api = {
     const contentType = response.headers.get('Content-Type') ?? ''
     if (!contentType.includes('application/json')) {
       logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: 'non_json', status: response.status})
-      throw new Error(`HTTP error ${response.status}: server returned non-JSON response`)
+      throw new HTTPError(response.status, 'server returned non-JSON response')
     }
 
-    const json = await response.json()
+    let json: unknown
+    try {
+      json = await response.json()
+    } catch (error) {
+      logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: 'invalid_json', status: response.status})
+      if (response.ok) throw error
+      throw new HTTPError(response.status, 'server returned invalid JSON')
+    }
 
     if (!response.ok) {
       logOperational({action, outcome: 'failure', backend: 'schedule_editor', error_code: 'http_error', status: response.status})
-      throw new Error(`HTTP error ${response.status}: ${JSON.stringify(json)}`)
+      throw new HTTPError(response.status, JSON.stringify(json))
     }
 
     return json as T

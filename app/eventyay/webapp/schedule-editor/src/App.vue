@@ -313,7 +313,7 @@ import GridSchedule from '~/components/GridSchedule.vue'
 import TalkSession from '~/components/Session.vue'
 import ShiftSession from '~/teamshifts-adapter/Session.vue'
 import ConfirmDialog from '~/teamshifts-adapter/ConfirmDialog.vue'
-import api from '~/api'
+import api, { isPermissionDenied } from '~/api'
 import { resolveMode, getCapabilities } from '~/teamshifts-adapter'
 import type { Capabilities } from '~/teamshifts-adapter/types'
 import { getLocalizedString } from '~/utils'
@@ -456,6 +456,7 @@ const confirmDialogBusy = ref(false)
 const confirmDialogError = ref('')
 let confirmDialogResolve: ((value: boolean) => void) | null = null
 let confirmDialogAction: (() => Promise<void>) | null = null
+let confirmDialogDeniedMessage = ''
 
 const breakConfirmDialogEl = ref<HTMLDialogElement | null>(null)
 const breakConfirmTitle = ref('')
@@ -541,7 +542,7 @@ function onBreakDialogBackdrop(event: MouseEvent) {
   if (event.target === breakConfirmDialogEl.value) cancelBreakDelete()
 }
 
-function showConfirmDialog(opts: { title: string; lead: string; confirmLabel: string; confirmClass?: string; onConfirm?: () => Promise<void> }): Promise<boolean> {
+function showConfirmDialog(opts: { title: string; lead: string; confirmLabel: string; confirmClass?: string; deniedMessage?: string; onConfirm?: () => Promise<void> }): Promise<boolean> {
   confirmDialogTitle.value = opts.title
   confirmDialogLead.value = opts.lead
   confirmDialogLabel.value = opts.confirmLabel
@@ -549,6 +550,7 @@ function showConfirmDialog(opts: { title: string; lead: string; confirmLabel: st
   confirmDialogBusy.value = false
   confirmDialogError.value = ''
   confirmDialogAction = opts.onConfirm || null
+  confirmDialogDeniedMessage = opts.deniedMessage || ''
   return new Promise((resolve) => {
     confirmDialogResolve = resolve
     nextTick(() => confirmDialogRef.value?.show())
@@ -563,13 +565,15 @@ async function onConfirmDialogConfirm() {
       await confirmDialogAction()
       confirmDialogRef.value?.close()
       confirmDialogResolve?.(true)
-    } catch (error) {
-      confirmDialogError.value = (error as Error).message || $t('An error occurred. Please try again.')
-      confirmDialogResolve?.(false)
-    } finally {
-      confirmDialogBusy.value = false
       confirmDialogResolve = null
       confirmDialogAction = null
+    } catch (error) {
+      // The dialog stays open, so keep the action for a retry. Cancel settles the promise.
+      console.error('Confirmed action failed', { title: confirmDialogTitle.value, error })
+      confirmDialogError.value = (isPermissionDenied(error) && confirmDialogDeniedMessage)
+        || $t('An error occurred. Please try again.')
+    } finally {
+      confirmDialogBusy.value = false
     }
   } else {
     confirmDialogRef.value?.close()
@@ -1459,11 +1463,15 @@ async function editorSave(): Promise<void> {
         applyEditorRoles(reopenedEditor, savedRoles)
       }
     }
-  } catch {
+  } catch (error) {
+    console.error('Failed to save session', { id: activeEditor.id, error })
+    const message = mode === 'shifts' && isPermissionDenied(error)
+      ? $t('You do not have permission to save this shift. Ask an organizer to check your Team Shifts permissions.')
+      : $t('Failed to save. Please try again.')
     if (editorSession.value === activeEditor) {
-      editorSessionError.value = $t('Failed to save. Please try again.')
+      editorSessionError.value = message
     } else {
-      showScheduleActionError($t('Failed to save. Please try again.'))
+      showScheduleActionError(message)
     }
     return
   } finally {
@@ -1525,12 +1533,17 @@ async function deleteShiftById(id: number): Promise<boolean> {
     lead: $t('Are you sure you want to delete this shift? This action cannot be undone.'),
     confirmLabel: $t('Delete'),
     confirmClass: 'btn-danger',
+    deniedMessage: $t('You do not have permission to delete this shift. Ask an organizer to check your Team Shifts permissions.'),
     onConfirm: async () => {
       await api.deleteTalk({ id })
       if (schedule.value) {
         schedule.value.talks = schedule.value.talks.filter((s) => s.id !== id)
       }
-      await fetchAdditionalScheduleData()
+      try {
+        await fetchAdditionalScheduleData()
+      } catch (error) {
+        console.error('Failed to refresh schedule after delete', { id, error })
+      }
     },
   })
 }
