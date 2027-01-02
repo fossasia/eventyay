@@ -5,6 +5,7 @@ from pathlib import Path
 
 from django.core.exceptions import SuspiciousFileOperation, ValidationError
 from django.core.files import File
+from django.core.validators import validate_email
 from django.db import DatabaseError, models, transaction
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
@@ -40,6 +41,23 @@ logger = logging.getLogger(__name__)
 
 SPEAKER_PHOTO_FIELDS = ('photo', 'photo_thumbnail', 'photo_thumbnail_tiny')
 REMOVED_SPEAKER_NAME = _('Removed speaker')
+SPEAKER_NAME_NOT_PROVIDED = _('Speaker name not provided')
+
+
+def clean_speaker_name(name, email) -> str:
+    """``name`` without extra spaces, or an empty string when it is only an email address.
+
+    Any address counts, because the account's email may have changed since the name was saved.
+    """
+    name = (name or '').strip()
+    # The validator rejects some account emails, such as user@intranet.
+    if email and name.casefold() == email.casefold():
+        return ''
+    try:
+        validate_email(name)
+    except ValidationError:
+        return name
+    return ''
 
 
 def safe_path_part(value, fallback='speaker'):
@@ -391,11 +409,12 @@ class SpeakerProfile(PretalxModel):
         """The public event name, with a placeholder for removed speakers."""
         if self.removed_at:
             return str(REMOVED_SPEAKER_NAME)
-        if self.display_name:
-            return self.display_name
-        if self.user_id and self.user.fullname:
-            return self.user.fullname
-        return None
+        name = (self.display_name or '').strip()
+        # Only load the account when it is needed, so lists do not run one query per speaker.
+        if self.user_id and (not name or '@' in name):
+            email = self.user.email
+            name = clean_speaker_name(name, email) or clean_speaker_name(self.user.fullname, email)
+        return name or None
 
     @property
     def has_own_photo(self) -> bool:

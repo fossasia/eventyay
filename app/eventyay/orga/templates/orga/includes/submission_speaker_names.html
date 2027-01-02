@@ -1,5 +1,5 @@
 <span class="speaker-name-list">
   {% for speaker in submission.speakers.all %}
-    {% include "orga/includes/user_name.html" with user=speaker %}
+    {% include "orga/includes/user_name.html" with user=speaker name_only=True %}
   {% endfor %}
 </span>

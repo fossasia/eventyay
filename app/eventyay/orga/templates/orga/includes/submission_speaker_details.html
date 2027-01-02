@@ -10,6 +10,9 @@
   answers use, so all of them line up.
 {% endcomment %}
 <div class="speaker-details">
+  {% if speaker.name_missing %}
+    <p class="text-muted">{% translate 'This speaker has not completed their profile yet.' %}</p>
+  {% endif %}
   {% if request.event.cfp.request_biography and speaker.profile and speaker.profile.biography %}
     <div class="submission-detail">
       <strong class="submission-detail-label">{% translate 'Biography' %}</strong>

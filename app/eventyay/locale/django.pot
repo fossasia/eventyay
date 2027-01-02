@@ -41424,6 +41424,10 @@ msgstr ""
 msgid "List filtered by responses to custom field “%(question)s”."
 msgstr ""
 
+#: eventyay/orga/templates/orga/includes/submission_speaker_details.html:14
+msgid "This speaker has not completed their profile yet."
+msgstr ""
+
 #: eventyay/orga/templates/orga/includes/submission_speaker_details.html:36
 msgid "The speaker's photo"
 msgstr ""

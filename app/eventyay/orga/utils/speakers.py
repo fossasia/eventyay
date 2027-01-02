@@ -18,6 +18,7 @@ from eventyay.base.models import (
     TalkQuestionTarget,
     User,
 )
+from eventyay.base.models.profile import SPEAKER_NAME_NOT_PROVIDED
 from eventyay.common.session_video import exclude_session_video_from_cfp_questions
 from eventyay.talk_rules.submission import limit_for_reviewers
 from eventyay.talk_rules.tracks import apply_track_limit
@@ -40,6 +41,8 @@ class SubmissionSpeaker:
     other_submissions: tuple[Submission, ...]
     # The speaker's invitation to this proposal, filled in by the Speakers tab only.
     invitation: object = None
+    # Set when ``name`` is only a placeholder, so the page can say why the details are empty.
+    name_missing: bool = False
 
 
 def _with_viewer_url(other: Submission, *, for_reviewers: bool) -> Submission:
@@ -94,12 +97,15 @@ def get_submission_speakers(submission: Submission, *, for_reviewers: bool, user
         result = []
         for speaker in speakers:
             profile = speaker.event_profile(event)
+            # Never fall back to the email here: the viewer may not be allowed to see it.
+            name = profile.public_name
             result.append(
                 SubmissionSpeaker(
                     user=speaker,
                     profile=profile,
                     email=speaker.email,
-                    name=profile.get_display_name(),
+                    name=name or str(SPEAKER_NAME_NOT_PROVIDED),
+                    name_missing=not name,
                     avatar_thumbnail_url=profile.preview_photo_url('default'),
                     avatar_url=profile.get_photo_url(),
                     avatar_source=profile.photo_source,
