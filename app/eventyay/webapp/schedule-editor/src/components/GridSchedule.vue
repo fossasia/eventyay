@@ -19,9 +19,10 @@
 				:isDragClone="true",
 				:overrideStart="hoverSlice ? hoverSlice.time : null"
 			)
-		template(v-for="session of visibleSessions", :key="session.id")
+		transition-group(name="session-card")
 			session(
-				v-if="hasValidPosition(session)"
+				v-for="session of validVisibleSessions",
+				:key="session.id",
 				:session="session",
 				:warnings="warningsFor(session)",
 				:isDragged="draggedSession && (session.id === draggedSession.id)",
@@ -531,6 +532,10 @@ watch([visibleRooms, visibleTimeslices, gridStyle], () => {
 
 const visibleSessions = computed(() => {
   return props.sessions.filter(session => !hiddenRooms.value.includes(session.room))
+})
+
+const validVisibleSessions = computed(() => {
+  return visibleSessions.value.filter(hasValidPosition)
 })
 
 const visibleAvailabilities = computed(() => {
@@ -1074,11 +1079,15 @@ onUnmounted(() => {
 	min-height: auto
 	display: flex
 	flex-direction: column
+	--time-rail-width: 72px
+	--room-col-min: 248px
+	@media (max-width: 1024px)
+		--time-rail-width: 64px
+	@media (max-width: 600px)
+		--time-rail-width: 56px
 	.grid
 		display: grid
-		grid-template-columns: 78px repeat(var(--total-rooms), minmax(300px, 1fr)) auto
-		@media (max-width: 767px)
-			grid-template-columns: 78px repeat(var(--total-rooms), minmax(260px, 1fr)) auto
+		grid-template-columns: var(--time-rail-width) repeat(var(--total-rooms), minmax(var(--room-col-min), 1fr)) auto
 		position: relative
 		min-width: min-content
 		min-height: auto
@@ -1108,7 +1117,7 @@ onUnmounted(() => {
 			.c-linear-schedule-session
 				cursor: not-allowed
 		&.is-dragging
-			.c-linear-schedule-session
+			.c-linear-schedule-session:not(.session-card-leave-active)
 				transition: none
 				pointer-events: none
 		> .room
@@ -1122,17 +1131,15 @@ onUnmounted(() => {
 			background-color: $clr-white
 			border-bottom: 1px solid $clr-dividers-light
 			z-index: 40
-			min-width: 300px
+			min-width: var(--room-col-min)
 			box-sizing: border-box
 			padding: 6px 10px
-			@media (max-width: 767px)
-				min-width: 260px
 			&:first-child
 				left: 0
 				top: calc(36px)
 				z-index: 45
-				min-width: 78px
-				width: 78px
+				min-width: var(--time-rail-width)
+				width: var(--time-rail-width)
 				padding: 0
 				background-color: $clr-white
 
@@ -1160,6 +1167,20 @@ onUnmounted(() => {
 			transition: padding 0.2s ease, font-size 0.2s ease
 			&.short-session
 				align-self: start
+		.session-card-enter-active,
+		.session-card-leave-active
+			transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)
+			will-change: opacity, transform
+		.session-card-leave-active
+			pointer-events: none
+		.session-card-enter-from,
+		.session-card-leave-to
+			opacity: 0
+			transform: scale(0.97)
+		@media (prefers-reduced-motion: reduce)
+			.session-card-enter-active,
+			.session-card-leave-active
+				transition: none
 	&.fine-steps
 		.timeslice
 			padding: 4px 4px 0 4px
@@ -1172,9 +1193,9 @@ onUnmounted(() => {
 		white-space: nowrap
 		position: sticky
 		left: 0
-		width: 78px
-		min-width: 78px
-		max-width: 78px
+		width: var(--time-rail-width)
+		min-width: var(--time-rail-width)
+		max-width: var(--time-rail-width)
 		box-sizing: border-box
 		text-align: center
 		background-color: $clr-grey-50
@@ -1206,79 +1227,71 @@ onUnmounted(() => {
 
 	// Density: compact
 	&.density-compact
+		--time-rail-width: 56px
 		.timeslice
-			padding: 4px 6px 0 6px
+			padding: 4px 4px 0 4px
 			font-size: 12px
-		.grid-viewport .grid
-			.c-linear-schedule-session, .break
-				margin: 4px 3px
-				min-height: 48px
-				font-size: 12px
 		.c-linear-schedule-session
+			margin: 3px
 			min-height: 48px
 			font-size: 12px
+			.session-card-body
+				padding: 4px 8px 5px 8px
+				gap: 2px
 			.time-box
-				width: 50px
-				padding: 4px 4px 2px 4px
-				.start
-					font-size: 13px
-					margin-bottom: 4px
-					.duration
-						font-size: 11px
+				.time-range
+					font-size: 11px
+				.duration-chip
+					font-size: 9px
+					height: 18px
+					padding: 0 6px
 			.info
-				padding: 4px 6px
 				.title
 					font-size: 13px
-					margin-bottom: 2px
 				.session-type
-					font-size: 10px
-					margin-bottom: 2px
+					font-size: 9px
 				.speakers
 					font-size: 11px
 				.bottom-info
 					.track
 						font-size: 10px
 		.grid > .room
-			font-size: 14px
+			font-size: 13px
 			padding: 4px
 
 	// Density: comfortable
 	&.density-comfortable
+		--time-rail-width: 72px
 		.timeslice
-			padding: 12px 14px 0 14px
+			padding: 12px 10px 0 10px
 			font-size: 15px
-		.grid-viewport .grid
-			.c-linear-schedule-session, .break
-				margin: 12px 9px
-				min-height: 120px
-				font-size: 15px
 		.c-linear-schedule-session
-			min-height: 120px
+			margin: 6px
+			min-height: 100px
 			font-size: 15px
+			.session-card-body
+				padding: 9px 12px 10px 12px
+				gap: 5px
 			.time-box
-				width: 72px
-				padding: 14px 10px 8px 10px
-				.start
-					font-size: 18px
-					margin-bottom: 10px
-					.duration
-						font-size: 14px
+				.time-range
+					font-size: 13px
+				.duration-chip
+					font-size: 11px
+					height: 22px
+					padding: 0 8px
 			.info
-				padding: 12px
 				.title
-					font-size: 18px
-					margin-bottom: 4px
+					font-size: 16px
 				.session-type
-					font-size: 12px
-					margin-bottom: 4px
+					font-size: 11px
 				.speakers
 					font-size: 14px
 				.bottom-info
 					.track
-						font-size: 13px
+						font-size: 12px
 		.grid > .room
-			font-size: 20px
-			padding: 12px
+			font-size: 16px
+			padding: 10px
 
 	.grid > .timeseparator
 		height: 1px

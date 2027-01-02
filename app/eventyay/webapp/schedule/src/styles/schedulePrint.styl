@@ -82,19 +82,20 @@
 			-webkit-print-color-adjust: exact
 			print-color-adjust: exact
 			color-adjust: exact
-		.info
-			border: 1px solid #ccc
-			border-left: none
-			-webkit-print-color-adjust: exact
-			print-color-adjust: exact
-			color-adjust: exact
 		.session-icons
 			display: none
 	.c-linear-schedule-session
+		border: 1px solid #ccc
+		border-left: 4px solid var(--track-color)
+		background: #fff
 		.info
+			border: none
 			background: #fff
 	.break
+		border: 1px solid #ccc
+		border-left: 4px solid #999
 		.info
+			border: none
 			-webkit-print-color-adjust: exact
 			print-color-adjust: exact
 			color-adjust: exact
@@ -189,11 +190,15 @@
 						break-inside: avoid
 						page-break-inside: avoid
 					.c-grid-schedule-break
+						border: 1px solid #ccc
+						border-left: 4px solid #999
+						background: #fff
 						.time-box
 							-webkit-print-color-adjust: exact
 							print-color-adjust: exact
 							color-adjust: exact
 						.info
+							border: none
 							-webkit-print-color-adjust: exact
 							print-color-adjust: exact
 							color-adjust: exact

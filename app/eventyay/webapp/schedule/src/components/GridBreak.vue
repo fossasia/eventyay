@@ -1,18 +1,13 @@
 <template lang="pug">
 .c-grid-schedule-break(:style="style")
-	.time-box
-		.start(v-if="hasAmPm", class="has-ampm")
-			.time {{ session.start.clone().tz(timezone).format('h:mm') }}
-			.ampm {{ session.start.clone().tz(timezone).format('A') }}
-		.start(v-else)
-			.time {{ session.start.clone().tz(timezone).format('HH:mm') }}
-		.duration {{ getPrettyDuration(session.start, session.end) }}
-		.buffer
-	.info
-		.title {{ getLocalizedString(session.title) }}
+	.break-content
+		span.time-range {{ timeRangeLabel }}
+		span.separator(aria-hidden="true") ·
+		span.title {{ getLocalizedString(session.title) }}
+		span.duration-chip(v-if="durationLabel") {{ durationLabel }}
 </template>
 <script>
-import { getLocalizedString, getPrettyDuration } from '../utils'
+import { getLocalizedString, getPrettyDuration, getSessionTime } from '../utils'
 
 export default {
 	props: {
@@ -30,9 +25,28 @@ export default {
 			default: null,
 		},
 	},
+	computed: {
+		timeRangeLabel () {
+			const start = getSessionTime({ start: this.session.start }, this.timezone, null, this.hasAmPm)
+			const end = this.session.end
+				? getSessionTime({ start: this.session.end }, this.timezone, null, this.hasAmPm)
+				: null
+			if (!end) {
+				return start.ampm ? `${start.time} ${start.ampm}` : start.time
+			}
+			if (start.ampm && end.ampm) {
+				return start.ampm === end.ampm
+					? `${start.time} – ${end.time} ${end.ampm}`
+					: `${start.time} ${start.ampm} – ${end.time} ${end.ampm}`
+			}
+			return `${start.time} – ${end.time}`
+		},
+		durationLabel () {
+			return this.session.end ? getPrettyDuration(this.session.start, this.session.end) : ''
+		},
+	},
 	methods: {
 		getLocalizedString,
-		getPrettyDuration,
 	},
 }
 </script>
@@ -42,66 +56,54 @@ export default {
 .c-grid-schedule-break
 	z-index: 10
 	display: flex
-	align-items: stretch
-	min-height: 96px
+	align-items: center
+	justify-content: center
+	min-height: 44px
 	overflow: hidden
-	color: rgb(13 15 16)
+	color: var(--pretalx-clr-text, rgb(13 15 16))
 	position: relative
-	font-size: 14px
+	font-size: 13px
 	border-radius: 6px
-	background-color: $clr-grey-200
-	.time-box
-		width: 64px
-		flex-shrink: 0
-		box-sizing: border-box
-		padding: 10px 4px 6px
-		border-radius: 6px 0 0 6px
+	border: border-separator()
+	border-left: 4px solid $clr-grey-500
+	background-color: $clr-white
+	box-sizing: border-box
+	.break-content
 		display: flex
-		flex-direction: column
 		align-items: center
-		background-color: $clr-grey-500
-		.start
-			display: flex
-			flex-direction: column
-			align-items: center
-			text-align: center
-			width: 100%
-			color: $clr-primary-text-dark
-			&.has-ampm
-				align-self: stretch
-			.time
-				font-size: 14px
-				font-weight: 700
-				line-height: 1.2
-				white-space: nowrap
-				font-variant-numeric: tabular-nums
-			.ampm
-				font-size: 10px
-				margin-top: 1px
-				opacity: 0.85
-				text-transform: uppercase
-				white-space: nowrap
-		.duration
-			font-size: 11px
-			margin-top: 4px
-			color: $clr-secondary-text-dark
-			white-space: nowrap
-		.buffer
-			flex: auto
-	.info
-		flex: auto
-		display: flex
-		flex-direction: column
-		padding: 8px
-		min-width: 0
-		border-radius: 0 6px 6px 0
-		background-color: $clr-grey-200
-		border: none
 		justify-content: center
-		align-items: center
+		flex-wrap: wrap
+		gap: 6px
+		padding: 6px 10px
+		min-width: 0
+		text-align: center
+		.time-range
+			display: inline-flex
+			align-items: center
+			height: 20px
+			font-size: 12px
+			font-weight: 550
+			line-height: 1
+			white-space: nowrap
+			font-variant-numeric: tabular-nums
+		.separator
+			color: $clr-secondary-text-light
 		.title
-			font-size: 16px
+			font-size: 13px
 			font-weight: 500
 			color: $clr-secondary-text-light
-			text-align: center
+		.duration-chip
+			display: inline-flex
+			align-items: center
+			justify-content: center
+			height: 20px
+			box-sizing: border-box
+			padding: 0 7px
+			border-radius: 999px
+			background-color: $clr-grey-100
+			color: $clr-secondary-text-light
+			font-size: 10px
+			font-weight: 500
+			line-height: 1
+			white-space: nowrap
 </style>

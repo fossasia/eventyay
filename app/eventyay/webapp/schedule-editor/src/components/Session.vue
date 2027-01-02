@@ -1,35 +1,47 @@
 <template lang="pug">
 .c-linear-schedule-session(:style="style", @pointerdown.stop="onPointerDown", :class="classes")
-	.time-box
-		.start(:class="{'has-ampm': startTime?.ampm}", v-if="startTime")
-			.clock
-				.time {{ startTime.time }}
-				.ampm(v-if="startTime.ampm") {{ startTime.ampm }}
-			.duration(v-if="durationPretty") {{ durationPretty }}
-		.duration(v-else-if="durationPretty") {{ durationPretty }}
-	.info
-		.title(:class="{'title-clamped': isShortSession}") {{ getLocalizedString(session.title) }}
-		.session-type(v-if="sessionType", :title="sessionType") {{ sessionType }}
-		.speakers(v-if="hasSpeakersWithNames", :class="{'speakers-clamped': isShortSession}") {{ speakerNames }}
-		.pending-line(v-if="session.state === 'pending'")
-			i.fa.fa-exclamation-circle
-			span {{ $t('Pending proposal state') }}
-		.bottom-info(v-if="!isBreak && (session.track || session.do_not_record)")
-			.track(v-if="session.track", :title="getLocalizedString(session.track.name)") {{ getLocalizedString(session.track.name) }}
-			.do_not_record.no-print(v-if="session.do_not_record", :title="$t('This session will not be recorded.')", :aria-label="$t('This session will not be recorded.')")
-				svg(viewBox="0 0 116.59076 116.59076", width="24px", height="24px", fill="none", xmlns="http://www.w3.org/2000/svg", aria-hidden="true")
-					g(transform="translate(-9.3465481,-5.441411)")
-						rect.camera-body(width="52.753284", height="39.619537", x="35.496307", y="43.927021", rx="5.5179553", ry="7.573648")
-						path.camera-lens(d="M 99.787546,47.04792 V 80.425654 L 77.727407,63.736793 Z")
-						path.camera-slash(d="m 35.553146,95.825578 64.177559,-64.17757 m 16.294055,32.08879 A 48.382828,48.382828 0 0 1 67.641925,112.11961 48.382828,48.382828 0 0 1 19.259099,63.736798 48.382828,48.382828 0 0 1 67.641925,15.353968 48.382828,48.382828 0 0 1 116.02476,63.736798 Z")
-	.warning.no-print(v-if="warnings?.length", tabindex="0", :aria-label="warningTooltipText(warnings)")
-		.warning-icon.text-danger
-			span(v-if="warnings.length > 1") {{ warnings.length }}
-			i.fa.fa-exclamation-triangle(aria-hidden="true")
-		.warning-tooltip(role="tooltip")
-			p(v-for="warning of warnings") {{ warning.message }}
-	button.unschedule-btn.no-print(v-if="showUnschedule", type="button", @pointerdown.stop, @pointerup.stop, @click.stop="onUnschedule", :aria-label="$t('Remove from schedule')", :title="$t('Remove from schedule')")
-		i.fa.fa-times(aria-hidden="true")
+	template(v-if="isBreak")
+		.break-content
+			span.time-range(v-if="timeRangeLabel") {{ timeRangeLabel }}
+			span.separator(v-if="timeRangeLabel", aria-hidden="true") ·
+			span.title {{ getLocalizedString(session.title) }}
+			span.duration-chip(v-if="durationPretty") {{ durationPretty }}
+		button.unschedule-btn.no-print(v-if="showUnschedule", type="button", @pointerdown.stop, @pointerup.stop, @click.stop="onUnschedule", :aria-label="$t('Remove from schedule')", :title="$t('Remove from schedule')")
+			i.fa.fa-times(aria-hidden="true")
+	template(v-else)
+		.session-card-body
+			.session-top-row
+				.time-box
+					span.time-range(v-if="timeRangeLabel") {{ timeRangeLabel }}
+					span.duration-chip(v-if="durationPretty") {{ durationPretty }}
+				.session-top-actions.no-print(v-if="warnings?.length || showUnschedule")
+					.warning(v-if="warnings?.length", tabindex="0", :aria-label="warningTooltipText(warnings)")
+						.warning-chip
+							svg.warning-svg(viewBox="0 0 24 24", width="12", height="12", fill="none", stroke="currentColor", stroke-width="2.4", stroke-linecap="round", stroke-linejoin="round", aria-hidden="true")
+								path(d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z")
+								line(x1="12", y1="9", x2="12", y2="13")
+								line(x1="12", y1="17", x2="12.01", y2="17")
+							span.warning-count {{ warnings.length }}
+						.warning-tooltip(role="tooltip")
+							p(v-for="warning of warnings")
+								span.warning-dot(aria-hidden="true") •
+								span {{ warning.message }}
+					button.unschedule-btn(v-if="showUnschedule", type="button", @pointerdown.stop, @pointerup.stop, @click.stop="onUnschedule", :aria-label="$t('Remove from schedule')", :title="$t('Remove from schedule')")
+						i.fa.fa-times(aria-hidden="true")
+			.info
+				.title(:class="{'title-clamped': isShortSession}") {{ getLocalizedString(session.title) }}
+				.meta-row(v-if="sessionType || isPending")
+					.session-type(v-if="sessionType", :title="sessionType") {{ sessionType }}
+					span.status-pill.pending-pill(v-if="isPending", :title="$t('Pending proposal state')") {{ $t('Pending') }}
+				.speakers(v-if="hasSpeakersWithNames", :class="{'speakers-clamped': isShortSession}") {{ speakerNames }}
+				.bottom-info(v-if="session.track || session.do_not_record")
+					.track(v-if="session.track", :title="getLocalizedString(session.track.name)") {{ getLocalizedString(session.track.name) }}
+					.do_not_record.no-print(v-if="session.do_not_record", :title="$t('This session will not be recorded.')", :aria-label="$t('This session will not be recorded.')")
+						svg(viewBox="0 0 116.59076 116.59076", width="18px", height="18px", fill="none", xmlns="http://www.w3.org/2000/svg", aria-hidden="true")
+							g(transform="translate(-9.3465481,-5.441411)")
+								rect.camera-body(width="52.753284", height="39.619537", x="35.496307", y="43.927021", rx="5.5179553", ry="7.573648")
+								path.camera-lens(d="M 99.787546,47.04792 V 80.425654 L 77.727407,63.736793 Z")
+								path.camera-slash(d="m 35.553146,95.825578 64.177559,-64.17757 m 16.294055,32.08879 A 48.382828,48.382828 0 0 1 67.641925,112.11961 48.382828,48.382828 0 0 1 19.259099,63.736798 48.382828,48.382828 0 0 1 67.641925,15.353968 48.382828,48.382828 0 0 1 116.02476,63.736798 Z")
 </template>
 
 <script lang="ts" setup>
@@ -149,23 +161,49 @@ const style = computed(() => {
   return { '--track-color': trackColor }
 })
 
-const startTime = computed<{ time: string; ampm?: string } | undefined>(() => {
-  const time: Moment | undefined = props.overrideStart || props.session.start
-  if (!time) return undefined
+const isPending = computed(() => !isBreak.value && props.session.state === 'pending')
 
+const formatMomentTime = (time?: Moment): { time: string; ampm?: string } | undefined => {
+  if (!time) return undefined
   if (moment.localeData().longDateFormat('LT').endsWith(' A')) {
     return {
       time: time.format('h:mm'),
       ampm: time.format('A'),
     }
-  } else {
-    return { time: time.format('LT') }
   }
+  return { time: time.format('LT') }
+}
+
+const startTime = computed<{ time: string; ampm?: string } | undefined>(() => {
+  const time: Moment | undefined = props.overrideStart || props.session.start
+  return formatMomentTime(time)
 })
 
 const durationMinutes = computed<number>(() => {
   if (!props.session.start || !props.session.end) return props.session.duration
   return moment(props.session.end).diff(props.session.start, 'minutes')
+})
+
+const endTime = computed<{ time: string; ampm?: string } | undefined>(() => {
+  const baseStart: Moment | undefined = props.overrideStart || props.session.start
+  if (!baseStart) return undefined
+  const computedEnd = props.overrideStart
+    ? props.overrideStart.clone().add(durationMinutes.value, 'minutes')
+    : props.session.end
+  return formatMomentTime(computedEnd)
+})
+
+const timeRangeLabel = computed<string>(() => {
+  const start = startTime.value
+  const end = endTime.value
+  if (!start) return ''
+  if (!end) return start.ampm ? `${start.time} ${start.ampm}` : start.time
+  if (start.ampm && end.ampm) {
+    return start.ampm === end.ampm
+      ? `${start.time} – ${end.time} ${end.ampm}`
+      : `${start.time} ${start.ampm} – ${end.time} ${end.ampm}`
+  }
+  return `${start.time} – ${end.time}`
 })
 
 const isShortSession = computed<boolean>(() => {
@@ -180,14 +218,14 @@ const durationPretty = computed<string | undefined>(() => {
   const hourLabel = translate('h')
 
   if (minutes <= 60) {
-    return `${minutes}${minLabel}`
+    return `${minutes} ${minLabel}`
   }
   const hours = Math.floor(minutes / 60)
   const leftoverMinutes = minutes % 60
   if (leftoverMinutes) {
-    return `${hours}${hourLabel}${leftoverMinutes}${minLabel}`
+    return `${hours} ${hourLabel} ${leftoverMinutes} ${minLabel}`
   }
-  return `${hours}${hourLabel}`
+  return `${hours} ${hourLabel}`
 })
 
 function onPointerDown(event: PointerEvent): void {
@@ -236,163 +274,200 @@ sessionTextExpand()
 
 .c-linear-schedule-session
 	display: flex
-	min-width: 300px
-	min-height: 96px
-	margin: 8px
+	align-items: stretch
+	min-width: 248px
+	min-height: 76px
+	margin: 4px
 	overflow: hidden
 	color: $clr-primary-text-light
 	position: relative
 	cursor: pointer
 	touch-action: none
-	@media (max-width: 767px)
-		min-width: 250px
+	background-color: $clr-white
+	border: 1px solid $clr-dividers-light
+	border-left: 4px solid var(--track-color)
+	border-radius: 6px
+	box-sizing: border-box
 	&.clone
 		z-index: 200
 	&.dragging
-		opacity: 0.3
+		opacity: 0.35
 		cursor: inherit
 	&.isbreak
-		background-color: $clr-grey-200
-		border-radius: 6px
-		.time-box
-			background-color: $clr-grey-500
-			.start
-				color: $clr-primary-text-dark
-			.duration
-				color: $clr-secondary-text-dark
-		.info
-			justify-content: center
-			align-items: center
-			.title
-				font-size: 20px
-				color: $clr-secondary-text-light
-				align: center
-	&.istalk
-		.time-box
-			background-color: var(--track-color)
-			.start
-				color: $clr-primary-text-dark
-		.info
-			border: 1px solid $clr-dividers-light
-			border-left: none
-			border-radius: 0 6px 6px 0
-			background-color: $clr-white
-			.title
-				font-size: 16px
-				margin-bottom: 4px
-		&:hover
-			.info
-				border: 1px solid var(--track-color)
-				border-left: none
-				.title
-					color: var(--color-primary)
-	&.pending, &.unconfirmed
-		.time-box
-			opacity: 0.5
-		.info
-			background-image: repeating-linear-gradient(-38deg, $clr-grey-100, $clr-grey-100 10px, $clr-white 10px, $clr-white 20px)
-		&:hover
-			.info
-				border: 1px solid var(--track-color)
-				border-left: none
-				.title
-					color: var(--color-primary)
-	&.pending
-		.info
-			border-style: dashed dashed dashed none
-	.time-box
-		width: 64px
-		flex-shrink: 0
-		box-sizing: border-box
-		padding: 10px 4px 6px 4px
-		border-radius: 6px 0 0 6px
-		display: flex
-		flex-direction: column
+		min-height: 44px
 		align-items: center
-		&:not(:has(.start))
-			justify-content: center
-		.start
-			color: $clr-primary-text-dark
+		justify-content: center
+		border-left-color: $clr-grey-500
+		background-color: $clr-white
+		.break-content
 			display: flex
-			flex-direction: column
 			align-items: center
+			justify-content: center
+			flex-wrap: wrap
+			gap: 6px
+			padding: 6px 10px
+			min-width: 0
 			text-align: center
-			width: 100%
-			&.has-ampm
-				align-self: stretch
-			.clock
-				display: flex
-				flex-direction: column
-				align-items: center
-				max-width: 100%
-			.time
-				font-size: 14px
-				font-weight: 700
-				line-height: 1.2
+			.time-range
+				font-size: 12px
+				font-weight: 550
 				white-space: nowrap
 				font-variant-numeric: tabular-nums
-			.ampm
-				font-weight: 400
+				color: $clr-primary-text-light
+			.separator
+				color: $clr-secondary-text-light
+			.title
+				font-size: 13px
+				font-weight: 500
+				color: $clr-secondary-text-light
+			.duration-chip
+				display: inline-flex
+				align-items: center
+				padding: 2px 7px
+				border-radius: 999px
+				background-color: $clr-grey-100
+				color: $clr-secondary-text-light
 				font-size: 10px
-				margin-top: 1px
-				opacity: 0.85
-				text-transform: uppercase
+				font-weight: 500
+				line-height: 1.2
 				white-space: nowrap
-			.duration
-				font-weight: 400
-				font-size: 11px
-				color: rgba(255, 255, 255, 0.7)
-				margin-top: 4px
-				white-space: nowrap
-		> .duration
-			font-weight: 500
-			font-size: 13px
-			color: $clr-primary-text-dark
-			white-space: nowrap
-	.info
-		flex: auto
+	&.istalk
+		&:hover
+			border-color: var(--track-color)
+			.info .title
+				color: var(--color-primary)
+	&.pending, &.unconfirmed
+		background-image: repeating-linear-gradient(-38deg, $clr-grey-100, $clr-grey-100 10px, $clr-white 10px, $clr-white 20px)
+		&:hover
+			border-color: var(--track-color)
+			.info .title
+				color: var(--color-primary)
+	&.pending
+		border-style: dashed dashed dashed solid
+	.session-card-body
+		flex: 1 1 auto
+		min-width: 0
 		display: flex
 		flex-direction: column
-		padding: 8px
+		padding: 6px 10px 8px 10px
+		gap: 3px
+	.session-top-row
+		display: flex
+		align-items: center
+		justify-content: space-between
+		gap: 6px
+		flex-wrap: nowrap
+		min-width: 0
+	.time-box
+		display: flex
+		align-items: center
+		gap: 6px
+		min-width: 0
+		flex: 1 1 auto
+		.time-range
+			display: inline-flex
+			align-items: center
+			height: 20px
+			font-size: 12px
+			font-weight: 550
+			line-height: 1
+			letter-spacing: -0.01em
+			white-space: nowrap
+			font-variant-numeric: tabular-nums
+			color: $clr-primary-text-light
+		.duration-chip
+			display: inline-flex
+			align-items: center
+			justify-content: center
+			height: 20px
+			box-sizing: border-box
+			padding: 0 7px
+			border-radius: 999px
+			background-color: $clr-grey-100
+			color: $clr-secondary-text-light
+			font-size: 10px
+			font-weight: 500
+			line-height: 1
+			white-space: nowrap
+			flex-shrink: 0
+	.session-top-actions
+		display: inline-flex
+		align-items: center
+		gap: 4px
+		flex-shrink: 0
+	.info
+		flex: 1 1 auto
+		display: flex
+		flex-direction: column
+		gap: 2px
 		min-width: 0
 		.title
-			font-weight: 500
+			font-size: 14px
+			font-weight: 600
+			line-height: 1.3
 			&.title-clamped
 				sessionTextClamp(2)
+		.meta-row
+			display: flex
+			align-items: center
+			gap: 6px
+			flex-wrap: wrap
+			min-width: 0
 		.session-type
-			font-size: 11px
+			font-size: 10px
 			font-weight: 600
 			text-transform: uppercase
 			letter-spacing: 0.04em
 			color: $clr-secondary-text-light
-			margin-bottom: 2px
 			display: block
 			min-width: 0
 			max-width: 100%
 			line-height: 1.2
 			ellipsis()
+		.status-pill
+			display: inline-flex
+			align-items: center
+			padding: 1px 6px
+			border-radius: 4px
+			font-size: 9px
+			font-weight: 600
+			text-transform: uppercase
+			letter-spacing: 0.03em
+			line-height: 1.2
+			white-space: nowrap
+			background-color: rgba(255, 152, 0, 0.14)
+			color: #b26a00
+			border: 1px solid rgba(255, 152, 0, 0.35)
 		.speakers
+			font-size: 12px
 			color: $clr-secondary-text-light
 			&.speakers-clamped
 				sessionTextClamp(1)
 		.bottom-info
-			flex: auto
+			margin-top: auto
+			flex: 0 0 auto
 			display: flex
-			align-items: flex-end
+			align-items: center
+			justify-content: space-between
 			gap: 6px
 			min-width: 0
+			min-height: 20px
+			padding-top: 4px
 			.track
-				flex: 1 1 auto
+				flex: 0 1 auto
 				min-width: 0
 				color: var(--track-color)
 				font-size: 11px
-				line-height: 1.2
+				font-weight: 500
+				line-height: 20px
+				height: 20px
 				ellipsis()
 		.do_not_record
 			flex: none
 			display: flex
 			align-items: center
 			line-height: 0
+			margin-inline-start: auto
 			.camera-body, .camera-lens
 				fill: #000000
 				stroke: none
@@ -401,77 +476,79 @@ sessionTextExpand()
 				stroke: #b23e65
 				stroke-width: 12
 				stroke-linecap: round
-	.pending-line
-		color: $clr-warning
-		.fa
-			margin-right: 4px
 	.warning
-		position: absolute
-		top: 0
-		right: 0
+		position: relative
 		z-index: 3
-		padding: 4px
-		margin: 4px
 		color: #b23e65
-		font-size: 16px
 		outline: none
+		cursor: help
 		&:focus-visible
 			outline: 2px solid var(--color-primary)
 			outline-offset: 1px
-			border-radius: 4px
-		.warning-icon
-			display: flex
+			border-radius: 999px
+		.warning-chip
+			display: inline-flex
 			align-items: center
-			span
-				padding-right: 4px
+			gap: 3px
+			padding: 2px 6px
+			border-radius: 999px
+			font-size: 11px
+			font-weight: 600
+			line-height: 1
+			color: #b23e65
+			background-color: rgba(178, 62, 101, 0.10)
+			border: 1px solid rgba(178, 62, 101, 0.32)
+			white-space: nowrap
+		.warning-svg
+			flex-shrink: 0
 		.warning-tooltip
 			display: none
 			position: absolute
-			top: calc(100% + 4px)
+			top: calc(100% + 6px)
 			right: 0
 			width: max-content
 			max-width: 240px
 			padding: 8px 10px
-			background-color: #1e293b
-			color: #fff
+			background-color: $clr-white
+			color: #334155
+			border: 1px solid #e2e8f0
 			font-size: 12px
 			font-weight: 500
 			line-height: 1.35
 			text-align: left
 			white-space: normal
 			border-radius: 6px
-			box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18)
+			box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12)
 			pointer-events: none
+			z-index: 50
 			p
 				margin: 0
+				display: flex
+				align-items: flex-start
+				gap: 6px
 				& + p
 					margin-top: 4px
+			.warning-dot
+				color: #b23e65
+				font-weight: 700
 		&:hover .warning-tooltip,
 		&:focus-visible .warning-tooltip
 			display: block
-	&:has(.unschedule-btn)
-		.info
-			padding-right: 26px
-		.warning
-			right: 28px
 	.unschedule-btn
-		position: absolute
-		top: 4px
-		right: 4px
-		z-index: 2
-		display: flex
+		display: inline-flex
 		align-items: center
 		justify-content: center
-		width: 22px
-		height: 22px
+		width: 26px
+		height: 26px
 		padding: 0
 		border: none
 		border-radius: 4px
-		background-color: $clr-white
+		background-color: transparent
 		color: $clr-secondary-text-light
 		cursor: pointer
+		flex-shrink: 0
 		.fa
-			font-size: 14px
+			font-size: 13px
 			pointer-events: none
 		&:hover, &:focus-visible
 			color: #b23e65
@@ -498,47 +575,15 @@ sessionTextExpand()
 html[dir="rtl"],
 html.rtl
 	.c-linear-schedule-session
-		.time-box
-			border-radius: 0 6px 6px 0
+		border-left: 1px solid $clr-dividers-light
+		border-right: 4px solid var(--track-color)
 		&.isbreak
-			.time-box
-				border-radius: 0 6px 6px 0
-		&.istalk
-			.info
-				border-left: 1px solid $clr-dividers-light
-				border-right: none
-				border-radius: 6px 0 0 6px
-			&:hover .info
-				border-left: 1px solid var(--track-color)
-				border-right: none
-		&.pending, &.unconfirmed
-			.info
-				border-left: 1px solid $clr-dividers-light
-				border-right: none
-				border-radius: 6px 0 0 6px
-			&:hover .info
-				border-left: 1px solid var(--track-color)
-				border-right: none
-		&.pending .info
-			border-style: dashed none dashed dashed
-		&.is-drop-target .info
-			border-style: dashed none dashed dashed
-		.warning
+			border-right-color: $clr-grey-500
+		&.pending
+			border-style: dashed solid dashed dashed
+		.warning .warning-tooltip
 			right: auto
 			left: 0
-			.warning-tooltip
-				right: auto
-				left: 0
-		&:has(.unschedule-btn)
-			.info
-				padding-right: 8px
-				padding-left: 26px
-			.warning
-				right: auto
-				left: 28px
-		.unschedule-btn
-			right: auto
-			left: 4px
 
 @media print
 	.c-linear-schedule-session .unschedule-btn,
@@ -546,10 +591,7 @@ html.rtl
 		display: none
 	.c-linear-schedule-session.isbreak
 		border: 2px solid $clr-grey-300
-	.c-linear-schedule-session.istalk .time-box
+	.c-linear-schedule-session.istalk
 		border: 2px solid var(--track-color)
-	.c-linear-schedule-session.istalk .info
-		border-right: 2px solid var(--track-color)
-		border-top: 2px solid var(--track-color)
-		border-bottom: 2px solid var(--track-color)
+		border-left-width: 4px
 </style>

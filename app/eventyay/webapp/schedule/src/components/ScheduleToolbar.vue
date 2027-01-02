@@ -1879,7 +1879,7 @@ export default {
 			grid-template-columns: auto minmax(0, 1fr) auto
 			align-items: center
 			gap: 8px
-			padding: 0
+			padding: 0 12px
 		.toolbar-left
 			flex: none
 			min-width: 0
