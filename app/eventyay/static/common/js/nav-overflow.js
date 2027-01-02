@@ -98,7 +98,7 @@ const initNavOverflow = () => {
       left = 8;
     }
 
-    let top = triggerRect.bottom + 4;
+    let top = triggerRect.bottom + 1;
     const maxHeight = Math.min(window.innerHeight * 0.7, 420);
     if (top + Math.min(panel.scrollHeight, maxHeight) > window.innerHeight - 8) {
       const above = triggerRect.top - 4 - Math.min(panel.scrollHeight, maxHeight);
@@ -120,18 +120,24 @@ const initNavOverflow = () => {
     void scrollContainer.offsetWidth;
 
     overflowMenu.hidden = false;
-    const moreWidth = overflowMenu.offsetWidth + horizontalMargin(overflowMenu);
+    // Exact widths: offsetWidth rounds, and the rounding adds up across tabs.
+    const moreWidth = overflowMenu.getBoundingClientRect().width + horizontalMargin(overflowMenu);
     overflowMenu.hidden = true;
 
-    const tabWidths = allTabs.map(
-      (tab) => tab.offsetWidth + horizontalMargin(tab)
-    );
+    // A flex gap follows each shown tab ("normal" parses to NaN, so 0). Hidden
+    // tabs get no gap, and the last tab has none unless More comes after it.
+    const gap = parseFloat(getComputedStyle(scrollContainer).columnGap) || 0;
+    const tabWidths = allTabs.map((tab) => {
+      const width = tab.getBoundingClientRect().width + horizontalMargin(tab);
+      return tab.offsetWidth > 0 ? width + gap : width;
+    });
+    const totalTabsWidth = tabWidths.reduce((sum, width) => sum + width, 0);
 
     return {
       containerWidth: scrollContainer.clientWidth,
       moreWidth,
       tabWidths,
-      totalTabsWidth: tabWidths.reduce((sum, width) => sum + width, 0),
+      totalTabsWidth: totalTabsWidth > 0 ? totalTabsWidth - gap : 0,
     };
   };
 
@@ -155,10 +161,12 @@ const initNavOverflow = () => {
   const reflow = () => {
     rafId = null;
 
-    // Remember focus inside More (trigger or link) before the tabs move.
-    const focusedInMore = overflowMenu.contains(document.activeElement)
-      ? document.activeElement
-      : null;
+    // Remember focus on a tab, or inside More, before the tabs move.
+    const { activeElement } = document;
+    const focused =
+      allTabs.includes(activeElement) || overflowMenu.contains(activeElement)
+        ? activeElement
+        : null;
     const firstTabInMore = overflowItems.querySelector(':scope > .header-tab');
     if (overflowMenu.open) {
       if (scrollContainer.clientWidth === lastWidth) {
@@ -206,12 +214,12 @@ const initNavOverflow = () => {
     scrollContainer.classList.add(READY_CLASS);
     needsReflowAfterClose = false;
 
-    if (focusedInMore) {
+    if (focused) {
       // Moving or hiding the focused control drops focus to <body>; keep it on
-      // a visible one. A link still in More falls back to the trigger, and a
+      // a visible one. A link in More falls back to the trigger, and a
       // hidden More falls back to the first tab that came back into the bar.
       let target =
-        focusedInMore.parentNode === scrollContainer ? focusedInMore : overflowTrigger;
+        focused.parentNode === scrollContainer ? focused : overflowTrigger;
       if (target === overflowTrigger && overflowMenu.hidden) {
         target = firstTabInMore;
       }

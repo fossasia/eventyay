@@ -17,9 +17,6 @@ body.organizer-presale-page .presale-tabs-scroll {
   flex: 1 1 auto;
   min-width: 0;
   gap: 0.25rem;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
 }
 
 body.organizer-presale-page .presale-sticky-tabs a.header-tab {
