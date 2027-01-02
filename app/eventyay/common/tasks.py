@@ -3,13 +3,14 @@ from datetime import timedelta, timezone as dt_timezone
 from pathlib import Path
 from smtplib import SMTPException
 
-from celery.exceptions import MaxRetriesExceededError
+from celery.exceptions import CeleryError, MaxRetriesExceededError
 from django.core.files.storage import default_storage
 from django.db import DatabaseError, OperationalError, transaction
 from django.db.models import F, Q
 from django.dispatch import receiver
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
+from kombu.exceptions import KombuError
 
 from eventyay.base.entitlements import record_usage
 from eventyay.base.models import Event, Organizer, SpeakerProfile, Submission, SubmissionStates, User
@@ -175,6 +176,8 @@ def send_periodic_signal():
 
 
 DRAFT_REMINDER_LEASE_TIMEOUT = timedelta(minutes=5)
+DRAFT_REMINDER_ABANDONED_TIMEOUT = timedelta(hours=24)
+DRAFT_REMINDER_RETRY_SMTP_CODES = (*RETRY_SMTP_CODES, 451)
 
 
 def reconcile_draft_reminder_batch_allowance(batch: DraftReminderBatch) -> None:
@@ -311,7 +314,7 @@ def finalize_draft_reminder_batch(
 
     try:
         reconcile_draft_reminder_batch_allowance(batch)
-    except Exception:
+    except (DatabaseError, OSError):
         logger.exception(
             'Allowance reconciliation failed for batch %s; will remain eligible for recovery retry',
             batch_id,
@@ -354,11 +357,20 @@ def purge_expired_draft_reminder_batches(retention_days: int = 7) -> int:
     return deleted_batches
 
 
+@receiver(periodic_task, dispatch_uid='cleanup_expired_draft_reminder_batches')
+@minimum_interval(minutes_after_success=60)
+def cleanup_expired_draft_reminder_batches(sender, **kwargs):
+    """Periodic retention owner: purge reconciled terminal draft reminder batches older than 7 days."""
+    purge_expired_draft_reminder_batches()
+
+
 @receiver(periodic_task, dispatch_uid='recover_draft_reminder_batches')
 @minimum_interval(minutes_after_success=5)
 def recover_draft_reminder_batches(sender, **kwargs):
-    """Resume stalled draft reminder batches, retry reconciliation, and enforce retention."""
-    lease_cutoff = now() - DRAFT_REMINDER_LEASE_TIMEOUT
+    """Periodic recovery owner: resume stalled batches, finalize abandoned ones, and retry reconciliation."""
+    current_time = now()
+    lease_cutoff = current_time - DRAFT_REMINDER_LEASE_TIMEOUT
+    abandoned_cutoff = current_time - DRAFT_REMINDER_ABANDONED_TIMEOUT
     with scopes_disabled():
         stalled_ids = list(
             DraftReminderBatch.all_objects.filter(
@@ -392,14 +404,20 @@ def recover_draft_reminder_batches(sender, **kwargs):
                     sent_at__gt=lease_cutoff,
                 ).exists():
                     continue
-                if DraftReminderRecipient.objects.filter(
+                if batch.created_at < abandoned_cutoff:
+                    finalize_draft_reminder_batch(
+                        batch.pk,
+                        terminal_status_on_incomplete=DraftReminderBatchStatus.FAILED,
+                        mark_pending_failed=True,
+                    )
+                elif DraftReminderRecipient.objects.filter(
                     batch=batch,
                     status=DraftReminderRecipientStatus.PENDING,
                 ).exists():
                     send_draft_reminder_batch.apply_async(args=[batch.pk])
                 else:
                     finalize_draft_reminder_batch(batch.pk)
-        except Exception:
+        except (DatabaseError, KombuError, CeleryError, OSError):
             logger.exception('Failed periodic recovery for stalled draft reminder batch %s', batch_id)
 
     for batch_id in unreconciled_ids:
@@ -410,10 +428,8 @@ def recover_draft_reminder_batches(sender, **kwargs):
                 continue
             with scope(event=batch.event):
                 reconcile_draft_reminder_batch_allowance(batch)
-        except Exception:
+        except (DatabaseError, OSError):
             logger.exception('Failed periodic allowance reconciliation for draft reminder batch %s', batch_id)
-
-    purge_expired_draft_reminder_batches()
 
 
 @app.task(
@@ -559,7 +575,10 @@ def send_draft_reminder_batch(self, batch_id: int):
                         smtp_code = getattr(exc, 'smtp_code', None) or getattr(cause, 'smtp_code', None)
                         errno = getattr(exc, 'errno', None) or getattr(cause, 'errno', None)
                         is_retryable = (
-                            (smtp_code in RETRY_SMTP_CODES or (isinstance(smtp_code, int) and 400 <= smtp_code < 500))
+                            (
+                                smtp_code in DRAFT_REMINDER_RETRY_SMTP_CODES
+                                or (isinstance(smtp_code, int) and 400 <= smtp_code < 500)
+                            )
                             or errno in RETRY_ERRNOS
                         )
                         with transaction.atomic():

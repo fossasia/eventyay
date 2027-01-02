@@ -1,15 +1,9 @@
-import logging
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand
 from django.db.models import F
 from django.utils.timezone import now
-from django_scopes import scope, scopes_disabled
 
-from eventyay.base.models import (
-    DraftReminderBatch,
-    DraftReminderBatchStatus,
-)
 from eventyay.base.models.auth import ShortToken
 from eventyay.base.models.event import EventView
 from eventyay.base.models.room import AnonymousInvite, RoomView
@@ -17,43 +11,9 @@ from eventyay.base.models.storage_model import StoredFile
 from eventyay.common import tasks as common_tasks
 
 
-logger = logging.getLogger(__name__)
-
-
-def cleanup_draft_reminder_batches():
-    """Module-level cleanup routine for draft reminder batch terminalization and retention."""
-    cutoff_abandoned = now() - timedelta(hours=24)
-
-    # 1. Terminalize and reconcile abandoned batches older than 24 hours
-    with scopes_disabled():
-        abandoned_ids = list(
-            DraftReminderBatch.all_objects.filter(
-                reconciled=False,
-                created_at__lt=cutoff_abandoned,
-            ).values_list('pk', flat=True)
-        )
-
-    for batch_id in abandoned_ids:
-        try:
-            with scopes_disabled():
-                batch = DraftReminderBatch.all_objects.select_related('event').get(pk=batch_id)
-            with scope(event=batch.event):
-                if batch.status in (
-                    DraftReminderBatchStatus.PENDING,
-                    DraftReminderBatchStatus.SENDING,
-                ):
-                    common_tasks.finalize_draft_reminder_batch(
-                        batch_id,
-                        terminal_status_on_incomplete=DraftReminderBatchStatus.FAILED,
-                        mark_pending_failed=True,
-                    )
-                else:
-                    common_tasks.reconcile_draft_reminder_batch_allowance(batch)
-        except Exception:
-            logger.exception('Failed to reconcile draft reminder batch %s during cleanup', batch_id)
-
-    # 2. Per-event retention deletion (only reconciled terminal batches)
-    common_tasks.purge_expired_draft_reminder_batches()
+def cleanup_draft_reminder_batches() -> int:
+    """Retention cleanup entry point for reconciled terminal draft reminder batches."""
+    return common_tasks.purge_expired_draft_reminder_batches()
 
 
 class Command(BaseCommand):

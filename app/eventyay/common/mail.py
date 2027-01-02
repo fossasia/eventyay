@@ -51,7 +51,38 @@ DEBUG_DOMAINS = [
 
 
 RETRY_ERRNOS = (101, 111)
-RETRY_SMTP_CODES = (421, 422, 431, 442, 447, 451, 452)
+RETRY_SMTP_CODES = (421, 422, 431, 442, 447, 452)
+
+
+def log_send_mail_failure(exception: Exception, to: list, *, sensitive: bool) -> None:
+    if sensitive:
+        logger.error('Error sending email to [REDACTED]: %s', type(exception).__name__)
+    else:
+        logger.exception('Error sending email to %s', to)
+
+
+def raise_send_mail_failure(
+    exception: Exception,
+    to: list,
+    *,
+    sensitive: bool,
+    smtp_code: int | None = None,
+    errno: int | None = None,
+    already_logged: bool = False,
+) -> None:
+    if sensitive:
+        raise SendMailException(
+            f'Failed to send an email: {type(exception).__name__}',
+            smtp_code=smtp_code,
+            errno=errno,
+            already_logged=already_logged,
+        ) from None
+    raise SendMailException(
+        f'Failed to send an email to {to}: {exception}',
+        smtp_code=smtp_code,
+        errno=errno,
+        already_logged=already_logged,
+    ) from exception
 
 
 def send_mail_now(
@@ -155,7 +186,7 @@ def send_mail_now(
 
     try:
         sent_count = backend.send_messages([email])
-        if not sent_count:
+        if sensitive and not sent_count:
             log_event(
                 'mail',
                 'mail.send',
@@ -172,10 +203,7 @@ def send_mail_now(
     except SMTPRecipientsRefused as exception:
         smtp_codes = [item[0] for item in exception.recipients.values()]
         bounce_code = smtp_codes[0] if smtp_codes else None
-        if sensitive:
-            logger.error('Error sending email to [REDACTED]: %s', type(exception).__name__)
-        else:
-            logger.exception('Error sending email to %s', to)
+        log_send_mail_failure(exception, to, sensitive=sensitive)
         if bounce_code in (554, 571):
             log_event(
                 'mail',
@@ -194,18 +222,15 @@ def send_mail_now(
                 smtp_code=bounce_code,
                 event_id=event.pk if event else None,
             )
-        if sensitive:
-            raise SendMailException(
-                f'Failed to send an email: {type(exception).__name__}',
-                smtp_code=bounce_code,
-                already_logged=True,
-            ) from None
-        raise SendMailException(f'Failed to send an email to {to}: {exception}', already_logged=True) from exception
+        raise_send_mail_failure(
+            exception,
+            to,
+            sensitive=sensitive,
+            smtp_code=bounce_code,
+            already_logged=True,
+        )
     except SMTPResponseException as exception:
-        if sensitive:
-            logger.error('Error sending email to [REDACTED]: %s', type(exception).__name__)
-        else:
-            logger.exception('Error sending email to %s', to)
+        log_send_mail_failure(exception, to, sensitive=sensitive)
         if exception.smtp_code in (554, 571):
             log_event(
                 'mail',
@@ -215,13 +240,13 @@ def send_mail_now(
                 smtp_code=exception.smtp_code,
                 event_id=event.pk if event else None,
             )
-            if sensitive:
-                raise SendMailException(
-                    f'Failed to send an email: {type(exception).__name__}',
-                    smtp_code=exception.smtp_code,
-                    already_logged=True,
-                ) from None
-            raise SendMailException(f'Failed to send an email to {to}: {exception}', already_logged=True) from exception
+            raise_send_mail_failure(
+                exception,
+                to,
+                sensitive=sensitive,
+                smtp_code=exception.smtp_code,
+                already_logged=True,
+            )
         if exception.smtp_code >= 500:
             log_event(
                 'mail',
@@ -231,39 +256,37 @@ def send_mail_now(
                 smtp_code=exception.smtp_code,
                 event_id=event.pk if event else None,
             )
-            if sensitive:
-                raise SendMailException(
-                    f'Failed to send an email: {type(exception).__name__}',
-                    smtp_code=exception.smtp_code,
-                    already_logged=True,
-                ) from None
-            raise SendMailException(f'Failed to send an email to {to}: {exception}', already_logged=True) from exception
-        if sensitive:
-            raise SendMailException(
-                f'Failed to send an email: {type(exception).__name__}',
+            raise_send_mail_failure(
+                exception,
+                to,
+                sensitive=sensitive,
                 smtp_code=exception.smtp_code,
-            ) from None
-        raise SendMailException(f'Failed to send an email to {to}: {exception}') from exception
+                already_logged=True,
+            )
+        raise_send_mail_failure(
+            exception,
+            to,
+            sensitive=sensitive,
+            smtp_code=exception.smtp_code,
+        )
     except OSError as exception:
-        if sensitive:
-            logger.error('Error sending email to [REDACTED]: %s', type(exception).__name__)
-            raise SendMailException(
-                f'Failed to send an email: {type(exception).__name__}',
-                errno=getattr(exception, 'errno', None),
-                already_logged=True,
-            ) from None
-        logger.exception('Error sending email to %s', to)
-        raise SendMailException(f'Failed to send an email to {to}: {exception}') from exception
+        log_send_mail_failure(exception, to, sensitive=sensitive)
+        raise_send_mail_failure(
+            exception,
+            to,
+            sensitive=sensitive,
+            errno=getattr(exception, 'errno', None),
+            already_logged=sensitive,
+        )
     except Exception as exception:
-        if sensitive:
-            logger.error('Error sending email to [REDACTED]: %s', type(exception).__name__)
-            raise SendMailException(
-                f'Failed to send an email: {type(exception).__name__}',
-                errno=getattr(exception, 'errno', None),
-                already_logged=True,
-            ) from None
-        logger.exception('Error sending email to %s', to)
-        raise SendMailException(f'Failed to send an email to {to}: {exception}') from exception
+        log_send_mail_failure(exception, to, sensitive=sensitive)
+        raise_send_mail_failure(
+            exception,
+            to,
+            sensitive=sensitive,
+            errno=getattr(exception, 'errno', None),
+            already_logged=sensitive,
+        )
 
 
 @app.task(bind=True, name='pretalx.common.send_mail')

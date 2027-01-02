@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 from django.core import mail as djmail
 from django.core.cache import cache
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -25,8 +25,10 @@ from eventyay.base.models.draft_reminder import (
 from eventyay.base.models.mail import MailTemplate, QueuedMail
 from eventyay.base.signals import entitlement_usage_recorded, periodic_task
 from eventyay.common.exceptions import SendMailException
-from eventyay.common.mail import send_mail_now
+from eventyay.common.mail import RETRY_SMTP_CODES, send_mail_now
 from eventyay.common.tasks import (
+    DRAFT_REMINDER_RETRY_SMTP_CODES,
+    cleanup_expired_draft_reminder_batches,
     finalize_draft_reminder_batch,
     reconcile_draft_reminder_batch_allowance,
     recover_draft_reminder_batches,
@@ -374,15 +376,12 @@ def test_cleanup_draft_reminder_batches(event, user):
 
     def mock_reconcile(batch):
         if batch.pk == b_old_unreconciled.pk:
-            raise RuntimeError('Temporary reconciliation failure')
+            raise OperationalError('Temporary reconciliation failure')
         batch.reconciled = True
         batch.save(update_fields=['reconciled'])
 
-    with patch(
-        'eventyay.common.tasks.reconcile_draft_reminder_batch_allowance',
-        side_effect=mock_reconcile,
-    ):
-        CleanupCommand().handle()
+    # Retention cleanup purges only reconciled terminal batches older than 7 days
+    CleanupCommand().handle()
 
     with scopes_disabled():
         assert not DraftReminderBatch.objects.filter(pk=b_old_completed.pk).exists()
@@ -390,6 +389,20 @@ def test_cleanup_draft_reminder_batches(event, user):
         assert DraftReminderBatch.objects.filter(pk=b_old_unreconciled.pk).exists()
         assert DraftReminderBatch.objects.filter(pk=b_old_pending.pk).exists()
         assert DraftReminderBatch.objects.filter(pk=b_recent_completed.pk).exists()
+        b_abandoned.refresh_from_db()
+        assert b_abandoned.status == DraftReminderBatchStatus.PENDING
+        assert b_abandoned.reconciled is False
+
+    # Periodic recovery owns abandoned-batch finalization and reconciliation retries
+    cache.clear()
+    with patch(
+        'eventyay.common.tasks.reconcile_draft_reminder_batch_allowance',
+        side_effect=mock_reconcile,
+    ):
+        recover_draft_reminder_batches(sender=None)
+
+    with scopes_disabled():
+        assert DraftReminderBatch.objects.filter(pk=b_old_unreconciled.pk).exists()
         b_abandoned.refresh_from_db()
         assert b_abandoned.status == DraftReminderBatchStatus.FAILED
         assert b_abandoned.reconciled is True
@@ -527,7 +540,7 @@ def test_allowance_reconciliation_receiver_failure_and_retry(event, speaker_user
 
     def failing_receiver(sender, **kwargs):
         if failing_calls[0]:
-            raise RuntimeError('Billing service unavailable')
+            raise OperationalError('Billing database unavailable')
 
     entitlement_usage_recorded.connect(failing_receiver)
     try:
@@ -542,14 +555,10 @@ def test_allowance_reconciliation_receiver_failure_and_retry(event, speaker_user
         assert batch.sent_count == 1
         assert batch.reconciled is False
 
-    # 2. Cleanup command runs and retries the failed reconciliation
+    # 2. Periodic recovery retries the failed reconciliation once DB recovers
     failing_calls[0] = False  # Service recovered
-    # Backdate batch so cleanup considers it eligible for retry (>24h)
-    with scopes_disabled():
-        batch.created_at = now() - timedelta(hours=25)
-        batch.save(update_fields=['created_at'])
-
-    CleanupCommand().handle()
+    cache.clear()
+    recover_draft_reminder_batches(sender=None)
 
     with scopes_disabled():
         batch.refresh_from_db()
@@ -732,8 +741,9 @@ def test_cleanup_skips_batches_with_active_live_leases(event, user):
             sent_at=now() - timedelta(minutes=15),
         )
 
+    cache.clear()
     with patch('eventyay.common.tasks.reconcile_draft_reminder_batch_allowance') as mock_rec:
-        CleanupCommand().handle()
+        recover_draft_reminder_batches(sender=None)
         # Only the batch with expired lease is reconciled and terminalized
         mock_rec.assert_called_once()
         assert mock_rec.call_args[0][0].pk == batch_expired.pk
@@ -794,7 +804,7 @@ def test_batch_skips_blank_email_recipients_without_charging_quota(event, user):
 
 @pytest.mark.django_db
 def test_send_mail_now_treats_zero_backend_return_as_failure(event, speaker_user, user):
-    """When the mail backend returns 0 messages sent, send_mail_now raises and recipient is marked FAILED."""
+    """Zero backend return fails sensitive sends while preserving default talk mail behavior."""
     make_draft_submission(event, speaker_user, title='Zero Send Talk')
     with scope(event=event):
         form = DraftRemindersForm(
@@ -804,6 +814,18 @@ def test_send_mail_now_treats_zero_backend_return_as_failure(event, speaker_user
         assert form.is_valid()
         batch = form.save(created_by=user)
 
+    # Non-sensitive shared talk mail preserves legacy behavior when backend returns 0
+    with patch('django.core.mail.backends.locmem.EmailBackend.send_messages', return_value=0):
+        assert send_mail_now(
+            to=[speaker_user.email],
+            subject='Test',
+            body='Body',
+            html=None,
+            event=event.pk,
+            sensitive=False,
+        ) is True
+
+    # Sensitive sends treat zero backend return as a failure
     with (
         patch('django.core.mail.backends.locmem.EmailBackend.send_messages', return_value=0),
         pytest.raises(SendMailException, match='did not send any message'),
@@ -814,6 +836,7 @@ def test_send_mail_now_treats_zero_backend_return_as_failure(event, speaker_user
             body='Body',
             html=None,
             event=event.pk,
+            sensitive=True,
         )
 
     with (
@@ -1252,7 +1275,7 @@ def test_ambiguous_apply_async_failure_preserves_batch_and_worker_progress(
     def accept_and_progress_then_raise(*, args):
         # Simulate broker accepting publication and worker executing before producer loses ACK.
         batch_pk = args[0]
-        with patch('eventyay.common.tasks.record_usage', side_effect=RuntimeError('Billing temporarily down')):
+        with patch('eventyay.common.tasks.record_usage', side_effect=OperationalError('Billing DB down')):
             send_draft_reminder_batch(batch_pk)
         raise ConnectionError('Lost broker ACK after publish')
 
@@ -1593,13 +1616,21 @@ def test_periodic_recovery_purges_expired_reconciled_batches_and_preserves_unrec
         )
 
     assert any(
-        (entry[1]() if callable(entry[1]) else entry[1]) is recover_draft_reminder_batches
+        (entry[1]() if callable(entry[1]) else entry[1]) is cleanup_expired_draft_reminder_batches
         for entry in periodic_task.receivers
     )
 
+    # Recovery owns retry/reconciliation and does not purge expired reconciled records
     cache.clear()
-    with patch('eventyay.common.tasks.record_usage', side_effect=RuntimeError('Billing down')):
+    with patch('eventyay.common.tasks.record_usage', side_effect=OperationalError('Billing DB down')):
         recover_draft_reminder_batches(sender=None)
+
+    with scopes_disabled():
+        assert DraftReminderBatch.all_objects.filter(pk=expired_reconciled.pk).exists()
+
+    # Scheduled retention receiver removes expired reconciled records and preserves unreconciled ones
+    cache.clear()
+    cleanup_expired_draft_reminder_batches(sender=None)
 
     with scopes_disabled():
         assert not DraftReminderBatch.all_objects.filter(pk=expired_reconciled.pk).exists()
@@ -1771,4 +1802,50 @@ def test_compose_draft_reminders_singular_plural_confirmation_and_broker_error_l
             url,
             data={'subject_0': 'Reminder', 'text_0': 'Submit {submission_title}.'},
         )
+
+
+def test_shared_retry_smtp_codes_unchanged_while_draft_reminder_retries_451():
+    """Shared talk-mail RETRY_SMTP_CODES stays unchanged; 451 retry stays reminder-specific."""
+    assert 451 not in RETRY_SMTP_CODES
+    assert 451 in DRAFT_REMINDER_RETRY_SMTP_CODES
+
+
+@pytest.mark.django_db
+def test_reconciliation_programming_error_surfaces_instead_of_being_swallowed(
+    event, speaker_user, user
+):
+    """Unexpected programming errors in reconciliation must surface rather than being swallowed."""
+    sub = make_draft_submission(event, speaker_user, title='Buggy Reconcile')
+    with scope(event=event):
+        batch = DraftReminderBatch.objects.create(
+            event=event,
+            created_by=user,
+            subject='Finish your draft',
+            text='Body',
+            status=DraftReminderBatchStatus.SENDING,
+            total_count=1,
+            sent_count=1,
+            reconciled=False,
+        )
+        DraftReminderRecipient.objects.create(
+            batch=batch,
+            submission=sub,
+            user=speaker_user,
+            status=DraftReminderRecipientStatus.SENT,
+            sent_at=now(),
+        )
+
+    with (
+        scope(event=event),
+        patch('eventyay.common.tasks.record_usage', side_effect=TypeError('reconcile bug')),
+        pytest.raises(TypeError, match='reconcile bug'),
+    ):
+        finalize_draft_reminder_batch(batch.pk)
+
+    cache.clear()
+    with (
+        patch('eventyay.common.tasks.record_usage', side_effect=TypeError('periodic bug')),
+        pytest.raises(TypeError, match='periodic bug'),
+    ):
+        recover_draft_reminder_batches(sender=None)
 
