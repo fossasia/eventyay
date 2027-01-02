@@ -19,3 +19,31 @@
     padding: 15px 12px;
   }
 }
+
+event-announcements {
+  display: block;
+}
+
+/* Avoid a flash of dismissed announcements before announcements.js runs. */
+@media (scripting: enabled) {
+  event-announcements:not(:defined) {
+    display: none;
+  }
+}
+
+@media (scripting: none) {
+  .event-announcement > button {
+    visibility: hidden;
+  }
+}
+
+/* The box itself is the shared dismissible alert from base.css. */
+.alert.event-announcement::before {
+  content: "\f0a1";
+}
+
+.event-announcement > .flash-message-text {
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}

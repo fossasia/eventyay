@@ -281,6 +281,22 @@
                         {% endif %}
                     {% endif %}
                 {% endblock event_banner_top %}
+                {% if current_event and not is_html_export %}
+                    {% public_announcements current_event as announcements %}
+                    {% if announcements %}
+                        <event-announcements class="d-print-none" role="region" aria-label="{% translate 'Announcements' %}" aria-live="polite">
+                            {% for announcement in announcements %}
+                                <div class="alert alert-dismissible color-primary event-announcement" data-announcement-id="{{ announcement.pk }}">
+                                    <button type="button" class="close" aria-label="{% translate 'Close' %}">
+                                        <span aria-hidden="true">&times;</span>
+                                    </button>
+                                    <div class="flash-message-text">{{ announcement.text }}</div>
+                                </div>
+                            {% endfor %}
+                        </event-announcements>
+                        <script type="module" src="{% static 'common/js/announcements.js' %}"></script>
+                    {% endif %}
+                {% endif %}
                 {% block alerts %}
                     {% include 'common/includes/flash_messages.html' %}
                 {% endblock alerts %}

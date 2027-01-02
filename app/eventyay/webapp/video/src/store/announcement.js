@@ -2,11 +2,18 @@
 
 import moment from 'moment'
 
+// Same limit and localStorage key as static/common/js/announcements.js on the public event pages.
+const MAX_VISIBLE = 3
+
+function loadDismissed() {
+	return localStorage.dismissedAnnouncements ? JSON.parse(localStorage.dismissedAnnouncements) : []
+}
+
 export default {
 	namespaced: true,
 	state: {
 		rawAnnouncements: [],
-		dismissedAnnouncements: localStorage.dismissedAnnouncements ? JSON.parse(localStorage.dismissedAnnouncements) : [],
+		dismissedAnnouncements: loadDismissed(),
 	},
 	getters: {
 		announcements(state, getters, rootState) {
@@ -21,7 +28,7 @@ export default {
 		visibleAnnouncements(state, getters, rootState) {
 			const liveFeatures = rootState.world?.live_features || window.eventyay?.liveFeatures || {}
 			if (!liveFeatures.announcements) return []
-			return getters.announcements.filter(announcement => announcement.state === 'active' && !announcement.expired && !state.dismissedAnnouncements.includes(announcement.id))
+			return getters.announcements.filter(announcement => announcement.state === 'active' && !announcement.expired && !state.dismissedAnnouncements.includes(announcement.id)).slice(0, MAX_VISIBLE)
 		}
 	},
 	mutations: {
@@ -35,7 +42,8 @@ export default {
 	actions: {
 		// dismiss announcement by saving into localStorage
 		dismissAnnouncement({ state }, announcement) {
-			state.dismissedAnnouncements.push(announcement.id)
+			// Read again: a public event page in another tab may have added to the list.
+			state.dismissedAnnouncements = [...new Set([...state.dismissedAnnouncements, ...loadDismissed(), announcement.id])]
 			localStorage.setItem('dismissedAnnouncements', JSON.stringify(state.dismissedAnnouncements))
 		},
 		async 'api::announcement.created_or_updated'({state}, announcement) {
@@ -48,7 +56,7 @@ export default {
 					existingAnnouncement[key] = value
 				}
 			} else {
-				state.rawAnnouncements.push(announcement)
+				state.rawAnnouncements.unshift(announcement)
 			}
 		}
 	}
