@@ -133,6 +133,8 @@ class GeneralSettingsView(LoginRequiredMixin, AccountMenuMixIn, UpdateView):
 
         email_addr = form.cleaned_data['email']
         if 'email' in form.changed_data:
+            self.object.pw_reset_token = None
+            self.object.pw_reset_time = None
             msgs.append(_('Your email address has been changed to {email}.').format(email=email_addr))
 
         if msgs:
