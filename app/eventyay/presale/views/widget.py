@@ -14,7 +14,7 @@ from django.contrib.staticfiles import finders
 from django.core.cache import cache
 from django.core.files.base import ContentFile, File
 from django.core.files.storage import default_storage
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.template import Context, Engine
 from django.template.loader import get_template
@@ -27,6 +27,7 @@ from django.views.decorators.cache import cache_page
 from django.views.decorators.gzip import gzip_page
 from django.views.decorators.http import condition
 from django.views.i18n import JavaScriptCatalog, get_formats
+from django_scopes import scope
 from lxml import html
 
 from eventyay.base.i18n import language
@@ -225,8 +226,111 @@ class WidgetAPIProductList(EventListMixin, View):
             base_qs=qs,
         )
 
+        cart_counts = {}
+        cart_id = self.request.GET.get('cart_id')
+        if cart_id:
+            with scope(event=self.request.event):
+                cart_counts = dict(
+                    CartPosition.objects.filter(event=self.request.event, cart_id=cart_id)
+                    .values('product_id')
+                    .annotate(cnt=Count('id'))
+                    .values_list('product_id', 'cnt')
+                )
+
+        def variation_limits(product):
+            if not product.has_variations:
+                return None, False
+            # Cart validation still enforces product.max_per_order on unlimited sales channels.
+            base_limit = product.effective_max_per_order
+            if base_limit is None and product.max_per_order:
+                base_limit = product.max_per_order
+            if product.limit_one_per_user:
+                base_limit = min(base_limit, 1) if base_limit is not None else 1
+            if base_limit is None:
+                return None, bool(product.single_variation_selection)
+            remaining = max(0, base_limit - cart_counts.get(product.pk, 0))
+            return remaining, bool(product.single_variation_selection or remaining == 1)
+
         grps = []
         for cat, g in product_group_by_category(products):
+            grp_items = []
+            for product in g:
+                remaining_limit, single_selection = variation_limits(product)
+                grp_items.append(
+                    {
+                        'id': product.pk,
+                        'name': str(product.name),
+                        'picture': get_picture(self.request.event, product.picture) if product.picture else None,
+                        'description': str(rich_text(product.description))
+                        if product.description
+                        else None,
+                        'has_variations': product.has_variations,
+                        'require_voucher': product.require_voucher,
+                        'order_min': product.min_per_order,
+                        'order_max': product.order_max if not product.has_variations else None,
+                        'effective_max_per_order': remaining_limit,
+                        'limit_one_per_user': product.limit_one_per_user,
+                        'single_variation_selection': single_selection,
+                        'price': price_dict(product, product.display_price) if not product.has_variations else None,
+                        'min_price': product.min_price if product.has_variations else None,
+                        'max_price': product.max_price if product.has_variations else None,
+                        'allow_waitinglist': product.allow_waitinglist,
+                        'free_price': product.free_price,
+                        'avail': [
+                            product.cached_availability[0],
+                            product.cached_availability[1] if product.do_show_quota_left else None,
+                        ]
+                        if not product.has_variations
+                        else None,
+                        'original_price': (
+                            (
+                                product.original_price.net
+                                if self.request.event.settings.display_net_prices
+                                else product.original_price.gross
+                            )
+                            if product.original_price
+                            else None
+                        ),
+                        'variations': [
+                            {
+                                'id': var.id,
+                                'value': str(var.value),
+                                'order_max': min(var.order_max, remaining_limit)
+                                if remaining_limit is not None
+                                else var.order_max,
+                                'description': str(rich_text(var.description))
+                                if var.description
+                                else None,
+                                'price': price_dict(product, var.display_price),
+                                'original_price': (
+                                    (
+                                        var.original_price.net
+                                        if self.request.event.settings.display_net_prices
+                                        else var.original_price.gross
+                                    )
+                                    if var.original_price
+                                    else None
+                                )
+                                or (
+                                    (
+                                        product.original_price.net
+                                        if self.request.event.settings.display_net_prices
+                                        else product.original_price.gross
+                                    )
+                                    if product.original_price
+                                    else None
+                                ),
+                                'avail': [
+                                    var.cached_availability[0],
+                                    var.cached_availability[1] if product.do_show_quota_left else None,
+                                ],
+                                'sales_state': var.sales_state,
+                                'sales_date_display': var.sales_date_display,
+                            }
+                            for var in product.available_variations
+                        ],
+                    }
+                )
             grps.append(
                 {
                     'id': cat.pk if cat else None,
@@ -234,76 +338,7 @@ class WidgetAPIProductList(EventListMixin, View):
                     'description': str(rich_text(cat.description))
                     if cat and cat.description
                     else None,
-                    'items': [
-                        {
-                            'id': product.pk,
-                            'name': str(product.name),
-                            'picture': get_picture(self.request.event, product.picture) if product.picture else None,
-                            'description': str(rich_text(product.description))
-                            if product.description
-                            else None,
-                            'has_variations': product.has_variations,
-                            'require_voucher': product.require_voucher,
-                            'order_min': product.min_per_order,
-                            'order_max': product.order_max if not product.has_variations else None,
-                            'limit_one_per_user': product.limit_one_per_user,
-                            'price': price_dict(product, product.display_price) if not product.has_variations else None,
-                            'min_price': product.min_price if product.has_variations else None,
-                            'max_price': product.max_price if product.has_variations else None,
-                            'allow_waitinglist': product.allow_waitinglist,
-                            'free_price': product.free_price,
-                            'avail': [
-                                product.cached_availability[0],
-                                product.cached_availability[1] if product.do_show_quota_left else None,
-                            ]
-                            if not product.has_variations
-                            else None,
-                            'original_price': (
-                                (
-                                    product.original_price.net
-                                    if self.request.event.settings.display_net_prices
-                                    else product.original_price.gross
-                                )
-                                if product.original_price
-                                else None
-                            ),
-                            'variations': [
-                                {
-                                    'id': var.id,
-                                    'value': str(var.value),
-                                    'order_max': var.order_max,
-                                    'description': str(rich_text(var.description))
-                                    if var.description
-                                    else None,
-                                    'price': price_dict(product, var.display_price),
-                                    'original_price': (
-                                        (
-                                            var.original_price.net
-                                            if self.request.event.settings.display_net_prices
-                                            else var.original_price.gross
-                                        )
-                                        if var.original_price
-                                        else None
-                                    )
-                                    or (
-                                        (
-                                            product.original_price.net
-                                            if self.request.event.settings.display_net_prices
-                                            else product.original_price.gross
-                                        )
-                                        if product.original_price
-                                        else None
-                                    ),
-                                    'avail': [
-                                        var.cached_availability[0],
-                                        var.cached_availability[1] if product.do_show_quota_left else None,
-                                    ],
-                                }
-                                for var in product.available_variations
-                            ],
-                        }
-                        for product in g
-                    ],
+                    'items': grp_items,
                 }
             )
         return grps, display_add_to_cart, len(products)
