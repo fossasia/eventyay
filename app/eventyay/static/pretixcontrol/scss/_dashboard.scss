@@ -6,6 +6,12 @@
   margin-right: -5px;
 }
 
+// Match the 20px vertical panel rhythm below the Event Overview metric widgets
+// while keeping the compact widget card grid spacing unchanged (5px border + 15px = 20px).
+.dashboard.event-overview-widgets {
+  margin-bottom: 15px;
+}
+
 .dashboard .widget-container {
   flex: 1 0 auto;
   align-self: stretch;
