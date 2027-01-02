@@ -1,6 +1,8 @@
 name: Docker PR Build (dev/main)
 
 on:
+  merge_group:
+    types: [checks_requested]
   pull_request:
     branches: [ dev, main ]
 
@@ -56,8 +58,10 @@ jobs:
       # - PRs targeting main: use locked/pinned dependencies
       - name: Set build mode
         id: build_mode
+        env:
+          BASE_REF: ${{ github.event.merge_group.base_ref || github.base_ref }}
         run: |
-          if [ "${{ github.base_ref }}" = "dev" ]; then
+          if [ "$BASE_REF" = "dev" ] || [ "$BASE_REF" = "refs/heads/dev" ]; then
             echo "mode=dev" >> "$GITHUB_OUTPUT"
             echo "cache_bust=$(date +%s)" >> "$GITHUB_OUTPUT"
           else
@@ -73,7 +77,9 @@ jobs:
           file: ./app/Dockerfile.prod
           push: false
           tags: eventyay-next:${{ github.sha }}
+          # Only trusted, same-repository PR builds may receive the organization token.
+          # Merge groups and fork PRs must always build without this credential.
           build-args: |
-            GITHUB_TOKEN=${{ secrets.EVENTYAY_TOKEN }}
+            GITHUB_TOKEN=${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && secrets.EVENTYAY_TOKEN || '' }}
             BUILD_MODE=${{ steps.build_mode.outputs.mode }}
             CACHE_BUST=${{ steps.build_mode.outputs.cache_bust }}
