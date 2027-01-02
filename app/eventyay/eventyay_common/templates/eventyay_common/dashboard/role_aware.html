@@ -6,13 +6,9 @@
       <h1 id="common-dashboard-title" class="common-dashboard__title">
         {% trans 'Dashboard' %}
       </h1>
-      {% if active_roles %}
-        <ul class="rd-role-list" aria-label="{% trans 'Active roles' %}">
-          {% for role in active_roles %}
-            <li class="cd-badge cd-badge--{{ role.tone }}">{{ role.label }}</li>
-          {% endfor %}
-        </ul>
-      {% endif %}
+      <p class="rd-header__subtitle">
+        {% trans 'Your events, tickets, sessions and more — all in one place.' %}
+      </p>
     </div>
     {% if can_create_event and create_event_url %}
       <div class="rd-header__actions">
@@ -132,10 +128,11 @@
               <span class="rd-attention-card__icon rd-attention-card__icon--{{ item.tone }}" aria-hidden="true">
                 <span class="fa fa-{{ item.icon }}"></span>
               </span>
-              <span class="cd-badge cd-badge--{{ item.tone }}">{{ item.category_label }}</span>
+              <div class="rd-attention-card__heading">
+                <h3 class="rd-attention-card__title">{{ item.title }}</h3>
+                <p class="rd-attention-card__event">{{ item.event_name }}</p>
+              </div>
             </div>
-            <h3 class="rd-attention-card__title">{{ item.title }}</h3>
-            <p class="rd-attention-card__event">{{ item.event_name }}</p>
             <p class="rd-attention-card__desc">{{ item.description }}</p>
             <a class="rd-attention-card__action" href="{{ item.action_url }}">
               {{ item.action_label }}

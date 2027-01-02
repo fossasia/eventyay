@@ -12,18 +12,14 @@
 
 .rd-header__main {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 1rem;
+  flex-direction: column;
+  gap: 0.35rem;
 }
 
-.rd-role-list {
-  list-style: none;
+.rd-header__subtitle {
   margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
+  font-size: 1.4rem;
+  color: #475569;
 }
 
 .rd-create-btn {
@@ -234,9 +230,15 @@
 
 .rd-attention-card__head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
+  align-items: flex-start;
+  gap: 0.85rem;
+}
+
+.rd-attention-card__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
 }
 
 .rd-attention-card__icon {

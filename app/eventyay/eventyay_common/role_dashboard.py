@@ -387,13 +387,14 @@ def _build_next_up_card(
     event = chosen['event']
 
     with scope(event=event):
-        role_badges = [_role_badge(role) for role in chosen['roles']]
         primary_action: dict[str, str]
         secondary_action: dict[str, str] | None = None
         status_badge: dict[str, str]
+        primary_role_key: str
 
         if chosen['order'] is not None:
             order = chosen['order']
+            primary_role_key = 'attendee'
             status_badge = _order_status_badge(order)
             primary_action = {
                 'label': str(_('Complete payment'))
@@ -419,6 +420,7 @@ def _build_next_up_card(
                 }
         elif chosen['submission'] is not None:
             submission = chosen['submission']
+            primary_role_key = 'speaker'
             status_badge = _submission_status_badge(submission)
             primary_action = {
                 'label': str(_('Confirm session'))
@@ -439,6 +441,7 @@ def _build_next_up_card(
                         'url': event_public_url,
                     }
         else:
+            primary_role_key = 'reviewer' if chosen['review_only'] else 'organiser'
             status_badge = _managed_event_status_badge(event)
             entry_url = managed_event_entry_url(event, review_only=chosen['review_only'])
             primary_action = {
@@ -459,7 +462,7 @@ def _build_next_up_card(
             'date_range': _event_date_range(event),
             'time_label': _event_time_label(event),
             'location': _event_location_label(event),
-            'role_badges': role_badges,
+            'role_badges': [_role_badge(primary_role_key)],
             'status_badge': status_badge,
             'primary_action': primary_action,
             'secondary_action': secondary_action,
@@ -505,9 +508,9 @@ def _build_personal_upcoming_cards(
         event = item['event']
         with scope(event=event):
             card = _base_event_card(event)
-            card['role_badges'] = [_role_badge(role) for role in item['roles']]
             if item['order'] is not None:
                 order = item['order']
+                card['role_badges'] = [_role_badge('attendee')]
                 card['url'] = _order_detail_url(order)
                 card['badges'] = [_order_status_badge(order)]
                 card['primary_action'] = {
@@ -516,6 +519,7 @@ def _build_personal_upcoming_cards(
                 }
             else:
                 submission = item['submission']
+                card['role_badges'] = [_role_badge('speaker')]
                 card['url'] = _submission_detail_url(submission)
                 card['badges'] = [_submission_status_badge(submission)]
                 card['primary_action'] = {
@@ -659,24 +663,16 @@ def build_role_aware_dashboard_context(request: HttpRequest, annotated_qs_factor
 
     review_only_ids = review_only_event_ids(user, upcoming_managed_events, request)
 
-    # Enrich organiser event cards with role badges while keeping Tickets/Talks/Video module buttons.
-    attendee_event_ids = {order.event_id for order in upcoming_orders}
-    speaker_event_ids = {sub.event_id for sub in upcoming_submissions}
+    # Enrich organiser event cards with a single primary role badge while keeping Tickets/Talks/Video module buttons.
     managed_event_ids = {ev.pk for ev in upcoming_managed_events}
 
     upcoming_managed_by_name = {str(ev.name): ev for ev in upcoming_managed_events}
     for card in base_ctx['upcoming_events']:
         matched_event = upcoming_managed_by_name.get(card['name'])
-        roles: list[dict[str, str]] = []
-        if matched_event is not None:
-            roles.append(_role_badge('reviewer' if matched_event.pk in review_only_ids else 'organiser'))
-            if matched_event.pk in attendee_event_ids:
-                roles.append(_role_badge('attendee'))
-            if matched_event.pk in speaker_event_ids:
-                roles.append(_role_badge('speaker'))
+        if matched_event is not None and matched_event.pk in review_only_ids:
+            card['role_badges'] = [_role_badge('reviewer')]
         else:
-            roles.append(_role_badge('organiser'))
-        card['role_badges'] = roles
+            card['role_badges'] = [_role_badge('organiser')]
 
     personal_upcoming_events = _build_personal_upcoming_cards(
         upcoming_orders=upcoming_orders,
