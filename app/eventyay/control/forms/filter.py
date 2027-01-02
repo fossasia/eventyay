@@ -1,6 +1,7 @@
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 from allauth.account.models import EmailAddress
 from django import forms
 from django.apps import apps
@@ -425,7 +426,8 @@ class EventOrderFilterForm(OrderFilterForm):
         self.event = kwargs.pop('event')
         super().__init__(*args, **kwargs)
         self.fields['product'].queryset = self.event.products.all()
-        self.fields['quota'].queryset = self.event.quotas.all()
+        self.fields['quota'].queryset = self.event.quotas.select_related('subevent')
+        self.fields['quota'].label_from_instance = self.quota_label
         self.fields['question'].queryset = self.event.questions.all()
         self.fields['provider'].choices += [(k, v.verbose_name) for k, v in self.event.get_payment_providers().items()]
 
@@ -458,6 +460,12 @@ class EventOrderFilterForm(OrderFilterForm):
             else:
                 choices.append((str(i.pk), str(i)))
         self.fields['product'].choices = choices
+
+    def quota_label(self, quota):
+        if quota.subevent_id:
+            date = date_format(quota.subevent.date_from.astimezone(ZoneInfo(self.event.timezone)), 'SHORT_DATETIME_FORMAT')
+            return f'{quota.name} – {quota.subevent.name} ({date})'
+        return str(quota)
 
     def filter_qs(self, qs):
         fdata = self.cleaned_data
@@ -512,15 +520,21 @@ class EventOrderFilterForm(OrderFilterForm):
         if quota:
             # Match the positions counted in QuotaAvailability: product-only
             # assignments apply to non-variation positions, and the date must
-            # match on that same active position (including event-wide quotas).
-            positions = OrderPosition.objects.filter(
-                order=OuterRef('pk'),
-                subevent_id=quota.subevent_id,
-            ).filter(
-                Q(variation__isnull=True, product__in=quota.products.all())
-                | Q(variation__in=quota.variations.all())
+            # match on that same position (including event-wide quotas).
+            # Keep historical positions for canceled orders, while excluding
+            # canceled positions of other orders from quota drilldowns.
+            positions = (
+                OrderPosition.all.filter(
+                    order=OuterRef('pk'),
+                    subevent_id=quota.subevent_id,
+                )
+                .filter(Q(canceled=False) | Q(order__status=Order.STATUS_CANCELED))
+                .filter(
+                    Q(variation__isnull=True, product__in=quota.products.all())
+                    | Q(variation__in=quota.variations.all())
+                )
             )
-            qs = qs.filter(Exists(positions), status__in=(Order.STATUS_PAID, Order.STATUS_PENDING))
+            qs = qs.filter(Exists(positions))
 
         if fdata.get('question') and fdata.get('answer') is not None:
             q = fdata.get('question')

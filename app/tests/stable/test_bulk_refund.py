@@ -9,6 +9,7 @@ from django.utils.translation import get_language, override
 from django_scopes import scope
 from i18nfield.strings import LazyI18nString
 from kombu.exceptions import OperationalError as KombuOperationalError
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from eventyay.base.email import SendGridEmail
 from eventyay.base.models import (
@@ -99,6 +100,47 @@ def test_percentage_refund_logs_note_and_notifies_attendees(event, user):
     for message, order in zip(mail.outbox, (first, second), strict=True):
         assert order.code in message.subject
         assert f'Refund status for order {order.code}:' in message.body
+
+
+def test_pending_refund_commit_cache_failure_does_not_skip_followup(event, user, django_capture_on_commit_callbacks):
+    order = create_paid_order(event, code='CACHEFAIL', amount='100.00', email='a@example.com')
+    with scope(event=event, organizer=event.organizer):
+        batch = OrderRefundBatch.objects.create(
+            event=event,
+            idempotency_key='cache-failure',
+            order_action=OrderRefundBatch.ACTION_MARK_PENDING,
+            internal_note='Refund approved',
+            notify_attendee=True,
+        )
+        refund = order.refunds.create(
+            payment=order.payments.get(),
+            provider='manual',
+            amount=Decimal('50'),
+            state=OrderRefund.REFUND_STATE_DONE,
+            source=OrderRefund.REFUND_SOURCE_ADMIN,
+        )
+        item = batch.items.create(
+            order=order,
+            status=OrderRefundBatchItem.STATUS_PROCESSING,
+            requested_amount=Decimal('50'),
+            refund_ids=[refund.pk],
+        )
+        with (
+            patch(
+                'eventyay.base.services.orders.order_modified.send', side_effect=RedisConnectionError('cache down')
+            ) as signal,
+            patch.object(bulk_refunds, 'send_attendee_refund_notification') as notify,
+            django_capture_on_commit_callbacks(execute=True) as callbacks,
+        ):
+            bulk_refunds.finalize_item(event, batch, item, user)
+        assert callbacks
+        signal.assert_called_once()
+        notify.assert_called_once()
+        order.refresh_from_db()
+        item.refresh_from_db()
+        assert order.status == Order.STATUS_PENDING
+        assert item.status == OrderRefundBatchItem.STATUS_SUCCEEDED
+        assert order.all_logentries().filter(action_type='eventyay.event.order.refund.note').exists()
 
 
 @pytest.mark.parametrize('has_creator, expected', [(True, 'de'), (False, 'fr')])

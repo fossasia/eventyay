@@ -561,7 +561,9 @@ def test_dashboard_quota_drilldown_matches_active_positions_and_permissions(orga
         other = event.products.create(name='Other', admission=True, default_price=10)
         variant = other.variations.create(value='Included', default_price=10)
         excluded = other.variations.create(value='Excluded', default_price=10)
-        quota = event.quotas.create(name='First quota', size=10, subevent=first)
+        quota = event.quotas.create(name='Shared quota', size=10, subevent=first)
+        second_quota = event.quotas.create(name='Shared quota', size=10, subevent=second)
+        second_quota.products.add(product)
         quota.products.add(product)
         quota.variations.add(variant)
 
@@ -574,8 +576,12 @@ def test_dashboard_quota_drilldown_matches_active_positions_and_permissions(orga
         paid = make_order(Order.STATUS_PAID, [(product, None, first)])
         pending = make_order(Order.STATUS_PENDING, [(other, variant, first)])
         make_order(Order.STATUS_PAID, [(product, None, second), (other, excluded, first)])
-        make_order(Order.STATUS_EXPIRED, [(product, None, first)])
-        make_order(Order.STATUS_CANCELED, [(product, None, first)])
+        expired = make_order(Order.STATUS_EXPIRED, [(product, None, first)])
+        canceled = make_order(Order.STATUS_CANCELED, [(product, None, first)])
+        canceled.positions.update(canceled=True)
+        second_paid = make_order(Order.STATUS_PAID, [(product, None, second)])
+        global_quota = event.quotas.create(name='Global quota', size=10)
+        global_quota.products.add(product)
         canceled_position_order = make_order(Order.STATUS_PAID, [(other, excluded, first)])
         OrderPosition.objects.create(
             order=canceled_position_order,
@@ -587,7 +593,9 @@ def test_dashboard_quota_drilldown_matches_active_positions_and_permissions(orga
         team.can_change_items = False
         team.save(update_fields=['can_change_items'])
     response = organizer_client.get(dashboard_url(event))
-    row = response.context['ticket_dashboard']['sales_rows'][0]
+    row = next(
+        row for row in response.context['ticket_dashboard']['sales_rows'] if row['ordered'] == 2 and row['pending'] == 1
+    )
     assert row['ordered'] == 2
     assert row['paid'] == 1
     assert row['pending'] == 1
@@ -601,6 +609,34 @@ def test_dashboard_quota_drilldown_matches_active_positions_and_permissions(orga
         result = organizer_client.get(row[link])
         assert result.status_code == 200
         assert {order.pk for order in result.context['orders']} == expected
+
+    order_list_url = row['ordered_url'].split('?')[0]
+    result = organizer_client.get(order_list_url, {'quota': quota.pk})
+    assert result.status_code == 200
+    assert {order.pk for order in result.context['orders']} == {paid.pk, pending.pk, expired.pk, canceled.pk}
+    labels = {
+        option['value']: option.get_text(strip=True)
+        for option in BeautifulSoup(result.content, 'html.parser').select('select[name="quota"] option')
+    }
+    assert labels[str(global_quota.pk)] == 'Global quota'
+    assert 'Shared quota' in labels[str(quota.pk)] and 'First' in labels[str(quota.pk)]
+    assert 'Shared quota' in labels[str(second_quota.pk)] and 'Second' in labels[str(second_quota.pk)]
+    assert labels[str(quota.pk)] != labels[str(second_quota.pk)]
+    for status, expected in (
+        ('p', {paid.pk}),
+        ('n', {pending.pk}),
+        ('np', {paid.pk, pending.pk}),
+        ('e', {expired.pk}),
+        ('ne', {pending.pk, expired.pk}),
+        ('c', {canceled.pk}),
+    ):
+        result = organizer_client.get(order_list_url, {'quota': quota.pk, 'status': status})
+        assert result.status_code == 200
+        assert {order.pk for order in result.context['orders']} == expected
+    result = organizer_client.get(order_list_url, {'quota': second_quota.pk, 'status': 'p'})
+    assert result.status_code == 200
+    assert second_paid.pk in {order.pk for order in result.context['orders']}
+    assert paid.pk not in {order.pk for order in result.context['orders']}
 
 
 @pytest.mark.django_db

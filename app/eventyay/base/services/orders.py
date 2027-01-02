@@ -281,7 +281,7 @@ def mark_order_pending(order: Order, *, reset_expires: bool = False):
             with scope(organizer=order.event.organizer, event=order.event):
                 order_modified.send(order.event, order=order)
 
-        transaction.on_commit(notify, using=order._state.db)
+        transaction.on_commit(notify, using=order._state.db, robust=True)
 
 
 @transaction.atomic
