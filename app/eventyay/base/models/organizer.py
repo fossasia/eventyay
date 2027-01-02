@@ -42,6 +42,13 @@ logger = logging.getLogger(__name__)
 TEAM_INVITE_VALIDITY = timedelta(hours=48)
 TEAM_INVITE_REMINDER_AFTER = timedelta(hours=24)
 
+#: Permissions withheld from API tokens of teams without ``all_events``. Both allow granting access beyond the
+#: team's events: through teams, or through devices and webhooks managed with the organizer settings permission.
+#: The British spelling is included because ``Team.has_permission()`` accepts that alias.
+ALL_EVENTS_ONLY_TOKEN_PERMISSIONS = frozenset(
+    {'can_change_teams', 'can_change_organizer_settings', 'can_change_organiser_settings'}
+)
+
 
 class TeamPermissionError(PermissionDenied):
     """Raised when team access permission checks fail to preserve administrator access."""
@@ -860,7 +867,11 @@ class TeamAPIToken(models.Model):
         :param organizer: The organizer of the event
         :return: set of permissions
         """
-        return self.team.permission_set() if self.team.organizer == organizer else set()
+        if self.team.organizer != organizer:
+            return set()
+        if not self.team.all_events:
+            return set()
+        return self.team.permission_set()
 
     def has_event_permission(self, organizer, event, perm_name=None, request=None) -> bool:
         """
@@ -890,9 +901,22 @@ class TeamAPIToken(models.Model):
         :param request: This parameter is ignored and only defined for compatibility reasons.
         :return: bool
         """
+        if organizer != self.team.organizer:
+            return False
+        if not self.team.all_events:
+            if not perm_name:
+                return False
+            if isinstance(perm_name, (tuple, list)):
+                return any(self.has_organizer_level_permission(p) for p in perm_name)
+            return self.has_organizer_level_permission(perm_name)
         if isinstance(perm_name, (tuple, list)):
-            return organizer == self.team.organizer and any(self.team.has_permission(p) for p in perm_name)
-        return organizer == self.team.organizer and (not perm_name or self.team.has_permission(perm_name))
+            return any(self.has_organizer_level_permission(p) for p in perm_name)
+        return not perm_name or self.has_organizer_level_permission(perm_name)
+
+    def has_organizer_level_permission(self, perm_name: str) -> bool:
+        if not self.team.all_events:
+            return False
+        return self.team.has_permission(perm_name)
 
     def get_events_with_any_permission(self):
         """

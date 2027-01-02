@@ -1,7 +1,11 @@
 import logging
+import time
 
 from django import forms
 from django.conf import settings
+from django.contrib.auth import logout
+from django.contrib.auth.views import redirect_to_login
+from django.urls import reverse
 from django.utils.translation import gettext as _
 from oauth2_provider.exceptions import FatalClientError, OAuthToolkitError
 from oauth2_provider.forms import AllowForm
@@ -18,6 +22,8 @@ from oauth2_provider.views import (
 
 from eventyay.api.models import OAuthApplication
 from eventyay.base.models import Organizer
+from eventyay.common.consts import KEY_LAST_LOGIN_CHECK
+from eventyay.helpers.security import SessionInvalid, SessionReauthRequired, assert_session_valid
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +45,19 @@ class OAuthAllowForm(AllowForm):
 class AuthorizationView(BaseAuthorizationView):
     template_name = 'pretixcontrol/auth/oauth_authorization.html'
     form_class = OAuthAllowForm
+
+    def dispatch(self, request, *args, **kwargs):
+        # This view lives outside the paths covered by the control middleware, so check the session here.
+        if request.user.is_authenticated:
+            try:
+                assert_session_valid(request)
+            except SessionInvalid:
+                logout(request)
+                return self.handle_no_permission()
+            except SessionReauthRequired:
+                request.session[KEY_LAST_LOGIN_CHECK] = int(time.time())
+                return redirect_to_login(request.get_full_path(), reverse('control:user.reauth'))
+        return super().dispatch(request, *args, **kwargs)
 
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()

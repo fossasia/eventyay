@@ -142,7 +142,12 @@ class EventPermission(BasePermission):
         elif 'organizer' in kwargs:
             if not request.user.is_authenticated and not isinstance(request.auth, _TOKEN_AUTH_TYPES):
                 return False
-            if not request.organizer or not perm_holder.has_organizer_permission(request.organizer, request=request):
+            if not request.organizer:
+                return False
+            if isinstance(perm_holder, TeamAPIToken):
+                if perm_holder.team.organizer != request.organizer:
+                    return False
+            elif not perm_holder.has_organizer_permission(request.organizer, request=request):
                 return False
             if isinstance(perm_holder, User) and perm_holder.has_active_staff_session(request.session.session_key):
                 request.orgapermset = SuperuserPermissionSet()

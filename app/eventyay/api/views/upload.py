@@ -3,7 +3,7 @@ import datetime
 from django.utils.timezone import now
 from oauth2_provider.contrib.rest_framework import OAuth2Authentication
 from rest_framework.authentication import SessionAuthentication
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.parsers import FileUploadParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -33,6 +33,9 @@ class UploadView(APIView):
     permission_classes = [AnyAuthenticatedClientPermission]
 
     def post(self, request):
+        auth = request.auth
+        if auth is not None and hasattr(auth, 'allow_scopes') and not auth.allow_scopes(['write']):
+            raise PermissionDenied('Write scope required.')
         if 'file' not in request.data:
             raise ValidationError('No file has been submitted.')
         file_obj = request.data['file']

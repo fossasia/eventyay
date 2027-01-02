@@ -3,10 +3,13 @@ from typing import Any, Dict
 
 from django.conf import settings
 from django.core.files.base import ContentFile
+from django.db.models import QuerySet
+from django.http import HttpRequest
 from django.utils.timezone import override
 from django.utils.translation import gettext
 from reportlab.platypus.doctemplate import LayoutError
 
+from eventyay.base.exporter import BaseExporter
 from eventyay.base.i18n import LazyLocaleException, language
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 from eventyay.base.models import (
@@ -29,6 +32,27 @@ from eventyay.base.signals import (
 from eventyay.celery_app import app
 
 logger = logging.getLogger(__name__)
+
+def get_multievent_exporters(
+    organizer: Organizer,
+    events: QuerySet[Event],
+    perm_holder: User | TeamAPIToken | Device,
+    request: HttpRequest,
+) -> list[BaseExporter]:
+    """
+    Returns the multi-event exporters ``perm_holder`` may use for ``organizer``, sorted by name.
+    Every entry point that offers or starts multi-event exports has to go through this function.
+
+    ``giftcardlist`` and ``giftcardredemptionlist`` require ``can_manage_gift_cards``.
+    """
+    can_manage_gift_cards = perm_holder.has_organizer_permission(organizer, 'can_manage_gift_cards', request=request)
+    responses = register_multievent_data_exporters.send(organizer)
+    exporters = [response(events) for receiver, response in responses if response]
+    gated = ('giftcardlist', 'giftcardredemptionlist')
+    return sorted(
+        (ex for ex in exporters if can_manage_gift_cards or ex.identifier not in gated),
+        key=lambda ex: str(ex.verbose_name),
+    )
 
 
 class ExportError(LazyLocaleException):

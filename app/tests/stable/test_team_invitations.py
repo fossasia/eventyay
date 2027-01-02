@@ -54,14 +54,19 @@ def invitation_organizer():
 @pytest.fixture
 @scopes_disabled()
 def api_team(organizer):
-    return Team.objects.create(organizer=organizer, name='Test-Team', can_change_teams=True)
+    return Team.objects.create(organizer=organizer, name='Test-Team', all_events=True, can_change_teams=True)
 
 
 @pytest.fixture
 @scopes_disabled()
 def token_client(api_team, allow_all_entitlements):
+    return _token_client(api_team)
+
+
+def _token_client(team):
     client = APIClient()
-    token = api_team.tokens.create(name='Foo')
+    with scopes_disabled():
+        token = team.tokens.create(name='Foo')
     client.credentials(HTTP_AUTHORIZATION='Token ' + token.token)
     return client
 
@@ -297,12 +302,25 @@ def test_duplicate_open_invite_is_rejected(helpers_team, invitee, django_capture
 
 @pytest.mark.django_db
 def test_api_invite_for_existing_user_does_not_add_member(
+    token_client, organizer, api_team, invitee, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        response = token_client.post(
+            f'/api/v1/organizers/{organizer.slug}/teams/{api_team.pk}/invites/',
+            {'email': invitee.email},
+        )
+
+    assert response.status_code == 201
+    with scopes_disabled():
+        assert not api_team.members.filter(pk=invitee.pk).exists()
+        assert api_team.invites.get().user == invitee
+
+
+@pytest.mark.django_db
+def test_api_invite_with_event_limited_token_is_forbidden(
     organizer, helpers_team, invitee, django_capture_on_commit_callbacks, allow_all_entitlements
 ):
-    client = APIClient()
-    with scopes_disabled():
-        token = helpers_team.tokens.create(name='Foo')
-    client.credentials(HTTP_AUTHORIZATION='Token ' + token.token)
+    client = _token_client(helpers_team)
 
     with django_capture_on_commit_callbacks(execute=True):
         response = client.post(
@@ -310,10 +328,10 @@ def test_api_invite_for_existing_user_does_not_add_member(
             {'email': invitee.email},
         )
 
-    assert response.status_code == 201
+    assert response.status_code == 403
     with scopes_disabled():
-        assert not helpers_team.members.filter(pk=invitee.pk).exists()
-        assert helpers_team.invites.get().user == invitee
+        assert not helpers_team.invites.exists()
+    assert not djmail.outbox
 
 
 @pytest.mark.django_db
