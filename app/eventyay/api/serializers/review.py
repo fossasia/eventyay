@@ -62,6 +62,7 @@ class ReviewWriteSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["answers"].required = False
+        self.fields["answers"].read_only = True
         self.fields["score"].read_only = True
         if self.event:
             self.fields["scores"].queryset = ReviewScore.objects.filter(

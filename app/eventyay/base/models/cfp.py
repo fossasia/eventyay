@@ -344,7 +344,7 @@ class CfP(PretalxModel):
         ``no_key=True`` keeps inserts that reference the user (log entries,
         speaker roles) from waiting on it.
         """
-        if self.max_proposals_per_speaker and getattr(user, 'pk', None):
+        if getattr(user, 'pk', None):
             get_user_model().objects.select_for_update(no_key=True).filter(pk=user.pk).first()
 
 
