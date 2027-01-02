@@ -98,6 +98,7 @@ a.announcements-row.selected {
 .announcement-panel {
     flex: none;
     width: 360px;
+    border-bottom: 1px solid #e0e0e0;
     border-left: 1px solid #e0e0e0;
 }
 
@@ -148,10 +149,8 @@ a.announcements-row.selected {
 }
 
 .announcement-button-group .btn {
-    flex: auto;
-    min-width: 0;
-    padding: 2px 8px;
-    font-size: 12px;
+    flex: 1 1 0;
+    padding: 4px;
     border-radius: 0;
 }
 
@@ -182,7 +181,6 @@ a.announcements-row.selected {
     .announcement-panel {
         width: 100%;
         border-left: none;
-        border-bottom: 1px solid #e0e0e0;
     }
 
     .announcement-show-until {
