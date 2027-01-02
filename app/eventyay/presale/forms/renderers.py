@@ -3,7 +3,7 @@ from bootstrap3.text import text_value
 from bootstrap3.utils import add_css_class
 from django.forms import CheckboxInput, CheckboxSelectMultiple, RadioSelect
 from django.forms.utils import flatatt
-from django.utils.html import escape, format_html, strip_tags
+from django.utils.html import conditional_escape, escape, format_html, strip_tags
 from django.utils.safestring import mark_safe
 from django.utils.translation import pgettext
 
@@ -97,7 +97,8 @@ class CheckoutFieldRenderer(FieldRenderer):
         help_text_and_errors = []
         help_text_and_errors += self.field_errors
         if self.field_help:
-            help_text_and_errors.append(self.field_help)
+            # The base renderer marks all help text as safe, so escape the original value.
+            help_text_and_errors.append(conditional_escape(text_value(self.field.help_text)))
         for idx, text in enumerate(help_text_and_errors):
             html += '<div class="help-block" id="help-for-{id}-{idx}">{text}</div>'.format(
                 id=self.field.id_for_label, text=text, idx=idx

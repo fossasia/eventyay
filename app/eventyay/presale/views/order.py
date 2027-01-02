@@ -28,6 +28,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils.decorators import method_decorator
 from django.utils.functional import cached_property
+from django.utils.html import format_html
 from django.utils.timezone import now
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
@@ -163,13 +164,19 @@ class OrderDetailMixin(NoSearchIndexViewMixin):
         )
 
 
+VISITED_POSITIONS_SESSION_KEY = 'visited_order_positions'
+MAX_VISITED_POSITIONS = 20
+
+
 class OrderPositionDetailMixin(NoSearchIndexViewMixin):
     @cached_property
     def position(self):
+        return self.find_position(OrderPosition.objects.filter(addon_to__isnull=True))
+
+    def find_position(self, queryset):
         p = (
-            OrderPosition.objects.filter(
+            queryset.filter(
                 order__event=self.request.event,
-                addon_to__isnull=True,
                 order__code=self.kwargs['order'],
                 positionid=self.kwargs['position'],
             )
@@ -609,6 +616,13 @@ class OrderPositionDetails(OrderProtectedActionMixin, EventViewMixin, OrderPosit
         ctx['is_order_owner'] = not self.request.user.is_authenticated or is_order_owner(
             self.request, self.order, self.position
         )
+        ctx['order_email_html'] = format_html('<strong>{}</strong>', self.order.email or '')
+
+        if ctx['can_download'] and any(p.addon_to_id for p in ctx['tickets_with_download']):
+            visited = self.request.session.get(VISITED_POSITIONS_SESSION_KEY, [])
+            entry = [self.position.pk, self.position.web_secret]
+            if entry not in visited:
+                self.request.session[VISITED_POSITIONS_SESSION_KEY] = [*visited, entry][-MAX_VISITED_POSITIONS:]
         return ctx
 
 
@@ -1487,7 +1501,25 @@ class OrderPositionDownload(OrderProtectedActionMixin, OrderDownloadMixin, Event
     task = generate
     known_errortypes = ['OrderError']
 
+    @cached_property
+    def authenticated_position(self):
+        """The position whose credentials are in the URL, which may be an add-on."""
+        return self.find_position(OrderPosition.objects.select_related('addon_to'))
+
+    @cached_property
+    def position(self):
+        # Ownership checks and the details page belong to the parent ticket of an add-on.
+        position = self.authenticated_position
+        if position and position.addon_to_id:
+            return position.addon_to
+        return position
+
     def get_error_url(self):
+        if self.authenticated_position and self.authenticated_position.addon_to_id:
+            # Only reveal the parent ticket's URL to a session that has already opened it.
+            visited = self.request.session.get(VISITED_POSITIONS_SESSION_KEY, [])
+            if [self.position.pk, self.position.web_secret] not in visited:
+                return self.get_index_url()
         return self.get_position_url()
 
     def get_self_url(self):
@@ -1499,10 +1531,9 @@ class OrderPositionDownload(OrderProtectedActionMixin, OrderDownloadMixin, Event
 
     @cached_property
     def order_position(self):
+        pk = self.authenticated_position.pk
         try:
-            return self.order.positions.get(
-                Q(pk=self.kwargs.get('pid')) & Q(Q(pk=self.position.pk) | Q(addon_to__id=self.position.pk))
-            )
+            return self.order.positions.get(Q(pk=self.kwargs.get('pid')) & Q(Q(pk=pk) | Q(addon_to__id=pk)))
         except OrderPosition.DoesNotExist:
             return None
 
