@@ -237,15 +237,7 @@
 
                     
                     <td data-label="{% trans 'Shop' %}" class="events-table__cell--no-border">
-                        {% if not e.live %}
-                            <span class="label label-danger">{% trans "Shop disabled" %}</span>
-                        {% elif e.presale_has_ended %}
-                            <span class="label label-warning">{% trans "Presale over" %}</span>
-                        {% elif not e.presale_is_running %}
-                            <span class="label label-warning">{% trans "Presale not started" %}</span>
-                        {% else %}
-                            <span class="label label-success">{% trans "On sale" %}</span>
-                        {% endif %}
+                        {% include "eventyay_common/includes/event_status_badges.html" with statuses=e.overview_statuses %}
                     </td>
                     
                     <td class="text-right flip">

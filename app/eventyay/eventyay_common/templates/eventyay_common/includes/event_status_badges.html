@@ -1,0 +1,1 @@
+{% for status in statuses %}{% if badge_style == 'od' %}<span class="od-badge od-badge-{{ status.od_class }}">{{ status.label }}</span>{% else %}<span class="label label-{{ status.class_name }}">{{ status.label }}</span>{% endif %}{% if not forloop.last %} {% endif %}{% endfor %}

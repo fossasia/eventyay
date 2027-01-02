@@ -175,13 +175,14 @@ def default_product_available_until(event):
     return event.date_to
 
 
-def filter_available(qs, channel='web', voucher=None, allow_addons=False):
+def filter_available(qs, channel='web', voucher=None, allow_addons=False, now_dt=None):
+    now_dt = now_dt or now()
     q = (
         # IMPORTANT: If this is updated, also update the ProductVariation query
         # in models/event.py: EventMixin.annotated()
         Q(active=True)
-        & Q(Q(available_from__isnull=True) | Q(available_from__lte=now()))
-        & Q(Q(available_until__isnull=True) | Q(available_until__gte=now()))
+        & Q(Q(available_from__isnull=True) | Q(available_from__lte=now_dt))
+        & Q(Q(available_until__isnull=True) | Q(available_until__gte=now_dt))
         & Q(sales_channels__contains=channel)
         & Q(require_bundling=False)
     )
@@ -205,8 +206,8 @@ def filter_available(qs, channel='web', voucher=None, allow_addons=False):
 
 
 class ProductQuerySet(models.QuerySet):
-    def filter_available(self, channel='web', voucher=None, allow_addons=False):
-        return filter_available(self, channel, voucher, allow_addons)
+    def filter_available(self, channel='web', voucher=None, allow_addons=False, now_dt=None):
+        return filter_available(self, channel, voucher, allow_addons, now_dt=now_dt)
 
 
 class ProductQuerySetManager(ScopedManager(organizer='event__organizer').__class__):
@@ -214,8 +215,8 @@ class ProductQuerySetManager(ScopedManager(organizer='event__organizer').__class
         super().__init__()
         self._queryset_class = ProductQuerySet
 
-    def filter_available(self, channel='web', voucher=None, allow_addons=False):
-        return filter_available(self.get_queryset(), channel, voucher, allow_addons)
+    def filter_available(self, channel='web', voucher=None, allow_addons=False, now_dt=None):
+        return filter_available(self.get_queryset(), channel, voucher, allow_addons, now_dt=now_dt)
 
 
 class AdmissionValidityBoundMixin(models.Model):

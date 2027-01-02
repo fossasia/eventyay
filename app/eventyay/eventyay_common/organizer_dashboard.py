@@ -6,7 +6,8 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Max, Q, Sum
+from django.db.models.functions import Greatest
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -41,17 +42,6 @@ def _is_social_media_nav_item(item: dict) -> bool:
     url = item.get('url', '')
     label = str(item.get('label', '')).lower()
     return 'socialmedia' in url or 'social_media' in url or 'social-media' in url or label == 'social media accounts'
-
-
-def _event_status(event: Event, now) -> dict[str, str]:
-    end = event.date_to or event.date_from
-    if not event.live:
-        return {'label': _('Draft'), 'class': 'draft'}
-    if end and end < now:
-        return {'label': _('Past'), 'class': 'past'}
-    if event.date_from and event.date_from > now:
-        return {'label': _('Upcoming'), 'class': 'upcoming'}
-    return {'label': _('Live'), 'class': 'live'}
 
 
 def _plugin_tool_urls(request) -> tuple[str | None, str | None]:
@@ -171,6 +161,22 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
             ),
         )[:8]
         portfolio_ids = [e.pk for e in portfolio_candidates]
+        annotated_portfolio_by_id = {}
+        if portfolio_ids:
+            annotated_portfolio_qs = Event.with_overview_status_annotations(
+                Event.objects.filter(pk__in=portfolio_ids)
+                .select_related('organizer')
+                .prefetch_related('_settings_objects', 'organizer___settings_objects')
+                .annotate(
+                    max_from=Max('subevents__date_from'),
+                    max_to=Max('subevents__date_to'),
+                    max_fromto=Greatest(Max('subevents__date_to'), Max('subevents__date_from')),
+                ),
+                now_dt=now,
+            )
+            annotated_portfolio_by_id = {
+                e.pk: e for e in Event.attach_overview_ticket_availability(annotated_portfolio_qs, now_dt=now)
+            }
 
         orders_by_event = {}
         revenue_by_event = {}
@@ -350,12 +356,12 @@ def build_organizer_dashboard_overview(request, analytics: Mapping[str, Any]) ->
 
     portfolio_events = []
     for e in portfolio_candidates:
-        status = _event_status(e, now)
+        annotated_event = annotated_portfolio_by_id.get(e.pk, e)
+        statuses = annotated_event.get_overview_statuses(now)
         portfolio_events.append(
             {
                 'name': str(e.name),
-                'status_label': status['label'],
-                'status_class': status['class'],
+                'statuses': statuses,
                 'start_date': date_format(e.date_from, 'DATE_FORMAT') if e.date_from else '—',
                 'orders': orders_by_event.get(e.pk, 0),
                 'revenue': revenue_by_event.get(e.pk, Decimal('0')),

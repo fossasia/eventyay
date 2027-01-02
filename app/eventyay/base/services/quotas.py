@@ -63,6 +63,7 @@ class QuotaAvailability:
         ignore_closed=False,
         full_results=False,
         early_out=True,
+        read_only=False,
     ):
         """
         Initialize a new quota availability calculator
@@ -85,6 +86,9 @@ class QuotaAvailability:
                           keep the database-level quota cache up to date so backend overviews render quickly. If you
                           do not care about keeping the cache up to date, you can set this to ``False`` for further
                           performance improvements.
+
+        :param read_only: If ``True``, ``compute()`` will not persist ``closed=True`` or log ``quota.closed`` audit
+                          events for sold-out ``close_when_sold_out`` quotas. Default is ``False``.
         """
         self._queue = []
         self._count_waitinglist = count_waitinglist
@@ -93,6 +97,7 @@ class QuotaAvailability:
         self._product_to_quotas = defaultdict(list)
         self._var_to_quotas = defaultdict(list)
         self._early_out = early_out
+        self._read_only = read_only
         self._quota_objects = {}
         self.results = {}
         self.count_paid_orders = defaultdict(int)
@@ -163,7 +168,8 @@ class QuotaAvailability:
             ):
                 self.results[q] = resp
 
-        self._close(quotas)
+        if not self._read_only:
+            self._close(quotas)
         self._write_cache(quotas, now_dt)
 
     def _write_cache(self, quotas, now_dt):
