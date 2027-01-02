@@ -4,9 +4,11 @@
  */
 
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
+const OVERFLOW_TOLERANCE = 4;
 
 function initCarousel(root) {
   const track = root.querySelector('[data-carousel-track]');
+  const controls = root.querySelector('[data-carousel-controls]');
   const prevBtn = root.querySelector('[data-carousel-prev]');
   const nextBtn = root.querySelector('[data-carousel-next]');
   const statusEl = root.querySelector('[data-carousel-status]');
@@ -18,29 +20,83 @@ function initCarousel(root) {
 
   let currentIndex = 0;
 
-  const updateControls = () => {
+  const getMaxScroll = () => Math.max(0, track.scrollWidth - track.clientWidth);
+
+  const getItemOffset = (item) => item.offsetLeft - track.offsetLeft;
+
+  const getMaxIndex = () => {
+    const maxScroll = getMaxScroll();
+    if (maxScroll <= OVERFLOW_TOLERANCE) {
+      return 0;
+    }
+    for (let i = 0; i < items.length; i += 1) {
+      if (getItemOffset(items[i]) >= maxScroll - OVERFLOW_TOLERANCE) {
+        return i;
+      }
+    }
+    return items.length - 1;
+  };
+
+  const syncFromScroll = () => {
+    const maxScroll = getMaxScroll();
+    const hasOverflow = maxScroll > OVERFLOW_TOLERANCE;
+
+    if (controls) {
+      controls.hidden = !hasOverflow;
+    }
+    if (!hasOverflow) {
+      currentIndex = 0;
+      return;
+    }
+
+    const maxIndex = getMaxIndex();
+    if (track.scrollLeft >= maxScroll - OVERFLOW_TOLERANCE) {
+      currentIndex = maxIndex;
+    } else {
+      let nearest = 0;
+      let nearestDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i <= maxIndex; i += 1) {
+        const dist = Math.abs(getItemOffset(items[i]) - track.scrollLeft);
+        if (dist < nearestDist) {
+          nearestDist = dist;
+          nearest = i;
+        }
+      }
+      currentIndex = nearest;
+    }
+
     if (statusEl) {
-      statusEl.textContent = `${currentIndex + 1} / ${items.length}`;
+      statusEl.textContent = `${currentIndex + 1} / ${maxIndex + 1}`;
+    }
+    if (prevBtn) {
+      prevBtn.disabled = track.scrollLeft <= OVERFLOW_TOLERANCE;
+    }
+    if (nextBtn) {
+      nextBtn.disabled = track.scrollLeft >= maxScroll - OVERFLOW_TOLERANCE;
+    }
+  };
+
+  const scrollToIndex = (index) => {
+    const maxIndex = getMaxIndex();
+    const clamped = Math.max(0, Math.min(maxIndex, index));
+    currentIndex = clamped;
+    const target = items[clamped];
+    if (target) {
+      const targetLeft = Math.min(getMaxScroll(), getItemOffset(target));
+      track.scrollTo({
+        left: targetLeft,
+        behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth',
+      });
+    }
+    if (statusEl) {
+      statusEl.textContent = `${currentIndex + 1} / ${maxIndex + 1}`;
     }
     if (prevBtn) {
       prevBtn.disabled = currentIndex <= 0;
     }
     if (nextBtn) {
-      nextBtn.disabled = currentIndex >= items.length - 1;
+      nextBtn.disabled = currentIndex >= maxIndex;
     }
-  };
-
-  const scrollToIndex = (index) => {
-    const clamped = Math.max(0, Math.min(items.length - 1, index));
-    currentIndex = clamped;
-    const target = items[clamped];
-    if (target) {
-      track.scrollTo({
-        left: target.offsetLeft - track.offsetLeft,
-        behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth',
-      });
-    }
-    updateControls();
   };
 
   if (prevBtn) {
@@ -52,6 +108,9 @@ function initCarousel(root) {
   }
 
   track.addEventListener('keydown', (event) => {
+    if (getMaxScroll() <= OVERFLOW_TOLERANCE) {
+      return;
+    }
     if (event.key === 'ArrowRight') {
       event.preventDefault();
       scrollToIndex(currentIndex + 1);
@@ -66,25 +125,17 @@ function initCarousel(root) {
     if (scrollTimer !== null) {
       window.clearTimeout(scrollTimer);
     }
-    scrollTimer = window.setTimeout(() => {
-      const trackLeft = track.scrollLeft + track.offsetLeft;
-      let nearest = 0;
-      let nearestDist = Number.POSITIVE_INFINITY;
-      items.forEach((item, idx) => {
-        const dist = Math.abs(item.offsetLeft - trackLeft);
-        if (dist < nearestDist) {
-          nearestDist = dist;
-          nearest = idx;
-        }
-      });
-      if (nearest !== currentIndex) {
-        currentIndex = nearest;
-        updateControls();
-      }
-    }, 80);
+    scrollTimer = window.setTimeout(syncFromScroll, 80);
   });
 
-  updateControls();
+  if (typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(syncFromScroll);
+    observer.observe(track);
+  } else {
+    window.addEventListener('resize', syncFromScroll);
+  }
+
+  syncFromScroll();
 }
 
 function initAllCarousels() {
