@@ -4,7 +4,7 @@ const initNavSearch = () => {
     const searchInput = wrapper.querySelector("input")
     const searchWrapper = wrapper.querySelector("#nav-search-input-wrapper")
     const apiURL = searchWrapper.getAttribute("data-source")
-    const queryStr = "?" + (typeof searchWrapper.getAttribute("data-organiser") !== "undefined" ? "&organiser=" + searchWrapper.getAttribute("data-organiser") : "") + "&query="
+    const organizer = searchWrapper.getAttribute("data-organizer")?.trim()
 
     let loadIndicatorTimeout = null
     const showLoadIndicator = () => {
@@ -23,7 +23,13 @@ const initNavSearch = () => {
         if (loadIndicatorTimeout) clearTimeout(loadIndicatorTimeout)
         loadIndicatorTimeout = setTimeout(showLoadIndicator, 80)
 
-        fetch(apiURL + queryStr + encodeURIComponent(searchInput.value)).then((response) => {
+        const params = new URLSearchParams()
+        if (organizer) {
+            params.set("organizer", organizer)
+        }
+        params.set("query", thisQuery)
+
+        fetch(`${apiURL}?${params.toString()}`).then((response) => {
             if (thisQuery !== lastQuery) {
                 // Ignore this response, it's for an old query
                 return
@@ -31,6 +37,10 @@ const initNavSearch = () => {
             if (loadIndicatorTimeout) clearTimeout(loadIndicatorTimeout)
 
             response.json().then((data) => {
+                if (thisQuery !== lastQuery) {
+                    // Ignore stale response parsed after a newer query started
+                    return
+                }
                 searchWrapper.querySelectorAll("li").forEach((el) => el.remove())
                 data.results.forEach((res) => {
                     const link = document.createElement("a")
@@ -52,8 +62,8 @@ const initNavSearch = () => {
                         }
                         link.append(span)
                     }
-                    if (res.type === "organiser" || res.type === "user") {
-                        const icon = res.type === "organiser" ? "fa-users" : "fa-user"
+                    if (res.type === "organizer" || res.type === "user") {
+                        const icon = res.type === "organizer" ? "fa-users" : "fa-user"
                         appendText("search-title", res.name, icon)
                     } else if (res.type === "user.admin") {
                         appendText("search-title", res.name)
