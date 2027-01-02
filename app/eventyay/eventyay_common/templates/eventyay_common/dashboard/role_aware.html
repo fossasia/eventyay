@@ -1,0 +1,452 @@
+{% load i18n %}
+
+<section class="common-dashboard" aria-labelledby="common-dashboard-title">
+  <header class="common-dashboard__header rd-header">
+    <div class="rd-header__main">
+      <h1 id="common-dashboard-title" class="common-dashboard__title">
+        {% trans 'Dashboard' %}
+      </h1>
+      <p class="rd-header__subtitle">
+        {% trans 'Your events, tickets, sessions and more — all in one place.' %}
+      </p>
+    </div>
+  </header>
+
+  <section class="common-dashboard__section rd-toolbar" aria-label="{% if has_managed_access %}{% trans 'Go to event' %}{% else %}{% trans 'Search events' %}{% endif %}">
+    {% if has_managed_access %}
+      <div class="cd-search rd-toolbar__search">
+        <div class="cd-search__field cd-search__field--typeahead">
+          <span class="fa fa-search cd-search__icon" aria-hidden="true"></span>
+          <div class="dropdown-container">
+            <label class="sr-only" for="dashboard_query">{% trans 'Go to event' %}</label>
+            <input type="text" class="form-control cd-search__input" id="dashboard_query"
+                   placeholder="{% trans 'Go to event' %}"
+                   data-typeahead-query autofocus>
+            <ul data-event-typeahead data-source="{% url 'control:events.typeahead' %}" data-typeahead-field="#dashboard_query"
+                class="event-dropdown dropdown-menu">
+            </ul>
+          </div>
+        </div>
+      </div>
+    {% elif search_events_url %}
+      <form class="cd-search rd-toolbar__search" action="{{ search_events_url }}" method="get" role="search">
+        <label class="sr-only" for="dashboard-event-search">{% trans 'Search events' %}</label>
+        <div class="cd-search__field">
+          <span class="fa fa-search cd-search__icon" aria-hidden="true"></span>
+          <input
+            id="dashboard-event-search"
+            type="search"
+            name="q"
+            class="form-control cd-search__input"
+            placeholder="{% trans 'Search events by name, organiser, location, or topic' %}"
+            autocomplete="off"
+          >
+          <button type="submit" class="btn btn-primary cd-search__submit">
+            {% trans 'Search' %}
+          </button>
+        </div>
+      </form>
+    {% endif %}
+    {% if can_create_event and create_event_url %}
+      <a class="btn btn-primary rd-create-btn" href="{{ create_event_url }}">
+        <span class="fa fa-plus" aria-hidden="true"></span>
+        {% trans 'Create event' %}
+      </a>
+    {% endif %}
+  </section>
+
+  {% if next_up %}
+    <section class="common-dashboard__section" aria-labelledby="dashboard-next-up-title">
+      <div class="common-dashboard__section-head">
+        <h2 id="dashboard-next-up-title">{% trans 'Next up' %}</h2>
+      </div>
+      <article class="rd-next-up">
+        <div class="rd-next-up__media" aria-hidden="true">
+          {% if next_up.image_url %}
+            <img src="{{ next_up.image_url }}" alt="" loading="lazy">
+          {% else %}
+            <div class="rd-next-up__placeholder">
+              <span class="fa fa-calendar"></span>
+            </div>
+          {% endif %}
+        </div>
+        <div class="rd-next-up__body">
+          <h3 class="rd-next-up__title">{{ next_up.name }}</h3>
+          <div class="rd-next-up__meta">
+            {% if next_up.date_range %}
+              <span>
+                <span class="fa fa-calendar-o" aria-hidden="true"></span>
+                {{ next_up.date_range }}{% if next_up.time_label %} · {{ next_up.time_label }}{% endif %}
+              </span>
+            {% endif %}
+            {% if next_up.location %}
+              <span>
+                <span class="fa fa-map-marker" aria-hidden="true"></span>
+                {{ next_up.location }}
+              </span>
+            {% endif %}
+          </div>
+          <div class="rd-next-up__badges">
+            {% for role in next_up.role_badges %}
+              <span class="cd-badge cd-badge--{{ role.tone }}">{{ role.label }}</span>
+            {% endfor %}
+            {% if next_up.status_badge %}
+              <span class="cd-badge cd-badge--{{ next_up.status_badge.tone }}">{{ next_up.status_badge.label }}</span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="rd-next-up__actions">
+          <a class="btn btn-primary rd-next-up__btn" href="{{ next_up.primary_action.url }}">
+            {{ next_up.primary_action.label }}
+          </a>
+          {% if next_up.secondary_action %}
+            <a class="btn btn-default rd-next-up__btn" href="{{ next_up.secondary_action.url }}">
+              {{ next_up.secondary_action.label }}
+            </a>
+          {% endif %}
+        </div>
+      </article>
+    </section>
+  {% endif %}
+
+  {% if attention_items %}
+    <section class="common-dashboard__section" aria-labelledby="dashboard-attention-title" data-dashboard-carousel>
+      <div class="common-dashboard__section-head rd-carousel-head">
+        <div class="rd-section-title-group">
+          <h2 id="dashboard-attention-title">{% trans 'Needs your attention' %}</h2>
+          <span class="rd-count-pill" aria-label="{% blocktrans count counter=attention_count %}{{ counter }} item{% plural %}{{ counter }} items{% endblocktrans %}">
+            {{ attention_count }}
+          </span>
+        </div>
+        {% if attention_count > 1 %}
+          <div class="rd-carousel-controls" data-carousel-controls aria-label="{% trans 'Attention items navigation' %}">
+            <span class="rd-carousel-status" data-carousel-status
+                  data-status-template="{% trans '__current__ / __total__' %}"
+                  aria-live="polite">
+              {% blocktrans with current=1 total=attention_count %}{{ current }} / {{ total }}{% endblocktrans %}
+            </span>
+            <button type="button" class="btn btn-default btn-sm rd-carousel-btn"
+                    data-carousel-prev
+                    aria-label="{% trans 'Previous attention item' %}">
+              <span class="fa fa-chevron-left" aria-hidden="true"></span>
+            </button>
+            <button type="button" class="btn btn-default btn-sm rd-carousel-btn"
+                    data-carousel-next
+                    aria-label="{% trans 'Next attention item' %}">
+              <span class="fa fa-chevron-right" aria-hidden="true"></span>
+            </button>
+          </div>
+        {% endif %}
+      </div>
+      <div class="rd-attention-track" data-carousel-track tabindex="0" role="region"
+           aria-label="{% trans 'Needs your attention items' %}">
+        {% for item in attention_items %}
+          <article class="rd-attention-card rd-attention-card--{{ item.tone }}" data-carousel-item>
+            <span class="rd-attention-card__icon rd-attention-card__icon--{{ item.tone }}" aria-hidden="true">
+              <span class="fa fa-{{ item.icon }}"></span>
+            </span>
+            <div class="rd-attention-card__content">
+              <h3 class="rd-attention-card__title">{{ item.title }}</h3>
+              <p class="rd-attention-card__event">{{ item.event_name }}</p>
+              <p class="rd-attention-card__desc">{{ item.description }}</p>
+              <a class="rd-attention-card__action" href="{{ item.action_url }}">
+                {{ item.action_label }}
+                <span aria-hidden="true">&rarr;</span>
+              </a>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+
+  <section class="common-dashboard__section" aria-labelledby="organiser-upcoming-title">
+    <div class="common-dashboard__section-head">
+      <h2 id="organiser-upcoming-title">{% trans 'Your upcoming events' %}</h2>
+      {% if upcoming_events %}
+        <a class="common-dashboard__view-all" href="{{ upcoming_list_url }}">
+          {% trans 'View all upcoming events' %}
+          <span aria-hidden="true">&rarr;</span>
+        </a>
+      {% endif %}
+    </div>
+    {% if all_upcoming_events %}
+      <div class="cd-card-grid cd-card-grid--dense">
+        {% for card in all_upcoming_events %}
+          {% include 'eventyay_common/dashboard/includes/event_card.html' with card=card %}
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="cd-empty">
+        <p>{% trans 'You have no upcoming events.' %}</p>
+        {% if can_create_event %}
+          <a class="btn btn-primary" href="{% url 'eventyay_common:events.add' %}">{% trans 'Create event' %}</a>
+        {% else %}
+          <a class="btn btn-default" href="{{ browse_events_url }}">{% trans 'Browse events' %}</a>
+        {% endif %}
+      </div>
+    {% endif %}
+  </section>
+
+  {% if my_tickets or my_sessions or organising_events or organiser_spaces %}
+    <div class="rd-role-panels">
+      {% if my_tickets %}
+        <section class="rd-panel" aria-labelledby="dashboard-tickets-title">
+          <div class="rd-panel__head">
+            <h2 id="dashboard-tickets-title">{% trans 'My tickets' %}</h2>
+            <a class="common-dashboard__view-all" href="{{ orders_url }}">
+              {% trans 'View all' %}
+              <span aria-hidden="true">&rarr;</span>
+            </a>
+          </div>
+          <ul class="rd-summary-list">
+            {% for ticket in my_tickets %}
+              <li class="rd-summary-item">
+                <a class="rd-summary-item__link" href="{{ ticket.url }}">
+                  <span class="rd-summary-item__icon rd-attention-card__icon--primary" aria-hidden="true">
+                    <span class="fa fa-ticket"></span>
+                  </span>
+                  <div class="rd-summary-item__main">
+                    <strong class="rd-summary-item__title">{{ ticket.event_name }}</strong>
+                    <span class="rd-summary-item__meta">
+                      {{ ticket.code }}{% if ticket.date_range %} · {{ ticket.date_range }}{% endif %}
+                    </span>
+                  </div>
+                  <span class="cd-badge cd-badge--{{ ticket.status_badge.tone }}">
+                    {{ ticket.status_badge.label }}
+                  </span>
+                </a>
+              </li>
+            {% endfor %}
+          </ul>
+          <div class="rd-panel__foot">
+            <a class="rd-panel__foot-link" href="{{ orders_url }}">
+              {% trans 'View all tickets' %}
+              <span aria-hidden="true">&rarr;</span>
+            </a>
+          </div>
+        </section>
+      {% endif %}
+
+      {% if my_sessions %}
+        <section class="rd-panel" aria-labelledby="dashboard-sessions-title">
+          <div class="rd-panel__head">
+            <h2 id="dashboard-sessions-title">{% trans 'My sessions & proposals' %}</h2>
+            <a class="common-dashboard__view-all" href="{{ sessions_url }}">
+              {% trans 'View all' %}
+              <span aria-hidden="true">&rarr;</span>
+            </a>
+          </div>
+          <ul class="rd-summary-list">
+            {% for session in my_sessions %}
+              <li class="rd-summary-item">
+                <a class="rd-summary-item__link" href="{{ session.url }}">
+                  <span class="rd-summary-item__icon rd-attention-card__icon--accent" aria-hidden="true">
+                    <span class="fa fa-microphone"></span>
+                  </span>
+                  <div class="rd-summary-item__main">
+                    <strong class="rd-summary-item__title">{{ session.title }}</strong>
+                    <span class="rd-summary-item__meta">
+                      {{ session.event_name }}{% if session.submission_type %} · {{ session.submission_type }}{% endif %}
+                    </span>
+                  </div>
+                  <span class="cd-badge cd-badge--{{ session.status_badge.tone }}">
+                    {{ session.status_badge.label }}
+                  </span>
+                </a>
+              </li>
+            {% endfor %}
+          </ul>
+          <div class="rd-panel__foot">
+            <a class="rd-panel__foot-link" href="{{ sessions_url }}">
+              {% trans 'View all sessions' %}
+              <span aria-hidden="true">&rarr;</span>
+            </a>
+          </div>
+        </section>
+      {% endif %}
+
+      {% if organising_events or organiser_spaces %}
+        <section class="rd-panel" aria-labelledby="dashboard-organising-title">
+          <div class="rd-panel__head">
+            <h2 id="dashboard-organising-title">{% trans 'Organising' %}</h2>
+            <a class="common-dashboard__view-all" href="{{ events_list_url }}">
+              {% trans 'View all' %}
+              <span aria-hidden="true">&rarr;</span>
+            </a>
+          </div>
+          {% if organising_events %}
+            <ul class="rd-summary-list">
+              {% for ev in organising_events %}
+                <li class="rd-summary-item">
+                  <a class="rd-summary-item__link" href="{{ ev.url }}">
+                    <span class="rd-summary-item__icon rd-attention-card__icon--success" aria-hidden="true">
+                      <span class="fa fa-calendar"></span>
+                    </span>
+                    <div class="rd-summary-item__main">
+                      <strong class="rd-summary-item__title">{{ ev.name }}</strong>
+                      <span class="rd-summary-item__meta">
+                        {{ ev.date_range }}{% if ev.location %} · {{ ev.location }}{% endif %}
+                      </span>
+                    </div>
+                    <span class="cd-badge cd-badge--{{ ev.status_badge.tone }}">
+                      {{ ev.status_badge.label }}
+                    </span>
+                  </a>
+                </li>
+              {% endfor %}
+            </ul>
+          {% endif %}
+          {% if organiser_spaces %}
+            <div class="rd-organiser-strip rd-organiser-strip--panel">
+              {% for space in organiser_spaces %}
+                <a class="rd-organiser-chip" href="{{ space.url }}">
+                  <span class="fa fa-building-o" aria-hidden="true"></span>
+                  <span>{{ space.name }}</span>
+                </a>
+              {% endfor %}
+            </div>
+          {% endif %}
+          <div class="rd-panel__foot">
+            <a class="rd-panel__foot-link" href="{{ events_list_url }}">
+              {% trans 'View all events I manage' %}
+              <span aria-hidden="true">&rarr;</span>
+            </a>
+          </div>
+        </section>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  {% if create_actions %}
+    <section class="common-dashboard__section" aria-labelledby="organiser-quick-actions-title">
+      <h2 id="organiser-quick-actions-title">{% trans 'Quick actions' %}</h2>
+      <div class="cd-card-grid cd-card-grid--actions">
+        {% for action in create_actions %}
+          <article class="cd-action-card">
+            <div class="cd-action-card__icon cd-action-card__icon--{{ action.tone }}" aria-hidden="true">
+              <span class="fa fa-{{ action.icon }}"></span>
+            </div>
+            <h3>{{ action.title }}</h3>
+            <p>{{ action.description }}</p>
+            <a class="cd-action-card__link" href="{{ action.url }}">
+              {{ action.title }}
+              <span aria-hidden="true">&rsaquo;</span>
+            </a>
+          </article>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+
+  {% if past_events %}
+    <section class="common-dashboard__section" aria-labelledby="organiser-past-title">
+      <div class="common-dashboard__section-head">
+        <h2 id="organiser-past-title">{% trans 'Your most recent events' %}</h2>
+        <a class="common-dashboard__view-all" href="{{ past_list_url }}">
+          {% trans 'View all recent events' %}
+          <span aria-hidden="true">&rarr;</span>
+        </a>
+      </div>
+      <div class="cd-card-grid cd-card-grid--dense">
+        {% for card in past_events %}
+          {% include 'eventyay_common/dashboard/includes/event_card.html' with card=card %}
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+
+  {% if series_events %}
+    <section class="common-dashboard__section" aria-labelledby="organiser-series-title">
+      <div class="common-dashboard__section-head">
+        <h2 id="organiser-series-title">{% trans 'Your event series' %}</h2>
+        <a class="common-dashboard__view-all" href="{{ series_list_url }}">
+          {% trans 'View all event series' %}
+          <span aria-hidden="true">&rarr;</span>
+        </a>
+      </div>
+      <div class="cd-card-grid cd-card-grid--dense">
+        {% for card in series_events %}
+          {% include 'eventyay_common/dashboard/includes/event_card.html' with card=card %}
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+
+  {% if recent_activity %}
+    <section class="common-dashboard__section" aria-labelledby="dashboard-activity-title">
+      <h2 id="dashboard-activity-title">{% trans 'Recent activity' %}</h2>
+      <div class="rd-panel">
+        <ul class="rd-activity-list">
+          {% for entry in recent_activity %}
+            <li class="rd-activity-item">
+              <a class="rd-activity-item__link" href="{{ entry.url }}">
+                <span class="rd-activity-item__icon rd-attention-card__icon--{{ entry.tone }}" aria-hidden="true">
+                  <span class="fa fa-{{ entry.icon }}"></span>
+                </span>
+                <div class="rd-activity-item__body">
+                  <strong>{{ entry.title }}</strong>
+                  <span>{{ entry.subtitle }}</span>
+                </div>
+                <time class="rd-activity-item__when" datetime="{{ entry.timestamp|date:'c' }}">
+                  {{ entry.timestamp|date:'SHORT_DATE_FORMAT' }}
+                </time>
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+  {% endif %}
+
+  {% if widgets %}
+    <section class="common-dashboard__section" aria-labelledby="organiser-widgets-title">
+      <h2 id="organiser-widgets-title">{% trans 'Other features' %}</h2>
+      <div class="dashboard">
+        {% for w in widgets %}
+          <div class="widget-{{ w.display_size|default:'small' }} {{ w.container_class|default:'widget-container' }} {% if w.lazy %}widget-lazy-loading{% endif %}" data-lazy-id="{{ w.lazy }}">
+            {% if w.url %}
+              <a href="{{ w.url }}" class="widget">
+                {% if w.lazy %}
+                  <span class="fa fa-cog fa-4x"></span>
+                {% else %}
+                  {{ w.content|safe }}
+                {% endif %}
+              </a>
+            {% else %}
+              <div class="widget">
+                {% if w.lazy %}
+                  <span class="fa fa-cog fa-4x"></span>
+                {% else %}
+                  {{ w.content|safe }}
+                {% endif %}
+              </div>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+
+  <div class="modal popup-modal" id="alert-modal" tabindex="-1" role="dialog">
+    <div class="modal-dialog" role="document">
+      <div class="modal-content">
+        <div class="modal-body">
+          <div class="modal-card">
+            <div class="modal-card-icon">
+              <i class="fa fa-cog big-rotating-icon"></i>
+            </div>
+            <div class="modal-card-content">
+              <h3>{% trans 'Component not enabled!' %}</h3>
+              <p>{% trans 'You need to enable this component first' %}</p>
+              <button type="button" class="btn btn-secondary" data-dismiss="modal">{% trans 'Ok' %}</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% include 'eventyay_common/includes/ticket_permission_dialog.html' %}
+  {% include 'eventyay_common/includes/talk_permission_dialog.html' %}
+  {% include 'eventyay_common/includes/video_permission_dialog.html' with dialog_id=video_permission_dialog_id %}
+</section>

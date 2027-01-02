@@ -1,18 +1,20 @@
-{% extends "eventyay_common/base.html" %}
+{% extends 'eventyay_common/base.html' %}
 {% load i18n %}
-{% block title %}{% trans "Dashboard" %}{% endblock %}
-
 {% load static %}
+{% block title %}{% trans 'Dashboard' %}{% endblock %}
+
 {% block custom_header %}
-    <link rel="stylesheet" href="{% static 'eventyay-common/css/common_dashboard.css' %}">
+  <link rel="stylesheet" href="{% static 'eventyay-common/css/common_dashboard.css' %}">
+  <link rel="stylesheet" href="{% static 'eventyay-common/css/role_aware_dashboard.css' %}">
+  <script type="module" src="{% static 'eventyay-common/js/dashboard_carousel.js' %}"></script>
 {% endblock %}
 {% block content %}
   {% if pending_team_invites %}
-    {% include "eventyay_common/dashboard/team_invitations.html" %}
+    {% include 'eventyay_common/dashboard/team_invitations.html' %}
   {% endif %}
   {% if is_onboarding_dashboard %}
-    {% include "eventyay_common/dashboard/onboarding.html" %}
+    {% include 'eventyay_common/dashboard/onboarding.html' %}
   {% else %}
-    {% include "eventyay_common/dashboard/organiser.html" %}
+    {% include 'eventyay_common/dashboard/role_aware.html' %}
   {% endif %}
 {% endblock %}

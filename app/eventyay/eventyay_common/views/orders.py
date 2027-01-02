@@ -1,5 +1,6 @@
 from logging import getLogger
 
+from allauth.account.models import EmailAddress
 from django.db.models import Q
 from django.shortcuts import redirect
 from django.utils.functional import cached_property
@@ -9,6 +10,7 @@ from eventyay.base.models import Order
 from eventyay.control.views import PaginationMixin
 
 from ..forms.filters import UserOrderFilterForm
+
 
 logger = getLogger(__name__)
 
@@ -21,8 +23,21 @@ class MyOrdersView(PaginationMixin, ListView):
     def filter_form(self):
         return UserOrderFilterForm(self.request.GET, user=self.request.user, request=self.request)
 
+    @cached_property
+    def _has_verified_email(self) -> bool:
+        user = self.request.user
+        if not user.is_authenticated or not user.email:
+            return False
+        return EmailAddress.objects.filter(
+            user=user,
+            email__iexact=user.email,
+            verified=True,
+        ).exists()
+
     def get_queryset(self):
         user = self.request.user
+        if not self._has_verified_email:
+            return Order.objects.none()
         qs = Order.objects.filter(Q(email__iexact=user.email)).select_related('event').order_by('-datetime')
 
         if self.filter_form.is_valid():
@@ -42,8 +57,12 @@ class MyOrdersView(PaginationMixin, ListView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
+        user = self.request.user
         ctx['filter_form'] = self.filter_form
         ctx['has_active_filters'] = self.filter_form.has_active_filters()
+        ctx['email_verification_required'] = bool(
+            user.is_authenticated and user.email and not self._has_verified_email
+        )
         return ctx
 
     def get(self, request, *args, **kwargs):

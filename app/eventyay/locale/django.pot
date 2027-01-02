@@ -48993,3 +48993,149 @@ msgstr ""
 msgctxt "proposal status"
 msgid "not accepted"
 msgstr ""
+
+
+#: eventyay/eventyay_common/role_dashboard.py:291
+#: eventyay/eventyay_common/role_dashboard.py:526
+msgid "Complete payment"
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:292
+msgid "View ticket"
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:300
+msgid "Confirmation needed"
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:325
+msgid "Reviewer"
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:523
+#, python-format
+msgid "Order %(code)s is waiting for payment to confirm your ticket."
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:550
+msgid "Session confirmation required"
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:553
+#, python-format
+msgid "Confirm your accepted session \"%(title)s\"."
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:555
+#: eventyay/eventyay_common/role_dashboard.py:696
+#: eventyay/eventyay_common/role_dashboard.py:716
+#: eventyay/eventyay_common/role_dashboard.py:831
+msgid "Confirm session"
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:590
+msgid "Orders awaiting approval"
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:593
+#, python-format
+msgid "%(count)d order requires organiser approval."
+msgid_plural "%(count)d orders require organiser approval."
+msgstr[0] ""
+msgstr[1] ""
+
+#: eventyay/eventyay_common/role_dashboard.py:698
+#: eventyay/eventyay_common/role_dashboard.py:718
+#: eventyay/eventyay_common/role_dashboard.py:833
+msgid "View session"
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:703
+#: eventyay/eventyay_common/role_dashboard.py:723
+#: eventyay/eventyay_common/role_dashboard.py:738
+msgid "Review submissions"
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:703
+#: eventyay/eventyay_common/role_dashboard.py:723
+#: eventyay/eventyay_common/role_dashboard.py:738
+msgid "Manage event"
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:708
+#: eventyay/eventyay_common/role_dashboard.py:730
+msgid "Event page"
+msgstr ""
+
+#: eventyay/eventyay_common/role_dashboard.py:744
+msgid "Public page"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:10
+msgid "Your events, tickets, sessions and more — all in one place."
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:61
+msgid "Next up"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:117
+#, python-format
+msgid "%(counter)s item"
+msgid_plural "%(counter)s items"
+msgstr[0] ""
+msgstr[1] ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:122
+msgid "Attention items navigation"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:124
+msgid "__current__ / __total__"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:126
+#, python-format
+msgid "%(current)s / %(total)s"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:130
+msgid "Previous attention item"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:135
+msgid "Next attention item"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:142
+msgid "Needs your attention items"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:196
+msgid "My tickets"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:224
+msgid "View all tickets"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:234
+msgid "My sessions & proposals"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:272
+msgid "Organising"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/dashboard/role_aware.html:312
+msgid "View all events I manage"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/orders/orders.html:66
+msgid "Verify your email address"
+msgstr ""
+
+#: eventyay/eventyay_common/templates/eventyay_common/orders/orders.html:67
+msgid ""
+"Verify your account email address to view tickets linked to your email."
+msgstr ""
