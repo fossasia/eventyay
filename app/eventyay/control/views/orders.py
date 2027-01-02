@@ -1,5 +1,4 @@
 import hashlib
-import json
 import logging
 import mimetypes
 import os
@@ -287,6 +286,7 @@ class OrderList(OrderSearchMixin, EventPermissionRequiredMixin, PaginationMixin,
                 'has_pending_refund',
                 'has_cancellation_request',
                 'computed_payment_refund_sum',
+                'computed_available_refund_balance',
                 'icnt',
             )
         }
@@ -294,6 +294,7 @@ class OrderList(OrderSearchMixin, EventPermissionRequiredMixin, PaginationMixin,
         scs = get_all_sales_channels()
         for o in ctx['orders']:
             if o.pk not in annotated:
+                o.bulk_refund_eligible = False
                 continue
             data = annotated[o.pk]
             o.pcnt = data['pcnt']
@@ -304,14 +305,12 @@ class OrderList(OrderSearchMixin, EventPermissionRequiredMixin, PaginationMixin,
             o.has_pending_refund = data['has_pending_refund']
             o.has_cancellation_request = data['has_cancellation_request']
             o.computed_payment_refund_sum = data['computed_payment_refund_sum']
+            o.bulk_refund_eligible = data['computed_available_refund_balance'] > 0
             o.icnt = data['icnt']
             o.sales_channel_obj = scs[o.sales_channel]
 
         for o in ctx['orders']:
             o.bulk_approval_eligible = o.status == Order.STATUS_PENDING and o.require_approval
-            o.bulk_refund_eligible = (
-                getattr(o, 'computed_payment_refund_sum', Decimal('0.00')) or Decimal('0.00')
-            ) > Decimal('0.00')
 
         if ctx['page_obj'].paginator.count < 1000:
             # Performance safeguard: Only count positions if the data set is small
@@ -1030,15 +1029,8 @@ class OrderRefundProcess(OrderView):
             if self.order.status != Order.STATUS_CANCELED and self.order.positions.exists():
                 if self.request.POST.get('action') == 'r':
                     mark_order_refunded(self.order, user=self.request.user)
-                elif not (self.order.status == Order.STATUS_PAID and self.order.pending_sum <= 0):
-                    self.order.status = Order.STATUS_PENDING
-                    self.order.set_expires(
-                        now(),
-                        self.order.event.subevents.filter(
-                            id__in=self.order.positions.values_list('subevent_id', flat=True)
-                        ),
-                    )
-                    self.order.save(update_fields=['status', 'expires'])
+                else:
+                    self.order.mark_pending_after_refund()
 
             messages.success(self.request, _('The refund has been processed.'))
         else:
@@ -1216,6 +1208,10 @@ class OrderRefundView(OrderView):
     permission = 'can_change_orders'
 
     @cached_property
+    def available_order_balance(self):
+        return self.order.available_refund_balance
+
+    @cached_property
     def start_form(self):
         return OrderRefundForm(
             order=self.order,
@@ -1224,21 +1220,127 @@ class OrderRefundView(OrderView):
             else (self.request.GET if 'start-action' in self.request.GET else None),
             prefix='start',
             initial={
-                'partial_amount': self.order.payment_refund_sum,
+                'partial_amount': self.available_order_balance,
                 'action': ('mark_pending' if self.order.status == Order.STATUS_PAID else 'do_nothing'),
             },
         )
 
-    def _refund_revision(self) -> str:
-        entries = self.order.refunds.order_by('pk').values_list('pk', 'state', 'amount')
+    @staticmethod
+    def _compute_refund_revision(order) -> str:
+        entries = order.refunds.order_by('pk').values_list('pk', 'state', 'amount')
         payload = ';'.join(f'{pk}:{state}:{amount}' for pk, state, amount in entries)
         return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
+    def _refund_revision(self) -> str:
+        return self._compute_refund_revision(self.order)
+
+    def record_provider_failure(self, refund: OrderRefund, state: str) -> bool:
+        """Only transition an outstanding reservation. Another request may have settled it already."""
+        info = refund.info
+        with transaction.atomic():
+            refund.refresh_from_db(from_queryset=self.order.refunds.select_for_update(of=OF_SELF))
+            if refund.state == OrderRefund.REFUND_STATE_CREATED:
+                refund.state = state
+                refund.info = info
+                refund.save(update_fields=['state', 'info'])
+            elif refund.state != state:
+                messages.warning(
+                    self.request, _('The refund history changed. Review the current balance before continuing.')
+                )
+                return False
+        return True
+
+    def log_uncertain_refund(self, refund: OrderRefund) -> None:
+        try:
+            self.order.log_action(
+                'eventyay.event.order.refund.failed',
+                {'local_id': refund.local_id, 'provider': refund.provider, 'uncertain': True},
+                user=self.request.user,
+            )
+        except DatabaseError as exc:
+            # A traceback here can include the original provider exception and its sensitive details.
+            logger.error('Failed to log uncertain refund %s (%s)', refund.pk, type(exc).__name__)
+
+    def _record_aborted_refund_outcomes(self, refunds, executed_refunds, uncertain_refund, start_idx):
+        """
+        Record outcomes when refund execution exits early due to an unhandled exception.
+
+        Keeps the raising refund in CREATED (reserved), cancels unattempted CREATED refunds,
+        logs audit entries, and attaches a status summary message for the organizer.
+        """
+        processed_ids = {r.pk for r in executed_refunds}
+        if uncertain_refund is not None:
+            processed_ids.add(uncertain_refund.pk)
+        unattempted = [
+            u
+            for u in refunds[start_idx:]
+            if u.pk not in processed_ids and u.state == OrderRefund.REFUND_STATE_CREATED
+        ]
+
+        canceled_ids = []
+        with scope(organizer=self.request.organizer, event=self.request.event):
+            if uncertain_refund is not None:
+                try:
+                    uncertain_refund.refresh_from_db(fields=['state', 'info'])
+                except DatabaseError as exc:
+                    logger.error('Failed to refresh uncertain refund %s (%s)', uncertain_refund.pk, type(exc).__name__)
+                self.log_uncertain_refund(uncertain_refund)
+
+            for u in unattempted:
+                try:
+                    updated = self.order.refunds.filter(pk=u.pk, state=OrderRefund.REFUND_STATE_CREATED).update(
+                        state=OrderRefund.REFUND_STATE_CANCELED
+                    )
+                    if not updated:
+                        continue
+                    u.state = OrderRefund.REFUND_STATE_CANCELED
+                    canceled_ids.append(u.local_id)
+                    self.order.log_action(
+                        'eventyay.event.order.refund.canceled',
+                        {'local_id': u.local_id, 'provider': u.provider},
+                        user=self.request.user,
+                    )
+                except DatabaseError as exc:
+                    logger.error('Failed to cancel unattempted refund %s (%s)', u.pk, type(exc).__name__)
+
+            executed_desc = ', '.join(f'#{r.local_id} ({r.state})' for r in executed_refunds) or gettext('none')
+            uncertain_desc = (
+                f'#{uncertain_refund.local_id} ({uncertain_refund.state})'
+                if uncertain_refund is not None
+                else gettext('none')
+            )
+            canceled_desc = ', '.join(f'#{lid}' for lid in canceled_ids) or gettext('none')
+            summary = gettext(
+                'Refund processing aborted unexpectedly. Executed: %(executed)s; '
+                'uncertain (kept reserved in created state): %(uncertain)s; '
+                'unattempted canceled: %(canceled)s.'
+            ) % {
+                'executed': executed_desc,
+                'uncertain': uncertain_desc,
+                'canceled': canceled_desc,
+            }
+            try:
+                self.order.log_action(
+                    'eventyay.event.order.refund.note',
+                    {'note': summary},
+                    user=self.request.user,
+                )
+            except DatabaseError as exc:
+                logger.error('Failed to log aborted refunds for order %s (%s)', self.order.pk, type(exc).__name__)
+            messages.error(self.request, summary)
+
     def choose_form(self):
+        """
+        Render and process the order refund selection form.
+
+        Locks targeted payment and order rows with select_for_update(of=OF_SELF) inside
+        an atomic transaction, rechecks available refundable balances to prevent concurrent
+        over-refunds, and persists OrderRefund records.
+        """
         payments = list(self.order.payments.filter(state=OrderPayment.PAYMENT_STATE_CONFIRMED))
         comment = self.request.POST.get('comment') or self.request.GET.get('comment') or None
         if self.start_form.cleaned_data.get('mode') == 'full':
-            full_refund = self.order.payment_refund_sum
+            full_refund = self.available_order_balance
         else:
             full_refund = self.start_form.cleaned_data.get('partial_amount')
         full_refund = round_decimal(full_refund, self.request.event.currency)
@@ -1275,8 +1377,11 @@ class OrderRefundView(OrderView):
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
             else:
-                refund_selected += manual_value
-                if manual_value:
+                if manual_value < Decimal('0.00'):
+                    messages.error(self.request, _('You entered an invalid number.'))
+                    is_valid = False
+                elif manual_value > Decimal('0.00'):
+                    refund_selected += manual_value
                     refunds.append(
                         OrderRefund(
                             order=self.order,
@@ -1300,7 +1405,10 @@ class OrderRefundView(OrderView):
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
             else:
-                if giftcard_value:
+                if giftcard_value < Decimal('0.00'):
+                    messages.error(self.request, _('You entered an invalid number.'))
+                    is_valid = False
+                elif giftcard_value > Decimal('0.00'):
                     refund_selected += giftcard_value
                     refunds.append(
                         OrderRefund(
@@ -1312,6 +1420,7 @@ class OrderRefundView(OrderView):
                             amount=giftcard_value,
                             provider='giftcard',
                             comment=comment,
+                            info_data={OrderRefund.GIFT_CARD_PROVIDER_MANAGED: True},
                         )
                     )
 
@@ -1322,7 +1431,10 @@ class OrderRefundView(OrderView):
                 messages.error(self.request, _('You entered an invalid number.'))
                 is_valid = False
             else:
-                if offsetting_value:
+                if offsetting_value < Decimal('0.00'):
+                    messages.error(self.request, _('You entered an invalid number.'))
+                    is_valid = False
+                elif offsetting_value > Decimal('0.00'):
                     refund_selected += offsetting_value
                     try:
                         order = Order.objects.get(
@@ -1341,12 +1453,11 @@ class OrderRefundView(OrderView):
                                 order=self.order,
                                 payment=None,
                                 source=OrderRefund.REFUND_SOURCE_ADMIN,
-                                state=OrderRefund.REFUND_STATE_DONE,
-                                execution_date=now(),
+                                state=OrderRefund.REFUND_STATE_CREATED,
                                 amount=offsetting_value,
                                 provider='offsetting',
                                 comment=comment,
-                                info=json.dumps({'orders': [order.code]}),
+                                info_data={'orders': [order.code], OrderRefund.OFFSETTING_PROVIDER_MANAGED: True},
                             )
                         )
 
@@ -1362,7 +1473,11 @@ class OrderRefundView(OrderView):
                     messages.error(self.request, _('You entered an invalid number.'))
                     is_valid = False
                     continue
-                if prof_value > Decimal('0.00'):
+                if prof_value < Decimal('0.00'):
+                    messages.error(self.request, _('You entered an invalid number.'))
+                    is_valid = False
+                    continue
+                elif prof_value > Decimal('0.00'):
                     try:
                         refund = prov.new_refund_control_form_process(self.request, prof_value, self.order)
                     except ValidationError as e:
@@ -1371,6 +1486,7 @@ class OrderRefundView(OrderView):
                         is_valid = False
                         continue
                     if refund:
+                        refund.amount = round_decimal(refund.amount, self.request.event.currency)
                         refund_selected += refund.amount
                         refund.comment = comment
                         refund.source = OrderRefund.REFUND_SOURCE_ADMIN
@@ -1414,107 +1530,284 @@ class OrderRefundView(OrderView):
                                 amount=value,
                                 comment=comment,
                                 provider=p.provider,
+                                info_data={OrderRefund.GIFT_CARD_PROVIDER_MANAGED: True}
+                                if p.provider == 'giftcard'
+                                else {},
                             )
                         )
 
             any_success = False
             any_failed = False
+            uncertain_refund_ids = set()
+            stale_revision = False
             refund_selected = round_decimal(refund_selected, self.request.event.currency)
             if refund_selected == full_refund and is_valid:
-                for r in refunds:
-                    r.save()
-                    self.order.log_action(
-                        'eventyay.event.order.refund.created',
-                        {
-                            'local_id': r.local_id,
-                            'provider': r.provider,
-                        },
-                        user=self.request.user,
-                    )
-                    if r.provider != 'manual':
-                        is_new_giftcard = r.provider == 'giftcard' and r.payment_id is None
-                        prev_info = r.info
-                        giftcard = None
-                        try:
-                            if is_new_giftcard:
-                                with transaction.atomic():
-                                    card_id = r.info_data.get('gift_card')
-                                    if not card_id:
-                                        giftcard = self.request.organizer.issued_gift_cards.create(
-                                            expires=self.request.organizer.default_gift_card_expiry,
-                                            currency=self.request.event.currency,
-                                            testmode=self.order.testmode,
-                                        )
-                                        giftcard.log_action('eventyay.giftcards.created', user=self.request.user, data={})
-                                        info = dict(r.info_data)
-                                        info['gift_card'] = giftcard.pk
-                                        r.info_data = info
-                                        r.save(update_fields=['info'])
-                                    else:
-                                        giftcard = self.request.organizer.issued_gift_cards.get(pk=card_id)
-                                    r.payment_provider.execute_refund(r)
-                            else:
-                                r.payment_provider.execute_refund(r)
-                        except PaymentException as e:
-                            any_failed = True
-                            if is_new_giftcard:
-                                r.info = prev_info
-                            r.state = OrderRefund.REFUND_STATE_FAILED
-                            r.save()
-                            self.order.log_action(
-                                'eventyay.event.order.refund.failed',
-                                {'local_id': r.local_id, 'provider': r.provider, 'error_code': 'payment_exception'},
-                                user=self.request.user,
-                            )
+                payment_ids = {r.payment_id for r in refunds if r.payment_id}
+                with transaction.atomic():
+                    with scope(organizer=self.request.organizer, event=self.request.event):
+                        locked_order = (
+                            self.request.event.orders.select_for_update(of=OF_SELF).get(pk=self.order.pk)
+                        )
+                        if payment_ids:
+                            locked_payments = {
+                                p.pk: p
+                                for p in locked_order.payments.filter(
+                                    pk__in=payment_ids,
+                                )
+                                .select_for_update(of=OF_SELF)
+                                .order_by('pk')
+                            }
+                        else:
+                            locked_payments = {}
+
+                        if refund_selected > locked_order.available_refund_balance:
                             messages.error(
                                 self.request,
                                 _(
-                                    'One of the refunds failed to be processed. You should '
-                                    'retry to refund in a different way. The error message '
-                                    'was: {}'
-                                ).format(str(e)),
+                                    'You can not refund more than the amount of a payment '
+                                    'that is not yet refunded.'
+                                ),
                             )
-                        else:
-                            if r.state in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED):
+                            is_valid = False
+
+                        if is_valid and payment_ids:
+                            refund_sums = {
+                                item['payment']: item['s']
+                                for item in locked_order.refunds.filter(
+                                    payment_id__in=payment_ids,
+                                    state__in=OrderRefund.REFUND_LIMIT_STATES,
+                                )
+                                .order_by()
+                                .values('payment')
+                                .annotate(s=Sum('amount'))
+                            }
+                            payment_available = {
+                                pk: p.amount - refund_sums.get(pk, Decimal('0.00'))
+                                for pk, p in locked_payments.items()
+                            }
+                            for r in refunds:
+                                if r.payment_id:
+                                    lp = locked_payments.get(r.payment_id)
+                                    available = payment_available.get(r.payment_id, Decimal('0.00'))
+                                    if lp and lp.payment_provider:
+                                        try:
+                                            full_refund_possible = (
+                                                lp.payment_provider.payment_refund_supported(lp)
+                                            )
+                                            partial_refund_possible = (
+                                                lp.payment_provider.payment_partial_refund_supported(lp)
+                                            )
+                                        except (PaymentException, ValidationError):
+                                            full_refund_possible = False
+                                            partial_refund_possible = False
+                                    else:
+                                        full_refund_possible = False
+                                        partial_refund_possible = False
+
+                                    if (
+                                        not lp
+                                        or lp.state != OrderPayment.PAYMENT_STATE_CONFIRMED
+                                        or r.amount > available
+                                    ):
+                                        messages.error(
+                                            self.request,
+                                            _(
+                                                'You can not refund more than the amount of a payment '
+                                                'that is not yet refunded.'
+                                            ),
+                                        )
+                                        is_valid = False
+                                        break
+                                    elif r.amount != lp.amount and not partial_refund_possible:
+                                        messages.error(
+                                            self.request,
+                                            _(
+                                                'You selected a partial refund for a payment method '
+                                                'that only supports full refunds.'
+                                            ),
+                                        )
+                                        is_valid = False
+                                        break
+                                    elif r.amount == lp.amount and not (
+                                        full_refund_possible or partial_refund_possible
+                                    ):
+                                        messages.error(
+                                            self.request,
+                                            _(
+                                                'You can not refund more than the amount of a payment '
+                                                'that is not yet refunded.'
+                                            ),
+                                        )
+                                        is_valid = False
+                                        break
+                                    payment_available[r.payment_id] -= r.amount
+                                    r.payment = lp
+
+                        if is_valid and self.request.POST.get('refund_revision') != self._compute_refund_revision(
+                            locked_order
+                        ):
+                            messages.error(
+                                self.request,
+                                _('The refund history changed. Review the current balance before continuing.'),
+                            )
+                            stale_revision = True
+                            is_valid = False
+
+                        if is_valid:
+                            for r in refunds:
+                                r.order = locked_order
+                                r.save()
+
+                if stale_revision:
+                    return self._redirect_back()
+
+            if refund_selected == full_refund and is_valid:
+                executed_refunds = []
+                active_refund = None
+                executing_provider = False
+                current_idx = 0
+                loop_completed = False
+                try:
+                    for idx, r in enumerate(refunds):
+                        current_idx = idx
+                        active_refund = r
+                        executing_provider = False
+                        try:
+                            self.order.log_action(
+                                'eventyay.event.order.refund.created',
+                                {
+                                    'local_id': r.local_id,
+                                    'provider': r.provider,
+                                },
+                                user=self.request.user,
+                            )
+                        except DatabaseError as exc:
+                            logger.error('Failed to log refund creation %s (%s)', r.pk, type(exc).__name__)
+
+                        if r.provider != 'manual':
+                            is_new_giftcard = r.provider == 'giftcard' and r.payment_id is None
+                            prev_info = r.info
+                            giftcard = None
+                            try:
+                                executing_provider = True
+                                if is_new_giftcard:
+                                    with transaction.atomic():
+                                        card_id = r.info_data.get('gift_card')
+                                        if not card_id:
+                                            giftcard = self.request.organizer.issued_gift_cards.create(
+                                                expires=self.request.organizer.default_gift_card_expiry,
+                                                currency=self.request.event.currency,
+                                                testmode=self.order.testmode,
+                                            )
+                                            giftcard.log_action(
+                                                'eventyay.giftcards.created', user=self.request.user, data={}
+                                            )
+                                            info = dict(r.info_data)
+                                            info['gift_card'] = giftcard.pk
+                                            r.info_data = info
+                                            r.save(update_fields=['info'])
+                                        else:
+                                            giftcard = self.request.organizer.issued_gift_cards.get(pk=card_id)
+                                        r.payment_provider.execute_refund(r)
+                                else:
+                                    r.payment_provider.execute_refund(r)
+                                executing_provider = False
+                            except PaymentException as e:
+                                executing_provider = False
                                 any_failed = True
-                                r.save(update_fields=['state'])
+                                if is_new_giftcard:
+                                    r.info = prev_info
+                                executed_refunds.append(r)
+                                if not self.record_provider_failure(r, OrderRefund.REFUND_STATE_FAILED):
+                                    continue
                                 self.order.log_action(
                                     'eventyay.event.order.refund.failed',
-                                    {'local_id': r.local_id, 'provider': r.provider},
+                                    {'local_id': r.local_id, 'provider': r.provider, 'error_code': 'payment_exception'},
                                     user=self.request.user,
                                 )
-                                messages.error(self.request, _('The payment provider declined the refund.'))
-                                continue
-                            any_success = True
-                            if r.state == OrderRefund.REFUND_STATE_DONE:
-                                if is_new_giftcard and giftcard:
-                                    completed_giftcard = giftcard
-                                messages.success(
-                                    self.request,
-                                    _('A refund of {} has been processed.').format(
-                                        money_filter(r.amount, self.request.event.currency)
-                                    ),
-                                )
-                            elif r.state == OrderRefund.REFUND_STATE_TRANSIT:
-                                messages.info(
-                                    self.request,
-                                    _('A refund of {} has been started and is currently in transit.').format(
-                                        money_filter(r.amount, self.request.event.currency)
-                                    ),
-                                )
-                            elif r.state == OrderRefund.REFUND_STATE_CREATED:
-                                messages.info(
+                                messages.error(
                                     self.request,
                                     _(
-                                        'A refund of {} has been saved, but not yet '
-                                        'fully executed. You can mark it as complete '
-                                        'below.'
-                                    ).format(money_filter(r.amount, self.request.event.currency)),
+                                        'One of the refunds failed to be processed. You should '
+                                        'retry to refund in a different way. The error message '
+                                        'was: {}'
+                                    ).format(str(e)),
                                 )
-                    else:
-                        any_success = True
-                        if r.state == OrderRefund.REFUND_STATE_DONE:
-                            r.done(user=self.request.user)
+                            except (DatabaseError, ValidationError, OSError) as exc:
+                                executing_provider = False
+                                any_failed = True
+                                if is_new_giftcard:
+                                    r.info = prev_info
+                                uncertain_refund_ids.add(r.pk)
+                                executed_refunds.append(r)
+                                logger.error(
+                                    'Unexpected error executing refund %s via %s (%s)',
+                                    r.pk,
+                                    r.provider,
+                                    type(exc).__name__,
+                                )
+                                self.log_uncertain_refund(r)
+                                messages.error(
+                                    self.request,
+                                    _(
+                                        'One of the refunds encountered an unexpected error and its '
+                                        'status could not be confirmed. Check the refund status before retrying.'
+                                    ),
+                                )
+                            else:
+                                executed_refunds.append(r)
+                                if r.state in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED):
+                                    any_failed = True
+                                    if not self.record_provider_failure(r, r.state):
+                                        continue
+                                    self.order.log_action(
+                                        'eventyay.event.order.refund.failed',
+                                        {'local_id': r.local_id, 'provider': r.provider},
+                                        user=self.request.user,
+                                    )
+                                    messages.error(self.request, _('The payment provider declined the refund.'))
+                                    continue
+                                any_success = True
+                                if r.state == OrderRefund.REFUND_STATE_DONE:
+                                    if is_new_giftcard and giftcard:
+                                        completed_giftcard = giftcard
+                                    messages.success(
+                                        self.request,
+                                        _('A refund of {} has been processed.').format(
+                                            money_filter(r.amount, self.request.event.currency)
+                                        ),
+                                    )
+                                elif r.state == OrderRefund.REFUND_STATE_TRANSIT:
+                                    messages.info(
+                                        self.request,
+                                        _('A refund of {} has been started and is currently in transit.').format(
+                                            money_filter(r.amount, self.request.event.currency)
+                                        ),
+                                    )
+                                elif r.state == OrderRefund.REFUND_STATE_CREATED:
+                                    messages.info(
+                                        self.request,
+                                        _(
+                                            'A refund of {} has been saved, but not yet '
+                                            'fully executed. You can mark it as complete '
+                                            'below.'
+                                        ).format(money_filter(r.amount, self.request.event.currency)),
+                                    )
+                        else:
+                            any_success = True
+                            if r.state == OrderRefund.REFUND_STATE_DONE:
+                                r.done(user=self.request.user)
+                            executed_refunds.append(r)
+                    active_refund = None
+                    loop_completed = True
+                finally:
+                    if not loop_completed:
+                        self._record_aborted_refund_outcomes(
+                            refunds,
+                            executed_refunds,
+                            active_refund if executing_provider else None,
+                            current_idx,
+                        )
 
                 note = self.request.POST.get('internal_note', '').strip()
                 if note:
@@ -1522,7 +1815,8 @@ class OrderRefundView(OrderView):
                 successful_refunds = [
                     r
                     for r in refunds
-                    if r.state not in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED)
+                    if r.pk not in uncertain_refund_ids
+                    and r.state not in (OrderRefund.REFUND_STATE_FAILED, OrderRefund.REFUND_STATE_CANCELED)
                 ]
                 if self.request.POST.get('notify_attendee') and self.order.email and any_success and successful_refunds:
                     with language(self.order.locale, self.order.event.settings.region):
@@ -1542,15 +1836,7 @@ class OrderRefundView(OrderView):
                         except OrderError as e:
                             messages.error(self.request, str(e))
                     elif self.start_form.cleaned_data.get('action') == 'mark_pending':
-                        if not (self.order.status == Order.STATUS_PAID and self.order.pending_sum <= 0):
-                            self.order.status = Order.STATUS_PENDING
-                            self.order.set_expires(
-                                now(),
-                                self.order.event.subevents.filter(
-                                    id__in=self.order.positions.values_list('subevent_id', flat=True)
-                                ),
-                            )
-                            self.order.save(update_fields=['status', 'expires'])
+                        self.order.mark_pending_after_refund()
 
                 if completed_giftcard and self.order.email:
                     messages.success(
@@ -1587,7 +1873,7 @@ class OrderRefundView(OrderView):
                             )
                         )
                 return redirect(self.get_order_url())
-            else:
+            elif refund_selected != full_refund:
                 messages.error(
                     self.request,
                     _('The refunds you selected do not match the selected total refund amount.'),
@@ -1653,9 +1939,7 @@ class OrderRefundView(OrderView):
             },
         )
 
-    @transaction.atomic
     def post(self, *args, **kwargs):
-        self.order = get_object_or_404(self.request.event.orders.select_for_update(), code=self.kwargs['code'].upper())
         # Check for a stale page before validating the amount step: a refund made meanwhile (another tab or a
         # repeated click) can lower the refundable balance below the amount the page still carries.
         if 'perform' in self.request.POST and self.request.POST.get('refund_revision') != self._refund_revision():
@@ -3267,7 +3551,7 @@ class OrderBulkRefundView(EventPermissionRequiredMixin, TemplateView):
                 else:
                     qs = (
                         Order.annotate_overpayments(event.orders, sums=True)
-                        .filter(computed_payment_refund_sum__gt=Decimal('0.00'))
+                        .filter(computed_available_refund_balance__gt=Decimal('0.00'))
                         .select_related('invoice_address')
                         .prefetch_related('payments', 'refunds')
                     )

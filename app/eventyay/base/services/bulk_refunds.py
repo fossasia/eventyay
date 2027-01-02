@@ -75,19 +75,10 @@ def prefetched_order_refund_sum(order: Order) -> Decimal:
         Decimal('0.00'),
     )
     refund_sum = sum(
-        (
-            r.amount
-            for r in order.refunds.all()
-            if r.state
-            in (
-                OrderRefund.REFUND_STATE_DONE,
-                OrderRefund.REFUND_STATE_TRANSIT,
-                OrderRefund.REFUND_STATE_CREATED,
-            )
-        ),
+        (r.amount for r in order.refunds.all() if r.state in OrderRefund.REFUND_LIMIT_STATES),
         Decimal('0.00'),
     )
-    return payment_sum - refund_sum
+    return max(Decimal('0.00'), payment_sum - refund_sum)
 
 
 def bulk_refund_selection_snapshot(orders: Sequence[Order]) -> str:
@@ -137,7 +128,7 @@ def compute_order_refund_amount(
     percentage: Decimal | None = None,
     available_amount: Decimal | None = None,
 ) -> Decimal:
-    available = available_amount if available_amount is not None else order.payment_refund_sum
+    available = available_amount if available_amount is not None else order.available_refund_balance
     if available <= Decimal('0.00'):
         return Decimal('0.00')
     if mode == OrderRefundBatch.MODE_FULL:
@@ -760,7 +751,7 @@ def process_bulk_refund_item(
                 str(_('Refund history changed before batch execution; skipped to prevent duplicate refund.')),
             )
 
-        available = order.payment_refund_sum
+        available = order.available_refund_balance
         if available <= Decimal('0.00'):
             return mark_item_skipped(item, str(_('No refundable balance remaining.')))
 

@@ -158,6 +158,39 @@ def test_fixed_amount_is_capped_to_balance_and_pending_amounts_are_reported_sepa
     assert [item.pending_amount for item in reconciled] == [Decimal('30.00'), Decimal('20.00')]
 
 
+@pytest.mark.parametrize('fallback', [False, True])
+def test_bulk_external_refund_limits_auto_target(event, user, fallback):
+    enable_refund_methods(event, 'manual', 'giftcard', original=True)
+    card = event.organizer.issued_gift_cards.create(secret='EXTERNAL', currency=event.currency)
+    order = create_paid_order(
+        event, code='EXT001', amount='10.00', provider='giftcard', payment_info={'gift_card': card.pk}
+    )
+    with scope(event=event, organizer=event.organizer):
+        external = order.payments.get().create_external_refund(amount=Decimal('4.00'))
+        assert external.state == OrderRefund.REFUND_STATE_EXTERNAL
+        assert order.pending_sum == 0
+        snapshot = bulk_refund_selection_snapshot([order])
+
+    batch = run_batch(
+        event, user, [order.code], 'external', refund_method=OrderRefundBatch.METHOD_AUTO,
+        manual_fallback=fallback, expected_snapshot=snapshot, enqueue=False,
+    )
+    with scope(event=event, organizer=event.organizer):
+        assert batch.items.get().requested_amount == Decimal('6.00')
+        # A batch queued before the fix may have requested the full original payment.
+        batch.items.update(requested_amount=Decimal('10.00'))
+
+    process_bulk_refund_batch(event.pk, str(batch.pk))
+    item = items_by_code(event, batch)[order.code]
+    with scope(event=event, organizer=event.organizer):
+        refund = order.refunds.exclude(pk=external.pk).get()
+        assert refund.provider == 'giftcard'
+        assert refund.state == OrderRefund.REFUND_STATE_DONE
+        assert refund.amount == item.requested_amount == item.refunded_amount == Decimal('6.00')
+        assert order.available_refund_balance == 0
+        assert compute_order_refund_amount(order, OrderRefundBatch.MODE_FULL, event.currency) == 0
+
+
 def test_auto_refund_falls_back_to_manual_and_issues_new_gift_cards(event, user):
     enable_refund_methods(event, 'manual', 'giftcard', original=True)
     card = event.organizer.issued_gift_cards.create(secret='BULKGC01', currency='USD')
