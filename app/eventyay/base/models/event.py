@@ -1278,6 +1278,7 @@ class Event(
         category_map = {}
         product_meta_properties_map = {}
         product_map = {}
+        quota_map = {}
         variation_map = {}
         question_map = {}
         checkin_list_map = {}
@@ -1309,7 +1310,9 @@ class Event(
                         i.pk = None
                         i.event = self
                         if i.picture:
-                            i.picture.save(i.picture.name, i.picture)
+                            import os
+
+                            i.picture.save(os.path.basename(i.picture.name), i.picture)
                         if i.category_id:
                             i.category = category_map.get(i.category_id)
                         if i.tax_rule_id:
@@ -1372,6 +1375,7 @@ class Event(
                         q.event = self
                         q.closed = False
                         q.save()
+                        quota_map[oldid] = q
                         q.log_action('eventyay.object.cloned')
                         for i in products:
                             if i.pk in product_map:
@@ -1704,6 +1708,7 @@ class Event(
             product_map=product_map,
             variation_map=variation_map,
             question_map=question_map,
+            quota_map=quota_map,
             checkin_list_map=checkin_list_map,
             clone_options=clone_options,
         )
