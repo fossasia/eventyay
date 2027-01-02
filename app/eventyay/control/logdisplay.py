@@ -488,6 +488,15 @@ def eventyaycontrol_logentry_display(sender: Event, logentry: LogEntry, **kwargs
     plains = {
         'eventyay.object.cloned': _('This object has been created by cloning.'),
         'eventyay.organizer.changed': _('The organizer has been changed.'),
+        'eventyay.privacy.provider.changed': _('The privacy consent provider has been changed.'),
+        'eventyay.privacy.category.changed': _('A privacy consent category setting has been changed.'),
+        'eventyay.privacy.external_cmp.changed': _('The external CMP configuration has been changed.'),
+        'eventyay.privacy.service.created': _('A third-party privacy service has been added.'),
+        'eventyay.privacy.service.updated': _('A third-party privacy service has been updated.'),
+        'eventyay.privacy.service.toggled': _('A third-party privacy service has been enabled or disabled.'),
+        'eventyay.privacy.service.deleted': _('A third-party privacy service has been deleted.'),
+        'eventyay.privacy.legal_page.updated': _('A legal page configuration has been updated.'),
+        'eventyay.privacy.legal_page.published': _('A legal page has been published.'),
         'eventyay.organizer.settings': _('The organizer settings have been changed.'),
         'eventyay.organizer.deletion.scheduled': _('The organizer deletion has been scheduled.'),
         'eventyay.organizer.deletion.failed': _(

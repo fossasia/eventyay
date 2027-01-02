@@ -1,7 +1,9 @@
 import json
+import re
 import uuid
 from urllib.parse import unquote
 
+from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.db import models
 from django.db.models import Q
@@ -64,6 +66,181 @@ class ConsentProvider(models.TextChoices):
     EXTERNAL = 'external', _('External CMP script')
 
 
+class DPAStatus(models.TextChoices):
+    """Data Processing Agreement status for a third-party service."""
+    UNKNOWN = 'unknown', _('Unknown / Not reviewed')
+    SIGNED = 'signed', _('Signed')
+    PENDING = 'pending', _('Pending')
+    NOT_REQUIRED = 'not_required', _('Not required')
+
+
+def validate_cookie_names(value):
+    """
+    Validate newline-separated cookie names or ``^``-prefixed regex patterns.
+    """
+    if not value:
+        return
+    for lineno, raw_line in enumerate(value.splitlines(), start=1):
+        entry = raw_line.strip()
+        if not entry:
+            continue
+        if entry.startswith('^'):
+            try:
+                re.compile(entry)
+            except re.error as exc:
+                raise ValidationError(
+                    _('Line %(line)d has an invalid regular expression: %(error)s'),
+                    params={'line': lineno, 'error': exc},
+                )
+
+
+SERVICE_PRESETS = [
+    {
+        'name': 'cloudflare',
+        'title': 'Cloudflare',
+        'provider': 'Cloudflare, Inc.',
+        'category': ConsentCategory.NECESSARY.value,
+        'purpose': _('CDN, DNS, and DDoS protection.'),
+        'cookie_names': '__cf_bm\n_cfuvid',
+        'privacy_policy_url': 'https://www.cloudflare.com/privacypolicy/',
+        'data_processed': _('IP address, request metadata, security tokens'),
+        'country_region': 'United States / Global',
+    },
+    {
+        'name': 'cloudflare-turnstile',
+        'title': 'Cloudflare Turnstile',
+        'provider': 'Cloudflare, Inc.',
+        'category': ConsentCategory.NECESSARY.value,
+        'purpose': _('Bot protection on authentication and public forms.'),
+        'cookie_names': '',
+        'privacy_policy_url': 'https://www.cloudflare.com/privacypolicy/',
+        'data_processed': _('Browser signals, challenge token'),
+        'country_region': 'United States / Global',
+    },
+    {
+        'name': 'stripe',
+        'title': 'Stripe',
+        'provider': 'Stripe, Inc.',
+        'category': ConsentCategory.NECESSARY.value,
+        'purpose': _('Payment processing and fraud prevention.'),
+        'cookie_names': '__stripe_mid\n__stripe_sid',
+        'privacy_policy_url': 'https://stripe.com/privacy',
+        'data_processed': _('Payment details, billing address, device metadata'),
+        'country_region': 'United States / EU',
+    },
+    {
+        'name': 'paypal',
+        'title': 'PayPal',
+        'provider': 'PayPal Holdings, Inc.',
+        'category': ConsentCategory.NECESSARY.value,
+        'purpose': _('Payment processing.'),
+        'cookie_names': '',
+        'privacy_policy_url': 'https://www.paypal.com/webapps/mpp/ua/privacy-full',
+        'data_processed': _('Payment details, transaction metadata'),
+        'country_region': 'United States / Global',
+    },
+    {
+        'name': 'google-analytics',
+        'title': 'Google Analytics',
+        'provider': 'Google LLC',
+        'category': ConsentCategory.ANALYTICS.value,
+        'purpose': _('Usage statistics and traffic analysis.'),
+        'cookie_names': '_ga\n^_ga_',
+        'privacy_policy_url': 'https://policies.google.com/privacy',
+        'data_processed': _('Page views, device/browser info, anonymized IP'),
+        'country_region': 'United States / EU',
+    },
+    {
+        'name': 'meta-pixel',
+        'title': 'Meta Pixel',
+        'provider': 'Meta Platforms, Inc.',
+        'category': ConsentCategory.MARKETING.value,
+        'purpose': _('Conversion tracking and advertising measurement.'),
+        'cookie_names': '_fbp\n_fbc',
+        'privacy_policy_url': 'https://www.facebook.com/privacy/policy/',
+        'data_processed': _('Page views, interaction events, browser metadata'),
+        'country_region': 'United States / Global',
+    },
+    {
+        'name': 'hubspot',
+        'title': 'HubSpot',
+        'provider': 'HubSpot, Inc.',
+        'category': ConsentCategory.MARKETING.value,
+        'purpose': _('CRM, marketing automation, and analytics.'),
+        'cookie_names': '__hstc\nhubspotutk\n__hssc\n__hssrc',
+        'privacy_policy_url': 'https://legal.hubspot.com/privacy-policy',
+        'data_processed': _('Visitor ID, page views, form submissions'),
+        'country_region': 'United States / EU',
+    },
+    {
+        'name': 'youtube',
+        'title': 'YouTube',
+        'provider': 'Google LLC',
+        'category': ConsentCategory.EMBED.value,
+        'purpose': _('Embedded video playback and livestreams.'),
+        'cookie_names': 'YSC\nVISITOR_INFO1_LIVE',
+        'privacy_policy_url': 'https://policies.google.com/privacy',
+        'data_processed': _('IP address, video playback events'),
+        'country_region': 'United States / Global',
+    },
+    {
+        'name': 'jitsi',
+        'title': 'Jitsi Meet',
+        'provider': 'Jitsi',
+        'category': ConsentCategory.EMBED.value,
+        'purpose': _('Embedded video conferencing rooms.'),
+        'cookie_names': '',
+        'privacy_policy_url': '',
+        'data_processed': _('Audio/video streams, participant display name'),
+        'country_region': 'Self-hosted / Configurable',
+    },
+    {
+        'name': 'bbb',
+        'title': 'BigBlueButton',
+        'provider': 'BigBlueButton',
+        'category': ConsentCategory.EMBED.value,
+        'purpose': _('Embedded virtual classrooms and webinars.'),
+        'cookie_names': '',
+        'privacy_policy_url': '',
+        'data_processed': _('Audio/video streams, participant metadata'),
+        'country_region': 'Self-hosted / Configurable',
+    },
+    {
+        'name': 'janus',
+        'title': 'Janus WebRTC',
+        'provider': 'Meetecho',
+        'category': ConsentCategory.EMBED.value,
+        'purpose': _('WebRTC media gateway for live sessions.'),
+        'cookie_names': '',
+        'privacy_policy_url': '',
+        'data_processed': _('WebRTC media streams, ICE metadata'),
+        'country_region': 'Self-hosted / Configurable',
+    },
+    {
+        'name': 'email-provider',
+        'title': 'Email provider',
+        'provider': '',
+        'category': ConsentCategory.NECESSARY.value,
+        'purpose': _('Transactional emails such as tickets, confirmations, and password resets.'),
+        'cookie_names': '',
+        'privacy_policy_url': '',
+        'data_processed': _('Recipient email address, message content'),
+        'country_region': 'Configurable',
+    },
+    {
+        'name': 'storage-provider',
+        'title': 'Storage provider',
+        'provider': '',
+        'category': ConsentCategory.NECESSARY.value,
+        'purpose': _('Object storage for uploaded assets, badges, and invoices.'),
+        'cookie_names': '',
+        'privacy_policy_url': '',
+        'data_processed': _('Uploaded files and access metadata'),
+        'country_region': 'Configurable',
+    },
+]
+
+
 class ThirdPartyService(models.Model):
     """
     Admin-managed registry of third-party services and the consent category
@@ -103,6 +280,7 @@ class ThirdPartyService(models.Model):
     )
     cookie_names = models.TextField(
         blank=True,
+        validators=[validate_cookie_names],
         verbose_name=_('Cookie names'),
         help_text=_(
             'One cookie name per line, matched exactly. For services that set '
@@ -110,6 +288,30 @@ class ThirdPartyService(models.Model):
             'e.g. ^_ga_ for Google Analytics; otherwise those cookies are not '
             'cleared when consent is withdrawn.'
         ),
+    )
+    script_source = models.CharField(
+        max_length=500,
+        blank=True,
+        default='',
+        verbose_name=_('Script source / identifier'),
+        help_text=_('Optional script URL or identifier associated with this service.'),
+    )
+    data_processed = models.TextField(
+        blank=True,
+        default='',
+        verbose_name=_('Data processed'),
+    )
+    country_region = models.CharField(
+        max_length=120,
+        blank=True,
+        default='',
+        verbose_name=_('Country / region'),
+    )
+    dpa_status = models.CharField(
+        max_length=20,
+        choices=DPAStatus.choices,
+        default=DPAStatus.UNKNOWN,
+        verbose_name=_('DPA status'),
     )
 
     class Meta:

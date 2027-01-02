@@ -1,0 +1,70 @@
+{% extends "pretixcontrol/admin/privacy/base.html" %}
+{% load i18n %}
+
+{% block privacy_content %}
+    <p>
+        <a href="{% url 'eventyay_admin:admin.global.privacy.services.add' %}" class="btn btn-primary">
+            <i class="fa fa-plus"></i> {% trans "Add service" %}
+        </a>
+    </p>
+
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>{% trans "Service" %}</th>
+                <th>{% trans "Identifier" %}</th>
+                <th>{% trans "Provider" %}</th>
+                <th>{% trans "Category" %}</th>
+                <th>{% trans "DPA status" %}</th>
+                <th>{% trans "Enabled" %}</th>
+                <th>{% trans "Actions" %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for service in services %}
+                <tr>
+                    <td>{{ service.title }}</td>
+                    <td><code>{{ service.name }}</code></td>
+                    <td>{{ service.provider|default:"—" }}</td>
+                    <td>{{ service.get_category_display|default:"—" }}</td>
+                    <td>{{ service.get_dpa_status_display }}</td>
+                    <td>{% if service.enabled %}{% trans "Yes" %}{% else %}{% trans "No" %}{% endif %}</td>
+                    <td>
+                        <a href="{% url 'eventyay_admin:admin.global.privacy.services.edit' pk=service.pk %}" class="btn btn-default btn-xs">
+                            {% trans "Edit" %}
+                        </a>
+                        <form action="{% url 'eventyay_admin:admin.global.privacy.services.toggle' pk=service.pk %}" method="post" style="display:inline;">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-default btn-xs">
+                                {% if service.enabled %}{% trans "Disable" %}{% else %}{% trans "Enable" %}{% endif %}
+                            </button>
+                        </form>
+                        <a href="{% url 'eventyay_admin:admin.global.privacy.services.delete' pk=service.pk %}" class="btn btn-danger btn-xs">
+                            {% trans "Delete" %}
+                        </a>
+                    </td>
+                </tr>
+            {% empty %}
+                <tr>
+                    <td colspan="7" class="text-muted">{% trans "No third-party services are registered yet." %}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    {% if available_presets %}
+        <h3>{% trans "Quick-add presets" %}</h3>
+        <p class="help-block">
+            {% trans "Presets are added disabled so you can review metadata, DPA status, and categories before publishing." %}
+        </p>
+        <div class="btn-toolbar">
+            {% for preset in available_presets %}
+                <form action="{% url 'eventyay_admin:admin.global.privacy.services.preset' %}" method="post" style="display:inline-block; margin: 0 4px 6px 0;">
+                    {% csrf_token %}
+                    <input type="hidden" name="preset" value="{{ preset.name }}">
+                    <button type="submit" class="btn btn-default btn-xs">+ {{ preset.title }}</button>
+                </form>
+            {% endfor %}
+        </div>
+    {% endif %}
+{% endblock %}

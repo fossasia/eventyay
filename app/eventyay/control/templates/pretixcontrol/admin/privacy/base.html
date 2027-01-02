@@ -1,0 +1,20 @@
+{% extends "pretixcontrol/admin/base.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "Privacy & Compliance" %}{% endblock %}
+
+{% block content %}
+    <h1>{% trans "Privacy & Compliance" %}</h1>
+
+    <ul class="nav nav-tabs" role="tablist">
+        {% for tab in privacy_tabs %}
+            <li role="presentation" {% if tab.active %}class="active"{% endif %}>
+                <a href="{{ tab.url }}">{{ tab.label }}</a>
+            </li>
+        {% endfor %}
+    </ul>
+
+    <div class="tab-content" style="margin-top: 20px;">
+        {% block privacy_content %}{% endblock %}
+    </div>
+{% endblock %}

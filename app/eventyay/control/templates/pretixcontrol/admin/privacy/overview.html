@@ -1,0 +1,70 @@
+{% extends "pretixcontrol/admin/privacy/base.html" %}
+{% load i18n %}
+
+{% block privacy_content %}
+    {% if external_cmp_active %}
+        <div class="alert alert-warning">
+            {% trans "External CMP is enabled; Eventyay cannot verify whether scripts are blocked correctly." %}
+        </div>
+    {% endif %}
+    {% if missing_cookie_policy %}
+        <div class="alert alert-warning">
+            {% trans "No Cookie Policy URL is configured. The consent banner cannot be enabled until one is published." %}
+        </div>
+    {% endif %}
+    {% if missing_privacy_policy %}
+        <div class="alert alert-warning">
+            {% trans "No Privacy Policy URL is configured. The consent banner cannot be enabled until one is published." %}
+        </div>
+    {% endif %}
+    {% for service in unclassified_services %}
+        <div class="alert alert-warning">
+            {% blocktrans trimmed with name=service.title %}
+                {{ name }} is enabled but has no consent category.
+                It is left out of the consent banner entirely until you assign it a category.
+            {% endblocktrans %}
+        </div>
+    {% endfor %}
+    {% for service in category_disabled_services %}
+        <div class="alert alert-warning">
+            {% blocktrans trimmed with name=service.title category=service.get_category_display %}
+                {{ name }} is enabled, but its consent category ({{ category }}) is turned off.
+            {% endblocktrans %}
+        </div>
+    {% endfor %}
+
+    <table class="table table-bordered">
+        <tbody>
+            <tr>
+                <th>{% trans "Consent provider" %}</th>
+                <td>{{ provider_label }}</td>
+            </tr>
+            <tr>
+                <th>{% trans "Enabled optional categories" %}</th>
+                <td>
+                    {% if enabled_categories %}
+                        {{ enabled_categories|join:", " }}
+                    {% else %}
+                        {% trans "None (strictly necessary only)" %}
+                    {% endif %}
+                </td>
+            </tr>
+            <tr>
+                <th>{% trans "Third-party services" %}</th>
+                <td>
+                    {% blocktrans trimmed with enabled=enabled_service_count total=service_count %}
+                        {{ enabled }} enabled / {{ total }} configured
+                    {% endblocktrans %}
+                </td>
+            </tr>
+            <tr>
+                <th>{% trans "Stored consent records" %}</th>
+                <td>{{ consent_record_count }}</td>
+            </tr>
+            <tr>
+                <th>{% trans "Legal pages missing or draft" %}</th>
+                <td>{{ missing_legal_roles|length }}</td>
+            </tr>
+        </tbody>
+    </table>
+{% endblock %}

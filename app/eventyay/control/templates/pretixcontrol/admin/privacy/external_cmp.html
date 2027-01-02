@@ -1,0 +1,21 @@
+{% extends "pretixcontrol/admin/privacy/base.html" %}
+{% load i18n %}
+{% load bootstrap3 %}
+
+{% block privacy_content %}
+    <div class="alert alert-warning">
+        {% trans "When an external CMP is active, Eventyay disables the built-in Klaro banner and cannot verify whether scripts are blocked correctly." %}
+    </div>
+    <p class="help-block">
+        {% trans "For security (CSP/XSS protection), only external script URLs are supported — inline scripts are intentionally disabled." %}
+    </p>
+    <form action="" method="post" class="form-horizontal">
+        {% csrf_token %}
+        {% bootstrap_form form layout="horizontal" %}
+        <div class="form-group submit-group">
+            <div class="col-md-offset-3 col-md-9">
+                <button type="submit" class="btn btn-primary btn-save">{% trans "Save" %}</button>
+            </div>
+        </div>
+    </form>
+{% endblock %}
