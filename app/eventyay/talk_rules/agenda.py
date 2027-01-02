@@ -395,6 +395,8 @@ def can_view_private_testmode_speaker_names(user, event, request=None):
     event_obj = getattr(event, 'event', event)
     if not event_obj:
         return False
+    if not getattr(user, 'is_authenticated', False):
+        return False
     if request and not hasattr(request, 'session'):
         request = None
     with scope(event=event_obj):
@@ -410,8 +412,6 @@ def can_view_private_testmode_speaker_names(user, event, request=None):
             return True
         if getattr(user, 'is_administrator', False) or getattr(user, 'admin_mode_active', False):
             return True
-        if not getattr(user, 'is_authenticated', False):
-            return False
         permissions = user.get_permissions_for_event(event_obj)
         if 'can_change_submissions' in permissions:
             return True

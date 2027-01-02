@@ -290,23 +290,21 @@ def test_private_landing_schedule_is_never_shared_in_cache(
     }
     _create_private_schedule(event, room, featured_speaker=True)
     _grant_private_talk_access(event, user)
+    cache.clear()
     authorized = Client()
     authorized.force_login(user)
     anonymous = Client()
     clients = [authorized, anonymous] if authorized_first else [anonymous, authorized]
-    cache.clear()
     with scope(event=event):
         cache_key = utils.landing_featured_widget_cache_key(event)
 
-    responses = {}
-    for request_client in clients:
-        name = 'authorized' if request_client is authorized else 'anonymous'
-        responses[name] = request_client.get(event.urls.base)
-
-    assert responses['authorized'].status_code == 200
-    assert 'Private Test Talk' in responses['authorized'].content.decode()
-    assert responses['anonymous'].status_code == 200
-    assert 'Private Test Talk' not in responses['anonymous'].content.decode()
+    for request_client in clients * 2:
+        response = request_client.get(event.urls.base)
+        assert response.status_code == 200
+        if request_client is authorized:
+            assert 'Private Test Talk' in response.content.decode()
+        else:
+            assert 'Private Test Talk' not in response.content.decode()
     assert cache.get(cache_key) is None
 
 
@@ -339,8 +337,8 @@ def test_private_speakers_list_cache_is_not_populated(client, event, room, user,
     }
     speaker, _ = _create_private_schedule(event, room)
     _grant_private_talk_access(event, user, can_change_submissions=True)
-    client.force_login(user)
     cache.clear()
+    client.force_login(user)
 
     json_request = RequestFactory().get(event.urls.speakers, {'format': 'json'})
     json_request.event = event
@@ -432,6 +430,17 @@ def test_private_featured_schedule_payload_is_redacted_and_not_cached(event, roo
     assert 'Private Speaker Identity' not in str(first)
     get_cached_payload.assert_not_called()
     store_cached_payload.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_private_schedule_serialization_without_user_redacts_speaker_names(event, room):
+    speaker, _ = _create_private_schedule(event, room)
+    data = {'speakers': [{'name': speaker.fullname}], 'talks': []}
+
+    with scope(event=event):
+        serialized = utils.serialize_widget_schedule_data(data, event=event, user=None)
+
+    assert speaker.fullname not in serialized
 
 
 @pytest.mark.django_db
