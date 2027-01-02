@@ -60,17 +60,18 @@
   color: #475569;
 }
 
-/* Next up hero card (3-column layout matching #5141 mockup) */
+/* Next up hero card (3-column full-bleed layout matching #5141 mockup) */
 .rd-next-up {
   display: grid;
-  grid-template-columns: minmax(210px, 270px) minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr) auto;
+  align-items: stretch;
   gap: 1.65rem;
-  padding: 1.25rem;
+  padding: 0;
   background: var(--cd-surface);
   border: 1px solid var(--cd-border);
   border-radius: calc(var(--cd-radius) * 2);
   box-shadow: var(--cd-shadow);
+  overflow: hidden;
   transition: transform var(--cd-ease), box-shadow var(--cd-ease), border-color var(--cd-ease);
 }
 
@@ -82,8 +83,7 @@
 
 .rd-next-up__media {
   position: relative;
-  height: 152px;
-  border-radius: calc(var(--cd-radius) * 1.5);
+  min-height: 170px;
   overflow: hidden;
   background: #f1f5f9;
 }
@@ -93,6 +93,11 @@
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: transform 280ms ease;
+}
+
+.rd-next-up:hover .rd-next-up__media img {
+  transform: scale(1.04);
 }
 
 .rd-next-up__placeholder {
@@ -103,11 +108,18 @@
   justify-content: center;
   font-size: 3rem;
   color: var(--cd-border-strong);
+  transition: transform 280ms ease;
+}
+
+.rd-next-up:hover .rd-next-up__placeholder {
+  transform: scale(1.06);
 }
 
 .rd-next-up__body {
+  padding: 1.4rem 0;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 0.6rem;
   min-width: 0;
 }
@@ -141,10 +153,12 @@
 }
 
 .rd-next-up__actions {
+  padding: 1.4rem 1.5rem 1.4rem 0;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 0.6rem;
-  min-width: 170px;
+  min-width: 185px;
 }
 
 .rd-next-up__btn {
@@ -501,11 +515,17 @@
 @media (max-width: 991px) {
   .rd-next-up {
     grid-template-columns: minmax(180px, 230px) minmax(0, 1fr);
+    gap: 0 1.25rem;
+  }
+
+  .rd-next-up__body {
+    padding: 1.25rem 1.25rem 0.75rem 0;
   }
 
   .rd-next-up__actions {
     grid-column: 1 / -1;
     flex-direction: row;
+    padding: 0 1.25rem 1.25rem;
     min-width: 0;
   }
 }
@@ -518,11 +538,21 @@
 
   .rd-next-up {
     grid-template-columns: 1fr;
-    gap: 1rem;
+    gap: 0;
+  }
+
+  .rd-next-up__media {
+    height: 180px;
+    min-height: 180px;
+  }
+
+  .rd-next-up__body {
+    padding: 1.2rem 1.25rem 0.75rem;
   }
 
   .rd-next-up__actions {
     flex-direction: column;
+    padding: 0 1.25rem 1.25rem;
   }
 
   .rd-attention-track {
