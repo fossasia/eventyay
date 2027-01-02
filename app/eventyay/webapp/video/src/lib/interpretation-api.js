@@ -136,7 +136,7 @@ export function interpretationApiUrl(store, roomId, suffix = 'config/') {
 	return `/api/v1/organizers/${organizer}/events/${event}/rooms/${roomId}/interpretation/${suffix}`
 }
 
-export async function fetchListenerToken(store, roomId) {
+export async function fetchListenerAccess(store, roomId) {
 	const url = interpretationApiUrl(store, roomId, 'listener-token/')
 	if (!url) {
 		return null
@@ -147,13 +147,15 @@ export async function fetchListenerToken(store, roomId) {
 			method: 'POST',
 			headers,
 			credentials: 'include',
+			redirect: 'error',
+			signal: AbortSignal.timeout(10000),
 		})
 		if (!response.ok) {
 			logOperational({action: 'interpretation.token', outcome: 'failure', backend: 'interpretation', error_code: 'http_error', status: response.status})
 			return null
 		}
 		const data = await response.json().catch(() => ({}))
-		return data?.token || null
+		return data?.token ? data : null
 	} catch (err) {
 		logOperational({action: 'interpretation.token', outcome: 'failure', backend: 'interpretation', error_code: 'network_error'})
 		return null

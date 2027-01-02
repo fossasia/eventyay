@@ -3,7 +3,9 @@
 	.caption-log(ref="log")
 		transition-group.caption-lines(name="caption-line", tag="div")
 			.caption-line(v-for="line in lines", :key="line.id") {{ line.text }}
-		.caption-placeholder(v-if="isReconnecting", role="status")
+		.caption-placeholder(v-if="accessDenied", role="status")
+			span {{ $t('Could not open captions. Turn captions off and back on to try again.') }}
+		.caption-placeholder(v-else-if="isReconnecting", role="status")
 			span.listening-dot
 			span {{ $t('Reconnecting captions...') }}
 		.caption-placeholder(v-else-if="docked && lines.length === 0")
@@ -26,6 +28,7 @@ export default {
 			type: String,
 			default: null
 		},
+		getListenerAccess: Function,
 		textSize: {
 			type: [Number, String],
 			default: 13
@@ -38,6 +41,7 @@ export default {
 	data() {
 		return {
 			captions: createCaptionLines(),
+			accessDenied: false,
 			reconnectAttempts: 0
 		}
 	},
@@ -77,9 +81,12 @@ export default {
 	methods: {
 		open(url) {
 			this.close()
+			this.accessDenied = false
 			this.reconnectAttempts = 0
 			if (!url) return
 			this.socket = new CaptionSocket(url, {
+				getListenerAccess: this.getListenerAccess,
+				onAccessDenied: () => { this.accessDenied = true },
 				onMessage: this.onMessage,
 				onClose: () => {
 					this.captions = dropLiveLine(this.captions)
