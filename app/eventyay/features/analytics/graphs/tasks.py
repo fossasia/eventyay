@@ -140,7 +140,7 @@ def generate_attendee_list(event, input=None):
 
 @app.task(base=EventTask)
 def generate_chat_history(event, input=None):
-    channel = Channel.objects.get(pk=input.get("channel"))
+    channel = Channel.objects.get(pk=input.get("channel"), event=event)
     tz = get_event_timezone(event)
     io = BytesIO()
 
@@ -195,7 +195,7 @@ def generate_chat_history(event, input=None):
 
 @app.task(base=EventTask)
 def generate_question_history(event, input=None):
-    room = Room.objects.get(pk=input.get("room"))
+    room = Room.objects.get(pk=input.get("room"), event=event)
     tz = get_event_timezone(event)
     io = BytesIO()
 
@@ -508,7 +508,7 @@ def generate_views(event, input=None):
 
 @app.task(base=EventTask)
 def generate_poll_history(event, input=None):
-    room = Room.objects.get(pk=input.get("room"))
+    room = Room.objects.get(pk=input.get("room"), event=event)
     io = BytesIO()
 
     wb = Workbook(write_only=True)

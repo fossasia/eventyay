@@ -1466,7 +1466,7 @@ the eventyay team"""
         if self._grant_cache is None:
             self._update_grant_cache()
 
-        roles = self._grant_cache["event"]
+        roles = set(self._grant_cache["event"])
         if room:
             # Build a new set, updating the cached one would grant these roles in every room
             return roles | self._grant_cache.get(room.id, set())
@@ -1476,7 +1476,7 @@ the eventyay team"""
         if self._grant_cache is None:
             await database_sync_to_async(self._update_grant_cache)()
 
-        roles = self._grant_cache["event"]
+        roles = set(self._grant_cache["event"])
         if room:
             # Build a new set, updating the cached one would grant these roles in every room
             return roles | self._grant_cache.get(room.id, set())
