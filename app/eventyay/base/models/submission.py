@@ -16,6 +16,7 @@ from django.dispatch import receiver
 from django.shortcuts import get_object_or_404
 from django.utils.crypto import get_random_string
 from django.utils.functional import cached_property
+from django.utils.html import escape
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext_lazy as _n
@@ -25,6 +26,7 @@ from rest_framework import serializers
 
 from eventyay.base.models import Choices, User
 from eventyay.base.services.speaker_invite_limits import record_speaker_invite_send
+from eventyay.base.templatetags.rich_text import is_tiptap_email_html
 from eventyay.common.exceptions import SubmissionError
 from eventyay.common.language import LANGUAGE_NAMES
 from eventyay.common.text.path import path_with_hash
@@ -32,6 +34,7 @@ from eventyay.common.text.phrases import phrases
 from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.common.text.serialize import serialize_duration
 from eventyay.common.urls import EventUrls
+from eventyay.helpers.placeholders import find_placeholder_names
 from eventyay.submission.constants import AUTO_DRAFT_TITLE
 from eventyay.submission.signals import submission_state_change
 from eventyay.talk_rules.agenda import (
@@ -653,15 +656,26 @@ class Submission(GenerateCode, PretalxModel):
         from .mail import MailTemplateRoles
 
         template = self.event.get_mail_template(MailTemplateRoles.NEW_SUBMISSION)
-        template_text = copy.deepcopy(template.text)
         locale = self.get_email_locale(person.locale)
         with override(locale):
-            if '{full_submission_content}' not in str(template.text):
-                template.text = (
-                    str(template.text)
-                    + '\n\n\n***********\n\n'
-                    + str(_('Full proposal content:\n\n') + '{full_submission_content}')
-                )
+            raw_text = str(template.text)
+            if 'full_submission_content' not in find_placeholder_names(raw_text):
+                # Render the fallback on a separate instance of the same persisted
+                # template. Never save an old snapshot over concurrent organizer edits.
+                template = copy.copy(template)
+                if is_tiptap_email_html(raw_text):
+                    template.text = (
+                        raw_text
+                        + '<hr><p>'
+                        + escape(_('Full proposal content:'))
+                        + '</p>{full_submission_content}'
+                    )
+                else:
+                    template.text = (
+                        raw_text
+                        + '\n\n\n***********\n\n'
+                        + str(_('Full proposal content:\n\n') + '{full_submission_content}')
+                    )
         template.to_mail(
             user=person,
             event=self.event,
@@ -676,10 +690,6 @@ class Submission(GenerateCode, PretalxModel):
             commit=True,  # Send immediately, but save a record
             locale=self.get_email_locale(person.locale),
         )
-        template.refresh_from_db()
-        if template.text != template_text:
-            template.text = template_text
-            template.save()
         if self.event.mail_settings['mail_on_new_submission']:
             orga_mails = self.event.create_orga_notice_mails(
                 MailTemplateRoles.NEW_SUBMISSION_INTERNAL,
