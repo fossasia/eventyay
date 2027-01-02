@@ -1,8 +1,11 @@
 import datetime
 import json
+import os
+import uuid
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+import fakeredis
 import pytest
 from bs4 import BeautifulSoup
 from django.db import connection, transaction
@@ -11,6 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone, translation
 from django.utils.timezone import now
+from django_redis import get_redis_connection
 from django_scopes import scope
 from rest_framework.test import APIClient
 
@@ -21,6 +25,7 @@ from eventyay.base.models import (
     Order,
     OrderPayment,
     OrderPosition,
+    Quota,
     SubEventProduct,
     SubEventProductVariation,
     WaitingListEntry,
@@ -354,6 +359,55 @@ def test_read_only_dashboard_does_not_close_quota(organizer_client, event):
     quota.refresh_from_db()
     assert not quota.closed
     assert response.context['ticket_dashboard']['sales_rows'][0]['remaining'] == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('redis_backend', ['fake', 'live'])
+def test_dashboard_read_only_quota_cache_does_not_prevent_closure(organizer_client, event, settings, redis_backend):
+    redis_url = os.environ.get('TEST_REDIS_URL') if redis_backend == 'live' else None
+    if redis_backend == 'live' and not redis_url:
+        pytest.skip('TEST_REDIS_URL not set')
+    redis_config = {
+        'BACKEND': 'django_redis.cache.RedisCache',
+        'LOCATION': redis_url or f'redis://dashboard-quota-{uuid.uuid4().hex}:6379/0',
+    }
+    if redis_backend == 'fake':
+        redis_config['OPTIONS'] = {
+            'CONNECTION_POOL_KWARGS': {
+                'connection_class': fakeredis.FakeRedisConnection,
+                'server': fakeredis.FakeServer(),
+            },
+        }
+    settings.CACHES = {**settings.CACHES, 'redis': redis_config}
+    settings.HAS_REDIS = True
+    with scope(organizer=event.organizer, event=event):
+        product = event.products.create(name='Ticket', default_price=20)
+        quota = event.quotas.create(name='Auto-close quota', size=1, close_when_sold_out=True)
+        quota.products.add(product)
+        order = event.orders.create(status=Order.STATUS_PAID, expires=now(), total=20)
+        OrderPosition.objects.create(order=order, product=product, price=20)
+
+    rc = get_redis_connection('redis')
+    cache_key = f'quotas:{event.pk}:availabilitycache'
+    write_lock = f'quotas:availabilitycachewrite:{quota.pk}'
+    try:
+        response = organizer_client.get(dashboard_url(event))
+        assert response.status_code == 200
+        assert response.context['ticket_dashboard']['sales_rows'][0]['remaining'] == 0
+        with scope(organizer=event.organizer, event=event):
+            quota.refresh_from_db()
+            assert not quota.closed
+            cached_before = rc.hget(cache_key, str(quota.pk))
+            lock_before = rc.exists(write_lock)
+            assert quota.availability(allow_cache=True) == (Quota.AVAILABILITY_GONE, 0)
+            quota.refresh_from_db()
+            assert quota.closed
+            assert cached_before is None
+            assert not lock_before
+            assert rc.hget(cache_key, str(quota.pk)) is not None
+    finally:
+        rc.hdel(cache_key, str(quota.pk))
+        rc.delete(write_lock)
 
 
 @pytest.mark.django_db

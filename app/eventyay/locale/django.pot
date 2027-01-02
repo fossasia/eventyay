@@ -18876,6 +18876,10 @@ msgstr ""
 msgid "Pending (but fully paid)"
 msgstr ""
 
+#: eventyay/control/forms/filter.py:224
+msgid "Pending (with failed payment)"
+msgstr ""
+
 #: eventyay/control/forms/filter.py:225
 msgid "Approval process"
 msgstr ""
@@ -18895,6 +18899,10 @@ msgstr ""
 #: eventyay/plugins/reports/exporters.py:319
 #: eventyay/presale/templates/pretixpresale/event/fragment_order_status.html:5
 msgid "Approval pending"
+msgstr ""
+
+#: eventyay/control/forms/filter.py:401
+msgid "All quotas"
 msgstr ""
 
 #: eventyay/control/forms/filter.py:394
@@ -26389,6 +26397,28 @@ msgstr ""
 msgid "Videos"
 msgstr ""
 
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:103
+msgid "Check-in percentage"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:106
+msgid "Total (unique positions)"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:109
+msgid ""
+"Present counts account for exit scans. The total counts each position only "
+"once, even if the position belongs to multiple check-in lists."
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:110
+msgid "No check-in lists have been configured for this selection."
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:111
+msgid "View check-in lists"
+msgstr ""
+
 #: eventyay/control/templates/pretixcontrol/event/delete.html:5
 #: eventyay/eventyay_common/templates/eventyay_common/event/settings.html:472
 #: eventyay/eventyay_common/templates/eventyay_common/event/settings.html:477
@@ -26522,6 +26552,21 @@ msgid ""
 "refunding the overpaid amount to the user."
 msgstr ""
 
+#: eventyay/control/views/dashboards.py:557
+msgid "Overpaid orders detected"
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:559
+#, python-format
+msgid ""
+"%(count)s order is overpaid. Review the payment and consider refunding the "
+"extra amount."
+msgid_plural ""
+"%(count)s orders are overpaid. Review the payments and consider refunding "
+"the extra amounts."
+msgstr[0] ""
+msgstr[1] ""
+
 #: eventyay/control/templates/pretixcontrol/event/index.html:23
 msgid "Show overpaid orders"
 msgstr ""
@@ -26530,6 +26575,14 @@ msgstr ""
 msgid ""
 "This event contains <strong>pending refunds</strong> that you should take "
 "care of."
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:571
+msgid "Pending refunds"
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:572
+msgid "There are pending refunds that you should take care of."
 msgstr ""
 
 #: eventyay/control/templates/pretixcontrol/event/index.html:32
@@ -26542,6 +26595,14 @@ msgid ""
 "take care of."
 msgstr ""
 
+#: eventyay/control/views/dashboards.py:576
+msgid "Requested cancellations"
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:577
+msgid "Review outstanding cancellation requests."
+msgstr ""
+
 #: eventyay/control/templates/pretixcontrol/event/index.html:41
 msgid "Show orders requesting cancellation"
 msgstr ""
@@ -26551,6 +26612,17 @@ msgid ""
 "This event contains <strong>pending approvals</strong> that you should take "
 "care of."
 msgstr ""
+
+#: eventyay/control/views/dashboards.py:581
+msgid "Pending approvals"
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:583
+#, python-format
+msgid "%(count)s order is awaiting your approval."
+msgid_plural "%(count)s orders are awaiting your approval."
+msgstr[0] ""
+msgstr[1] ""
 
 #: eventyay/control/templates/pretixcontrol/event/index.html:50
 msgid "Show orders pending approval"
@@ -26562,6 +26634,16 @@ msgid ""
 "as paid, probably because no quota was left at the time their payment "
 "arrived. You should review the cases and consider either refunding the "
 "customer or creating more space."
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:566
+msgid "Failed payments"
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:567
+msgid ""
+"Review pending orders with failed payment attempts and an outstanding "
+"balance."
 msgstr ""
 
 #: eventyay/control/templates/pretixcontrol/event/index.html:61
@@ -26588,6 +26670,23 @@ msgstr ""
 msgid ""
 "Orders paid in multiple payments are shown with the date of their last "
 "payment."
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/index.html:98
+#: eventyay/control/templates/pretixcontrol/event/index.html:118
+#: eventyay/control/templates/pretixcontrol/event/index.html:144
+msgid "Chart legend"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/index.html:99
+#: eventyay/control/templates/pretixcontrol/event/index.html:145
+msgid "Placed orders"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/index.html:105
+msgid ""
+"Pending orders are grouped by the date they were placed. Orders paid in "
+"multiple payments are shown with the date of their last payment."
 msgstr ""
 
 #: eventyay/control/templates/pretixcontrol/event/index.html:161
@@ -26710,9 +26809,17 @@ msgstr ""
 msgid "Inspect"
 msgstr ""
 
+#: eventyay/control/templates/pretixcontrol/event/index.html:336
+msgid "No recent activity."
+msgstr ""
+
 #: eventyay/control/templates/pretixcontrol/event/index.html:382
 #: eventyay/eventyay_common/templates/eventyay_common/event/meetup_dashboard.html:217
 msgid "Show more logs"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/index.html:344
+msgid "Event timeline and organizer"
 msgstr ""
 
 #: eventyay/control/templates/pretixcontrol/event/invoicing.html:9
@@ -28398,6 +28505,43 @@ msgstr ""
 #: eventyay/orga/templates/orga/submission/includes/statistics.html:15
 #: eventyay/orga/templates/orga/submission/includes/statistics.html:194
 msgid "Count"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:50
+msgid ""
+"Order counts are distinct orders; the quota table below counts ticket "
+"positions."
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:55
+msgid "Quota / products"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:56
+msgid "Ordered"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:59
+msgid "Remaining"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:82
+msgid "Quota totals"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:89
+msgid ""
+"Quotas can overlap. These totals sum quota assignments, not distinct tickets "
+"or total event capacity."
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:90
+msgid "No quotas have been configured for this selection."
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:94
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:97
+msgid "Check-in overview"
 msgstr ""
 
 #: eventyay/control/templates/pretixcontrol/items/question.html:75
@@ -30992,6 +31136,10 @@ msgid ""
 "it to copy and share ticket designs, not to modify the design source code."
 msgstr ""
 
+#: eventyay/control/templates/pretixcontrol/event/dashboard/chart_filter.html:10
+msgid "Custom range"
+msgstr ""
+
 #: eventyay/control/templates/pretixcontrol/pdf/index.html:78
 msgid "Apply"
 msgstr ""
@@ -32200,6 +32348,14 @@ msgstr ""
 msgid "Change for all organizers"
 msgstr ""
 
+#: eventyay/control/ticket_dashboard.py:316
+msgid "Presale has not started"
+msgstr ""
+
+#: eventyay/control/ticket_dashboard.py:353
+msgid "Choose a valid start and end date."
+msgstr ""
+
 #: eventyay/control/video/admin_dashboard.py:29
 msgid "BBB"
 msgstr ""
@@ -32724,6 +32880,25 @@ msgstr ""
 msgid "Total revenue ({currency})"
 msgstr ""
 
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:24
+#: eventyay/control/templates/pretixcontrol/event/index.html:118
+msgid "Total revenue"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:31
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:99
+msgid "Currently checked in"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:34
+msgid "Unique positions across lists"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:41
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:52
+msgid "Sales and capacity"
+msgstr ""
+
 #: eventyay/control/views/dashboards.py:148
 msgid "Active products"
 msgstr ""
@@ -32780,6 +32955,43 @@ msgstr ""
 #: eventyay/control/views/dashboards.py:407
 msgid "Set up Ticketing"
 msgstr ""
+
+#: eventyay/control/views/dashboards.py:590
+msgid "Fully paid orders not marked as paid"
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:593
+msgid ""
+"Review paid orders that are not marked as paid, and consider refunding the "
+"customer or adding capacity."
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:604
+msgid "Sold-out quotas"
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:606
+#, python-format
+msgid "%(count)s quota is sold out."
+msgid_plural "%(count)s quotas are sold out."
+msgstr[0] ""
+msgstr[1] ""
+
+#: eventyay/control/views/dashboards.py:608
+#: eventyay/control/views/dashboards.py:619
+msgid "View quotas"
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:614
+msgid "Low-capacity quotas"
+msgstr ""
+
+#: eventyay/control/views/dashboards.py:616
+#, python-format
+msgid "%(count)s quota has at most 10%% of capacity remaining."
+msgid_plural "%(count)s quotas have at most 10%% of capacity remaining."
+msgstr[0] ""
+msgstr[1] ""
 
 #: eventyay/control/views/dashboards.py:640
 #: eventyay/control/views/typeahead.py:59
@@ -37250,6 +37462,22 @@ msgstr ""
 msgid "Ticket sales & revenue"
 msgstr ""
 
+#: eventyay/control/templates/pretixcontrol/event/dashboard/chart_filter.html:2
+msgid "Analytics date range"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/chart_filter.html:5
+msgid "Date range"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/chart_filter.html:7
+msgid "Full event"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/chart_filter.html:8
+msgid "Last 7 days"
+msgstr ""
+
 #: eventyay/eventyay_common/templates/eventyay_common/organizers/includes/analytics.html:16
 #: eventyay/eventyay_common/templates/eventyay_common/organizers/includes/analytics.html:57
 msgid "Last 30 days"
@@ -37370,6 +37598,12 @@ msgstr ""
 
 #: eventyay/eventyay_common/templates/eventyay_common/organizers/includes/getting_started.html:6
 msgid "Getting started"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/chart_filter.html:18
+msgid ""
+"Orders by product are filtered by order placement date; revenue is shown by "
+"payment date."
 msgstr ""
 
 #: eventyay/eventyay_common/templates/eventyay_common/organizers/includes/kpi_cards.html:7
@@ -41060,6 +41294,10 @@ msgstr ""
 msgid "Add notes for other organizers here..."
 msgstr ""
 
+#: eventyay/control/templates/pretixcontrol/event/index.html:253
+msgid "No order analytics yet."
+msgstr ""
+
 #: eventyay/orga/templates/orga/event/dashboard.html:209
 msgid "Save note"
 msgstr ""
@@ -41199,6 +41437,10 @@ msgstr ""
 
 #: eventyay/orga/templates/orga/includes/dashboard_kpi_cards.html:16
 msgid "Talk component"
+msgstr ""
+
+#: eventyay/control/templates/pretixcontrol/event/dashboard/summary.html:14
+msgid "Ticket shop status"
 msgstr ""
 
 #: eventyay/orga/templates/orga/includes/dashboard_kpi_cards.html:23
@@ -46883,6 +47125,10 @@ msgstr ""
 
 #: eventyay/presale/templates/pretixpresale/event/fragment_availability.html:8
 msgid "SOLD OUT"
+msgstr ""
+
+#: eventyay/control/ticket_dashboard.py:161
+msgid "Reserved by orders"
 msgstr ""
 
 #: eventyay/presale/templates/pretixpresale/event/fragment_availability.html:20

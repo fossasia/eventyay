@@ -111,7 +111,7 @@ class QuotaAvailability:
         """
         Compute the queued quotas. If ``allow_cache`` is set, results may also be taken from a cache that might
         be a few minutes outdated. In this case, you may not rely on the results in the ``count_*`` properties.
-        Set ``close_quotas=False`` for read-only reporting that should not change the quota state.
+        Set ``close_quotas=False`` for read-only reporting that should not close quotas or publish shared cache results.
         """
         now_dt = now_dt or now()
         quotas = list(set(self._queue))
@@ -166,7 +166,7 @@ class QuotaAvailability:
 
         if close_quotas:
             self._close(quotas)
-        self._write_cache(quotas, now_dt)
+            self._write_cache(quotas, now_dt)
 
     def _write_cache(self, quotas, now_dt):
         if not settings.HAS_REDIS or not quotas:
