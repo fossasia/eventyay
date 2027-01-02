@@ -153,6 +153,18 @@ def _quota_rows(event, subevent):
             and left is not None
             and 0 < left * 10 <= quota.size
         )
+        # Pending orders can exhaust capacity before any payment is confirmed.
+        # Voucher/waiting-list reservations share AVAILABILITY_ORDERED, so
+        # check actual active order positions (excluding released exits).
+        orders_exhausted = (
+            not quota.closed
+            and not all_unavailable
+            and status == Quota.AVAILABILITY_ORDERED
+            and quota.size is not None
+            and left == 0
+            and pending > 0
+            and paid + pending - availability.count_exited_orders[quota] >= quota.size
+        )
         if quota.closed:
             label, severity = _('Closed'), 'default'
         elif status == Quota.AVAILABILITY_GONE:
@@ -182,6 +194,7 @@ def _quota_rows(event, subevent):
                 'status': label,
                 'severity': severity,
                 'low_capacity': low_capacity,
+                'orders_exhausted': orders_exhausted,
                 'url': _url(event, 'control:event.products.quotas.show', quota=quota.pk),
                 'ordered_url': _url(event, 'control:event.orders', filters={'quota': quota.pk, 'status': 'np'}),
                 'paid_url': _url(

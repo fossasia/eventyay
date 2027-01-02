@@ -608,6 +608,24 @@ def event_index(request, organizer, event):
                 'url': ctx['ticket_dashboard']['quotas_link'], 'button': _('View quotas'),
             })
 
+        orders_exhausted = sum(row['orders_exhausted'] for row in ctx['ticket_dashboard']['sales_rows'])
+        if orders_exhausted:
+            ctx['dashboard_actions'].append(
+                {
+                    'title': _('Quotas exhausted by pending orders'),
+                    'severity': 'warning',
+                    'icon': 'fa-ticket',
+                    'description': ngettext(
+                        '%(count)s quota has no remaining capacity with pending orders.',
+                        '%(count)s quotas have no remaining capacity with pending orders.',
+                        orders_exhausted,
+                    )
+                    % {'count': orders_exhausted},
+                    'url': ctx['ticket_dashboard']['quotas_link'],
+                    'button': _('View quotas'),
+                }
+            )
+
         low_capacity = sum(row['low_capacity'] for row in ctx['ticket_dashboard']['sales_rows'])
         if low_capacity:
             ctx['dashboard_actions'].append({

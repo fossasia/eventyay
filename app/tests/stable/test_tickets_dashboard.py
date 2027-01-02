@@ -301,6 +301,62 @@ def test_low_capacity_warning_excludes_unlimited_closed_and_sold_out(organizer_c
 
 
 @pytest.mark.django_db
+def test_dashboard_warns_when_pending_orders_exhaust_quota(organizer_client, event):
+    with scope(organizer=event.organizer, event=event):
+        paid = event.orders.create(status=Order.STATUS_PAID, expires=now(), total=20)
+        pending = event.orders.create(status=Order.STATUS_PENDING, expires=now(), total=20)
+
+        def make_quota(name, size=2, *, closed=False, active=True, release_after_exit=False):
+            product = event.products.create(name=name, default_price=20, active=active)
+            quota = event.quotas.create(name=name, size=size, closed=closed, release_after_exit=release_after_exit)
+            quota.products.add(product)
+            return product
+
+        mixed = make_quota('Mixed orders')
+        OrderPosition.objects.create(order=paid, product=mixed, price=20)
+        OrderPosition.objects.create(order=pending, product=mixed, price=20)
+        only_pending = make_quota('Pending only', size=1)
+        OrderPosition.objects.create(order=pending, product=only_pending, price=20)
+        closed = make_quota('Closed', size=1, closed=True)
+        OrderPosition.objects.create(order=pending, product=closed, price=20)
+        disabled = make_quota('Disabled', size=1, active=False)
+        OrderPosition.objects.create(order=pending, product=disabled, price=20)
+        sold_out = make_quota('Sold out', size=1)
+        OrderPosition.objects.create(order=paid, product=sold_out, price=20)
+        cart = make_quota('Cart hold', size=1)
+        CartPosition.objects.create(event=event, product=cart, price=20, expires=now() + datetime.timedelta(minutes=10))
+        waitlisted = make_quota('Waiting list hold', size=2)
+        OrderPosition.objects.create(order=pending, product=waitlisted, price=20)
+        WaitingListEntry.objects.create(event=event, product=waitlisted, email='wait@example.test')
+        released = make_quota('Released by exit', release_after_exit=True)
+        exited_position = OrderPosition.objects.create(order=paid, product=released, price=20)
+        OrderPosition.objects.create(order=pending, product=released, price=20)
+        WaitingListEntry.objects.create(event=event, product=released, email='other@example.test')
+        checkin_list = event.checkin_lists.create(name='Entry/exit', allow_entry_after_exit=False)
+        Checkin.objects.create(
+            position=exited_position, list=checkin_list, datetime=now() - datetime.timedelta(minutes=1)
+        )
+        Checkin.objects.create(position=exited_position, list=checkin_list, type=Checkin.TYPE_EXIT, datetime=now())
+
+    response = organizer_client.get(dashboard_url(event))
+    assert response.status_code == 200
+    rows = {row['name']: row for row in response.context['ticket_dashboard']['sales_rows']}
+    assert rows['Mixed orders']['remaining'] == rows['Pending only']['remaining'] == 0
+    assert rows['Mixed orders']['status'] == rows['Pending only']['status'] == 'Reserved by orders'
+    assert rows['Cart hold']['status'] == 'Reserved'
+    assert rows['Waiting list hold']['status'] == 'Reserved by orders'
+    assert rows['Released by exit']['status'] == 'Reserved by orders'
+    actions = {str(card['title']): card for card in response.context['dashboard_actions']}
+    action = actions['Quotas exhausted by pending orders']
+    assert action['severity'] == 'warning'
+    assert str(action['description']) == '2 quotas have no remaining capacity with pending orders.'
+    assert action['url'].endswith('/quotas/')
+    assert 'Sold-out quotas' in actions
+    assert 'Low-capacity quotas' not in actions
+    assert [name for name, row in rows.items() if row['orders_exhausted']] == ['Mixed orders', 'Pending only']
+
+
+@pytest.mark.django_db
 def test_existing_plugin_receiver_signatures_work(organizer_client, event):
     def widget_receiver(signal, sender, subevent, lazy, request):
         return [{'content': 'Legacy receiver widget', 'display_size': 'small', 'lazy': 'legacy-widget'}]
