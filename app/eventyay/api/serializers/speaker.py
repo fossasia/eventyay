@@ -1,8 +1,9 @@
 from pathlib import Path
 
 from django.core.exceptions import ValidationError
-from django.utils.translation import gettext_lazy as _
 from django.db import transaction
+from django.utils.functional import cached_property
+from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
 from drf_spectacular.utils import extend_schema_field
 from rest_flex_fields.serializers import FlexFieldsSerializerMixin
@@ -29,7 +30,13 @@ from eventyay.common.social_links import serialize_social_link
 from eventyay.common.text.rich_text import is_empty_rich_text
 from eventyay.person.photos import PHOTO_HELP, prepare_speaker_photo
 from eventyay.talk_rules.orga import is_reviewer_only_for_event
-from eventyay.talk_rules.submission import get_request_team
+from eventyay.talk_rules.submission import (
+    are_featured_speakers_visible,
+    can_list_submissions,
+    can_see_stored_featured_speaker_flags,
+    get_request_team,
+    submissions_for_user,
+)
 
 
 class SpeakerNameField(CharField):
@@ -49,9 +56,12 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     answers = SerializerMethodField()
     submissions = SerializerMethodField()
     social_links = SerializerMethodField()
+    is_featured = SerializerMethodField()
+    featured_position = SerializerMethodField()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._featured_speakers_visible: bool | None = None
         if not self.event:
             self.fields.pop('social_links', None)
             return
@@ -59,16 +69,12 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
         request = self.context.get('request')
         is_public_view = bool(request and not request.user.has_perm('base.orga_list_speakerprofile', self.event))
 
-        avatar_hidden = not self.event.cfp.request_avatar or (
-            is_public_view and not self.event.cfp.public_avatar
-        )
+        avatar_hidden = not self.event.cfp.request_avatar or (is_public_view and not self.event.cfp.public_avatar)
         if avatar_hidden:
             self.fields.pop('avatar_url')
         if is_public_view and not self.event.cfp.public_biography:
             self.fields.pop('biography', None)
-        if not self.event.cfp.request_job_title or (
-            is_public_view and not self.event.cfp.is_field_public('job_title')
-        ):
+        if not self.event.cfp.request_job_title or (is_public_view and not self.event.cfp.is_field_public('job_title')):
             self.fields.pop('job_title', None)
         if not self.event.cfp.request_organization or (
             is_public_view and not self.event.cfp.is_field_public('organization')
@@ -156,9 +162,35 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
         if obj.has_photo and obj.photo_license:
             return obj.photo_license
 
+    @cached_property
+    def extra_flex_field_config(self):
+        config = super().extra_flex_field_config
+        expanded, nested = config['expand']
+        # Wildcard expansion covered submissions while it was a regular flex-fields expansion.
+        if self._contains_wildcard_value(expanded) and 'submissions' not in expanded:
+            config['expand'] = ([*expanded, 'submissions'], nested)
+        return config
+
+    @cached_property
+    def team_token_submissions(self):
+        """Submissions a privileged team API token may expand, or None for every other caller."""
+        request = self.context.get('request')
+        team = get_request_team(request) if request else None
+        if not self.event or team is None or team.force_hide_speaker_names:
+            return None
+        if not can_list_submissions(request, self.event):
+            return None
+        return submissions_for_user(self.event, request.user, request.eventpermset, team).select_related('event')
+
     @extend_schema_field(list[str])
     def get_submissions(self, obj):
         submissions = self.context.get('submissions')
+        if (
+            submissions is not None
+            and 'submissions' in self.extra_flex_field_config['expand'][0]
+            and self.team_token_submissions is not None
+        ):
+            submissions = self.team_token_submissions
         if not submissions:
             return []
         submissions = submissions.filter(speakers__in=[obj.user])
@@ -198,6 +230,31 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
     def get_social_links(self, obj):
         return [serialize_social_link(link) for link in obj.social_links.all()]
 
+    def public_featured_speakers_visible(self) -> bool:
+        if self._featured_speakers_visible is None:
+            request = self.context.get('request')
+            user = getattr(request, 'user', None)
+            self._featured_speakers_visible = bool(self.event) and are_featured_speakers_visible(user, self.event)
+        return self._featured_speakers_visible
+
+    @extend_schema_field(bool)
+    def get_is_featured(self, obj):
+        request = self.context.get('request')
+        if self.event and request and can_see_stored_featured_speaker_flags(request, self.event):
+            return bool(obj.is_featured)
+        if not self.public_featured_speakers_visible():
+            return False
+        return bool(obj.is_featured)
+
+    @extend_schema_field(int | None)
+    def get_featured_position(self, obj):
+        request = self.context.get('request')
+        if self.event and request and can_see_stored_featured_speaker_flags(request, self.event):
+            return obj.position
+        if not self.public_featured_speakers_visible():
+            return None
+        return obj.position if obj.is_featured else None
+
     def update(self, instance, validated_data):
         availabilities_data = validated_data.pop('availabilities', None)
         profile = super().update(instance, validated_data)
@@ -212,6 +269,7 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
         if is_empty_rich_text(value):
             if self.event and self.event.cfp.require_biography:
                 from django.utils.translation import gettext_lazy as _
+
                 raise exceptions.ValidationError(_('This field is required.'))
             return ''
         return value
@@ -228,15 +286,11 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
             'avatar_url',
             'avatar_source',
             'avatar_license',
+            'is_featured',
+            'featured_position',
             'answers',
             'social_links',
         )
-        expandable_fields = {
-            'submissions': (
-                'eventyay.api.serializers.submission.SubmissionSerializer',
-                {'read_only': True, 'many': True},
-            ),
-        }
         extra_expandable_fields = {
             'answers': (
                 'eventyay.api.serializers.question.AnswerSerializer',
@@ -283,12 +337,6 @@ class SpeakerOrgaSerializer(AvailabilitiesMixin, SpeakerSerializer):
             'has_arrived',
             'availabilities',
         )
-        expandable_fields = {
-            'submissions': (
-                'eventyay.api.serializers.submission.SubmissionSerializer',
-                {'read_only': True, 'many': True},
-            ),
-        }
 
 
 @register_serializer(versions=CURRENT_VERSIONS)

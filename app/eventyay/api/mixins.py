@@ -198,6 +198,8 @@ class PretalxSerializer(ModelSerializer):
     def get_extra_flex_field(self, extra_field, *args, **kwargs):
         if extra_field in self.extra_flex_field_config["expand"][0]:
             klass, settings = self.Meta.extra_expandable_fields[extra_field]
+            # Meta settings are shared by the whole process; keep this request's options out of them.
+            settings = dict(settings)
             serializer_class = self._get_serializer_class_from_lazy_string(klass)
             settings["context"] = self.context
             settings["parent"] = self
@@ -284,6 +286,26 @@ def prefetch_submission_speakers(queryset, event):
                 Prefetch(
                     'profiles',
                     queryset=SpeakerProfile.objects.filter(event=event),
+                ),
+            ),
+        ),
+    )
+
+
+def prefetch_legacy_submission_speakers(queryset, event):
+    """Load nested speakers and this event's profiles for the legacy submission API."""
+    return queryset.prefetch_related(
+        Prefetch(
+            'speakers',
+            queryset=User.objects.prefetch_related(
+                Prefetch(
+                    'profiles',
+                    queryset=SpeakerProfile.objects.filter(event=event).select_related(
+                        'user',
+                        'event',
+                        'event__cfp',
+                    ),
+                    to_attr='_event_profiles',
                 ),
             ),
         ),
