@@ -32,7 +32,7 @@ def test_periodic_schedule_export_dispatch(event, mocker, enabled, published, sh
     with CaptureQueriesContext(connection) as queries:
         services.periodic_event_services(sender=None)
 
-    event_services.assert_called_once_with(args=(event.slug,), ignore_result=True)
+    event_services.assert_called_once_with(args=(event.pk,), ignore_result=True)
     update_review_phase.assert_called_once_with(event)
     if should_export:
         export.assert_called_once_with(args=(event.slug,), ignore_result=True)

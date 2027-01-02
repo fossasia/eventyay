@@ -1,16 +1,34 @@
 """Organizer notification recipients match new-proposal mail resolution (#8000)."""
 
+import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from queue import Queue
+from threading import Event as ThreadEvent
+from time import monotonic, sleep
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import connection
+from django.apps import apps
+from django.db import close_old_connections, connection, connections
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope
 from kombu.exceptions import OperationalError as KombuOperationalError
 
-from eventyay.base.models import ActivityLog, QueuedMail, Submission, SubmissionStates, SubmissionType, Team, User
+from eventyay.base.models import (
+    ActivityLog,
+    Event,
+    Organizer,
+    QueuedMail,
+    Submission,
+    SubmissionStates,
+    SubmissionType,
+    Team,
+    User,
+)
+from eventyay.base.models.auth import StaffSession
 from eventyay.base.models.mail import MailTemplateRoles
 from eventyay.common.exceptions import SendMailException
 from eventyay.common.signals import process_scheduled_emails
@@ -156,12 +174,12 @@ def test_periodic_event_services_does_not_mark_sent_without_recipients(event, or
     with scope(event=event):
         ActivityLog.objects.create(event=event, content_object=event, action_type='test')
 
-    task_periodic_event_services(event.slug)
+    task_periodic_event_services(event.pk)
     event = event.__class__.objects.get(pk=event.pk)
     assert not event.settings.sent_mail_event_created
 
     organizer.settings.set('contact_mail', 'orga@example.com')
-    task_periodic_event_services(event.slug)
+    task_periodic_event_services(event.pk)
     event = event.__class__.objects.get(pk=event.pk)
     assert event.settings.sent_mail_event_created
     with scope(event=event):
@@ -189,7 +207,7 @@ def test_event_created_notice_uses_earliest_log(event, team, age, should_send):
         event.log_entries.filter(pk=earlier.pk).update(timestamp=created_at)
 
         with patch('eventyay.event.services.now', return_value=created_at + age):
-            task_periodic_event_services(event.slug)
+            task_periodic_event_services(event.pk)
 
         notices = QueuedMail.objects.filter(event=event, template__role=MailTemplateRoles.EVENT_CREATED)
         assert notices.exists() == should_send
@@ -209,7 +227,7 @@ def test_sent_event_created_notice_skips_log_and_allows_other_notices(event, tea
         schedule.talks.create(is_visible=True)
 
         with CaptureQueriesContext(connection) as queries:
-            task_periodic_event_services(event.slug)
+            task_periodic_event_services(event.pk)
 
         assert not any(f'FROM "{ActivityLog._meta.db_table}"' in query['sql'] for query in queries)
         roles = QueuedMail.objects.filter(event=event).values_list('template__role', flat=True)
@@ -350,3 +368,156 @@ def test_withdraw_of_already_withdrawn_does_not_renotify(event, team, user, clie
         client.post(url)
         create_mock.assert_not_called()
         deliver_mock.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_event_created_orga_notice_renders_count_placeholders(event, team, user):
+    template = event.get_mail_template(MailTemplateRoles.EVENT_CREATED)
+    with scope(event=event):
+        template.text.data[event.locale] = (
+            'Counts: {submission_count}/{talk_count}/{review_count}/{schedule_count}/{mail_count}'
+        )
+        template.save(update_fields=['text'])
+        # A recent creation log makes the periodic task enqueue the organizer notice.
+        event.log_entries.create(content_object=event, action_type='created')
+        stype = SubmissionType.objects.create(event=event, name='Talk', default_duration=30)
+        Submission.objects.create(
+            event=event, title='A sample proposal', submission_type=stype, state=SubmissionStates.SUBMITTED
+        )
+        expected = event._orga_notice_stats_context()
+        assert expected['submission_count'] > 0
+
+    task_periodic_event_services(event.pk)
+    event = event.__class__.objects.get(pk=event.pk)
+    assert event.settings.sent_mail_event_created
+    with scope(event=event):
+        queued = QueuedMail.objects.get(event=event, template__role=MailTemplateRoles.EVENT_CREATED)
+    assert queued.to == user.email
+    assert queued.text == 'Counts: {}/{}/{}/{}/{}'.format(
+        expected['submission_count'],
+        expected['talk_count'],
+        expected['review_count'],
+        expected['schedule_count'],
+        expected['mail_count'],
+    )
+
+
+@pytest.mark.django_db
+def test_periodic_lifecycle_notices_keep_same_slug_events_isolated(event, team, user):
+    other_organizer = Organizer.objects.create(name='Other organizer', slug='other')
+    other_event = Event.objects.create(
+        organizer=other_organizer,
+        name='Other event',
+        slug=event.slug,
+        date_from=event.date_from,
+        date_to=event.date_to,
+        currency=event.currency,
+        locale=event.locale,
+    )
+    other_organizer.settings.set('contact_mail', 'other-orga@example.invalid')
+    for target, count in [(event, 1), (other_event, 2)]:
+        with scope(event=target):
+            template = target.get_mail_template(MailTemplateRoles.EVENT_CREATED)
+            template.text.data[target.locale] = '{event_name}: {submission_count}'
+            template.save(update_fields=['text'])
+            target.log_entries.create(content_object=target, action_type='created')
+            stype = SubmissionType.objects.create(event=target, name='Talk', default_duration=30)
+            for i in range(count):
+                Submission.objects.create(event=target, title=f'Proposal {i}', submission_type=stype)
+
+    # A queued task from a previous deployment may still pass only a slug.
+    # Never pick one of two organizers arbitrarily.
+    task_periodic_event_services(event.slug)
+    for target in (event, other_event):
+        with scope(event=target):
+            assert not QueuedMail.objects.filter(template__role=MailTemplateRoles.EVENT_CREATED).exists()
+
+    task_periodic_event_services(other_event.pk)
+    task_periodic_event_services(event.pk)
+    for target, recipient, count in [(event, user.email, 1), (other_event, 'other-orga@example.invalid', 2)]:
+        with scope(event=target):
+            queued = QueuedMail.objects.get(template__role=MailTemplateRoles.EVENT_CREATED)
+            assert queued.to == recipient
+            assert queued.text == f'{target.name}: {count}'
+            assert Event.objects.get(pk=target.pk).settings.sent_mail_event_created
+
+
+@pytest.mark.django_db(transaction=True, available_apps=[app.name for app in apps.get_app_configs()])
+@pytest.mark.skipif(connection.vendor != 'postgresql', reason='Requires PostgreSQL row locks.')
+def test_periodic_lifecycle_notice_claim_is_atomic(event, organizer):
+    organizer.settings.set('contact_mail', 'orga@example.invalid')
+    with scope(event=event):
+        event.log_entries.create(content_object=event, action_type='created')
+
+    first_creating = ThreadEvent()
+    second_creating = ThreadEvent()
+    second_pids = Queue()
+    release_first = ThreadEvent()
+    original_create = Event.create_orga_notice_mails
+
+    def block_first(instance, role, **kwargs):
+        if role == MailTemplateRoles.EVENT_CREATED:
+            if first_creating.is_set():
+                second_creating.set()
+            else:
+                first_creating.set()
+                assert release_first.wait(15)
+        return original_create(instance, role, **kwargs)
+
+    def run_task(report_pid=False):
+        close_old_connections()
+        try:
+            if report_pid:
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT pg_backend_pid()')
+                    second_pids.put(cursor.fetchone()[0])
+            task_periodic_event_services(event.pk)
+        finally:
+            connections.close_all()
+
+    with patch.object(Event, 'create_orga_notice_mails', autospec=True, side_effect=block_first):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(run_task)
+            try:
+                assert first_creating.wait(15)
+                second = pool.submit(run_task, True)
+                pid = second_pids.get(timeout=10)
+                deadline = monotonic() + 10
+                while monotonic() < deadline:
+                    with connection.cursor() as cursor:
+                        cursor.execute('SELECT cardinality(pg_blocking_pids(%s))', [pid])
+                        if cursor.fetchone()[0]:
+                            break
+                    if second_creating.is_set():
+                        pytest.fail('Both workers started creating a notice before the first committed.')
+                    sleep(0.02)
+                else:
+                    pytest.fail('Second worker did not wait for the event row lock.')
+                assert not second_creating.is_set()
+            finally:
+                release_first.set()
+            first.result(timeout=20)
+            second.result(timeout=20)
+
+    with scope(event=event):
+        assert QueuedMail.objects.filter(template__role=MailTemplateRoles.EVENT_CREATED).count() == 1
+        assert Event.objects.get(pk=event.pk).settings.sent_mail_event_created
+
+
+@pytest.mark.django_db
+def test_global_admin_preview_resolves_full_submission_content(client, staff_user):
+    client.force_login(staff_user)
+    session = client.session
+    session.save()
+    StaffSession.objects.create(user=staff_user, session_key=session.session_key)
+    url = reverse('eventyay_admin:admin.messages.preview') + f'?template={MailTemplateRoles.NEW_SUBMISSION}'
+    response = client.post(
+        url,
+        data=json.dumps({'html': '<p>{full_submission_content}</p>'}),
+        content_type='application/json',
+    )
+    assert response.status_code == 200
+    html = response.json()['html']
+    assert '{full_submission_content}' not in html
+    assert 'Title: Building Open Source Communities' in html
+    assert 'Abstract: A practical proposal about collaboration.' in html
