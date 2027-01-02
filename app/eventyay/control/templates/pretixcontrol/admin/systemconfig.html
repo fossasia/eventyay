@@ -4,11 +4,12 @@
 {% load i18n %}
 {% load static %}
 
-{% block scripts %}
+{% block custom_header %}
+    {{ block.super }}
     {% compress js %}
-        <script defer src="{% static "common/js/copy.js" %}"></script>
+        <script type="module" src="{% static "common/js/copy.js" %}"></script>
     {% endcompress %}
-{% endblock scripts %}
+{% endblock custom_header %}
 
 {% block title %}{% translate "System information" %} :: {% endblock title %}
 
