@@ -177,7 +177,7 @@ class AnnouncementStateChange(AnnouncementViewMixin, View):
         announcement.state = new_state
         announcement.save(update_fields=['state'])
         request.event.log_action(action_type, user=request.user, data=announcement_log_data(announcement))
-        # Like the websocket update command: clients only care if it was or becomes visible.
+        # Clients only care if it was or becomes visible.
         if was_visible or announcement.is_visible:
             broadcast_announcement(announcement)
         messages.success(request, message)

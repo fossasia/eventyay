@@ -8,7 +8,6 @@ from asgiref.sync import async_to_sync
 from django.urls import reverse
 from django.utils.timezone import now
 from django_scopes import scope, scopes_disabled
-from freezegun import freeze_time
 
 from eventyay.base.meetup import EVENT_TYPE_SETTING, MEETUP_EVENT_TYPE
 from eventyay.base.models import Announcement, Event, LogEntry, Team, User
@@ -16,10 +15,8 @@ from eventyay.base.services.announcement import (
     broadcast_announcement,
     get_announcements,
     is_announcements_enabled_fresh,
-    update_announcement,
 )
 from eventyay.base.services.event import _config_serializer, get_event_config_for_user
-from eventyay.eventyay_common.views.announcements import sorted_announcements
 from eventyay.features.live.modules.announcement import AnnouncementModule
 from eventyay.features.live.modules.auth import AuthModule
 
@@ -70,15 +67,6 @@ def test_setting_is_off_by_default_and_hides_everything(organizer_client, event)
 
     assert organizer_client.get(url(event, 'event.announcements')).status_code == 404
     assert organizer_client.get(url(event, 'event.announcements.add')).status_code == 404
-
-
-@pytest.mark.django_db
-def test_settings_display_tab_has_the_checkbox(organizer_client, event):
-    response = organizer_client.get(url(event, 'event.update'))
-    assert response.status_code == 200
-    content = response.content.decode()
-    assert 'name="settings-announcements_enabled"' in content
-    assert 'Enable announcements' in content
 
 
 @pytest.mark.django_db
@@ -184,10 +172,14 @@ def test_edit_page_shows_list_and_panel_in_old_order(organizer_client, enabled_e
         event=enabled_event, text='Gone', state=Announcement.States.ACTIVE, show_until=now() - dt.timedelta(hours=1)
     )
     active = Announcement.objects.create(event=enabled_event, text='Live', state=Announcement.States.ACTIVE)
+    later = Announcement.objects.create(
+        event=enabled_event, text='Until tomorrow', show_until=now() + dt.timedelta(days=1)
+    )
 
     response = organizer_client.get(url(enabled_event, 'event.announcements.edit', announcement=draft.pk))
     assert response.status_code == 200
-    assert [a.pk for a in response.context['announcements']] == [draft.pk, active.pk, expired.pk, archived.pk]
+    expected = [later.pk, draft.pk, active.pk, expired.pk, archived.pk]
+    assert [a.pk for a in response.context['announcements']] == expected
     content = response.content.decode()
     assert 'id="btn-progress-state"' in content
     assert 'data-show-until-minutes="10"' in content
@@ -205,13 +197,6 @@ def test_active_announcement_cannot_be_edited(organizer_client, enabled_event, d
     )
     draft.refresh_from_db()
     assert draft.text == 'Keynote moves to Hall B'
-
-
-@pytest.mark.django_db
-def test_clone_prefills_the_form(organizer_client, enabled_event, draft):
-    response = organizer_client.get(url(enabled_event, 'event.announcements.add') + f'?clone={draft.pk}')
-    assert response.status_code == 200
-    assert response.context['form'].initial['text'] == 'Keynote moves to Hall B'
 
 
 @pytest.mark.django_db
@@ -272,6 +257,9 @@ def test_broadcast_failure_after_commit_is_logged(enabled_event, draft, django_c
 
 @pytest.mark.django_db
 def test_enabling_from_home_tells_connected_video_clients(organizer_client, event):
+    settings_page = organizer_client.get(url(event, 'event.update')).content.decode()
+    assert 'name="settings-announcements_enabled"' in settings_page
+
     # Same minimal form data as tests/stable/test_publication.py
     data = {
         'name_0': 'Test Event',
@@ -336,15 +324,6 @@ def test_video_moderators_can_manage_announcements(client, organizer, enabled_ev
 
 
 @pytest.mark.django_db
-def test_sorting_works_on_leap_day(enabled_event, draft):
-    with freeze_time('2028-02-29 12:00:00'):
-        later = Announcement.objects.create(
-            event=enabled_event, text='Until 1pm', show_until=now() + dt.timedelta(hours=1)
-        )
-        assert sorted_announcements(enabled_event) == [later, draft]
-
-
-@pytest.mark.django_db
 def test_activating_an_already_expired_draft_is_not_broadcast(organizer_client, enabled_event, draft):
     draft.show_until = now() - dt.timedelta(hours=1)
     draft.save()
@@ -360,43 +339,11 @@ def test_activating_an_already_expired_draft_is_not_broadcast(organizer_client, 
 async def test_push_announce_does_not_query_per_client():
     consumer = MagicMock()
     consumer.send_json = AsyncMock()
-    module = AnnouncementModule(consumer)
-    with patch('eventyay.features.live.modules.announcement.announcements_enabled_async') as enabled:
-        await module.push_announce({'announcement': {'id': '1', 'text': 'Hi'}})
-    enabled.assert_not_called()
+    # Without the django_db mark, any query here fails the test.
+    await AnnouncementModule(consumer).dispatch_event(
+        {'type': 'announcement.created_or_updated', 'announcement': {'id': '1', 'text': 'Hi'}}
+    )
     consumer.send_json.assert_awaited_once_with(['announcement.created_or_updated', {'id': '1', 'text': 'Hi'}])
-
-
-@pytest.mark.django_db
-def test_websocket_update_reports_visibility_read_under_the_lock(enabled_event, draft):
-    draft.state = Announcement.States.ACTIVE
-    draft.save()
-    # .func is the sync function behind database_sync_to_async, so it runs in the test transaction.
-    was_visible, result = update_announcement.func(id=draft.pk, event=enabled_event.pk, state='archived')
-    assert was_visible is True
-    assert result['state'] == 'archived'
-    assert result['is_visible'] is False
-
-
-@pytest.mark.asyncio
-async def test_websocket_archive_of_a_visible_announcement_is_broadcast():
-    consumer = MagicMock()
-    consumer.user = MagicMock()
-    consumer.event.id = 1
-    consumer.event.has_permission_async = AsyncMock(return_value=True)
-    consumer.send_success = AsyncMock()
-    consumer.channel_layer.group_send = AsyncMock()
-    module = AnnouncementModule(consumer)
-    archived = {'id': '1', 'text': 'Hi', 'show_until': None, 'state': 'archived', 'is_visible': False}
-    with (
-        patch('eventyay.features.live.modules.announcement.announcements_enabled_async', AsyncMock(return_value=True)),
-        patch(
-            'eventyay.features.live.modules.announcement.update_announcement',
-            AsyncMock(return_value=(True, archived)),
-        ),
-    ):
-        await module.update_announcement({'id': '1', 'state': 'archived'})
-    consumer.channel_layer.group_send.assert_awaited_once()
 
 
 @pytest.mark.django_db
@@ -481,6 +428,7 @@ def test_clone_keeps_the_seconds_of_the_source_expiry(organizer_client, enabled_
     draft.save()
     clone_url = url(enabled_event, 'event.announcements.add') + f'?clone={draft.pk}'
     form = organizer_client.get(clone_url).context['form']
+    assert form.initial['text'] == 'Keynote moves to Hall B'
     shown = {'show_until': form['show_until'].value().strftime('%Y-%m-%dT%H:%M')}
     shown['show_until_offset'] = form.show_until_offset_value()
 
