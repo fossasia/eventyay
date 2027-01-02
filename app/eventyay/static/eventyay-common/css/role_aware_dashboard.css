@@ -59,6 +59,13 @@
   border-radius: var(--cd-radius);
   box-shadow: var(--cd-shadow);
   overflow: hidden;
+  transition: transform var(--cd-ease), box-shadow var(--cd-ease), border-color var(--cd-ease);
+}
+
+.rd-next-up:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--cd-shadow-hover);
+  border-color: var(--cd-border-strong);
 }
 
 .rd-next-up__media {
