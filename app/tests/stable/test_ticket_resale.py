@@ -992,3 +992,149 @@ def test_resale_cap_rounds_down_and_preserves_agreed_price(resale_event, paid_po
             create_listing(event=event, position=paid_position, price=Decimal('1'))
         event.settings.set('resale_max_price_mode', 'unknown')
         assert max_allowed_price(paid_position) == 0
+
+
+@pytest.mark.django_db
+def test_seller_position_cancellation_withdraws_available_listing_after_commit(
+    resale_event, paid_position, ticket_product, django_capture_on_commit_callbacks
+):
+    from django.db import transaction
+
+    from eventyay.base.services.orders import OrderChangeManager
+
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        listing = create_listing(event=resale_event, position=paid_position, price=Decimal('180'))
+        order = paid_position.order
+        sibling = OrderPosition.objects.create(order=order, product=ticket_product, price=Decimal('200'))
+        order.total = Decimal('400')
+        order.save(update_fields=['total'])
+        OrderPayment.objects.create(
+            order=order, state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+            amount=order.total, provider='manual', payment_date=now(),
+        )
+        unaffected = create_listing(event=resale_event, position=sibling, price=Decimal('180'))
+
+        # A rollback must neither cancel the ticket nor withdraw its listing.
+        with django_capture_on_commit_callbacks(execute=True):
+            with pytest.raises(RuntimeError):
+                with transaction.atomic():
+                    change = OrderChangeManager(order, notify=False)
+                    change.cancel(paid_position)
+                    change.commit(check_quotas=False)
+                    raise RuntimeError('rollback')
+        listing.refresh_from_db()
+        paid_position.refresh_from_db()
+        order.refresh_from_db()
+        assert not paid_position.canceled
+        assert listing.status == ResaleListing.STATUS_AVAILABLE
+
+        with django_capture_on_commit_callbacks(execute=True):
+            change = OrderChangeManager(order, notify=False)
+            change.cancel(paid_position)
+            change.commit(check_quotas=False)
+            listing.refresh_from_db()
+            assert listing.status == ResaleListing.STATUS_AVAILABLE
+
+        listing.refresh_from_db()
+        unaffected.refresh_from_db()
+        assert listing.status == ResaleListing.STATUS_WITHDRAWN
+        assert listing.withdrawn_at is not None
+        assert unaffected.status == ResaleListing.STATUS_AVAILABLE
+        assert not available_listings_qs(resale_event).filter(pk=listing.pk).exists()
+
+        # Reinstating a canceled position must not silently list it again.
+        paid_position.refresh_from_db()
+        order.refresh_from_db()
+        with django_capture_on_commit_callbacks(execute=True):
+            change = OrderChangeManager(order, notify=False)
+            change.reinstate(paid_position)
+            change.commit(check_quotas=False)
+        listing.refresh_from_db()
+        assert listing.status == ResaleListing.STATUS_WITHDRAWN
+        relisted = create_listing(event=resale_event, position=paid_position, price=Decimal('170'))
+        assert relisted.pk == listing.pk
+        assert relisted.status == ResaleListing.STATUS_AVAILABLE
+        assert relisted.withdrawn_at is None
+
+
+@pytest.mark.django_db
+def test_seller_whole_order_cancellation_reactivation_and_scope(
+    resale_event, paid_position, django_capture_on_commit_callbacks
+):
+    from eventyay.base.services.orders import _cancel_order, reactivate_order
+    from eventyay.plugins.resale.signals import withdraw_canceled_seller_order_listings
+
+    event = resale_event
+    with scope(organizer=event.organizer, event=event):
+        listing = create_listing(event=event, position=paid_position, price=Decimal('180'))
+        order = paid_position.order
+        OrderPayment.objects.create(
+            order=order, state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+            amount=order.total, provider='manual', payment_date=now(),
+        )
+        other = Event.objects.create(
+            organizer=event.organizer, name='Other', slug='other', date_from=now() + timedelta(days=30),
+            currency=event.currency, locale='en', is_public=True, live=True,
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            _cancel_order(order, send_mail=False, cancel_invoice=False)
+            # The signal's sender must match the order even if another event is enabled.
+            withdraw_canceled_seller_order_listings(other, order=order)
+        listing.refresh_from_db()
+        order.refresh_from_db()
+        assert order.status == Order.STATUS_CANCELED
+        assert listing.status == ResaleListing.STATUS_WITHDRAWN
+
+        with django_capture_on_commit_callbacks(execute=True):
+            reactivate_order(order, force=True)
+        listing.refresh_from_db()
+        order.refresh_from_db()
+        assert order.status == Order.STATUS_PAID
+        assert listing.status == ResaleListing.STATUS_WITHDRAWN
+        assert create_listing(event=event, position=paid_position, price=Decimal('170')).pk == listing.pk
+
+
+@pytest.mark.django_db
+def test_seller_cancellation_callback_preserves_reservation_and_sold_listing(
+    resale_event, paid_position, ticket_product, django_capture_on_commit_callbacks
+):
+    from eventyay.base.services.orders import _cancel_order
+    from eventyay.plugins.resale.services import withdraw_canceled_seller_listings
+
+    with scope(organizer=resale_event.organizer, event=resale_event):
+        order = paid_position.order
+        OrderPayment.objects.create(
+            order=order, state=OrderPayment.PAYMENT_STATE_CONFIRMED,
+            amount=order.total, provider='manual', payment_date=now(),
+        )
+        listing = reserve_listing(
+            listing=create_listing(event=resale_event, position=paid_position, price=Decimal('180')),
+            session_key='buyer',
+        )
+        buyer, buyer_position = _buyer_for_reservation(resale_event, ticket_product, listing)
+        token = listing.reservation_token
+
+        # Ordinary seller cancellation leaves an outstanding buyer hold intact;
+        # this change must not erase recovery evidence or try to refund a buyer.
+        with django_capture_on_commit_callbacks(execute=True):
+            _cancel_order(order, send_mail=False, cancel_invoice=False)
+        listing.refresh_from_db()
+        assert listing.status == ResaleListing.STATUS_RESERVED
+        assert listing.reservation_token == token
+        assert buyer_position.voucher.tag == reservation_tag(listing)
+
+        # The legitimate resale cancellation path must leave its completed
+        # listing SOLD even though it emits the same seller-cancellation signal.
+        from eventyay.base.services.orders import reactivate_order
+
+        reactivate_order(order, force=True)
+        with django_capture_on_commit_callbacks(execute=True):
+            complete_resale(listing=listing, buyer_order=buyer, buyer_position=buyer_position)
+        listing.refresh_from_db()
+        assert listing.status == ResaleListing.STATUS_SOLD
+        assert listing.buyer_order_id == buyer.pk
+        assert listing.buyer_position_id == buyer_position.pk
+        withdraw_canceled_seller_listings(resale_event, order.pk)
+        listing.refresh_from_db()
+        assert listing.status == ResaleListing.STATUS_SOLD

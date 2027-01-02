@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F, Sum
+from django.db.models import F, Q, Sum
 from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 from django_scopes import scope
@@ -279,6 +279,34 @@ def withdraw_listing(*, listing: ResaleListing) -> ResaleListing:
             data={'listing': listing.pk, 'position': listing.position_id},
         )
         return listing
+
+
+def _seller_ticket_is_canceled(listing: ResaleListing) -> bool:
+    # Read durable state after taking the listing lock, not a potentially stale
+    # related object from the signal or the caller.
+    return (
+        OrderPosition.all.filter(
+            pk=listing.position_id,
+            order_id=listing.seller_order_id,
+            order__event_id=listing.event_id,
+        )
+        .filter(Q(canceled=True) | Q(order__status=Order.STATUS_CANCELED))
+        .exists()
+    )
+
+
+@transaction.atomic
+def withdraw_canceled_seller_listings(event, order_id: int) -> None:
+    """Withdraw unsold, unreserved listings after a seller cancellation commits."""
+    with scope(organizer=event.organizer, event=event):
+        listings = (
+            ResaleListing.objects.select_for_update()
+            .filter(event=event, seller_order_id=order_id, status=ResaleListing.STATUS_AVAILABLE)
+            .order_by('pk')
+        )
+        for listing in listings:
+            if _seller_ticket_is_canceled(listing):
+                withdraw_listing(listing=listing)
 
 
 @transaction.atomic

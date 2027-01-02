@@ -12,7 +12,7 @@ from django_scopes import scope
 
 from eventyay.base.models import Order
 from eventyay.base.services.orders import OrderChangeManager, OrderError, _cancel_order
-from eventyay.base.signals import order_canceled, order_expired, order_paid
+from eventyay.base.signals import order_canceled, order_changed, order_expired, order_paid
 from eventyay.control.signals import nav_event
 from eventyay.control.signals import order_info as control_order_info
 from eventyay.multidomain.urlreverse import eventreverse
@@ -31,6 +31,7 @@ from .services import (
     reservation_tag,
     seller_listings_for_order,
     tag_order_resale,
+    withdraw_canceled_seller_listings,
 )
 from .settings import marketplace_is_open
 
@@ -276,6 +277,20 @@ def _invalidate_rejected_buyer_position(order, buyer_position, listing_id: int) 
             order.code,
             listing_id,
         )
+
+
+@receiver(order_canceled, dispatch_uid='resale_cancelled_seller_order')
+@receiver(order_changed, dispatch_uid='resale_changed_seller_order')
+def withdraw_canceled_seller_order_listings(sender, order=None, **kwargs):
+    if not order or order.event_id != sender.pk:
+        return
+    # A successful resale cancels the original ticket before the enclosing
+    # transaction marks the listing SOLD. Re-check after commit to avoid
+    # withdrawing a completed sale, and skip callbacks on rollback.
+    transaction.on_commit(
+        lambda: withdraw_canceled_seller_listings(sender, order.pk),
+        robust=True,
+    )
 
 
 @receiver(order_canceled, dispatch_uid='resale_cancelled_order')
