@@ -75,6 +75,16 @@ def postprocess_schema(result, generator, request, public):
             '$ref': '#/components/schemas/RoleEnum',
         }
 
+    # DeviceSerializer omits initialization_token for read-only OAuth tokens,
+    # so the schema must not mark it as always required.
+    device_schema = schemas.get('Device')
+    if device_schema and 'required' in device_schema and 'initialization_token' in device_schema['required']:
+        device_schema['required'] = [
+            field for field in device_schema['required'] if field != 'initialization_token'
+        ]
+        if not device_schema['required']:
+            device_schema.pop('required')
+
     # Section headings. Order here determines order in the docs!
     result['tags'] = [
         {

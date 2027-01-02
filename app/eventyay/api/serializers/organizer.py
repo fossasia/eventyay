@@ -8,6 +8,7 @@ from django_scopes import scope
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
+from eventyay.api.models import OAuthAccessToken
 from eventyay.api.serializers.i18n import I18nAwareModelSerializer
 from eventyay.api.serializers.order import CompatibleJSONField
 from eventyay.api.serializers.settings import SettingsSerializer
@@ -249,7 +250,15 @@ class DeviceSerializer(serializers.ModelSerializer):
     created = serializers.DateTimeField(read_only=True)
     revoked = serializers.BooleanField(read_only=True)
     initialized = serializers.DateTimeField(read_only=True)
-    initialization_token = serializers.DateTimeField(read_only=True)
+    initialization_token = serializers.CharField(read_only=True)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        auth = getattr(request, 'auth', None) if request is not None else None
+        if isinstance(auth, OAuthAccessToken) and not auth.allow_scopes(['write']):
+            data.pop('initialization_token', None)
+        return data
 
     class Meta:
         model = Device

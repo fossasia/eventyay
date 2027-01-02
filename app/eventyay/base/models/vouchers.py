@@ -304,6 +304,16 @@ class Voucher(LoggedModel):
                 'all_bundles_included': self.all_bundles_included,
             }
         )
+        try:
+            Voucher.clean_subevent(
+                {
+                    'block_quota': self.block_quota,
+                    'subevent': self.subevent,
+                },
+                self.event,
+            )
+        except ValidationError as exc:
+            raise ValidationError({'subevent': exc.messages}) from exc
 
     @staticmethod
     def clean_value_and_budget(data):
@@ -414,6 +424,8 @@ class Voucher(LoggedModel):
             raise ValidationError(_('If you want this voucher to block quota, you need to select a specific date.'))
         elif data.get('subevent') and not event.has_subevents:
             raise ValidationError(_('You can not select a subevent if your event is not an event series.'))
+        elif data.get('subevent') and data.get('subevent').event_id != event.pk:
+            raise ValidationError(_('The subevent does not belong to this event.'))
 
     @staticmethod
     def clean_quota_needs_checking(data, old_instance, product_changed, creating):
