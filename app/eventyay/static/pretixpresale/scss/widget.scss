@@ -393,34 +393,159 @@ $widget-alert-danger-text: #a94442;
     color: $brand-danger;
   }
 
+  .pretix-widget-limit-one-per-user {
+    color: #1f5f99;
+  }
+
+  button.pretix-widget-variation-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+    font-weight: 500;
+    color: $brand-primary;
+    background: transparent;
+    background-color: transparent;
+    border: 0;
+    border-color: transparent;
+    padding: 0;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover,
+    &:focus {
+      background: transparent;
+      background-color: transparent;
+      border-color: transparent;
+      text-decoration: underline;
+      color: $brand-primary;
+    }
+  }
+
+  .pretix-widget-variation-toggle-caret {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg);
+    transition: transform 0.2s ease;
+    margin-top: -1px;
+  }
+
+  .pretix-widget-variation-toggle[aria-expanded="true"] .pretix-widget-variation-toggle-caret {
+    transform: rotate(45deg);
+    margin-top: -2px;
+  }
+
+  .pretix-widget-variation-limit-error {
+    margin: 4px 15px 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+    color: $widget-alert-danger-text;
+    background-color: $widget-alert-danger-bg;
+    border: 1px solid $widget-alert-danger-border;
+    border-radius: $border-radius-base;
+  }
+
   .pretix-widget-item-variations {
     overflow: hidden;
+    visibility: hidden;
     max-height: 0;
     padding-top: 0;
     padding-bottom: 0;
     margin-top: 0;
     margin-bottom: 0;
-    -moz-transition-duration: 0.5s;
-    -webkit-transition-duration: 0.5s;
-    -o-transition-duration: 0.5s;
-    transition-duration: 0.5s;
-    -moz-transition-timing-function: cubic-bezier(0, 1, 0.5, 1);
-    -webkit-transition-timing-function: cubic-bezier(0, 1, 0.5, 1);
-    -o-transition-timing-function: cubic-bezier(0, 1, 0.5, 1);
-    transition-timing-function: cubic-bezier(0, 1, 0.5, 1);
+    transition: max-height 0.25s ease, visibility 0.25s ease;
   }
 
   .pretix-widget-item-variations-expanded {
-    -moz-transition-duration: 0.5s;
-    -webkit-transition-duration: 0.5s;
-    -o-transition-duration: 0.5s;
-    transition-duration: 0.5s;
-    -moz-transition-timing-function: ease-in;
-    -webkit-transition-timing-function: ease-in;
-    -o-transition-timing-function: ease-in;
-    transition-timing-function: ease-in;
+    visibility: visible;
     max-height: 10000px;
     overflow: hidden;
+    padding-bottom: 6px;
+    transition: max-height 0.35s ease, visibility 0s linear;
+  }
+
+  .pretix-widget-variation {
+    border-radius: $border-radius-base;
+    margin: 2px 0;
+
+    .pretix-widget-item-row {
+      padding: 6px 8px;
+    }
+
+    .pretix-widget-item-title {
+      font-size: 14px;
+      font-weight: normal;
+
+      label {
+        font-weight: inherit;
+        cursor: pointer;
+      }
+    }
+
+    &.pretix-widget-variation-active {
+      background-color: rgba($brand-primary, 0.06);
+
+      .pretix-widget-item-title,
+      .pretix-widget-item-title label {
+        font-weight: bold;
+      }
+
+      ins.pretix-widget-pricebox-new-price {
+        color: $brand-success;
+      }
+    }
+
+    &.pretix-widget-variation-upcoming,
+    &.pretix-widget-variation-sold-out {
+      .pretix-widget-item-row {
+        padding-top: 3px;
+        padding-bottom: 3px;
+      }
+
+      .pretix-widget-item-title,
+      .pretix-widget-item-title span,
+      .pretix-widget-item-price-col {
+        color: $text-muted;
+        font-weight: normal;
+      }
+    }
+
+    &.is-exclusive-disabled {
+      opacity: 0.55;
+    }
+  }
+
+  .pretix-widget-variation-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+
+    .pretix-widget-quota-left {
+      flex: 0 0 100%;
+      line-height: 1.2;
+    }
+  }
+
+  .pretix-widget-variation-sales-date {
+    font-size: 12px;
+    font-weight: normal;
+    color: $text-muted;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .pretix-widget-variation-sales-date--active {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    background-color: rgba($brand-success, 0.12);
+    color: #266b3a;
   }
   .pretix-widget-event-header {
     padding-top: 10px;
