@@ -2814,6 +2814,8 @@ body:has(.td-dashboard) #page-content {
   --od-green-soft: color-mix(in srgb, var(--color-positive) 16%, var(--color-bg));
   --od-orange: var(--color-warning);
   --od-orange-soft: color-mix(in srgb, var(--color-warning) 16%, var(--color-bg));
+  --od-red: var(--color-danger);
+  --od-red-soft: color-mix(in srgb, var(--color-danger) 14%, var(--color-bg));
   --od-yellow: color-mix(in srgb, var(--color-warning) 55%, var(--color-positive));
   --od-yellow-soft: color-mix(in srgb, var(--od-yellow) 16%, var(--color-bg));
   --od-purple: color-mix(in srgb, var(--color-danger) 55%, var(--color-info));
@@ -3146,6 +3148,10 @@ body:has(.od-dashboard) #page-content {
   box-shadow: var(--od-shadow-hover);
   transform: translateY(-1px)
 }
+.od-action-card.od-action-danger {
+  border-color: color-mix(in srgb,var(--od-red) 40%,var(--od-surface));
+  background: linear-gradient(180deg,var(--od-red-soft) 0,var(--od-surface) 48%)
+}
 .od-action-card.od-action-warning {
   border-color: color-mix(in srgb,var(--od-orange) 40%,var(--od-surface));
   background: linear-gradient(180deg,var(--od-orange-soft) 0,var(--od-surface) 48%)
@@ -3172,6 +3178,10 @@ body:has(.od-dashboard) #page-content {
   background: var(--od-heading-bg);
   color: var(--od-muted);
   font-size: 12px
+}
+.od-action-danger .od-action-icon {
+  background: var(--od-red-soft);
+  color: var(--od-red)
 }
 .od-action-warning .od-action-icon {
   background: var(--od-orange-soft);
@@ -3205,6 +3215,9 @@ body:has(.od-dashboard) #page-content {
   min-width: 0;
   overflow-wrap: break-word
 }
+.od-action-danger .od-action-count {
+  color: var(--od-red)
+}
 .od-action-warning .od-action-count {
   color: var(--od-orange)
 }
@@ -3220,12 +3233,60 @@ body:has(.od-dashboard) #page-content {
   font-size: 13.5px;
   line-height: 1.45;
   color: var(--od-muted);
-  flex: 1 1 auto;
-  min-height: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0
+}
+.od-action-summary {
+  margin: 0
+}
+.od-action-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px
+}
+.od-action-event-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.35
+}
+.od-action-event-link {
+  color: var(--od-text);
+  font-weight: 600;
+  text-decoration: none;
+  min-width: 0;
+  overflow-wrap: anywhere
+}
+.od-action-event-link:hover,
+.od-action-event-link:focus-visible {
+  color: var(--od-blue);
+  text-decoration: underline
+}
+.od-action-event-meta {
+  color: var(--od-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0
+}
+.od-action-more > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--od-blue)
+}
+.od-action-more > summary:focus-visible {
+  outline: 2px solid var(--od-blue);
+  outline-offset: 2px
+}
+.od-action-more .od-action-events {
+  margin-top: 4px
 }
 .od-action-btn {
   display: inline-flex;
@@ -3242,6 +3303,9 @@ body:has(.od-dashboard) #page-content {
   color: var(--od-surface);
   transition: background .15s ease,border-color .15s ease,color .15s ease,filter .15s ease
 }
+.od-action-danger .od-action-btn {
+  background: var(--od-red)
+}
 .od-action-warning .od-action-btn {
   background: var(--od-orange)
 }
@@ -3256,6 +3320,17 @@ body:has(.od-dashboard) #page-content {
   filter: brightness(.95);
   text-decoration: none;
   color: var(--od-surface)
+}
+.od-action-hint {
+  margin: 0;
+  margin-top: auto;
+  min-height: 29px;
+  display: flex;
+  align-items: center;
+  font-family: var(--od-font-body);
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--od-muted)
 }
 .od-kpi-grid {
   display: grid;
@@ -3423,12 +3498,14 @@ body:has(.od-dashboard) #page-content {
   .td-action-grid .td-action-ok,
   .od-kpi-grid .od-kpi-link,
   .od-action-grid .od-action-btn,
+  .od-action-grid .od-action-hint,
   .od-card-grid--4 > .od-start-card > .od-card-link {
     align-self: end
   }
   .td-action-grid .td-action-btn,
   .td-action-grid .td-action-ok,
-  .od-action-grid .od-action-btn {
+  .od-action-grid .od-action-btn,
+  .od-action-grid .od-action-hint {
     justify-self: start
   }
 }
