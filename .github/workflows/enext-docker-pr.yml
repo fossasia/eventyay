@@ -77,7 +77,9 @@ jobs:
           file: ./app/Dockerfile.prod
           push: false
           tags: eventyay-next:${{ github.sha }}
+          # Only trusted, same-repository PR builds may receive the organization token.
+          # Merge groups and fork PRs must always build without this credential.
           build-args: |
-            GITHUB_TOKEN=${{ github.event_name == 'pull_request' && secrets.EVENTYAY_TOKEN || '' }}
+            GITHUB_TOKEN=${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && secrets.EVENTYAY_TOKEN || '' }}
             BUILD_MODE=${{ steps.build_mode.outputs.mode }}
             CACHE_BUST=${{ steps.build_mode.outputs.cache_bust }}

@@ -78,15 +78,23 @@ class MergeQueueTest(unittest.TestCase):
         build = next(step for step in steps if step.get("name") == "Build Docker image")
         self.assertEqual(build["with"]["push"], "false")
         self.assertIn(
-            "GITHUB_TOKEN=${{ github.event_name == 'pull_request' && secrets.EVENTYAY_TOKEN || '' }}",
+            "GITHUB_TOKEN=${{ github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name == github.repository && "
+            "secrets.EVENTYAY_TOKEN || '' }}",
             build["with"]["build-args"],
         )
 
     def test_integration_gate_reports_every_matrix_outcome(self):
         gate = load_workflow("video-backend-ci")["jobs"]["pytest-integration-result"]
-        self.assertEqual(gate["if"], "${{ always() }}")
+        self.assertEqual(
+            gate["if"],
+            "${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}",
+        )
         self.assertEqual(gate["needs"], "pytest-integration")
         step = gate["steps"][0]
+        self.assertEqual(
+            step["env"]["MATRIX_RESULT"], "${{ needs.pytest-integration.result }}"
+        )
         for result in ("success", "failure", "skipped", "cancelled"):
             with self.subTest(result=result):
                 completed = subprocess.run(

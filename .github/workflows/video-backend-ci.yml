@@ -176,8 +176,8 @@ jobs:
     name: Integration tests (pytest)
     runs-on: ubuntu-latest
     needs: pytest-integration
-    # Always report an explicit result for the required merge queue check.
-    if: ${{ always() }}
+    # Report failures for merge groups, but let superseded PR workflows cancel.
+    if: ${{ always() && (github.event_name == 'merge_group' || !cancelled()) }}
     steps:
       - name: Report integration test result
         env:
