@@ -56,7 +56,7 @@
                     <div class="language-column">
                         <p class="dropdown-heading">{% translate "UI language" %}</p>
                         <div class="language-column-scroll">
-                            <form method="post" action="{% url 'eventyay_common:account.locale' %}">
+                            <form method="post" action="{% url 'eventyay_common:account.locale' %}" class="language-form">
                                 {% csrf_token %}
                                 <input type="hidden" name="next" value="{{ request.get_full_path }}">
                                 <input type="hidden" name="event" value="{{ current_event.slug }}">

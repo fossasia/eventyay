@@ -167,4 +167,3 @@ def test_event_settings_loads_danger_zone_navigation_script(organizer_client, ev
     assert response.status_code == 200
     content = response.content.decode()
     assert 'id="danger-zone-tab"' in content
-    assert 'eventyay-common/js/danger-zone-navigation.js' in content

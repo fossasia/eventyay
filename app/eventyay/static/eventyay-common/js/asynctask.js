@@ -128,7 +128,11 @@ const poll = () => {
                 setTimeout(() => {
                     hide()
                     if (data.redirect) {
-                        location.href = data.redirect
+                        if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.navigate === 'function') {
+                            window.eventyayUnsavedChanges.navigate(data.redirect)
+                        } else {
+                            location.href = data.redirect
+                        }
                     }
                 }, 2000)
                 return
@@ -191,7 +195,11 @@ const submit = (form) => {
             if (!data) return
             if (data.redirect) {
                 hide()
-                location.href = data.redirect
+                if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.navigate === 'function') {
+                    window.eventyayUnsavedChanges.navigate(data.redirect)
+                } else {
+                    location.href = data.redirect
+                }
                 return
             }
             if (!data.check_url) {

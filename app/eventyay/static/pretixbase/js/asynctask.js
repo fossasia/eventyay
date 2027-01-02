@@ -7,6 +7,30 @@ var async_task_is_download = false;
 var async_task_is_print = false;
 var async_task_is_long = false;
 var async_task_restored = false;
+var async_task_form = null;
+
+function _finish_async_redirect(url, success) {
+    "use strict";
+    if (success !== false && async_task_form && window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.markClean === "function") {
+        window.eventyayUnsavedChanges.markClean(async_task_form);
+    }
+    if (async_task_is_download && success && window.eventyayUnsavedChanges && window.eventyayUnsavedChanges.isAnyDirty()) {
+        var iframe = document.getElementById("async-download-iframe");
+        if (!iframe) {
+            iframe = document.createElement("iframe");
+            iframe.id = "async-download-iframe";
+            iframe.hidden = true;
+            document.body.appendChild(iframe);
+        }
+        iframe.src = url;
+        return;
+    }
+    if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.navigate === "function") {
+        window.eventyayUnsavedChanges.navigate(url);
+        return;
+    }
+    location.href = url;
+}
 
 function _restore_async_old_url_once() {
     "use strict";
@@ -67,7 +91,7 @@ function async_task_check_callback(data, jqXHR, status) {
             $iframe.attr("src", data.redirect);
             return;
         }
-        location.href = data.redirect;
+        _finish_async_redirect(data.redirect, data.success);
         return;
     } else if (typeof data.percentage === "number") {
         $("#loadingmodal .progress").show();
@@ -161,7 +185,7 @@ function async_task_callback(data, jqXHR, status) {
             $iframe.attr("src", data.redirect);
             return;
         }
-        location.href = data.redirect;
+        _finish_async_redirect(data.redirect, data.success);
         return;
     }
     async_task_id = data.async_id;
@@ -209,6 +233,9 @@ function async_task_error(jqXHR, textStatus, errorThrown) {
                 $("#page-wrapper").html(respdom.find("#page-wrapper").html());
                 form_handlers($("#page-wrapper"));
                 setup_collapsible_details($("#page-wrapper"));
+                if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.rebind === "function") {
+                    window.eventyayUnsavedChanges.rebind();
+                }
             } else {
                 $("body").html(jqXHR.responseText.substring(
                     jqXHR.responseText.indexOf("<body"),
@@ -216,6 +243,9 @@ function async_task_error(jqXHR, textStatus, errorThrown) {
                 ));
                 form_handlers($("body"));
                 setup_collapsible_details($("body"));
+                if (window.eventyayUnsavedChanges && typeof window.eventyayUnsavedChanges.rebind === "function") {
+                    window.eventyayUnsavedChanges.rebind();
+                }
             }
 
         } else if (c.length > 0) {
@@ -242,10 +272,10 @@ $(function () {
     $("body").on('submit', 'form[data-asynctask]', function (e) {
         e.preventDefault();
         var $form = $(this);
-        $form.removeClass("dirty");  // Avoid problems with are-you-sure.js
         if ($("body").data('ajaxing')) {
             return;
         }
+        async_task_form = $form.get(0);
         async_task_id = null;
         async_task_is_download = $form.is("[data-asynctask-download]");
         async_task_is_print = $form.is("[data-asynctask-print]");

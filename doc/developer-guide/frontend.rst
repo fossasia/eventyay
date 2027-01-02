@@ -441,6 +441,17 @@ Common Issues
   - Check API URL configuration
   - Inspect network tab for errors
 
+Unsaved changes
+---------------
+
+Eventyay confirms in-app navigation when a tracked form still has unsaved edits.
+Native ``beforeunload`` / "Leave site" warnings are not used.
+
+The in-app dialog covers links, guarded form submissions, and scripted
+navigations that call the shared guard. It cannot intercept browser tab close,
+refresh, or the Back button. Those exits can still discard unsaved edits.
+Existing autosave and draft recovery remain the protection for those cases.
+
 Further Reading
 ---------------
 

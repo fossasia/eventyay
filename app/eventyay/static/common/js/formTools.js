@@ -749,44 +749,293 @@ const initSelect = (element) => {
     }
 }
 
-const originalData = {}
+const unsavedBaselines = new WeakMap()
+const unsavedBaselineKeys = new Map()
+const unsavedEditedForms = new WeakSet()
+const UNSAVED_IGNORE_TOGGLES = new Set(['modal', 'tab', 'pill', 'dropdown', 'collapse', 'offcanvas'])
+let unsavedConfirmPending = null
+let unsavedAllowNavigation = false
 
-const handleUnload = (e) => {
-    const form = e.target.form
-    if (isDirty(form)) {
-        e.preventDefault()
+const unsavedText = (english, translated) => (typeof translated === 'string' ? translated : english)
+
+const unsavedFormKey = (form) => {
+    if (form.id) {
+        return `id:${form.id}`
+    }
+    const hiddenFields = Array.from(form.elements)
+        .filter((element) => (
+            element instanceof HTMLInputElement
+            && element.type === 'hidden'
+            && element.name
+            && element.name !== 'csrfmiddlewaretoken'
+        ))
+        .map((element) => `${element.name}=${element.value}`)
+        .join('&')
+    return [
+        form.getAttribute('action') || '',
+        (form.getAttribute('method') || '').toLowerCase(),
+        form.getAttribute('name') || '',
+        form.className || '',
+        hiddenFields,
+    ].join('::')
+}
+
+const isTrackableUnsavedForm = (form) => {
+    if (!(form instanceof HTMLFormElement)) {
+        return false
+    }
+    if ((form.getAttribute('method') || 'get').toLowerCase() !== 'post') {
+        return false
+    }
+    if ((form.getAttribute('role') || '').toLowerCase() === 'search') {
+        return false
+    }
+    if (
+        form.classList.contains('language-form') ||
+        form.classList.contains('advanced-filter-post-form') ||
+        form.classList.contains('submission-bulk-form') ||
+        form.classList.contains('feedback-bulk-form') ||
+        form.hasAttribute('data-unsaved-ignore') ||
+        form.hasAttribute('data-asynctask-download') ||
+        form.hasAttribute('data-asynctask-print') ||
+        form.hasAttribute('data-import-task') ||
+        form.hasAttribute('data-submission-bulk') ||
+        form.querySelector('.batch-select-checkbox, .feedback-batch-select-checkbox, [data-bulk-select-all]')
+    ) {
+        return false
+    }
+    return true
+}
+
+const snapshotUnsavedForm = (form) => {
+    const entries = []
+    new FormData(form).forEach((value, key) => {
+        if (key === 'csrfmiddlewaretoken') {
+            return
+        }
+        const serialized = value instanceof File ? `${value.name}:${value.size}` : String(value)
+        entries.push(`${key}=${serialized}`)
+    })
+    return entries.join('\n')
+}
+
+const captureUnsavedBaseline = (form, overwrite = false) => {
+    if (!isTrackableUnsavedForm(form)) {
+        return
+    }
+    if (!overwrite && unsavedBaselines.has(form)) {
+        return
+    }
+    const snapshot = snapshotUnsavedForm(form)
+    unsavedBaselines.set(form, snapshot)
+    const key = unsavedFormKey(form)
+    if (key) {
+        unsavedBaselineKeys.set(key, snapshot)
     }
 }
 
-const isDirty = (form) => {
-    if (!!!form) return false
-    if (Object.keys(originalData[form.id]).length === 0) return false
-    const currentData = {}
-    new FormData(form).forEach((value, key) => (currentData[key] = value))
-    /* We have to compare all the current form's fields individually, because
-     * there may be multiple forms with no/the same ID on the page. */
-    for (const key in currentData) {
-        if (JSON.stringify(currentData[key]) !== JSON.stringify(originalData[form.id][key])) {
-            return true
+const refreshUneditedUnsavedBaselines = () => {
+    document.querySelectorAll('form').forEach((form) => {
+        if (isTrackableUnsavedForm(form) && !unsavedEditedForms.has(form)) {
+            captureUnsavedBaseline(form, true)
+        }
+    })
+}
+
+const isUnsavedFormDirty = (form) => {
+    if (!isTrackableUnsavedForm(form)) {
+        return false
+    }
+    if (!unsavedBaselines.has(form)) {
+        const key = unsavedFormKey(form)
+        if (key && unsavedBaselineKeys.has(key)) {
+            unsavedBaselines.set(form, unsavedBaselineKeys.get(key))
+        } else {
+            captureUnsavedBaseline(form)
         }
     }
-    return false
+    return unsavedBaselines.get(form) !== snapshotUnsavedForm(form)
 }
 
+const isEditorDirty = () => typeof editor !== 'undefined' && Boolean(editor && editor.dirty)
 
-// Make sure the main form doesn't have unsaved changes before leaving
-const initFormChanges = (form) => {
-    // Populate original data after a short delay to make sure the form is fully loaded
-    // and that any script interactions have run
-    setTimeout(() => {
-        originalData[form.id] = {}
-        new FormData(form).forEach((value, key) => (originalData[form.id][key] = value))
-    }, 1000)
+const isAnyUnsavedDirty = (excludedForm = null) => {
+    if (isEditorDirty()) {
+        return true
+    }
+    return Array.from(document.querySelectorAll('form')).some((form) => form !== excludedForm && isUnsavedFormDirty(form))
+}
 
-    form.addEventListener("submit", () => {
-        window.removeEventListener("beforeunload", handleUnload)
+const markUnsavedFormClean = (form) => {
+    if (form instanceof HTMLFormElement && isTrackableUnsavedForm(form)) {
+        unsavedEditedForms.delete(form)
+        captureUnsavedBaseline(form, true)
+    }
+}
+
+const confirmUnsavedLeave = () => {
+    if (unsavedConfirmPending) {
+        return unsavedConfirmPending
+    }
+    const hasGettext = typeof gettext === 'function'
+    const message = unsavedText('You have unsaved changes!', hasGettext ? gettext('You have unsaved changes!') : null)
+    const title = unsavedText('Unsaved changes', hasGettext ? gettext('Unsaved changes') : null)
+    const confirmLabel = unsavedText('Leave page', hasGettext ? gettext('Leave page') : null)
+    const cancelLabel = unsavedText('Stay on page', hasGettext ? gettext('Stay on page') : null)
+    let prompt
+    if (typeof window.showConfirmDialog === 'function') {
+        prompt = window.showConfirmDialog({
+            title,
+            message,
+            confirmLabel,
+            cancelLabel,
+            confirmClass: 'btn-danger',
+        })
+    } else if (typeof window.showOrgaConfirmDialog === 'function') {
+        prompt = window.showOrgaConfirmDialog(message, {
+            title,
+            confirmLabel,
+            cancelLabel,
+        })
+    } else {
+        prompt = Promise.resolve(window.confirm(message))
+    }
+    unsavedConfirmPending = Promise.resolve(prompt).finally(() => {
+        unsavedConfirmPending = null
     })
-    window.addEventListener("beforeunload", handleUnload)
+    return unsavedConfirmPending
+}
+
+const runUnsavedGuardedAction = (action) => {
+    if (!isAnyUnsavedDirty()) {
+        action()
+        return Promise.resolve(true)
+    }
+    return confirmUnsavedLeave().then((leave) => {
+        if (leave) {
+            unsavedAllowNavigation = true
+            try {
+                action()
+            } finally {
+                unsavedAllowNavigation = false
+            }
+        }
+        return leave
+    })
+}
+
+const navigateWithUnsavedGuard = (url) => {
+    if (!url) {
+        return Promise.resolve(false)
+    }
+    return runUnsavedGuardedAction(() => {
+        window.location.href = url
+    })
+}
+
+const shouldIgnoreUnsavedLink = (link) => {
+    if (link.hasAttribute('download')) {
+        return true
+    }
+    const toggle = (link.getAttribute('data-toggle') || link.getAttribute('data-bs-toggle') || '').trim().toLowerCase()
+    if (
+        UNSAVED_IGNORE_TOGGLES.has(toggle) ||
+        link.hasAttribute('data-dismiss') ||
+        link.hasAttribute('data-bs-dismiss')
+    ) {
+        return true
+    }
+    const target = (link.getAttribute('target') || '').toLowerCase()
+    if (target && target !== '_self') {
+        return true
+    }
+    const href = (link.getAttribute('href') || '').trim()
+    const scheme = href.toLowerCase()
+    return (
+        href.startsWith('#')
+        || scheme.startsWith('javascript:')
+        || scheme.startsWith('data:')
+        || scheme.startsWith('vbscript:')
+    )
+}
+
+const onUnsavedFormEdit = (event) => {
+    const form = event.target && event.target.form
+    if (form && isTrackableUnsavedForm(form)) {
+        unsavedEditedForms.add(form)
+        if (!unsavedBaselines.has(form)) {
+            captureUnsavedBaseline(form)
+        }
+    }
+}
+
+const onUnsavedDocumentClick = (event) => {
+    if (unsavedAllowNavigation || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return
+    }
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null
+    if (!link || shouldIgnoreUnsavedLink(link) || !isAnyUnsavedDirty()) {
+        return
+    }
+    event.preventDefault()
+    runUnsavedGuardedAction(() => {
+        window.location.assign(link.href)
+    })
+}
+
+const onUnsavedFormSubmit = (event) => {
+    if (unsavedAllowNavigation || event.defaultPrevented || !(event.target instanceof HTMLFormElement)) {
+        return
+    }
+    const form = event.target
+    if (form.hasAttribute('data-asynctask') || form.hasAttribute('data-asynctask-download') || form.hasAttribute('data-import-task')) {
+        return
+    }
+    const target = (form.getAttribute('target') || '').toLowerCase()
+    if (target && target !== '_self') {
+        return
+    }
+    if (!isAnyUnsavedDirty(form)) {
+        return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    runUnsavedGuardedAction(() => {
+        if (typeof form.requestSubmit === 'function') {
+            form.requestSubmit(event.submitter || undefined)
+        } else {
+            form.submit()
+        }
+    })
+}
+
+const initUnsavedChangesGuard = () => {
+    document.querySelectorAll('form').forEach((form) => captureUnsavedBaseline(form))
+    window.setTimeout(refreshUneditedUnsavedBaselines, 500)
+    window.addEventListener('load', refreshUneditedUnsavedBaselines, { once: true })
+    document.addEventListener('input', onUnsavedFormEdit, true)
+    document.addEventListener('change', onUnsavedFormEdit, true)
+    document.addEventListener('click', onUnsavedDocumentClick)
+    document.addEventListener('submit', onUnsavedFormSubmit, true)
+    window.eventyayUnsavedChanges = {
+        isAnyDirty: isAnyUnsavedDirty,
+        markClean: markUnsavedFormClean,
+        navigate: navigateWithUnsavedGuard,
+        rebind: () => {
+            document.querySelectorAll('form').forEach((form) => {
+                if (!isTrackableUnsavedForm(form) || unsavedBaselines.has(form)) {
+                    return
+                }
+                const key = unsavedFormKey(form)
+                if (key && unsavedBaselineKeys.has(key)) {
+                    unsavedBaselines.set(form, unsavedBaselineKeys.get(key))
+                    unsavedEditedForms.add(form)
+                } else {
+                    captureUnsavedBaseline(form)
+                }
+            })
+        },
+    }
 }
 
 const initFormButton = (form) => {
@@ -799,6 +1048,9 @@ const initFormButton = (form) => {
             // We can't disable the button immediately, because then, the browser will
             // not send the button's value to the server. Instead, we'll just delay the
             // disabling a bit.
+            if (event.defaultPrevented) {
+                return
+            }
             if (event.submitter === submitButton) {
 
                 const spinner = document.createElement('i');
@@ -857,9 +1109,6 @@ const initTextarea = (element, other, limit) => {
         element.addEventListener("keydown", (ev) => {
             if (ev.key === "Enter" && ev.ctrlKey) {
                 ev.preventDefault()
-                // We need to remove the "are you sure" dialog that will show now otherwise
-                window.removeEventListener("beforeunload", handleUnload)
-                element.form.removeEventListener("submit", handleUnload)
                 element.form.submit()
             }
         })
@@ -950,9 +1199,9 @@ onReady(() => {
     document
         .querySelectorAll("form[method=post]")
         .forEach((form) => {
-            initFormChanges(form)
             initFormButton(form)
         })
     document.querySelectorAll("form textarea").forEach(element => initTextarea(element))
     initDateFields()
+    initUnsavedChangesGuard()
 })
