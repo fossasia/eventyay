@@ -2,16 +2,24 @@ import time
 from urllib.parse import urlencode
 
 from allauth.account.adapter import DefaultAccountAdapter
+from allauth.account.models import EmailAddress
 from allauth.core import context
 from allauth.core.exceptions import ImmediateHttpResponse
 from django.conf import settings
 from django.contrib import messages
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest, HttpResponseRedirect
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from pydantic import ValidationError
 
 from eventyay.base.auth import SPAM_ACCOUNT_ERROR, get_auth_backends
+from eventyay.base.models import User
+from eventyay.base.services.email_claims import (
+    acquire_email_claim_lock,
+    is_email_claimed_by_other_user,
+    is_email_uniqueness_integrity_error,
+)
 from eventyay.common.consts import KEY_LAST_FORCE_LOGIN, KEY_LONG_SESSION, KEY_SOCIAL_KEEP_LOGGED_IN
 from eventyay.plugins.socialauth.schemas.oauth2_params import OAuth2Params
 
@@ -98,6 +106,53 @@ class CustomAccountAdapter(DefaultAccountAdapter):
             signup=signup,
             redirect_url=redirect_url,
         )
+
+    def save_user(self, request: HttpRequest, user, form, commit: bool = True):
+        email = form.cleaned_data.get('email') if hasattr(form, 'cleaned_data') else None
+        if commit and email:
+            with transaction.atomic():
+                acquire_email_claim_lock(email)
+                if is_email_claimed_by_other_user(email, getattr(user, 'pk', None)):
+                    raise self.validation_error('email_taken')
+                return super().save_user(request, user, form, commit=commit)
+        return super().save_user(request, user, form, commit=commit)
+
+    def _add_confirmation_failed_message(self, request: HttpRequest | None, email: str) -> None:
+        if request is not None:
+            self.add_message(
+                request,
+                messages.ERROR,
+                'account/messages/email_confirmation_failed.txt',
+                {'email': email},
+            )
+
+    def confirm_email(self, request: HttpRequest, email_address: EmailAddress) -> bool:
+        with transaction.atomic():
+            if email_address.user_id is not None:
+                User.objects.select_for_update().only('pk').filter(pk=email_address.user_id).first()
+            acquire_email_claim_lock(email_address.email)
+            if email_address.pk is not None:
+                locked = (
+                    EmailAddress.objects.select_for_update()
+                    .only('pk', 'verified')
+                    .filter(pk=email_address.pk)
+                    .first()
+                )
+                if locked is None or locked.verified:
+                    return False
+            if email_address.user_id is not None and is_email_claimed_by_other_user(
+                email_address.email, email_address.user_id
+            ):
+                self._add_confirmation_failed_message(request, email_address.email)
+                return False
+            try:
+                with transaction.atomic():
+                    return super().confirm_email(request, email_address)
+            except IntegrityError as exc:
+                if not is_email_uniqueness_integrity_error(exc):
+                    raise
+                self._add_confirmation_failed_message(request, email_address.email)
+                return False
 
     def send_account_already_exists_mail(self, email: str) -> None:
         request = context.request

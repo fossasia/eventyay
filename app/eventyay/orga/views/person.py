@@ -1,6 +1,7 @@
 import urllib
 
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.functional import cached_property
@@ -54,7 +55,14 @@ class UserSettings(TemplateView):
 
     def post(self, request, *args, **kwargs):
         if self.login_form.is_bound and self.login_form.is_valid():
-            self.login_form.save()
+            try:
+                self.login_form.save()
+            except ValidationError as exc:
+                if exc.code != 'email_claimed':
+                    raise
+                self.login_form.add_error('email', exc)
+                messages.error(self.request, phrases.base.error_saving_changes)
+                return self.get(request, *args, **kwargs)
             messages.success(request, phrases.base.saved)
             request.user.log_action('eventyay.user.password.update')
         elif self.profile_form.is_bound and self.profile_form.is_valid():

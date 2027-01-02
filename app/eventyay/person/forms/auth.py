@@ -1,11 +1,14 @@
 from django import forms
 from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
+from eventyay.base.models import User
+from eventyay.base.services.email_claims import acquire_email_claim_lock, is_email_claimed_by_other_user
 from eventyay.common.forms.fields import NewPasswordConfirmationField, NewPasswordField
 from eventyay.common.text.phrases import phrases
-from eventyay.base.models import User
+
 
 EMAIL_ADDRESS_ERROR = _('Please choose a different email address.')
 
@@ -27,7 +30,7 @@ class LoginInfoForm(forms.ModelForm):
 
     def clean_email(self):
         email = self.cleaned_data.get('email')
-        if User.objects.exclude(pk=self.user.pk).filter(email__iexact=email):
+        if is_email_claimed_by_other_user(email, self.user.pk):
             raise ValidationError(EMAIL_ADDRESS_ERROR)
         return email
 
@@ -44,10 +47,21 @@ class LoginInfoForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
 
     def save(self):
-        super().save()
+        email = self.cleaned_data.get('email')
+        email_changed = 'email' in self.changed_data
         password = self.cleaned_data.get('password')
-        if password:
-            self.user.change_password(password)
+        with transaction.atomic():
+            self.user.refresh_from_db(from_queryset=User.objects.select_for_update())
+            if email_changed:
+                if email:
+                    acquire_email_claim_lock(email)
+                    if is_email_claimed_by_other_user(email, self.user.pk):
+                        raise ValidationError(EMAIL_ADDRESS_ERROR, code='email_claimed')
+                self.user.email = email
+                self.user.save(update_fields=['email'])
+            if password:
+                self.user.change_password(password)
+        return self.user
 
     class Meta:
         model = User

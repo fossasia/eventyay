@@ -1067,10 +1067,11 @@ the eventyay robot"""
     def change_password(self, new_password):
         from eventyay.base.models.mail import QueuedMail
 
+        self.refresh_from_db(from_queryset=type(self).objects.select_for_update())
         self.set_password(new_password)
         self.pw_reset_token = None
         self.pw_reset_time = None
-        self.save()
+        self.save(update_fields=['password', 'pw_reset_token', 'pw_reset_time'])
 
         context = {
             'name': self.fullname or '',
