@@ -1,4 +1,5 @@
 from channels.db import database_sync_to_async
+from django.db import transaction
 from django.db.models import Q
 
 from eventyay.base.models.poll import Poll, PollOption, PollVote
@@ -33,11 +34,7 @@ def pin_poll(pk, room):
 
 @database_sync_to_async
 def get_voted_polls(room, user):
-    return list(
-        Poll.objects.filter(room=room, options__votes__sender=user)
-        .distinct()
-        .values_list("id", flat=True)
-    )
+    return list(Poll.objects.filter(room=room, options__votes__sender=user).distinct().values_list('id', flat=True))
 
 
 @database_sync_to_async
@@ -48,11 +45,7 @@ def get_polls(room, moderator=False, early_results=False, for_user=None, **kwarg
     if kwargs:
         polls = polls.filter(**kwargs)
     if for_user:
-        answers = (
-            PollOption.objects.filter(votes__sender=for_user)
-            .distinct()
-            .values_list("id", flat=True)
-        )
+        answers = PollOption.objects.filter(votes__sender=for_user).distinct().values_list('id', flat=True)
     return [
         poll.serialize_public(
             answers=answers.filter(poll=poll) if for_user else None,
@@ -65,22 +58,18 @@ def get_polls(room, moderator=False, early_results=False, for_user=None, **kwarg
 @database_sync_to_async
 def update_poll(**kwargs):
     # TODO: do we want to block updates after close/archive?
-    poll = Poll.objects.get(pk=kwargs["id"], room=kwargs["room"])
-    options = kwargs.pop("options", None)
+    poll = Poll.objects.get(pk=kwargs['id'], room=kwargs['room'])
+    options = kwargs.pop('options', None)
     for key, value in kwargs.items():
         setattr(poll, key, value)
     poll.save()
     if options:
-        old_options = {
-            str(pk) for pk in poll.options.all().values_list("id", flat=True)
-        }
-        updated_options = {option["id"] for option in options if option.get("id")}
-        PollOption.objects.filter(
-            poll=poll, id__in=old_options - updated_options
-        ).delete()
+        old_options = {str(pk) for pk in poll.options.all().values_list('id', flat=True)}
+        updated_options = {option['id'] for option in options if option.get('id')}
+        PollOption.objects.filter(poll=poll, id__in=old_options - updated_options).delete()
         for option_kwargs in options:
-            if "id" in option_kwargs:
-                option = PollOption.objects.get(pk=option_kwargs["id"], poll=poll)
+            if 'id' in option_kwargs:
+                option = PollOption.objects.get(pk=option_kwargs['id'], poll=poll)
                 for key, value in option_kwargs.items():
                     setattr(option, key, value)
                 option.save()
@@ -92,20 +81,17 @@ def update_poll(**kwargs):
 
 @database_sync_to_async
 def delete_poll(**kwargs):
-    Poll.objects.all().filter(pk=kwargs["id"], room=kwargs["room"]).delete()
+    Poll.objects.all().filter(pk=kwargs['id'], room=kwargs['room']).delete()
     return True
 
 
 @database_sync_to_async
 def vote_on_poll(pk, room, user, options):
     poll = Poll.objects.get(pk=pk, room=room, state=Poll.States.OPEN)
-    PollVote.objects.filter(sender=user, option__poll=poll).delete()
-    validated_options = PollOption.objects.filter(
-        poll=poll, id__in=options
-    ).values_list("id", flat=True)
-    PollVote.objects.bulk_create(
-        [PollVote(sender=user, option_id=option) for option in validated_options]
-    )
+    validated_options = list(PollOption.objects.filter(poll=poll, id__in=options).values_list('id', flat=True))
+    with transaction.atomic():
+        PollVote.objects.filter(sender=user, option__poll=poll).delete()
+        PollVote.objects.bulk_create([PollVote(sender=user, option_id=option) for option in validated_options])
     return Poll.objects.get(pk=pk).serialize_public(
         force_results=True, answers=None
     )  # Do not send answers, as this object will be sent to everybody with access

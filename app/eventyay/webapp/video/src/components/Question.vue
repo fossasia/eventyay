@@ -1,12 +1,14 @@
 <template lang="pug">
 .c-question(:class="{queued: question.state === 'mod_queue', 'has-voted': question.voted, pinned: question.is_pinned, archived: question.state === 'archived', managing: isManaging}")
 	.moderation-block(v-if="question.state === 'mod_queue'")
-		bunt-icon-button(:disabled="!isManaging", :aria-label="isManaging ? $t('Approve question') : $t('Awaiting approval')", @click="doAction('approve')") {{ isManaging ? 'eye-check' : 'eye-off' }}
-	.votes(v-else, @click="vote")
+		bunt-icon-button(:disabled="!isManaging || actionInProgress", :aria-label="isManaging ? $t('Approve question') : $t('Awaiting approval')", @click="doAction('approve')") {{ isManaging ? 'eye-check' : 'eye-off' }}
+	.votes(v-else, :class="{voting}", :aria-busy="voting ? 'true' : null", @click="vote")
 		.mdi.mdi-menu-up.upvote(v-if="!isManaging")
 		.vote-count {{ question.score }}
 		| {{ $t('Votes') }}
-	.content {{ question.content }}
+	.content
+		.question-text {{ question.content }}
+		.error-message(v-if="errorMessage", role="alert") {{ errorMessage }}
 	menu-dropdown(v-if="isManaging && hasPermission('room:question.moderate')", v-model="showModerationMenu", strategy="fixed")
 		template(#button="{toggle}")
 			bunt-icon-button#btn-menu-toggle(@click="toggle") dots-vertical
@@ -45,7 +47,10 @@ export default {
 	data() {
 		return {
 			showModerationMenu: false,
-			showDeletePrompt: false
+			showDeletePrompt: false,
+			voting: false,
+			actionInProgress: false,
+			errorMessage: null
 		}
 	},
 	computed: {
@@ -57,8 +62,34 @@ export default {
 		})
 	},
 	methods: {
+		getErrorMessage(error, action) {
+			const code = error?.apiError?.code
+			if (code === 'question.inactive') {
+				return this.$t('Questions are currently disabled.')
+			}
+			if (code === 'question.not_found') {
+				return this.$t('This question is no longer available.')
+			}
+			if (code === 'protocol.denied') {
+				return this.$t('You do not have permission to perform this action.')
+			}
+			if (action === 'vote') {
+				return this.$t('Could not update your vote. Please try again.')
+			}
+			return this.$t('Could not update this question. Please try again.')
+		},
 		async vote() {
-			this.$store.dispatch('question/vote', this.question)
+			if (this.isManaging || this.voting || !this.hasPermission('room:question.vote')) return
+			this.voting = true
+			this.errorMessage = null
+			try {
+				await this.$store.dispatch('question/vote', this.question)
+			} catch (error) {
+				console.error('Failed to vote on question', error)
+				this.errorMessage = this.getErrorMessage(error, 'vote')
+			} finally {
+				this.voting = false
+			}
 		},
 		requestDelete() {
 			this.showModerationMenu = false
@@ -69,8 +100,18 @@ export default {
 			await this.doAction('delete')
 		},
 		async doAction(action) {
-			await this.$store.dispatch(`question/${action}Question`, this.question)
-			this.showModerationMenu = false
+			if (this.actionInProgress) return
+			this.actionInProgress = true
+			this.errorMessage = null
+			try {
+				await this.$store.dispatch(`question/${action}Question`, this.question)
+			} catch (error) {
+				console.error(`Failed to ${action} question`, error)
+				this.errorMessage = this.getErrorMessage(error, action)
+			} finally {
+				this.actionInProgress = false
+				this.showModerationMenu = false
+			}
 		}
 	}
 }
@@ -124,9 +165,17 @@ export default {
 			line-height: 32px
 			color: $clr-primary-text-light
 			// TODO scaling for digits
+		&.voting
+			opacity: 0.5
+			pointer-events: none
+			cursor: default
 	.content
 		flex: auto
 		margin: 8px
+		.error-message
+			color: $clr-danger
+			font-size: 12px
+			margin-top: 4px
 	&.queued
 		$clr-queued = alpha($clr-black, .05)
 		background: repeating-linear-gradient(-45deg, transparent, transparent 10px, $clr-queued 10px, $clr-queued 20px, transparent 20px)

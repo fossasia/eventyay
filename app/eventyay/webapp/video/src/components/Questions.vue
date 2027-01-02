@@ -6,12 +6,13 @@
 		.asking-form(v-if="showAskingForm")
 			bunt-input-outline-container(:label="$t('Your question')")
 				template(#default="{focus, blur}")
-					textarea(v-model="question", @focus="focus", @blur="blur")
+					textarea(v-model="question", :disabled="submitting", :maxlength="maxQuestionLength", @focus="focus", @blur="blur", @input="submitError = null")
+			.error-message(v-if="submitError", role="alert") {{ submitError }}
 			.actions
-				bunt-button#btn-cancel(@click="showAskingForm = false") {{ $t('cancel') }}
-				bunt-button#btn-submit-question(@click="submitQuestion") {{ $t('Submit your question') }}
+				bunt-button#btn-cancel(:disabled="submitting", @click="cancelAsking") {{ $t('cancel') }}
+				bunt-button#btn-submit-question(:disabled="!canSubmit", :loading="submitting", @click="submitQuestion") {{ $t('Submit your question') }}
 		template(v-else-if="!isManaging")
-			bunt-button#btn-ask-question(v-if="hasPermission('room:question.ask')", @click="question = ''; showAskingForm = true") {{ $t('Ask a Question') }}
+			bunt-button#btn-ask-question(v-if="hasPermission('room:question.ask')", @click="openAskingForm") {{ $t('Ask a Question') }}
 			//- v-else ?
 	.questions(v-if="questions && module.config.active", :class="{'can-vote': hasPermission('room:question.vote')}", v-scrollbar.y="")
 		.empty-placeholder(v-if="sortedQuestions.length === 0") {{ $t('No questions yet, why not ask one?') }}
@@ -22,6 +23,8 @@
 import { mapState, mapGetters } from 'vuex'
 import Question from './Question'
 import ConnectionLostPrompt from 'components/ConnectionLostPrompt'
+
+const MAX_QUESTION_LENGTH = 1000
 
 export default {
 	components: { Question, ConnectionLostPrompt },
@@ -42,7 +45,10 @@ export default {
 			question: '',
 			showAskingForm: false,
 			hasLoaded: false,
-			questionQueued: false
+			questionQueued: false,
+			submitting: false,
+			submitError: null,
+			submitToken: 0
 		}
 	},
 	computed: {
@@ -52,6 +58,15 @@ export default {
 		},
 		...mapState('question', ['questions']),
 		...mapGetters(['hasPermission']),
+		maxQuestionLength() {
+			return MAX_QUESTION_LENGTH
+		},
+		trimmedQuestion() {
+			return this.question.trim()
+		},
+		canSubmit() {
+			return Boolean(this.trimmedQuestion) && this.trimmedQuestion.length <= MAX_QUESTION_LENGTH && !this.submitting
+		},
 		sortedQuestions() {
 			if (!this.questions) return
 			let questions
@@ -70,13 +85,6 @@ export default {
 		}
 	},
 	watch: {
-		'offlineInput.pendingRun'(pending, was) {
-			if (was && !pending && this.questionQueued) {
-				this.question = ''
-				this.showAskingForm = false
-				this.questionQueued = false
-			}
-		},
 		sortedQuestions() {
 			// HACK suppress firing event on `question.list`
 			if (this.hasLoaded) {
@@ -87,15 +95,64 @@ export default {
 		}
 	},
 	methods: {
-		async submitQuestion() {
-			const sent = await this.$store.dispatch('question/submitQuestion', this.question)
-			if (!sent) {
-				this.questionQueued = true
-				return
-			}
+		openAskingForm() {
+			this.submitToken += 1
 			this.question = ''
-			this.showAskingForm = false
+			this.submitError = null
 			this.questionQueued = false
+			this.showAskingForm = true
+		},
+		cancelAsking() {
+			this.submitToken += 1
+			this.submitError = null
+			this.questionQueued = false
+			this.showAskingForm = false
+		},
+		getErrorMessage(error) {
+			const code = error?.apiError?.code
+			if (code === 'question.inactive') {
+				return this.$t('Questions are currently disabled.')
+			}
+			if (code === 'question.empty') {
+				return this.$t('Please enter a question.')
+			}
+			if (code === 'question.too_long') {
+				return this.$t('Your question is too long.')
+			}
+			if (code === 'protocol.denied') {
+				return this.$t('You do not have permission to ask a question.')
+			}
+			return this.$t('Could not submit your question. Please try again.')
+		},
+		async submitQuestion() {
+			if (!this.canSubmit) return
+			const token = ++this.submitToken
+			this.submitting = true
+			this.submitError = null
+			try {
+				const sent = await this.$store.dispatch('question/submitQuestion', {
+					content: this.trimmedQuestion,
+					onSuccess: () => {
+						if (this.submitToken !== token) return
+						this.question = ''
+						this.showAskingForm = false
+						this.questionQueued = false
+						this.submitError = null
+					},
+					onError: (error) => {
+						if (this.submitToken !== token) return
+						console.error('Failed to submit question', error)
+						this.submitError = this.getErrorMessage(error)
+					}
+				})
+				if (!sent) {
+					this.questionQueued = true
+				}
+			} catch {
+				// Error is already handled in onError
+			} finally {
+				this.submitting = false
+			}
 		}
 	}
 }
@@ -136,6 +193,10 @@ export default {
 				min-height: 64px
 				padding: 0 8px
 				font-family: $font-stack
+		.error-message
+			color: $clr-danger
+			font-size: 12px
+			margin-top: 8px
 		.actions
 			align-self: flex-end
 			margin: 16px 0
