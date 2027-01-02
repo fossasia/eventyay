@@ -4,12 +4,12 @@
 <div class="comment-item reply-item d-flex mb-2" id="feedback-{{ reply.id }}">
     <div class="mr-3">
         <div class="comment-avatar reply-avatar">
-            {% if reply.author %}{{ reply.author.get_display_name|slice:":1"|upper|default:"U" }}{% else %}A{% endif %}
+            {% if reply.author %}{{ reply.author_public_name|slice:":1"|upper|default:"U" }}{% else %}A{% endif %}
         </div>
     </div>
     <div class="flex-grow-1">
         <div class="d-flex align-items-baseline mb-0">
-            <strong class="mr-2 comment-author-name">{% if reply.author %}{{ reply.author.get_display_name }}{% else %}{{ phrases.agenda.anonymous|default:"Anonymous" }}{% endif %}</strong>
+            <strong class="mr-2 comment-author-name">{% if reply.author %}{{ reply.author_public_name }}{% else %}{{ phrases.agenda.anonymous|default:"Anonymous" }}{% endif %}</strong>
             <small class="text-muted comment-time">{{ reply.created|timesince }} {% translate "ago" %}</small>
         </div>
         <div class="mb-0 comment-text-content comment-text-collapsed">

@@ -42,6 +42,7 @@ const identiconValue = ref(null)
 const avatarImage = ref(null)
 const fileError = ref(null)
 const changedImage = ref(false)
+const useDefaultAvatar = ref(false)
 const cropperRef = ref(null)
 const selectedFileSize = ref(null)
 
@@ -66,7 +67,9 @@ function changeIdenticon() {
 	fileError.value = null
 	avatarImage.value = null
 	selectedFileSize.value = null
+	changedImage.value = false
 	identiconValue.value = uuid()
+	useDefaultAvatar.value = true
 	emit('blockSave', false)
 }
 
@@ -74,6 +77,7 @@ function fileSelected(event) {
 	fileError.value = null
 	avatarImage.value = null
 	selectedFileSize.value = null
+	useDefaultAvatar.value = false
 	emit('blockSave', false)
 	if (event.target.files.length !== 1) return
 	const avatarFile = event.target.files[0]
@@ -128,7 +132,11 @@ function pixelsRestrictions({ minWidth, minHeight, maxWidth, maxHeight }) {
 async function update() {
 	const { canvas } = cropperRef.value?.getResult() || {}
 	if (!canvas) {
-		emit('update:modelValue', { identicon: identiconValue.value })
+		if (useDefaultAvatar.value) {
+			identiconValue.value = identiconValue.value || uuid()
+			emit('update:modelValue', { identicon: identiconValue.value })
+			useDefaultAvatar.value = false
+		}
 		return
 	}
 	if (!changedImage.value) return
@@ -246,6 +254,7 @@ defineExpose({ update })
 		display: flex
 		justify-content: center
 		align-items: center
+		gap: 12px
 		margin-bottom: 16px
 		> span
 			margin: 0 28px 0 16px

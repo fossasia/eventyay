@@ -4,6 +4,7 @@ import config from 'config'
 import {createVueI18nRuntime} from '../../i18n/vue-runtime.js'
 import {notifyLocaleChange, toDjangoLanguage} from '../../i18n/index.js'
 import {applyTextDirection, directionLanguage} from 'lib/header-locale'
+import {platformUrl} from 'lib/urls'
 
 export default i18next
 export {notifyLocaleChange}
@@ -86,20 +87,7 @@ function getCsrfToken() {
 }
 
 function localeSwitchUrl() {
-	const { protocol, host } = window.location
-	const basePath = config?.basePath ?? ''
-	if (!basePath) {
-		return `${protocol}//${host}/common/account/locale`
-	}
-	const segments = basePath.split('/').filter(Boolean)
-	const videoIndex = segments.lastIndexOf('video')
-	if (videoIndex === -1) {
-		return `${protocol}//${host}/common/account/locale`
-	}
-	const prefixEnd = Math.max(0, videoIndex - 2)
-	const prefixSegments = segments.slice(0, prefixEnd)
-	const prefix = prefixSegments.length > 0 ? `/${prefixSegments.join('/')}` : ''
-	return `${protocol}//${host}${prefix}/common/account/locale`
+	return platformUrl('common/account/locale', config?.basePath)
 }
 
 export function setLanguageCookie(language) {

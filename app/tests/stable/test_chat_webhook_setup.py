@@ -261,6 +261,31 @@ def test_chat_dispatch_reads_uncached_room(event, room, monkeypatch):
     }
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("profile", "screen_name"),
+    [
+        ({"display_name": "Stage Name"}, "Stage Name"),
+        ({"display_name": "Stage Name", "video_public_visibility": "anonymous"}, "Anonymous attendee"),
+    ],
+)
+def test_chat_webhook_uses_the_public_screen_name(event, room, monkeypatch, profile, screen_name):
+    monkeypatch.setattr(channels_db, "close_old_connections", lambda: None)
+    with scope(event=event):
+        channel = Channel.objects.create(event=event, room=room)
+    consumer = SimpleNamespace(event=event, user=SimpleNamespace(id=1, profile=profile))
+    module = chat_live.ChatModule(consumer)
+    module.module_config = chat_module()["config"]
+    module.channel = channel
+    monkeypatch.setattr(chat_live, "_get_centralauth_info", lambda user: (None, None))
+    send = MagicMock()
+    monkeypatch.setattr(chat_live.send_chat_webhook, "apply_async", send)
+
+    async_to_sync(module._dispatch_chat_webhook)({"event_id": 1})
+
+    assert send.call_args.kwargs["kwargs"]["payload"]["screen_name"] == screen_name
+
+
 @pytest.mark.asyncio
 async def test_chat_dispatch_skips_channels_without_room(monkeypatch):
     module = chat_live.ChatModule(SimpleNamespace(event=None))

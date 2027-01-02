@@ -189,6 +189,7 @@ async def test_concurrent_room_entries_keep_their_own_room(sentry_transport, set
 
     def make_module(room_id):
         consumer = MagicMock()
+        consumer.user.refresh_from_db_if_outdated = AsyncMock()
         consumer.event.config = {}
         consumer.event.has_permission_async = AsyncMock(return_value=False)
         consumer.channel_layer.group_add = AsyncMock()

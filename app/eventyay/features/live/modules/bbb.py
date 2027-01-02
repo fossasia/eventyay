@@ -1,5 +1,6 @@
-from eventyay.base.services.bbb import BBBServerUnavailable, BBBService
 from eventyay.base.operational_logging import OUTCOME_SUCCESS, log_event
+from eventyay.base.public_profile import ensure_profile_display_name, resolve_join_identity
+from eventyay.base.services.bbb import BBBServerUnavailable, BBBService
 from eventyay.core.permissions import Permission
 from eventyay.features.live.decorators import command, room_action
 from eventyay.features.live.exceptions import ConsumerException
@@ -43,17 +44,7 @@ class BBBModule(BaseModule):
     )
     async def room_url(self, body):
         service = BBBService(self.consumer.event)
-        display_name = (
-            (self.consumer.user.profile or {}).get("display_name")
-            or getattr(self.consumer.user, "fullname", None)
-            or (self.consumer.user.email.split("@")[0] if getattr(self.consumer.user, "email", None) else None)
-            or "Attendee"
-        )
-        if hasattr(self.consumer.user, "profile") and isinstance(self.consumer.user.profile, dict):
-            if not self.consumer.user.profile.get("display_name"):
-                self.consumer.user.profile["display_name"] = display_name
-        elif not getattr(self.consumer.user, "profile", None):
-            self.consumer.user.profile = {"display_name": display_name}
+        ensure_profile_display_name(self.consumer.user, resolve_join_identity(self.consumer.user))
         is_moderator = await self.can_moderate_room()
         url = await self._get_join_url(
             service.get_join_url_for_room(
@@ -71,7 +62,7 @@ class BBBModule(BaseModule):
     @command("call_url")
     async def call_url(self, body):
         service = BBBService(self.consumer.event)
-        if not self.consumer.user.profile.get("display_name"):
+        if not resolve_join_identity(self.consumer.user).has_profile_name:
             raise ConsumerException("bbb.join.missing_profile")
         url = await self._get_join_url(
             service.get_join_url_for_call_id(

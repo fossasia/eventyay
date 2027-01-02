@@ -1,5 +1,6 @@
 from .basic import (
     GeneralSettingsView,
+    PublicProfileSettingsView,
     NotificationSettingsView,
     NotificationFlipOffView,
     HistoryView,

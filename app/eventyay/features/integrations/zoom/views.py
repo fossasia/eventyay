@@ -9,9 +9,11 @@ from django.core.exceptions import PermissionDenied
 from django.http import Http404
 from django.utils.functional import cached_property
 from django.views.generic import TemplateView
+from django_scopes import scope
 
-from eventyay.base.models import Event
+from eventyay.base.models import Event, User
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.base.public_profile import resolve_join_identity
 
 
 def generate_signature(data_or_key, api_secret=None, meeting_number=None, role=0):
@@ -136,7 +138,7 @@ class MeetingView(ZoomViewMixin, TemplateView):
 
         meeting_num = str(inp.get("mn", "")).strip()
         passcode = str(inp.get("pw", "")).strip()
-        user_name = str(inp.get("un", "Attendee")).strip()
+        user_name = self._current_join_name(inp, str(inp.get("un", "Attendee")).strip())
         role = int(bool(inp.get("ho", False)))
         if role == 1 and not inp.get("zak"):
             role = 0
@@ -226,6 +228,17 @@ class MeetingView(ZoomViewMixin, TemplateView):
         )
 
         return ctx
+
+    def _current_join_name(self, inp, fallback):
+        """Signed links live for hours, so re-read the name in case visibility changed since."""
+        user_id = str(inp.get("ui") or "")
+        if not self.event or not user_id.isdigit() or str(inp.get("event_id")) != str(self.event.pk):
+            return fallback
+        with scope(event=self.event):
+            user = User.objects.filter(event=self.event, pk=user_id).only("id", "profile", "fullname", "email").first()
+        if user is None:
+            return fallback
+        return resolve_join_identity(user).name
 
 
 class MeetingEndedView(ZoomViewMixin, TemplateView):

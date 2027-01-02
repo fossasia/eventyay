@@ -6,8 +6,8 @@ import Room from 'views/rooms/item'
 import RoomManager from 'views/rooms/manage'
 import Channel from 'views/channels/item'
 import Speakers from '@schedule/components/SpeakersList'
-import Preferences from 'views/preferences'
 import config from 'config'
+import { ACCOUNT_PUBLIC_PROFILE_PATH, platformUrl } from 'lib/urls'
 
 const routes = [
 	{
@@ -127,9 +127,18 @@ const routes = [
 				})
 			},
 			{
+				// The preferences page was replaced by Account > Public profile; old links still work.
 				path: 'preferences',
 				name: 'preferences',
-				component: Preferences
+				redirect: () => {
+					if (store.state.user?.has_account) {
+						window.location.assign(platformUrl(ACCOUNT_PUBLIC_PROFILE_PATH, config.basePath))
+					} else {
+						// Ticket-only attendees have no account page; App opens the profile editor instead.
+						store.commit('setProfileEditorOpen', true)
+					}
+					return { name: 'about' }
+				}
 			},
 			{
 				path: 'event',

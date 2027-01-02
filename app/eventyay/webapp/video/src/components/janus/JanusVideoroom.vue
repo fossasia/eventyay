@@ -993,6 +993,10 @@ export default {
 		},
 		onApiMessage(message) {
 			const [name, payload] = message
+			if (name === 'user.public_profile.changed') {
+				this.refreshFeedUsersForUser(payload?.id)
+				return
+			}
 			if (this.normalizeFeedId(payload?.room) !== this.normalizeFeedId(this.eventRoomId)) {
 				return
 			}
@@ -2992,7 +2996,16 @@ export default {
 			this.closeAudioMeter(id)
 			this.remoteFeeds = this.remoteFeeds.filter(item => !this.feedIdEquals(item.id, id))
 		},
-		async fetchFeedUser(feedId) {
+		refreshFeedUsersForUser(userId) {
+			if (!userId) return
+			const targetId = String(userId)
+			for (const feed of this.remoteFeeds) {
+				if (!feed.user || String(feed.user.id) === targetId) {
+					this.fetchFeedUser(feed.id)
+				}
+			}
+		},
+		async fetchFeedUser(feedId, retryCount = 0) {
 			try {
 				log('janus-subscriber', 'debug', {
 					action: 'fetchFeedUser:start',
@@ -3026,6 +3039,10 @@ export default {
 					error: error?.message || error,
 					name: error?.name,
 				})
+				if (retryCount < 3 && !this.cleaningUp && this.remoteFeeds.some(item => this.feedIdEquals(item.id, feedId))) {
+					const delay = 500 * (2 ** retryCount)
+					window.setTimeout(() => this.fetchFeedUser(feedId, retryCount + 1), delay)
+				}
 			}
 		},
 		previousVideoPage() {

@@ -2,6 +2,7 @@
 .c-jitsi-call-frame(:class="[`size-${size}`]")
 	call-connection-state(v-if="loading && !error", mode="connecting", :size="size")
 	call-connection-state(v-else-if="error", mode="error", :detail="errorMsg || ''", :size="size", @retry="joinJitsi")
+	profile-rejoin-notice(v-if="directMode && !error", v-show="!loading", :key="joinKey", @rejoin="joinJitsi")
 	.jitsi-container(ref="jitsiContainer", v-show="!error")
 </template>
 
@@ -9,10 +10,11 @@
 import api from 'lib/api'
 import {logOperational} from 'lib/operationalLog'
 import CallConnectionState from 'components/CallConnectionState'
+import ProfileRejoinNotice from 'components/ProfileRejoinNotice'
 
 export default {
 	name: 'JitsiCallFrame',
-	components: { CallConnectionState },
+	components: { CallConnectionState, ProfileRejoinNotice },
 	props: {
 		room: {
 			type: Object,
@@ -39,7 +41,21 @@ export default {
 			userHungUp: false,
 			hasEmittedConnected: false,
 			normalLeave: false,
-			admitted: false
+			admitted: false,
+			directMode: false,
+			joinKey: 0
+		}
+	},
+	computed: {
+		publicPreview() {
+			return this.$store.state.user?.public_preview || null
+		}
+	},
+	watch: {
+		// Keep the in-call name and photo in step with a profile or visibility change made elsewhere.
+		publicPreview(preview) {
+			if (!preview || !this.jitsiApi || !this.conferenceJoined) return
+			this.applyPublicPreview(preview)
 		}
 	},
 	async mounted() {
@@ -51,6 +67,15 @@ export default {
 		this.releaseRoomSlot()
 	},
 	methods: {
+		applyPublicPreview(preview) {
+			if (!preview || !this.jitsiApi) return
+			try {
+				if (preview.display_name) this.jitsiApi.executeCommand('displayName', String(preview.display_name))
+				this.jitsiApi.executeCommand('avatarUrl', preview.avatar?.url || '')
+			} catch (error) {
+				console.warn('Could not update the Jitsi display name', error)
+			}
+		},
 		async joinJitsi() {
 			this.loading = true
 			this.error = null
@@ -59,6 +84,8 @@ export default {
 			this.userHungUp = false
 			this.hasEmittedConnected = false
 			this.normalLeave = false
+			this.directMode = false
+			this.joinKey++
 			this.cleanupMedia()
 			await this.$nextTick()
 
@@ -178,6 +205,7 @@ export default {
 				// iframes https://<domain>. An HTTP server such as localhost:8002 then
 				// receives a TLS handshake and the meeting never loads.
 				if (scheme === 'http') {
+					this.directMode = true
 					this.mountDirectConference(this.directConferenceUrl(
 						serverUrl,
 						config.roomName,
@@ -233,7 +261,9 @@ export default {
 							this.jitsiApi.executeCommand('email', safeUserInfo.email)
 						} catch (e) {}
 					}
-					if (safeUserInfo.avatarURL) {
+					if (this.publicPreview) {
+						this.applyPublicPreview(this.publicPreview)
+					} else if (safeUserInfo.avatarURL) {
 						try {
 							this.jitsiApi.executeCommand('avatarUrl', safeUserInfo.avatarURL)
 						} catch (e) {}

@@ -8,7 +8,18 @@ from django_scopes import scope
 
 from eventyay.agenda.views.utils import build_public_starred_schedule_json, is_email_like
 from eventyay.base.models import SubmissionFavourite, User
+from eventyay.base.public_profile import account_public_name, is_anonymous, public_listing_q
 from eventyay.talk_rules.agenda import can_view_schedule
+
+
+def shareable_public_name(user) -> str | None:
+    """Public name for a starred-sessions page, or None when it must stay hidden."""
+    if is_anonymous(user.profile):
+        return None
+    name = account_public_name(user)
+    if not name or is_email_like(name):
+        return None
+    return name
 
 
 def starred_submission_codes(request, user) -> list[str]:
@@ -28,6 +39,18 @@ def starred_submission_codes(request, user) -> list[str]:
         )
 
 
+def get_public_starred_user(code: str) -> User:
+    """The account behind a shared starred-sessions link, or 404 when it is not shared."""
+    user = (
+        User.objects.filter(public_listing_q(include_anonymous=True), code__iexact=code, deleted=False)
+        .only('id', 'code', 'fullname', 'nick', 'avatar', 'profile', 'show_publicly', 'deleted')
+        .first()
+    )
+    if not user:
+        raise Http404()
+    return user
+
+
 class PublicStarredScheduleView(TemplateView):
     template_name = 'agenda/public_starred.html'
 
@@ -40,18 +63,7 @@ class PublicStarredScheduleView(TemplateView):
 
     @cached_property
     def public_user(self) -> User:
-        user = (
-            User.objects.filter(
-                code__iexact=self.kwargs['code'],
-                deleted=False,
-                show_publicly=True,
-            )
-            .only('id', 'code', 'fullname', 'nick', 'avatar', 'show_publicly', 'deleted')
-            .first()
-        )
-        if not user:
-            raise Http404()
-        return user
+        return get_public_starred_user(self.kwargs['code'])
 
     def dispatch(self, request, *args, **kwargs):
         if not request.event.current_schedule:
@@ -77,27 +89,14 @@ class PublicStarredScheduleView(TemplateView):
     def page_title(self) -> str:
         if not can_view_schedule(self.request.user, self.request.event):
             return _('Starred sessions')
-        display_name = self.public_user.get_display_name()
-        if is_email_like(display_name):
-            display_name = _('Anonymous (name not shared)')
+        display_name = shareable_public_name(self.public_user) or _('Anonymous (name not shared)')
         return _('%(name)s’s starred sessions') % {'name': display_name}
 
 
 class PublicStarredScheduleDataView(View):
     @cached_property
     def public_user(self) -> User:
-        user = (
-            User.objects.filter(
-                code__iexact=self.kwargs['code'],
-                deleted=False,
-                show_publicly=True,
-            )
-            .only('id', 'code', 'show_publicly', 'deleted')
-            .first()
-        )
-        if not user:
-            raise Http404()
-        return user
+        return get_public_starred_user(self.kwargs['code'])
 
     def get(self, request, event, code, **kwargs):
         schedule = request.event.current_schedule
@@ -108,8 +107,4 @@ class PublicStarredScheduleDataView(View):
         if not can_view_schedule(request.user, request.event):
             return JsonResponse({'name': None, 'favs': favs, 'show_starred_by': False})
 
-        user = self.public_user
-        display_name = user.get_display_name() or user.code
-        if is_email_like(display_name):
-            display_name = None  # don't leak email
-        return JsonResponse({'name': display_name, 'favs': favs})
+        return JsonResponse({'name': shareable_public_name(self.public_user), 'favs': favs})

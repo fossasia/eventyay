@@ -10,6 +10,7 @@ from django_scopes import scope
 from sentry_sdk import set_extra
 
 from eventyay.core.permissions import Permission
+from eventyay.base.public_profile import visible_display_name
 from eventyay.base.services.chat import (
     ChatService,
     extract_mentioned_user_ids,
@@ -217,7 +218,7 @@ class ChatModule(BaseModule):
             "message_id": event_data.get("event_id"),
             "channel": event_data.get("channel"),
             "timestamp": event_data.get("timestamp"),
-            "screen_name": (sender.profile or {}).get("display_name", ""),
+            "screen_name": visible_display_name(sender.profile, sender.id),
             "sender_id": sender_id,
             "centralauth_id": centralauth_id,
             "centralauth_username": centralauth_username,

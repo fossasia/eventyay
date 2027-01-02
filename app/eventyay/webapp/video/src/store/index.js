@@ -50,6 +50,18 @@ export function getLoginRedirectUrl() {
 	})
 }
 
+// Profile change notices arrive in bursts (one per linked persona), so refetches are batched.
+const PUBLIC_PROFILE_REFRESH_DELAY = 250
+const PUBLIC_PROFILE_MAX_RETRIES = 5
+const PUBLIC_PROFILE_MAX_RETRY_DELAY = 8000
+const PUBLIC_PROFILE_RECOVERY_DELAY = 30000
+const USER_FETCH_BATCH_SIZE = 100
+const pendingPublicProfileIds = new Set()
+const roomViewerRevisions = new Map()
+let publicProfileRefreshTimer = null
+let publicProfileRefreshInFlight = false
+let publicProfileRetryCount = 0
+
 const CAPTION_SIZE_MIN = 12
 const CAPTION_SIZE_MAX = 18
 const CAPTION_SIZE_DEFAULT = 13
@@ -99,6 +111,7 @@ export default new Vuex.Store({
 		mediaSourcePlaceholderRect: null,
 		userLocale: null, // only used to force UI render
 		userTimezone: null,
+		profileEditorOpen: false,
 		stageStreamCollapsed: false,
 		streamPollInterval: null,
 		streamBoundaryTimer: null,
@@ -189,6 +202,9 @@ export default new Vuex.Store({
 		},
 		setUserLocale(state, locale) {
 			state.userLocale = locale
+		},
+		setProfileEditorOpen(state, open) {
+			state.profileEditorOpen = Boolean(open)
 		},
 		clearRoomFatalError(state, roomId) {
 			if (!roomId) return
@@ -345,6 +361,9 @@ export default new Vuex.Store({
 				dispatch('schedule/fetch', {root: true})
 				dispatch('offlineInput/flush')
 				dispatch('refreshStreamPolling')
+				if (pendingPublicProfileIds.size > 0) {
+					dispatch('refreshPublicProfiles')
+				}
 			})
 			api.on('closed', (code) => {
 				state.reconnecting = false
@@ -403,7 +422,7 @@ export default new Vuex.Store({
 		},
 		async updateUser({state, dispatch}, update) {
 			const revisionAtStart = state.user?.profile_revision
-			await api.call('user.update', update)
+			const result = await api.call('user.update', update)
 			// Another tab published a newer account profile while this save was in flight.
 			if (
 				revisionAtStart != null &&
@@ -415,13 +434,90 @@ export default new Vuex.Store({
 			for (const [key, value] of Object.entries(update)) {
 				state.user[key] = value
 			}
+			if (result?.public_preview) {
+				state.user.public_preview = result.public_preview
+			}
 			dispatch('chat/updateUser', {id: state.user.id, update})
 		},
-		async setProfileVisibility({state}, showPublicly) {
-			const result = await api.call('user.set_publicly_visible', {show_publicly: showPublicly})
-			const newValue = (result && typeof result.show_publicly === 'boolean') ? result.show_publicly : showPublicly
+		async setProfileVisibility({state}, visibility) {
+			// Accepts the Public/Anonymous/Private choice or the legacy boolean.
+			const body = typeof visibility === 'string' ? {visibility} : {show_publicly: Boolean(visibility)}
+			const result = await api.call('user.set_publicly_visible', body)
+			const update = {
+				show_publicly: (result && typeof result.show_publicly === 'boolean') ? result.show_publicly : Boolean(body.show_publicly)
+			}
+			if (result?.visibility) {
+				update.visibility = result.visibility
+			}
+			if (result?.public_preview) {
+				update.public_preview = result.public_preview
+			}
 			// Use Object.assign so Vue's reactivity proxy tracks the updated key
-			state.user = Object.assign({}, state.user, {show_publicly: newValue})
+			state.user = Object.assign({}, state.user, update)
+		},
+		async refreshPublicProfiles({state, dispatch}) {
+			if (publicProfileRefreshInFlight) return
+			publicProfileRefreshInFlight = true
+			try {
+				const ids = Array.from(pendingPublicProfileIds)
+				pendingPublicProfileIds.clear()
+				const channels = state.chat.joinedChannels || []
+				const chatMembers = state.chat.members || []
+				const shown = ids.filter(id =>
+					state.chat.usersLookup[id] ||
+					chatMembers.some(member => member.id === id) ||
+					state.roomViewers?.some(viewer => viewer.id === id) ||
+					channels.some(channel => channel.members?.some(member => member.id === id))
+				)
+				for (let start = 0; start < shown.length; start += USER_FETCH_BATCH_SIZE) {
+					let users
+					try {
+						users = await api.call('user.fetch', {ids: shown.slice(start, start + USER_FETCH_BATCH_SIZE)})
+					} catch (error) {
+						console.error('Could not refresh changed public profiles', error)
+						for (const remainingId of shown.slice(start)) {
+							pendingPublicProfileIds.add(remainingId)
+						}
+						if (publicProfileRetryCount < PUBLIC_PROFILE_MAX_RETRIES) {
+							const delay = Math.min(PUBLIC_PROFILE_REFRESH_DELAY * (2 ** publicProfileRetryCount), PUBLIC_PROFILE_MAX_RETRY_DELAY)
+							publicProfileRetryCount += 1
+							clearTimeout(publicProfileRefreshTimer)
+							publicProfileRefreshTimer = setTimeout(() => dispatch('refreshPublicProfiles'), delay)
+						} else {
+							// Keep retrying slowly so a transient outage does not leave stale identities cached.
+							clearTimeout(publicProfileRefreshTimer)
+							publicProfileRefreshTimer = setTimeout(() => dispatch('refreshPublicProfiles'), PUBLIC_PROFILE_RECOVERY_DELAY)
+						}
+						return
+					}
+					for (const user of Object.values(users || {})) {
+						if (state.chat.usersLookup[user.id]) {
+							state.chat.usersLookup[user.id] = user
+						}
+						const chatMemberIndex = state.chat.members?.findIndex(member => member.id === user.id) ?? -1
+						if (chatMemberIndex >= 0) {
+							state.chat.members[chatMemberIndex] = Object.assign({}, state.chat.members[chatMemberIndex], user)
+						}
+						const viewerIndex = state.roomViewers?.findIndex(viewer => viewer.id === user.id) ?? -1
+						if (viewerIndex >= 0) {
+							state.roomViewers[viewerIndex] = user
+						}
+						for (const channel of channels) {
+							const memberIndex = channel.members?.findIndex(member => member.id === user.id) ?? -1
+							if (memberIndex >= 0) {
+								channel.members[memberIndex] = Object.assign({}, channel.members[memberIndex], user)
+							}
+						}
+					}
+				}
+				publicProfileRetryCount = 0
+				if (pendingPublicProfileIds.size > 0) {
+					clearTimeout(publicProfileRefreshTimer)
+					publicProfileRefreshTimer = setTimeout(() => dispatch('refreshPublicProfiles'), PUBLIC_PROFILE_REFRESH_DELAY)
+				}
+			} finally {
+				publicProfileRefreshInFlight = false
+			}
 		},
 		async fetchCurrentStream({state, getters, commit, dispatch}, roomId) {
 			if (!roomId) return
@@ -630,6 +726,7 @@ export default new Vuex.Store({
 			state.activeRoom = room
 			state.reactions = null
 			state.roomViewers = null
+			roomViewerRevisions.clear()
 			if (room && state.roomFatalErrors?.[room.id]) {
 				// preserve the last fatal error for the room without attempting to reconnect immediately
 				return
@@ -751,15 +848,27 @@ export default new Vuex.Store({
 			}
 			let effectiveUpdate = update
 			if (state.user?.profile_revision != null && update?.profile_revision == null && update) {
-				const { profile, show_publicly, account_name, ...rest } = update
+				// public_preview and visibility are derived from the profile, so they are stale whenever the profile is.
+				const { profile, show_publicly, visibility, account_name, public_preview, ...rest } = update
 				effectiveUpdate = rest
 			}
 			// Replace nested objects (e.g. profile/slides) so Vue tracks kiosk setting changes.
 			state.user = Object.assign({}, state.user, effectiveUpdate)
 			dispatch('chat/updateUser', {id: state.user.id, update: effectiveUpdate})
 		},
-		'api::room.viewer.added'({state}, {user}) {
-			if (!state.roomViewers) return
+		'api::user.public_profile.changed'({state, dispatch}, {id} = {}) {
+			if (!id || String(id) === String(state.user?.id)) return
+			pendingPublicProfileIds.add(String(id))
+			clearTimeout(publicProfileRefreshTimer)
+			publicProfileRefreshTimer = setTimeout(() => dispatch('refreshPublicProfiles'), PUBLIC_PROFILE_REFRESH_DELAY)
+		},
+		'api::room.viewer.added'({state}, {user, profile_revision: revision}) {
+			if (!state.roomViewers || !user?.id) return
+			if (revision != null) {
+				const previousRevision = roomViewerRevisions.get(user.id)
+				if (previousRevision != null && revision < previousRevision) return
+				roomViewerRevisions.set(user.id, revision)
+			}
 			// overwrite existing user
 			const index = state.roomViewers.findIndex(u => u.id === user.id)
 			if (index >= 0) {
@@ -768,8 +877,13 @@ export default new Vuex.Store({
 				state.roomViewers.push(user)
 			}
 		},
-		'api::room.viewer.removed'({state}, {user_id: userId}) {
-			if (!state.roomViewers) return
+		'api::room.viewer.removed'({state}, {user_id: userId, profile_revision: revision}) {
+			if (!state.roomViewers || !userId) return
+			if (revision != null) {
+				const previousRevision = roomViewerRevisions.get(userId)
+				if (previousRevision != null && revision < previousRevision) return
+				roomViewerRevisions.set(userId, revision)
+			}
 			const index = state.roomViewers.findIndex(u => u.id === userId)
 			if (index >= 0) {
 				state.roomViewers.splice(index, 1)

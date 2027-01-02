@@ -232,6 +232,7 @@ def display_name_sort_key(prefix: str = '') -> Lower:
 PRIVATE_PROFILE_KEYS = frozenset({
     'contact_email',
     'video_show_publicly',
+    'video_public_visibility',
     'video_profile_revision',
     'video_display_name_override',
 })
@@ -1396,10 +1397,22 @@ the eventyay team"""
         """Serialize user for public display in video/event context"""
         # Important: If this is updated, eventyay.base.services.user.get_public_users also needs to be updated!
         # For performance reasons, it does not use this method directly.
+        # Local import: public_profile imports this module.
+        from eventyay.base.public_profile import (
+            profile_for_public_display,
+            public_identity_fields,
+            resolve_visibility,
+        )
+
         d = {
             "id": str(self.id),
-            "profile": public_profile(self.profile),
-            "pretalx_id": self.pretalx_id,
+            **public_identity_fields(
+                self.profile,
+                self.id,
+                self.pretalx_id,
+                include_admin_info=include_admin_info,
+                include_personal_data=include_personal_data,
+            ),
             "deleted": self.deleted,
             "badges": (
                 sorted(
@@ -1433,6 +1446,7 @@ the eventyay team"""
         if include_personal_data:
             d["wikimedia_username"] = self.wikimedia_username
             d["show_publicly"] = bool(self.show_publicly)
+            d["visibility"] = resolve_visibility(self.profile)
             # Local import: services.user imports this module.
             from eventyay.base.services.user import (
                 account_fullname_for_video_user,
@@ -1443,6 +1457,10 @@ the eventyay team"""
             revision = account_profile_revision_for_video_user(self)
             if revision is not None:
                 d["profile_revision"] = revision
+            # Ticket-only attendees have no account settings page to edit their profile on.
+            d["has_account"] = revision is not None
+            # What other attendees see, so meeting clients can rename this user live.
+            d["public_preview"] = profile_for_public_display(self.profile, self.id)
         return d
 
     @property

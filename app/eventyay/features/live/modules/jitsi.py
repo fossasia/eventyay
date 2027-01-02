@@ -4,17 +4,18 @@ import time
 import jwt
 from channels.db import database_sync_to_async
 
+from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
 from eventyay.base.services.jitsi import (
     JitsiServerUnavailable,
     choose_server_for_room,
     normalize_server_url,
 )
-from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
 from eventyay.base.services.video_entitlements import (
     admit_to_jitsi_room,
     not_in_room_decision,
     release_jitsi_room,
 )
+from eventyay.base.public_profile import ensure_profile_display_name, resolve_join_identity
 from eventyay.core.permissions import Permission
 from eventyay.features.live.decorators import command, room_action
 from eventyay.features.live.exceptions import ConsumerException
@@ -241,17 +242,9 @@ class JitsiModule(BaseModule):
         module_required="call.jitsi",
     )
     async def room_config(self, body):
-        display_name = (
-            (self.consumer.user.profile or {}).get("display_name")
-            or getattr(self.consumer.user, "fullname", None)
-            or (self.consumer.user.email.split("@")[0] if getattr(self.consumer.user, "email", None) else None)
-            or "Attendee"
-        )
-        if hasattr(self.consumer.user, "profile") and isinstance(self.consumer.user.profile, dict):
-            if not self.consumer.user.profile.get("display_name"):
-                self.consumer.user.profile["display_name"] = display_name
-        elif not getattr(self.consumer.user, "profile", None):
-            self.consumer.user.profile = {"display_name": display_name}
+        identity = resolve_join_identity(self.consumer.user)
+        ensure_profile_display_name(self.consumer.user, identity)
+        user_avatar = "" if identity.anonymous else get_safe_avatar_url(self.consumer.user.profile)
 
         try:
             server_model = await database_sync_to_async(choose_server_for_room)(
@@ -281,16 +274,10 @@ class JitsiModule(BaseModule):
                 server=server_model,
                 domain=domain,
                 room_name=room_name,
-                display_name=display_name,
+                identity=identity,
+                user_avatar=user_avatar,
                 is_moderator=is_moderator,
             )
-
-        user_email = (
-            getattr(self.consumer.user, "email", "")
-            or (self.consumer.user.profile or {}).get("email")
-            or ""
-        )
-        user_avatar = get_safe_avatar_url(self.consumer.user.profile)
 
         result = {
             "domain": domain,
@@ -299,8 +286,8 @@ class JitsiModule(BaseModule):
             "roomName": room_name,
             "roomDisplayName": room_display_name,
             "userInfo": {
-                "displayName": display_name,
-                "email": user_email,
+                "displayName": identity.name,
+                "email": identity.email,
                 "avatar": user_avatar,
             },
             "configOverwrite": build_jitsi_config_overwrite(
@@ -360,7 +347,8 @@ class JitsiModule(BaseModule):
         server,
         domain,
         room_name,
-        display_name,
+        identity,
+        user_avatar,
         is_moderator,
     ):
         app_id = server.app_id
@@ -369,12 +357,6 @@ class JitsiModule(BaseModule):
             raise ConsumerException("jitsi.missing_jwt_config")
 
         now = int(time.time())
-        user_email = (
-            getattr(self.consumer.user, "email", "")
-            or (self.consumer.user.profile or {}).get("email")
-            or ""
-        )
-        user_avatar = get_safe_avatar_url(self.consumer.user.profile)
         payload = {
             "aud": "jitsi",
             "iss": app_id,
@@ -385,8 +367,8 @@ class JitsiModule(BaseModule):
             "context": {
                 "user": {
                     "id": str(self.consumer.user.pk),
-                    "name": display_name,
-                    "email": user_email,
+                    "name": identity.name,
+                    "email": identity.email,
                     "avatar": user_avatar,
                     "moderator": bool(is_moderator),
                     "affiliation": "owner" if is_moderator else "member",

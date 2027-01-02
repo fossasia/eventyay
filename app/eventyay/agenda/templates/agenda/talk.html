@@ -155,12 +155,12 @@
                     <div class="comment-item d-flex" id="feedback-{{ fb.id }}" data-speaker-id="{% if fb.speaker_id %}{{ fb.speaker_id }}{% endif %}">
                         <div class="mr-3">
                             <div class="comment-avatar">
-                                {% if fb.author %}{{ fb.author.get_display_name|slice:":1"|upper|default:"U" }}{% else %}A{% endif %}
+                                {% if fb.author %}{{ fb.author_public_name|slice:":1"|upper|default:"U" }}{% else %}A{% endif %}
                             </div>
                         </div>
                         <div class="flex-grow-1">
                             <div class="d-flex align-items-baseline mb-0 flex-wrap">
-                                <strong class="mr-2 comment-author-name">{% if fb.author %}{{ fb.author.get_display_name }}{% else %}{{ phrases.agenda.anonymous|default:"Anonymous" }}{% endif %}</strong>
+                                <strong class="mr-2 comment-author-name">{% if fb.author %}{{ fb.author_public_name }}{% else %}{{ phrases.agenda.anonymous|default:"Anonymous" }}{% endif %}</strong>
                                 <small class="text-muted">{{ fb.created|timesince }} {% translate "ago" %}</small>
                                 {% if fb.speaker %}
                                     <span class="comment-speaker-badge ml-2" title="{% translate 'Directed to this session speaker' %}">

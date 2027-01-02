@@ -20,6 +20,8 @@ from yarl import URL
 
 from eventyay.base.models import BBBCall, BBBServer
 from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, log_event
+from eventyay.base.public_profile import resolve_join_identity
+
 from .video_server_routing import filter_servers_for_event, is_server_available_for_event
 
 
@@ -365,27 +367,17 @@ class BBBService:
         if req is False:
             return
 
-        avatar = {}
-        if user and getattr(user, "profile", None) and isinstance(user.profile, dict):
-            avatar_url = user.profile.get("avatar", {}).get("url")
-            if avatar_url:
-                avatar = {"avatarURL": avatar_url}
+        identity = resolve_join_identity(user)
+        avatar = {"avatarURL": identity.avatar_url} if identity.avatar_url else {}
 
         scheme = (
             "http://" if settings.DEBUG else "https://"
         )  # TODO: better determinator?
         domain = self.event.domain or settings.SITE_NETLOC
-        user_profile = getattr(user, "profile", None) or {}
-        display_name = (
-            user_profile.get("display_name")
-            or getattr(user, "fullname", None)
-            or (user.email.split("@")[0] if getattr(user, "email", None) else None)
-            or "Attendee"
-        )
         user_id = str(user.pk) if user else "anonymous"
         join_params = {
             "meetingID": create_params["meetingID"],
-            "fullName": escape_name(display_name),
+            "fullName": escape_name(identity.name),
             "userID": user_id,
                 "password": (
                     create_params["moderatorPW"]
@@ -439,10 +431,8 @@ class BBBService:
         if await self._get(create_url, disable_ssl=getattr(server, "disable_ssl", False)) is False:
             return
 
-        if user.profile.get("avatar", {}).get("url"):
-            avatar = {"avatarURL": user.profile.get("avatar", {}).get("url")}
-        else:
-            avatar = {}
+        identity = resolve_join_identity(user)
+        avatar = {"avatarURL": identity.avatar_url} if identity.avatar_url else {}
 
         scheme = (
             "http://" if settings.DEBUG else "https://"
@@ -452,7 +442,7 @@ class BBBService:
             "join",
             {
                 "meetingID": create_params["meetingID"],
-                "fullName": escape_name(user.profile.get("display_name", "")),
+                "fullName": escape_name(identity.name),
                 **avatar,
                 "userID": str(user.pk),
                 "password": create_params["moderatorPW"],

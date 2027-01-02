@@ -19,6 +19,12 @@ from sentry_sdk import set_user
 
 from eventyay.base.models import User
 from eventyay.base.models.auth import ShortToken
+from eventyay.base.public_profile import (
+    VISIBILITY_VALUES,
+    profile_for_public_display,
+    resolve_visibility,
+    show_publicly_for_visibility,
+)
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.core.permissions import Permission
 from eventyay.base.services.announcement import get_announcements
@@ -54,7 +60,7 @@ from eventyay.core.utils.redis import aredis
 from eventyay.core.utils.statsd import statsd
 from eventyay.features.importers.tasks import conftool_update_schedule
 from eventyay.features.live.channels import GROUP_USER, GROUP_EVENT
-from eventyay.features.live.decorators import command, require_event_permission
+from eventyay.features.live.decorators import command, event, require_event_permission
 from eventyay.features.live.modules.base import BaseModule
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
 
@@ -500,7 +506,10 @@ class AuthModule(BaseModule):
             by_user=self.consumer.user,
         )
         self.consumer.user = user
-        await self.consumer.send_success()
+        # Other tabs get user.updated below; this socket is skipped, so it learns its masked view here.
+        await self.consumer.send_success(
+            {"public_preview": profile_for_public_display(user.profile, user.id)}
+        )
         await user_broadcast(
             "user.updated",
             video_broadcast_payload(
@@ -516,13 +525,28 @@ class AuthModule(BaseModule):
         await self.consumer.user.refresh_from_db_if_outdated(allowed_age=0)
         await ChatService(self.consumer.event).enforce_forced_joins(self.consumer.user)
 
+    @event("public_profile.changed")
+    async def push_public_profile_changed(self, body):
+        # Only the id is sent; clients refetch with their own permissions applied.
+        await self.consumer.send_json(["user.public_profile.changed", {"id": body["id"]}])
+
     @command("set_publicly_visible")
     @require_event_permission(Permission.EVENT_VIEW)
     async def set_publicly_visible(self, body):
-        """Toggle the user's show_publicly flag from within the video platform."""
+        """Set the user's visibility from within the video platform.
+
+        ``visibility`` (public, anonymous or private) takes precedence over the
+        legacy ``show_publicly`` boolean, which older clients still send.
+        """
         body = body or {}
+        visibility = body.get("visibility")
         show_publicly = body.get("show_publicly")
-        if not isinstance(show_publicly, bool):
+        if visibility is not None:
+            if not isinstance(visibility, str) or visibility not in VISIBILITY_VALUES:
+                await self.consumer.send_error(code="user.set_publicly_visible.invalid")
+                return
+            show_publicly = show_publicly_for_visibility(visibility)
+        elif not isinstance(show_publicly, bool):
             await self.consumer.send_error(code="user.set_publicly_visible.invalid")
             return
 
@@ -530,7 +554,7 @@ class AuthModule(BaseModule):
 
         def _save_and_collect_room_targets(user, value, previous):
             user.show_publicly = value
-            publish_video_visibility(user)
+            publish_video_visibility(user, visibility=visibility)
             return video_visibility_room_messages(user, previous)
 
         room_targets = await database_sync_to_async(_save_and_collect_room_targets)(
@@ -557,6 +581,8 @@ class AuthModule(BaseModule):
                             "_visibility_changed": True,
                             "_room": room_id,
                         }
+                    if notice.get("profile_revision") is not None:
+                        message["profile_revision"] = notice["profile_revision"]
                     try:
                         await self.consumer.channel_layer.group_send(
                             GROUP_ROOM_VIEWERS.format(id=room_id),
@@ -568,7 +594,15 @@ class AuthModule(BaseModule):
                             room_id,
                         )
 
-        await self.consumer.send_success({"show_publicly": show_publicly})
+        await self.consumer.send_success(
+            {
+                "show_publicly": show_publicly,
+                "visibility": resolve_visibility(self.consumer.user.profile),
+                "public_preview": profile_for_public_display(
+                    self.consumer.user.profile, self.consumer.user.id
+                ),
+            }
+        )
 
     @command("admin.update")
     @require_event_permission(Permission.EVENT_USERS_MANAGE)
