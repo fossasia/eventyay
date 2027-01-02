@@ -38,10 +38,10 @@
 							v-if="canConfigure",
 							:to="{ name: 'admin:rooms:item', params: { roomId: room.id } }"
 						) {{ $t('Configure') }}
-	p.action-error(v-if="actionError") {{ actionError }}
+	p.action-error(v-if="actionError || refreshFailed", role="status") {{ actionError || $t('Could not refresh interpretation rooms.') }}
 </template>
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useStore } from 'vuex'
 import api from 'lib/api'
 import { localize } from '../../i18n.js'
@@ -50,6 +50,7 @@ import { apiErrorDetail, interpretationAuthHeaders, interpretationApiUrl, interp
 const REQUEST_TIMEOUT_MS = 20000
 
 const props = defineProps({
+	active: { type: Boolean, default: true },
 	search: { type: String, default: '' },
 	statusFilter: { type: String, default: 'all' }
 })
@@ -58,9 +59,12 @@ const store = useStore()
 const rooms = ref([])
 const loading = ref(true)
 const error = ref('')
+const refreshFailed = ref(false)
 const actionError = ref('')
 const acting = ref(false)
 let stopConnectedWatch = null
+let pendingConnection = null
+let latestLoad = 0
 
 const canConfigure = computed(() => Boolean(
 	store.getters.isAdminMode || store.getters.hasPermission?.('room:update')
@@ -128,17 +132,22 @@ function roomDisplayName(room) {
 
 function whenConnected() {
 	if (store.state.connected && api) return Promise.resolve()
-	return new Promise((resolve) => {
-		stopConnectedWatch = store.watch(
+	if (pendingConnection) return pendingConnection
+	pendingConnection = new Promise((resolve) => {
+		const stop = store.watch(
 			(state) => state.connected,
 			(connected) => {
-				if (!connected || !api) return
-				stopConnectedWatch()
-				stopConnectedWatch = null
-				resolve()
+				if (connected && api) stopConnectedWatch()
 			}
 		)
+		stopConnectedWatch = () => {
+			stop()
+			stopConnectedWatch = null
+			pendingConnection = null
+			resolve()
+		}
 	})
+	return pendingConnection
 }
 
 async function fetchWithTimeout(url, options) {
@@ -180,7 +189,6 @@ function indexOverlay(payload) {
 }
 
 async function loadCoreRooms() {
-	await whenConnected()
 	const listed = await api.call('room.config.list')
 	if (!Array.isArray(listed)) {
 		throw new Error('Room list was not an array')
@@ -232,24 +240,31 @@ function mergeRooms(listed, overlay, previous) {
 }
 
 async function loadRooms({ preserveOnFailure = false } = {}) {
+	const load = ++latestLoad
 	if (!preserveOnFailure) {
 		loading.value = true
 		error.value = ''
 	}
 	try {
+		await whenConnected()
+		if (load !== latestLoad) return
 		const listed = await loadCoreRooms()
+		if (load !== latestLoad) return
 		const overlay = await loadOverlay()
+		if (load !== latestLoad) return
 		rooms.value = mergeRooms(listed, overlay, rooms.value)
+		refreshFailed.value = !overlay
 		error.value = ''
 	} catch (err) {
 		console.error('Failed to load interpretation rooms', err)
+		if (load !== latestLoad) return
 		if (preserveOnFailure && rooms.value.length) {
-			actionError.value = 'Could not refresh interpretation rooms.'
+			refreshFailed.value = true
 			return
 		}
 		error.value = 'Could not load interpretation rooms.'
 	} finally {
-		loading.value = false
+		if (load === latestLoad) loading.value = false
 	}
 }
 
@@ -283,7 +298,12 @@ onMounted(() => {
 	loadRooms()
 })
 
+watch(() => props.active, active => {
+	if (active) loadRooms({ preserveOnFailure: true })
+})
+
 onBeforeUnmount(() => {
+	latestLoad++
 	if (stopConnectedWatch) stopConnectedWatch()
 })
 </script>

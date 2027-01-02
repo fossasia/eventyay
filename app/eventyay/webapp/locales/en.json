@@ -301,6 +301,7 @@
   "Could not load team members.": "Could not load team members.",
   "Could not publish camera.": "Could not publish camera.",
   "Could not publish microphone.": "Could not publish microphone.",
+  "Could not refresh interpretation rooms.": "Could not refresh interpretation rooms.",
   "Could not save caption settings: event routing could not be determined": "Could not save caption settings: event routing could not be determined",
   "Could not save favourites in this browser. Please check your browser storage settings.": "Could not save favourites in this browser. Please check your browser storage settings.",
   "Could not save stream schedules: event routing could not be determined": "Could not save stream schedules: event routing could not be determined",

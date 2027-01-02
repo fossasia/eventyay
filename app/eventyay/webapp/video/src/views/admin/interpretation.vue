@@ -41,7 +41,7 @@
 								:aria-label="$t('Search rooms')",
 								v-model="search"
 							)
-					InterpretationRooms(:search="search", :status-filter="statusFilter")
+					InterpretationRooms(:active="section === 'rooms'", :search="search", :status-filter="statusFilter")
 				.tab-content.services-panel(v-show="section === 'services'", role="tabpanel")
 					.interpretation-frame-wrap
 						iframe(ref="iframe", :src="iframeUrl", class="interpretation-iframe", @load="onIframeLoad")
