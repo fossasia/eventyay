@@ -1179,6 +1179,28 @@ class OffsettingProvider(BasePaymentProvider):
         return _('Balanced against orders: %s' % ', '.join(payment.info_data['orders']))
 
 
+# GiftCard uses BigAutoField primary keys.
+MAX_GIFT_CARD_ID = 2**63 - 1
+
+
+def parse_strict_gift_card_id(value):
+    """Accept only integer IDs or digit-only strings; reject floats, bools, and other shapes."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        pk = value
+    elif isinstance(value, str) and value.isdigit() and len(value) <= 19:
+        try:
+            pk = int(value)
+        except (ValueError, OverflowError):
+            return None
+    else:
+        return None
+    if pk < 1 or pk > MAX_GIFT_CARD_ID:
+        return None
+    return pk
+
+
 class GiftCardPayment(BasePaymentProvider):
     identifier = 'giftcard'
     verbose_name = _('Gift card')
@@ -1211,9 +1233,23 @@ class GiftCardPayment(BasePaymentProvider):
     def checkout_confirm_render(self, request) -> str:
         return get_template('pretixcontrol/giftcards/checkout_confirm.html').render({})
 
+    def _get_gift_card(self, gc_pk):
+        gc_pk = parse_strict_gift_card_id(gc_pk)
+        if gc_pk is None:
+            return None
+        try:
+            gc = GiftCard.objects.get(pk=gc_pk)
+        except GiftCard.DoesNotExist:
+            return None
+        if not gc.accepted_by(self.event.organizer):
+            return None
+        return gc
+
     def refund_control_render(self, request, refund) -> str:
         if 'gift_card' in refund.info_data:
-            gc = GiftCard.objects.get(pk=refund.info_data.get('gift_card'))
+            gc = self._get_gift_card(refund.info_data.get('gift_card'))
+            if not gc:
+                return ''
             template = get_template('pretixcontrol/giftcards/payment.html')
 
             ctx = {
@@ -1225,7 +1261,9 @@ class GiftCardPayment(BasePaymentProvider):
 
     def payment_control_render(self, request, payment) -> str:
         if 'gift_card' in payment.info_data:
-            gc = GiftCard.objects.get(pk=payment.info_data.get('gift_card'))
+            gc = self._get_gift_card(payment.info_data.get('gift_card'))
+            if not gc:
+                return ''
             template = get_template('pretixcontrol/giftcards/payment.html')
 
             ctx = {
@@ -1236,9 +1274,8 @@ class GiftCardPayment(BasePaymentProvider):
             return template.render(ctx)
 
     def api_payment_details(self, payment: OrderPayment):
-        try:
-            gc = GiftCard.objects.get(pk=payment.info_data.get('gift_card'))
-        except GiftCard.DoesNotExist:
+        gc = self._get_gift_card(payment.info_data.get('gift_card'))
+        if not gc:
             return {}
         return {'gift_card': {'id': gc.pk, 'secret': gc.secret, 'organizer': gc.issuer.slug}}
 

@@ -11882,6 +11882,10 @@ msgid ""
 "on the first page of the shop below the product selection."
 msgstr ""
 
+#: eventyay/api/serializers/order.py:1132
+msgid "Gift card payment information must be a JSON object."
+msgstr ""
+
 #: eventyay/base/payment.py:1334 eventyay/base/payment.py:1390
 msgid "This gift card is not known."
 msgstr ""

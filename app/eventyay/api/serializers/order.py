@@ -24,16 +24,19 @@ from eventyay.api.serializers.product import (
 )
 from eventyay.base.channels import get_all_sales_channels
 from eventyay.base.decimal import round_decimal
+from eventyay.base.payment import parse_strict_gift_card_id
 from eventyay.common.forms.other_choice import join_choice_answer_labels
 from eventyay.base.i18n import language
 from eventyay.base.models import (
     CachedFile,
     Checkin,
+    GiftCard,
     Invoice,
     InvoiceAddress,
     InvoiceLine,
     Order,
     OrderPosition,
+    Organizer,
     Product,
     ProductVariation,
     Question,
@@ -57,6 +60,7 @@ from eventyay.base.services.pricing import get_price
 from eventyay.base.settings import COUNTRIES_WITH_STATE_IN_ADDRESS
 from eventyay.base.signals import register_ticket_outputs
 from eventyay.consts import SizeKey
+from eventyay.helpers.database import OF_SELF
 from eventyay.multidomain.urlreverse import build_absolute_uri
 from eventyay.plugins.badges.utils import (
     get_badge_bundle_option_choices,
@@ -1122,6 +1126,21 @@ class CompatibleJSONField(serializers.JSONField):
         return value
 
 
+def validate_gift_card_payment_info(info: str | None, organizer: Organizer, field: str) -> None:
+    if info is None:
+        return
+    data = json.loads(info)
+    if not isinstance(data, dict):
+        raise ValidationError({field: gettext_lazy('Gift card payment information must be a JSON object.')})
+    if 'gift_card' not in data:
+        return
+    gift_card_id = parse_strict_gift_card_id(data['gift_card'])
+    if gift_card_id is None:
+        raise ValidationError({field: gettext_lazy('This gift card is not known.')})
+    if not organizer.accepted_gift_cards.filter(pk=gift_card_id).exists():
+        raise ValidationError({field: gettext_lazy('This gift card is not known.')})
+
+
 class WrappedList:
     def __init__(self, data):
         self._data = data
@@ -1201,6 +1220,11 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
         if pp not in self.context['event'].get_payment_providers():
             raise ValidationError('The given payment provider is not known.')
         return pp
+
+    def validate(self, attrs):
+        if attrs.get('payment_provider') == 'giftcard':
+            validate_gift_card_payment_info(attrs.get('payment_info'), self.context['event'].organizer, 'payment_info')
+        return attrs
 
     def validate_sales_channel(self, channel):
         if channel not in get_all_sales_channels():
@@ -1324,10 +1348,23 @@ class OrderCreateSerializer(I18nAwareModelSerializer):
                     delete_cps.append(cp)
 
             errs = [{} for p in positions_data]
+            voucher_pks = frozenset(pos_data['voucher'].pk for pos_data in positions_data if pos_data.get('voucher'))
+            locked_vouchers = {}
+            if voucher_pks:
+                event = self.context['event']
+                voucher_qs = Voucher.objects.order_by('pk')
+                if not simulate:
+                    voucher_qs = voucher_qs.select_for_update(of=OF_SELF)
+                with scope(event=event, organizer=event.organizer):
+                    locked_vouchers = voucher_qs.in_bulk(voucher_pks)
 
             for i, pos_data in enumerate(positions_data):
                 if pos_data.get('voucher'):
-                    v = pos_data['voucher']
+                    v = locked_vouchers.get(pos_data['voucher'].pk)
+                    if v is None:
+                        errs[i]['voucher'] = [error_messages['voucher_invalid']]
+                        continue
+                    pos_data['voucher'] = v
 
                     if pos_data.get('addon_to'):
                         errs[i]['voucher'] = ['Vouchers are currently not supported for add-on products.']
@@ -1777,6 +1814,11 @@ class OrderPaymentCreateSerializer(I18nAwareModelSerializer):
     class Meta:
         model = OrderPayment
         fields = ('state', 'amount', 'payment_date', 'provider', 'info')
+
+    def validate(self, attrs):
+        if attrs.get('provider') == 'giftcard':
+            validate_gift_card_payment_info(attrs.get('info'), self.context['order'].event.organizer, 'info')
+        return attrs
 
     def create(self, validated_data):
         order = OrderPayment(order=self.context['order'], **validated_data)

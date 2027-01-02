@@ -111,6 +111,8 @@ from eventyay.base.services.invoices import (
     invoice_pdf,
     invoice_pdf_task,
     invoice_qualified,
+    lock_order_for_invoice,
+    order_has_blocking_invoice,
     regenerate_invoice,
 )
 from eventyay.base.services.locking import LockTimeoutException
@@ -1325,7 +1327,7 @@ class OrderRefundView(OrderView):
                 if offsetting_value:
                     refund_selected += offsetting_value
                     try:
-                        order = Order.objects.get(
+                        order = Order.objects.select_related('event').get(
                             code=self.request.POST.get('order-offsetting'),
                             event__organizer=self.request.organizer,
                         )
@@ -1336,19 +1338,31 @@ class OrderRefundView(OrderView):
                         )
                         is_valid = False
                     else:
-                        refunds.append(
-                            OrderRefund(
-                                order=self.order,
-                                payment=None,
-                                source=OrderRefund.REFUND_SOURCE_ADMIN,
-                                state=OrderRefund.REFUND_STATE_DONE,
-                                execution_date=now(),
-                                amount=offsetting_value,
-                                provider='offsetting',
-                                comment=comment,
-                                info=json.dumps({'orders': [order.code]}),
+                        if not self.request.user.has_event_permission(
+                            self.request.organizer,
+                            order.event,
+                            'can_change_orders',
+                            request=self.request,
+                        ):
+                            messages.error(
+                                self.request,
+                                _('You entered an order that could not be found.'),
                             )
-                        )
+                            is_valid = False
+                        else:
+                            refunds.append(
+                                OrderRefund(
+                                    order=self.order,
+                                    payment=None,
+                                    source=OrderRefund.REFUND_SOURCE_ADMIN,
+                                    state=OrderRefund.REFUND_STATE_DONE,
+                                    execution_date=now(),
+                                    amount=offsetting_value,
+                                    provider='offsetting',
+                                    comment=comment,
+                                    info=json.dumps({'orders': [order.code]}),
+                                )
+                            )
 
             if (giftcard_value and not allow_giftcard) or ((manual_value or offsetting_value) and not allow_manual):
                 messages.error(self.request, _('This refund method is disabled in the event cancellation settings.'))
@@ -1870,28 +1884,26 @@ class OrderInvoiceCreate(OrderView):
     permission = 'can_change_orders'
 
     def post(self, *args, **kwargs):
-        has_inv = self.order.invoices.exists() and not (
-            self.order.status in (Order.STATUS_PAID, Order.STATUS_PENDING)
-            and self.order.invoices.filter(is_cancellation=True).count()
-            >= self.order.invoices.filter(is_cancellation=False).count()
-        )
-        if self.request.event.settings.get('invoice_generate') not in (
-            'admin',
-            'user',
-            'paid',
-            'True',
-        ) or not invoice_qualified(self.order):
-            messages.error(self.request, _('You cannot generate an invoice for this order.'))
-        elif has_inv:
-            messages.error(self.request, _('An invoice for this order already exists.'))
-        else:
-            inv = generate_invoice(self.order)
-            self.order.log_action(
-                'eventyay.event.order.invoice.generated',
-                user=self.request.user,
-                data={'invoice': inv.pk},
-            )
-            messages.success(self.request, _('The invoice has been generated.'))
+        with transaction.atomic():
+            order = lock_order_for_invoice(self.order)
+            has_inv = order_has_blocking_invoice(order)
+            if self.request.event.settings.get('invoice_generate') not in (
+                'admin',
+                'user',
+                'paid',
+                'True',
+            ) or not invoice_qualified(order):
+                messages.error(self.request, _('You cannot generate an invoice for this order.'))
+            elif has_inv:
+                messages.error(self.request, _('An invoice for this order already exists.'))
+            else:
+                inv = generate_invoice(order)
+                order.log_action(
+                    'eventyay.event.order.invoice.generated',
+                    user=self.request.user,
+                    data={'invoice': inv.pk},
+                )
+                messages.success(self.request, _('The invoice has been generated.'))
         return redirect(self.get_order_url())
 
     def get(self, *args, **kwargs):
@@ -1991,27 +2003,29 @@ class OrderInvoiceReissue(OrderView):
     permission = 'can_change_orders'
 
     def post(self, *args, **kwargs):
-        try:
-            inv = self.order.invoices.get(pk=kwargs.get('id'))
-        except Invoice.DoesNotExist:
-            messages.error(self.request, _('Unknown invoice.'))
-        else:
-            if inv.canceled:
-                messages.error(self.request, _('The invoice has already been canceled.'))
-            elif inv.shredded:
-                messages.error(self.request, _('The invoice has been cleaned of personal data.'))
+        with transaction.atomic():
+            order = lock_order_for_invoice(self.order)
+            try:
+                inv = order.invoices.get(pk=kwargs.get('id'))
+            except Invoice.DoesNotExist:
+                messages.error(self.request, _('Unknown invoice.'))
             else:
-                c = generate_cancellation(inv)
-                if self.order.status != Order.STATUS_CANCELED:
-                    inv = generate_invoice(self.order)
+                if inv.canceled:
+                    messages.error(self.request, _('The invoice has already been canceled.'))
+                elif inv.shredded:
+                    messages.error(self.request, _('The invoice has been cleaned of personal data.'))
                 else:
-                    inv = c
-                self.order.log_action(
-                    'eventyay.event.order.invoice.reissued',
-                    user=self.request.user,
-                    data={'invoice': inv.pk},
-                )
-                messages.success(self.request, _('The invoice has been reissued.'))
+                    c = generate_cancellation(inv)
+                    if order.status != Order.STATUS_CANCELED:
+                        inv = generate_invoice(order)
+                    else:
+                        inv = c
+                    order.log_action(
+                        'eventyay.event.order.invoice.reissued',
+                        user=self.request.user,
+                        data={'invoice': inv.pk},
+                    )
+                    messages.success(self.request, _('The invoice has been reissued.'))
         return redirect(self.get_order_url())
 
     def get(self, *args, **kwargs):  # NOQA

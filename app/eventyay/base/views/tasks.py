@@ -1,4 +1,5 @@
 import logging
+import uuid
 
 import celery.exceptions
 from celery.result import AsyncResult
@@ -150,12 +151,20 @@ class AsyncMixin:
 
 class AsyncAction(AsyncMixin):
     task = None
+    # Optional callable receiving the ID of each task started by do().
+    on_task_started = None
 
     def do(self, *args, task_headers=None, **kwargs):
         if not isinstance(self.task, app.Task):
             raise TypeError('Method has no task attached')
 
-        options = {'headers': task_headers} if task_headers else {}
+        task_id = str(uuid.uuid4())
+        options = {'task_id': task_id}
+        if task_headers:
+            options['headers'] = task_headers
+        # Bind ownership before enqueueing so a cache failure cannot leave a running unbound task.
+        if self.on_task_started:
+            self.on_task_started(task_id)
         try:
             res = self.task.apply_async(args=args, kwargs=kwargs, **options)
         except ConnectionError:

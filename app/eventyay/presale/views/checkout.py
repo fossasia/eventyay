@@ -1,8 +1,13 @@
+import hashlib
+import json
 import logging
+from functools import partial
 from urllib.parse import quote
 
+from django.conf import settings
 from django.contrib import messages
-from django.http import Http404, HttpResponse
+from django.core.cache import cache
+from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect
 from django.utils.decorators import method_decorator
 from django.utils.html import escape
@@ -10,8 +15,10 @@ from django.utils.translation import gettext_lazy as _
 from django.views.generic import View
 
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.helpers.security import CHECKOUT_TASK_OWNER_SESSION_KEY, checkout_task_owner
 from eventyay.base.services.cart import CartError
 from eventyay.base.signals import validate_cart
+from eventyay.base.views.tasks import AsyncAction
 from eventyay.common.views.helpers import build_login_url_with_next
 from eventyay.multidomain.urlreverse import eventreverse
 from eventyay.presale.checkoutflow import get_checkout_flow
@@ -23,6 +30,34 @@ from eventyay.presale.views import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Matches Celery's default result expiry.
+CHECKOUT_TASK_TIMEOUT = 24 * 60 * 60
+
+
+def checkout_task_cache_key(request: HttpRequest, cart_namespace: str, step: str, task_id: str) -> str:
+    owner = json.dumps([checkout_task_owner(request), request.event.pk, cart_namespace, step, task_id])
+    return f'checkout_task:{hashlib.sha256(owner.encode()).hexdigest()}'
+
+
+def remember_checkout_task(request: HttpRequest, cart_namespace: str, step: str, task_id: str) -> None:
+    # Stored per task in the cache: concurrent requests rewrite the whole session and could drop the ID,
+    # and the cart session is replaced as soon as the order succeeds.
+    if not settings.HAS_CELERY:
+        return
+    checkout_task_owner(request)
+    cache.set(checkout_task_cache_key(request, cart_namespace, step, task_id), True, CHECKOUT_TASK_TIMEOUT)
+
+
+def is_checkout_task(request: HttpRequest, cart_namespace: str, step: str | None) -> bool:
+    task_id = request.GET.get('async_id', '')
+    return (
+        request.method == 'GET'
+        and settings.HAS_CELERY
+        and bool(step)
+        and 0 < len(task_id) <= 64
+        and cache.get(checkout_task_cache_key(request, cart_namespace, step, task_id)) is True
+    )
 
 
 @method_decorator((allow_frame_if_namespaced, iframe_entry_view_wrapper), 'dispatch')
@@ -36,7 +71,12 @@ class CheckoutView(View):
     def dispatch(self, request, *args, **kwargs):
         self.request = request
 
-        if not cart_exists(request) and 'async_id' not in request.GET:
+        cart_namespace = kwargs.get('cart_namespace') or ''
+        is_async_poll = is_checkout_task(request, cart_namespace, kwargs.get('step'))
+        self.rejected_async_poll = (
+            not is_async_poll and request.method == 'GET' and settings.HAS_CELERY and 'async_id' in request.GET
+        )
+        if not cart_exists(request) and not is_async_poll:
             messages.error(request, _('Your cart is empty'))
             log_event('tickets', 'checkout.cart_empty', OUTCOME_FAILURE, error_code='cart_empty', event_id=request.event.pk)
             return self.redirect(self.get_index_url(self.request))
@@ -105,6 +145,10 @@ class CheckoutView(View):
             cart_error = e
 
         flow = request._checkout_flow = get_checkout_flow(self.request.event)
+        if is_async_poll:
+            is_async_poll = any(
+                s.identifier == kwargs['step'] and isinstance(s, AsyncAction) and s.is_applicable(request) for s in flow
+            )
         previous_step = None
         for step in flow:
             if not step.is_applicable(request):
@@ -120,7 +164,7 @@ class CheckoutView(View):
                 return self.redirect(step.get_step_url(request))
             is_selected = step.identifier == kwargs.get('step', '')
             if (
-                'async_id' not in request.GET
+                not is_async_poll
                 and not is_selected
                 and not step.is_completed(request, warn=not is_selected)
             ):
@@ -131,6 +175,10 @@ class CheckoutView(View):
                     handler = getattr(step, request.method.lower(), self.http_method_not_allowed)
                 else:
                     handler = self.http_method_not_allowed
+                if isinstance(step, AsyncAction):
+                    if self.rejected_async_poll:
+                        return self.redirect(step.get_step_url(request))
+                    step.on_task_started = partial(remember_checkout_task, request, cart_namespace, step.identifier)
                 logger.debug('Dispatching to step handler %s.', handler)
                 return handler(request)
             else:
@@ -144,4 +192,6 @@ class CheckoutView(View):
     def redirect(self, url):
         if 'cart_id' in self.request.GET:
             url += ('&' if '?' in url else '?') + 'cart_id=' + quote(self.request.GET.get('cart_id'))
+        if self.rejected_async_poll and 'ajax' in self.request.GET:
+            return JsonResponse({'ready': True, 'success': False, 'redirect': url})
         return redirect(url)

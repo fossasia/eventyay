@@ -357,6 +357,7 @@ class VoucherGroupDelete(EventPermissionRequiredMixin, View):
         object_ids = list(objects.values_list('pk', flat=True))
         objects = list(
             self.request.event.vouchers.filter(pk__in=object_ids)
+            .order_by('pk')
             .select_for_update()
         )
         for obj in objects:
@@ -602,6 +603,7 @@ class VoucherGroupUpdate(EventPermissionRequiredMixin, FormView):
         object_ids = list(self.get_objects().values_list('pk', flat=True))
         objects = list(
             self.request.event.vouchers.filter(pk__in=object_ids)
+            .order_by('pk')
             .prefetch_related('limit_products', 'limit_variations')
             .select_for_update()
         )
@@ -1154,7 +1156,9 @@ class VoucherBulkAction(EventPermissionRequiredMixin, View):
             )
         elif request.POST.get('action') == 'delete_confirm':
             object_ids = list(self.objects.values_list('pk', flat=True))
-            locked_objects = list(self.request.event.vouchers.filter(pk__in=object_ids).select_for_update())
+            locked_objects = list(
+                self.request.event.vouchers.filter(pk__in=object_ids).order_by('pk').select_for_update()
+            )
             deleted_count = 0
             kept_count = 0
             for obj in locked_objects:

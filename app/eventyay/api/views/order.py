@@ -96,6 +96,8 @@ from eventyay.base.services.invoices import (
     generate_invoice,
     invoice_pdf,
     invoice_qualified,
+    lock_order_for_invoice,
+    order_has_blocking_invoice,
     regenerate_invoice,
 )
 from eventyay.base.services.mail import SendMailException
@@ -727,36 +729,33 @@ class OrderViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['POST'])
     def create_invoice(self, request, **kwargs):
-        order = self.get_object()
-        has_inv = order.invoices.exists() and not (
-            order.status in (Order.STATUS_PAID, Order.STATUS_PENDING)
-            and order.invoices.filter(is_cancellation=True).count()
-            >= order.invoices.filter(is_cancellation=False).count()
-        )
-        if self.request.event.settings.get('invoice_generate') not in (
-            'admin',
-            'user',
-            'paid',
-            'True',
-        ) or not invoice_qualified(order):
-            return Response(
-                {'detail': _('You cannot generate an invoice for this order.')},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        elif has_inv:
-            return Response(
-                {'detail': _('An invoice for this order already exists.')},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        with transaction.atomic():
+            order = lock_order_for_invoice(self.get_object())
+            has_inv = order_has_blocking_invoice(order)
+            if self.request.event.settings.get('invoice_generate') not in (
+                'admin',
+                'user',
+                'paid',
+                'True',
+            ) or not invoice_qualified(order):
+                return Response(
+                    {'detail': _('You cannot generate an invoice for this order.')},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            elif has_inv:
+                return Response(
+                    {'detail': _('An invoice for this order already exists.')},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-        inv = generate_invoice(order)
-        order.log_action(
-            'eventyay.event.order.invoice.generated',
-            user=self.request.user,
-            auth=self.request.auth,
-            data={'invoice': inv.pk},
-        )
-        return Response(InvoiceSerializer(inv).data, status=status.HTTP_201_CREATED)
+            inv = generate_invoice(order)
+            order.log_action(
+                'eventyay.event.order.invoice.generated',
+                user=self.request.user,
+                auth=self.request.auth,
+                data={'invoice': inv.pk},
+            )
+            return Response(InvoiceSerializer(inv).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['POST'])
     def resend_link(self, request, **kwargs):
@@ -1986,24 +1985,27 @@ class InvoiceViewSet(viewsets.ReadOnlyModelViewSet):
 
     @action(detail=True, methods=['POST'])
     def reissue(self, request, **kwarts):
-        inv = self.get_object()
-        if inv.canceled:
-            raise ValidationError('The invoice has already been canceled.')
-        elif inv.shredded:
-            raise PermissionDenied('The invoice file is no longer stored on the server.')
-        else:
-            c = generate_cancellation(inv)
-            if inv.order.status != Order.STATUS_CANCELED:
-                inv = generate_invoice(inv.order)
+        with transaction.atomic():
+            inv = self.get_object()
+            order = lock_order_for_invoice(inv.order)
+            inv = order.invoices.get(pk=inv.pk)
+            if inv.canceled:
+                raise ValidationError('The invoice has already been canceled.')
+            elif inv.shredded:
+                raise PermissionDenied('The invoice file is no longer stored on the server.')
             else:
-                inv = c
-            inv.order.log_action(
-                'eventyay.event.order.invoice.reissued',
-                data={'invoice': inv.pk},
-                user=self.request.user,
-                auth=self.request.auth,
-            )
-            return Response(status=204)
+                c = generate_cancellation(inv)
+                if order.status != Order.STATUS_CANCELED:
+                    inv = generate_invoice(order)
+                else:
+                    inv = c
+                order.log_action(
+                    'eventyay.event.order.invoice.reissued',
+                    data={'invoice': inv.pk},
+                    user=self.request.user,
+                    auth=self.request.auth,
+                )
+                return Response(status=204)
 
 
 with scopes_disabled():
