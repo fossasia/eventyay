@@ -73,6 +73,15 @@ class MergeQueueTest(unittest.TestCase):
                 else:
                     self.assertGreater(int(values["cache_bust"]), 0)
 
+    def test_queue_image_build_cannot_push_or_receive_pr_secret(self):
+        steps = load_workflow("enext-docker-pr")["jobs"]["build_docker_image"]["steps"]
+        build = next(step for step in steps if step.get("name") == "Build Docker image")
+        self.assertEqual(build["with"]["push"], "false")
+        self.assertIn(
+            "GITHUB_TOKEN=${{ github.event_name == 'pull_request' && secrets.EVENTYAY_TOKEN || '' }}",
+            build["with"]["build-args"],
+        )
+
     def test_integration_gate_reports_every_matrix_outcome(self):
         gate = load_workflow("video-backend-ci")["jobs"]["pytest-integration-result"]
         self.assertEqual(gate["if"], "${{ always() }}")

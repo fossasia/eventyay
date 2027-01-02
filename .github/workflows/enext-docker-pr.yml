@@ -78,6 +78,6 @@ jobs:
           push: false
           tags: eventyay-next:${{ github.sha }}
           build-args: |
-            GITHUB_TOKEN=${{ secrets.EVENTYAY_TOKEN }}
+            GITHUB_TOKEN=${{ github.event_name == 'pull_request' && secrets.EVENTYAY_TOKEN || '' }}
             BUILD_MODE=${{ steps.build_mode.outputs.mode }}
             CACHE_BUST=${{ steps.build_mode.outputs.cache_bust }}
