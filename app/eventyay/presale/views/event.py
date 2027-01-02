@@ -239,7 +239,7 @@ def get_grouped_products(
             ),
         )
         .annotate(
-            quotac=Count('quotas'),
+            has_quota=Exists(Quota.objects.filter(products=OuterRef('pk'))),
             has_variations=Count('variations'),
             subevent_disabled=Exists(
                 SubEventProduct.objects.filter(
@@ -251,7 +251,7 @@ def get_grouped_products(
             requires_seat=requires_seat,
         )
         .filter(
-            quotac__gt=0,
+            has_quota=True,
             subevent_disabled=False,
         )
         .order_by('category__position', 'category_id', 'position', 'name', 'pk')

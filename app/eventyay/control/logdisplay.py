@@ -44,17 +44,26 @@ def _get_checkin_list_name(event: Event, list_id):
         return _('(unknown)')
 
 
+def get_logged_product_name(event: Event, product_id: int, variation_id: int | None) -> str:
+    """Name a logged product, reusing lookups across log entries that share this Event instance."""
+    products, variations = event.__dict__.setdefault('_logdisplay_cache', ({}, {}))
+    if product_id not in products:
+        products[product_id] = event.products.get(pk=product_id)
+    name = str(products[product_id])
+    if variation_id:
+        if variation_id not in variations:
+            variations[variation_id] = ProductVariation.objects.get(product__event=event, pk=variation_id)
+        name += ' - ' + str(variations[variation_id])
+    return name
+
+
 def _display_order_changed(event: Event, logentry: LogEntry, action_type: str):
     data = json.loads(logentry.data)
 
     text = _('The order has been changed:')
     if action_type == 'eventyay.event.order.changed.product':
-        old_product = str(event.products.get(pk=data['old_product']))
-        if data['old_variation']:
-            old_product += ' - ' + str(ProductVariation.objects.get(product__event=event, pk=data['old_variation']))
-        new_product = str(event.products.get(pk=data['new_product']))
-        if data['new_variation']:
-            new_product += ' - ' + str(ProductVariation.objects.get(product__event=event, pk=data['new_variation']))
+        old_product = get_logged_product_name(event, data['old_product'], data['old_variation'])
+        new_product = get_logged_product_name(event, data['new_product'], data['new_variation'])
         return (
             text
             + ' '
@@ -143,9 +152,7 @@ def _display_order_changed(event: Event, logentry: LogEntry, action_type: str):
             )
         )
     elif action_type == 'eventyay.event.order.changed.cancel':
-        old_product = str(event.products.get(pk=data['old_product']))
-        if data['old_variation']:
-            old_product += ' - ' + str(ProductVariation.objects.get(pk=data['old_variation']))
+        old_product = get_logged_product_name(event, data['old_product'], data['old_variation'])
         return (
             text
             + ' '
@@ -157,9 +164,7 @@ def _display_order_changed(event: Event, logentry: LogEntry, action_type: str):
         )
     elif action_type == 'eventyay.event.order.changed.reinstate':
         try:
-            product = str(event.products.get(pk=data['product']))
-            if data.get('variation'):
-                product += ' - ' + str(ProductVariation.objects.get(pk=data['variation']))
+            product = get_logged_product_name(event, data['product'], data.get('variation'))
         except ObjectDoesNotExist:
             product = _('(deleted product)')
         return (
@@ -172,9 +177,7 @@ def _display_order_changed(event: Event, logentry: LogEntry, action_type: str):
             )
         )
     elif action_type == 'eventyay.event.order.changed.add':
-        product = str(event.products.get(pk=data['product']))
-        if data['variation']:
-            product += ' - ' + str(ProductVariation.objects.get(product__event=event, pk=data['variation']))
+        product = get_logged_product_name(event, data['product'], data['variation'])
         if data['addon_to']:
             addon_to = OrderPosition.objects.get(order__event=event, pk=data['addon_to'])
             return (
@@ -206,9 +209,7 @@ def _display_order_changed(event: Event, logentry: LogEntry, action_type: str):
             )
         )
     elif action_type == 'eventyay.event.order.changed.split':
-        old_product = str(event.products.get(pk=data['old_product']))
-        if data['old_variation']:
-            old_product += ' - ' + str(ProductVariation.objects.get(pk=data['old_variation']))
+        old_product = get_logged_product_name(event, data['old_product'], data['old_variation'])
         url = reverse(
             'control:event.order',
             kwargs={

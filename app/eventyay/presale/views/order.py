@@ -1595,12 +1595,14 @@ class OrderChange(OrderProtectedActionMixin, EventViewMixin, OrderDetailMixin, T
             ia = self.order.invoice_address
         except InvoiceAddress.DoesNotExist:
             ia = None
+        quota_cache = {}
         for p in positions:
             p.form = OrderPositionChangeForm(
                 prefix=f'op-{p.pk}',
                 instance=p,
                 invoice_address=ia,
                 event=self.request.event,
+                quota_cache=quota_cache,
                 data=self.request.POST if self.request.method == 'POST' else None,
             )
         return positions
