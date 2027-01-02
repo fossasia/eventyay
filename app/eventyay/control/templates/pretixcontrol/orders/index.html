@@ -96,6 +96,9 @@
                                 {% bootstrap_field filter_form.product %}
                             </div>
                             <div class="advanced-filter-field">
+                                {% bootstrap_field filter_form.quota %}
+                            </div>
+                            <div class="advanced-filter-field">
                                 {% bootstrap_field filter_form.provider %}
                             </div>
                             {% if request.event.has_subevents %}

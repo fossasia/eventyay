@@ -128,6 +128,7 @@ from eventyay.base.services.orders import (
     deny_order_without_side_effects,
     extend_order,
     mark_order_expired,
+    mark_order_pending,
     mark_order_refunded,
     notify_user_changed_order,
     reactivate_order,
@@ -1031,14 +1032,7 @@ class OrderRefundProcess(OrderView):
                 if self.request.POST.get('action') == 'r':
                     mark_order_refunded(self.order, user=self.request.user)
                 elif not (self.order.status == Order.STATUS_PAID and self.order.pending_sum <= 0):
-                    self.order.status = Order.STATUS_PENDING
-                    self.order.set_expires(
-                        now(),
-                        self.order.event.subevents.filter(
-                            id__in=self.order.positions.values_list('subevent_id', flat=True)
-                        ),
-                    )
-                    self.order.save(update_fields=['status', 'expires'])
+                    mark_order_pending(self.order, reset_expires=True)
 
             messages.success(self.request, _('The refund has been processed.'))
         else:
@@ -1543,14 +1537,7 @@ class OrderRefundView(OrderView):
                             messages.error(self.request, str(e))
                     elif self.start_form.cleaned_data.get('action') == 'mark_pending':
                         if not (self.order.status == Order.STATUS_PAID and self.order.pending_sum <= 0):
-                            self.order.status = Order.STATUS_PENDING
-                            self.order.set_expires(
-                                now(),
-                                self.order.event.subevents.filter(
-                                    id__in=self.order.positions.values_list('subevent_id', flat=True)
-                                ),
-                            )
-                            self.order.save(update_fields=['status', 'expires'])
+                            mark_order_pending(self.order, reset_expires=True)
 
                 if completed_giftcard and self.order.email:
                     messages.success(

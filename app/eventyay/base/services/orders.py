@@ -91,6 +91,7 @@ from eventyay.base.signals import (
     order_denied,
     order_expired,
     order_fee_calculation,
+    order_modified,
     order_paid,
     order_placed,
     order_split,
@@ -257,6 +258,30 @@ def extend_order(order: Order, new_date: datetime, force: bool = False, user: Us
                 change(was_expired=True)
             else:
                 raise OrderError(is_available)
+
+    order_modified.send(order.event, order=order)
+
+
+def mark_order_pending(order: Order, *, reset_expires: bool = False):
+    """Persist a direct transition to pending and notify listeners after commit."""
+    changed = order.status != Order.STATUS_PENDING
+    order.status = Order.STATUS_PENDING
+    fields = ['status']
+    if reset_expires:
+        order.set_expires(
+            now(), order.event.subevents.filter(id__in=order.positions.values_list('subevent_id', flat=True))
+        )
+        fields.append('expires')
+    order.save(update_fields=fields)
+
+    if changed:
+        # A dashboard request must not refill the invalidated cache with the
+        # old status while the transaction is still uncommitted.
+        def notify():
+            with scope(organizer=order.event.organizer, event=order.event):
+                order_modified.send(order.event, order=order)
+
+        transaction.on_commit(notify, using=order._state.db, robust=True)
 
 
 @transaction.atomic

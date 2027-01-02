@@ -23,9 +23,9 @@ $(function () {
         element: 'obd_chart',
         data: JSON.parse($("#obd-data").html()),
         xkey: 'date',
-        ykeys: ['ordered', 'paid'],
-        labels: [gettext('Placed orders'), gettext('Paid orders')],
-        lineColors: ['#2185d0', '#50a167'],
+        ykeys: ['ordered', 'paid', 'pending'],
+        labels: [gettext('Placed orders'), gettext('Paid orders'), gettext('Pending orders')],
+        lineColors: ['#2185d0', '#50a167', '#93600b'],
         smooth: false,
         resize: true,
         fillOpacity: 0.3,
@@ -47,9 +47,9 @@ $(function () {
         element: 'obp_chart',
         data: JSON.parse($("#obp-data").html()),
         xkey: 'item_short',
-        ykeys: ['ordered', 'paid'],
-        labels: [gettext('Placed orders'), gettext('Paid orders')],
-        barColors: ['#2185d0', '#50a167'],
+        ykeys: ['ordered', 'paid', 'pending'],
+        labels: [gettext('Placed orders'), gettext('Paid orders'), gettext('Pending orders')],
+        barColors: ['#2185d0', '#50a167', '#93600b'],
         hoverCallback: function (index, options, content, row) {
             console.log(content);
             var $c = $("<div>" + content + "</div>");

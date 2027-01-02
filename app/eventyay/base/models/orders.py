@@ -468,6 +468,16 @@ class Order(LockModel, LoggedModel):
             )
         return qs
 
+    @classmethod
+    def with_unresolved_failed_payments(cls, qs):
+        """Pending orders with a failed attempt and an outstanding balance."""
+        failed = OrderPayment.objects.filter(order=OuterRef('pk'), state=OrderPayment.PAYMENT_STATE_FAILED)
+        return cls.annotate_overpayments(qs, results=False, refunds=False).filter(
+            Exists(failed),
+            status=cls.STATUS_PENDING,
+            pending_sum_t__gt=0,
+        )
+
     @property
     def full_code(self):
         """

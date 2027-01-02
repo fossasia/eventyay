@@ -28,6 +28,11 @@ msgstr ""
 msgid "Paid orders"
 msgstr ""
 
+#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:27
+#: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:51
+msgid "Pending orders"
+msgstr ""
+
 #: eventyay/plugins/statistics/static/pretixplugins/statistics/statistics.js:39
 msgid "Total revenue"
 msgstr ""

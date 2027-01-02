@@ -3,13 +3,14 @@ import json
 from decimal import Decimal
 
 import dateutil.rrule
-from django.db.models import Count, DateTimeField, Max, Min, OuterRef, Subquery
+from django.db.models import Count, DateTimeField, Max, Min, OuterRef, Q, Subquery
 from django.utils import timezone
+
 from eventyay.base.models import (
-    Product,
     Order,
     OrderPayment,
     OrderPosition,
+    Product,
 )
 from eventyay.plugins.statistics.signals import clear_cache
 
@@ -63,18 +64,21 @@ def get_statistics_context(request, subevent=None):
     )
 
     # Orders by day
-    obd_data = cache.get('statistics_obd_data' + ckey)
+    obd_data = cache.get('statistics_obd_data_v2_' + ckey)
     if not obd_data:
         oqs = Order.objects.annotate(payment_date=Subquery(p_date, output_field=DateTimeField()))
         if subevent:
             oqs = oqs.filter(all_positions__subevent_id=subevent, all_positions__canceled=False).distinct()
 
         ordered_by_day = {}
-        for o in oqs.filter(event=request.event).values('datetime'):
+        pending_by_day = {}
+        for o in oqs.filter(event=request.event).values('pk', 'datetime', 'status'):
             day = o['datetime'].astimezone(tz).date()
             ordered_by_day[day] = ordered_by_day.get(day, 0) + 1
+            if o['status'] == Order.STATUS_PENDING:
+                pending_by_day[day] = pending_by_day.get(day, 0) + 1
         paid_by_day = {}
-        for o in oqs.filter(event=request.event, payment_date__isnull=False).values('payment_date'):
+        for o in oqs.filter(event=request.event, payment_date__isnull=False).values('pk', 'payment_date'):
             day = o['payment_date'].astimezone(tz).date()
             paid_by_day[day] = paid_by_day.get(day, 0) + 1
 
@@ -93,48 +97,50 @@ def get_statistics_context(request, subevent=None):
                     'date': d.strftime('%Y-%m-%d'),
                     'ordered': ordered_by_day.get(d, 0),
                     'paid': paid_by_day.get(d, 0),
+                    'pending': pending_by_day.get(d, 0),
                 }
             )
 
         obd_data = json.dumps(data)
-        cache.set('statistics_obd_data' + ckey, obd_data)
+        cache.set('statistics_obd_data_v2_' + ckey, obd_data)
 
     # Orders by product
-    obp_data = cache.get('statistics_obp_data' + ckey)
+    obp_data = cache.get('statistics_obp_data_v2_' + ckey)
     if not obp_data:
         opqs = OrderPosition.objects
         if subevent:
             opqs = opqs.filter(subevent=subevent)
-        num_ordered = {
-            p['product']: p['cnt']
-            for p in (
-                opqs.filter(order__event=request.event).values('product').annotate(cnt=Count('id')).order_by()
+        counts = list(
+            opqs.filter(order__event=request.event)
+            .values('product')
+            .annotate(
+                ordered=Count('id'),
+                paid=Count('id', filter=Q(order__status=Order.STATUS_PAID)),
+                pending=Count('id', filter=Q(order__status=Order.STATUS_PENDING)),
             )
-        }
-        num_paid = {
-            p['product']: p['cnt']
-            for p in (
-                opqs.filter(order__event=request.event, order__status=Order.STATUS_PAID)
-                .values('product')
-                .annotate(cnt=Count('id'))
-                .order_by()
-            )
-        }
-        product_names = {i.id: str(i) for i in Product.objects.filter(event=request.event)}
-        obp_data = json.dumps(
-            [
-                {
-                    'item': product_names[product],
-                    'item_short': product_names[product] if len(product_names[product]) < 15 else (product_names[product][:15] + '…'),
-                    'product': product_names[product],
-                    'product_short': product_names[product] if len(product_names[product]) < 15 else (product_names[product][:15] + '…'),
-                    'ordered': cnt,
-                    'paid': num_paid.get(product, 0),
-                }
-                for product, cnt in num_ordered.items()
-            ]
+            .order_by()
         )
-        cache.set('statistics_obp_data' + ckey, obp_data)
+        product_names = {i.id: str(i) for i in Product.objects.filter(event=request.event)}
+        data = []
+        for count in counts:
+            name = product_names.get(count['product'])
+            if name is None:
+                # The product may have been deleted after the count query.
+                continue
+            short_name = name if len(name) < 15 else name[:15] + '…'
+            data.append(
+                {
+                    'item': name,
+                    'item_short': short_name,
+                    'product': name,
+                    'product_short': short_name,
+                    'ordered': count['ordered'],
+                    'paid': count['paid'],
+                    'pending': count['pending'],
+                }
+            )
+        obp_data = json.dumps(data)
+        cache.set('statistics_obp_data_v2_' + ckey, obp_data)
 
     rev_data = cache.get('statistics_rev_data' + ckey)
     if not rev_data:
@@ -192,9 +198,7 @@ def get_statistics_context(request, subevent=None):
             seats_qs = ev.free_seats(sales_channel=None, include_blocked=True)
             seats['blocked_seats'] = seats_qs.filter(blocked=True).count()
             seats['free_seats'] = seats_qs.filter(blocked=False).count()
-            seats['purchased_seats'] = (
-                ev.seats.count() - seats['blocked_seats'] - seats['free_seats']
-            )
+            seats['purchased_seats'] = ev.seats.count() - seats['blocked_seats'] - seats['free_seats']
 
             seats_qs = (
                 seats_qs.values('product', 'blocked')
