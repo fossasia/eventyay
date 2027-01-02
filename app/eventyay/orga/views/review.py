@@ -1,3 +1,4 @@
+import json
 import statistics
 from collections import defaultdict
 from contextlib import suppress
@@ -429,9 +430,22 @@ class BulkReview(EventPermissionRequired, TemplateView):
     def categories(self):
         return self.request.event.score_categories.all().filter(active=True).prefetch_related('limit_tracks', 'scores')
 
+    # (forms, shown values) when the page is shown again after an error
+    error_page = None
+
     @context
     @cached_property
     def forms(self):
+        return self.build_forms(
+            data=self.request.POST if self.request.method == 'POST' else None,
+            shown_values=self.posted_shown_values,
+        )
+
+    def build_forms(self, data=None, shown_values=None):
+        """Build one review form per proposal.
+
+        ``shown_values`` maps proposal codes to what the page showed for them.
+        """
         own_reviews = {
             review.submission_id: review
             for review in self.request.event.reviews.filter(user=self.request.user, submission__in=self.submissions)
@@ -450,37 +464,105 @@ class BulkReview(EventPermissionRequired, TemplateView):
                 submission=submission,
                 read_only=False,
                 allow_empty=True,
+                shown_values=None if shown_values is None else shown_values.get(submission.code, {}),
                 instance=own_reviews.get(submission.pk),
                 prefix=f'{submission.code}',
                 categories=(categories[submission.track_id] if submission.track_id else []) + categories[None],
-                data=(self.request.POST if self.request.method == 'POST' else None),
+                data=data,
                 default_renderer=InlineFormRenderer,
             )
             for submission in self.submissions
         }
 
+    @cached_property
+    def posted_shown_values(self):
+        """What the page showed for each proposal, as posted back with the form.
+
+        ``None`` if the page did not send it or sent something unusable.
+        """
+        if self.request.method != 'POST':
+            return None
+        with suppress(ValueError):
+            values = json.loads(self.request.POST.get('shown_values', ''))
+            if isinstance(values, dict) and all(isinstance(value, dict) for value in values.values()):
+                return values
+        return None
+
+    def build_error_page(self):
+        """Return the forms and shown values for showing the page again after an error.
+
+        The reviewer's changes stay as posted, so they can be corrected. All other
+        fields show what is stored now, and their shown values are updated to match.
+        Otherwise a field that cannot be shown as posted, such as a deleted score
+        option, would count as changed when the page is saved again.
+        """
+        data = self.request.POST.copy()
+        shown_values = {}
+        for code, form in self.forms.items():
+            if code not in self.posted_shown_values:
+                continue
+            stored = form.get_shown_values()
+            shown = dict(self.posted_shown_values[code])
+            for name in form.fields:
+                if name not in form.changed_data:
+                    value = form[name].initial
+                    data[form.add_prefix(name)] = '' if value is None else str(value)
+                    shown[name] = stored[name]
+            shown_values[code] = shown
+        forms = self.build_forms(data=data, shown_values=shown_values)
+        for form in forms.values():
+            form.is_valid()  # shows the errors of the changes that are still invalid
+        return forms, shown_values
+
+    @context
+    @cached_property
+    def shown_values_json(self):
+        # One field for all rows, so the POST does not grow by a field per row
+        # and score (the page has no pagination; see DATA_UPLOAD_MAX_NUMBER_FIELDS).
+        if self.error_page:
+            return json.dumps(self.error_page[1])
+        return json.dumps({code: form.get_shown_values() for code, form in self.forms.items()})
+
     @context
     @cached_property
     def table(self):
+        forms = self.forms
+        submissions = self.submissions
+        if self.error_page:
+            forms, shown_values = self.error_page
+            # List only the proposals the page had, because only those have shown
+            # values to compare with when the page is saved again.
+            submissions = [submission for submission in submissions if submission.code in shown_values]
         return [
             {
                 'submission': submission,
-                'form': self.forms[submission.code],
-                'score_fields': [self.forms[submission.code].get_score_field(category) for category in self.categories],
+                'form': forms[submission.code],
+                'score_fields': [forms[submission.code].get_score_field(category) for category in self.categories],
             }
-            for submission in self.submissions
+            for submission in submissions
         ]
 
     @transaction.atomic
     def post(self, request, *args, **kwargs):
+        if self.posted_shown_values is None:
+            # Without what the page showed, untouched fields cannot be told apart
+            # from changes, so saving could overwrite reviews saved elsewhere.
+            messages.error(
+                request, _('This page was out of date, so your changes were not saved. Please enter them again.')
+            )
+            return redirect(request.get_full_path())
         if not all(form.is_valid() for form in self.forms.values()):
+            self.error_page = self.build_error_page()
             messages.error(self.request, phrases.base.error_saving_changes)
             return super().get(request, *args, **kwargs)
-        for form in self.forms.values():
-            if form.has_changed():
-                form.save()
+        for code, form in self.forms.items():
+            # A proposal that was not on the page cannot have been changed there.
+            if code in self.posted_shown_values and form.has_changed():
+                form.save_changes()
         messages.success(self.request, phrases.base.saved)
-        return super().get(request, *args, **kwargs)
+        # Reload the page so it shows the stored reviews, including changes made
+        # elsewhere that this save kept.
+        return redirect(request.get_full_path())
 
 
 class ReviewViewMixin:

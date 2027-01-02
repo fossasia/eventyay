@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import defaultdict
 from contextlib import suppress
@@ -42,6 +43,13 @@ class TagsForm(ReadOnlyFlag, forms.ModelForm):
         }
 
 
+def _normalize_newlines(value):
+    # Browsers post textarea line breaks as \r\n.
+    if isinstance(value, str):
+        return value.replace('\r\n', '\n').replace('\r', '\n')
+    return value
+
+
 class ReviewForm(ReadOnlyFlag, forms.ModelForm):
     def __init__(
         self,
@@ -52,6 +60,7 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         categories=None,
         submission=None,
         allow_empty=False,
+        shown_values=None,
         default_renderer=None,
         **kwargs,
     ):
@@ -60,6 +69,8 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         self.categories = categories
         self.submission = submission
         self.allow_empty = allow_empty
+        # What a page showed for this form when it was loaded, if it posts that back.
+        self.shown_values = shown_values
         self.default_renderer = default_renderer or self.default_renderer
 
         super().__init__(*args, instance=instance, **kwargs)
@@ -114,6 +125,49 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         with suppress(KeyError):
             return self[f'score_{category.id}']
 
+    def _shown_value(self, name, value):
+        """Return ``value`` the way a page records what it showed for a field.
+
+        The value is read the way the widget reads posted data, so an unchanged
+        value matches however the browser sends it. The text is recorded as a
+        digest, so a page does not post every review text twice.
+        """
+        field = self.fields[name]
+        value = field.widget.value_from_datadict({name: value}, {}, name)
+        value = field.to_python(_normalize_newlines(value))
+        value = '' if value is None else str(value)
+        if name == 'text':
+            return hashlib.sha256(value.encode()).hexdigest()
+        return value
+
+    def get_shown_values(self):
+        """Return what this form shows, for the page to post back with the form."""
+        return {name: self._shown_value(name, self[name].initial) for name in self.fields}
+
+    def full_clean(self):
+        super().full_clean()
+        if self.shown_values is None or not self.is_bound:
+            return
+        # A field the reviewer did not change on the page is not saved, so its posted
+        # value does not have to be valid, e.g. a score option deleted since the page
+        # was loaded.
+        for name in list(self._errors):
+            if name in self.fields and name not in self.changed_data:
+                del self._errors[name]
+
+    @cached_property
+    def changed_data(self):
+        if self.shown_values is None:
+            return super().changed_data
+        # Compare with what the page showed, not with the review as stored now,
+        # because it may have been saved somewhere else since the page was loaded.
+        changed = []
+        for name, field in self.fields.items():
+            shown = self.shown_values.get(name, self._shown_value(name, None))
+            if not field.disabled and self._shown_value(name, self[name].data) != shown:
+                changed.append(name)
+        return changed
+
     def clean(self):
         # We have to run all validation in the clean method rather than in the
         # clean_* methods, because we want to allow completely empty forms if
@@ -150,6 +204,29 @@ class ReviewForm(ReadOnlyFlag, forms.ModelForm):
         instance.scores.set(current_scores)
         instance.save()
         return instance
+
+    def save_changes(self):
+        """Save only the changed fields of an existing review.
+
+        Unlike ``save()``, fields the form did not change are not written back,
+        so changes saved somewhere else in the meantime are kept.
+        """
+        if not self.instance.pk:
+            return self.save()
+        review = self.instance
+        update_fields = ['score', 'updated']
+        if 'text' in self.changed_data:
+            update_fields.append('text')
+        for category in self.categories:
+            field_name = f'score_{category.id}'
+            if field_name not in self.changed_data:
+                continue
+            review.scores.remove(*review.scores.filter(category=category))
+            score_id = self.cleaned_data.get(field_name)
+            if score_id:
+                review.scores.add(score_id)
+        review.save(update_fields=update_fields)
+        return review
 
     class Meta:
         model = Review
