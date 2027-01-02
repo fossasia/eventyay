@@ -21,7 +21,7 @@ tr[dragsort-id] {
 .dragsort-button:not(:disabled) {
   &,
   button {
-    cursor: grab;
+    cursor: row-resize;
   }
   &:active {
     cursor: grabbing;

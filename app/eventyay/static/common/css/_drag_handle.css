@@ -18,8 +18,8 @@
   cursor: row-resize;
 }
 
-.dragsort-handle.dragsort-button:not(:disabled),
-.dragsort-handle.dragsort-button:not(:disabled):active {
+button.dragsort-handle.dragsort-button:not(:disabled):not(.disabled),
+button.dragsort-handle.dragsort-button:not(:disabled):not(.disabled):active {
   cursor: row-resize;
 }
 
@@ -46,6 +46,29 @@
   width: 1%;
   white-space: nowrap;
   vertical-align: middle;
+}
+
+/* Outrank Bootstrap's `.table > tbody > tr > td` vertical-align in Tickets/Control and plugins. */
+.table > thead > tr > th.dragsort-handle-column,
+.table > tbody > tr > td.dragsort-handle-column {
+  vertical-align: middle;
+}
+
+/* Match Video -> Rooms & Stages drag-state feedback for SortableJS lists (`dragndroplist.js`). */
+[data-dnd-url] > .reorder-placeholder,
+[data-dnd-url] > tr.reorder-placeholder > td,
+[data-dnd-url] > tr.reorder-placeholder > th {
+  background-color: #fafafa;
+  outline: none;
+  opacity: 1;
+}
+
+[data-dnd-url] > .sortable-drag,
+[data-dnd-url] > tr.sortable-drag > td,
+[data-dnd-url] > tr.sortable-drag > th {
+  background-color: #ffffff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  cursor: grabbing;
 }
 
 @media (max-width: 768px) {
