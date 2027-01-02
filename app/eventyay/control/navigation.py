@@ -687,6 +687,11 @@ def get_admin_navigation(request):
             'url': reverse('eventyay_admin:admin.orders'),
             'active': 'orders' in url.url_name,
         },
+        {
+            'label': _('Sales overview'),
+            'url': reverse('eventyay_admin:admin.sales'),
+            'active': url_name.startswith('admin.sales'),
+        },
     ]
 
     nav.extend(

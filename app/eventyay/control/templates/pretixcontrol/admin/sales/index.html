@@ -1,0 +1,119 @@
+{% extends 'pretixcontrol/admin/base.html' %}
+{% load i18n bootstrap3 money orga_sort %}
+
+{% block title %}{% trans 'Sales overview' %}{% endblock %}
+
+{% block content %}
+  <h1>{% trans 'Sales overview' %}</h1>
+  <nav aria-label="{% trans 'Sales overview' %}">
+    <ul class="nav nav-tabs">
+      <li{% if not invoices %} class="active"{% endif %}>
+        <a href="{% url 'eventyay_admin:admin.sales' %}"{% if not invoices %} aria-current="page"{% endif %}>
+          {% trans 'Event performance' %}
+        </a>
+      </li>
+      <li{% if invoices %} class="active"{% endif %}>
+        <a href="{% url 'eventyay_admin:admin.sales.invoices' %}"{% if invoices %} aria-current="page"{% endif %}>
+          {% trans 'Invoices' %}
+        </a>
+      </li>
+    </ul>
+  </nav>
+  {% if invoices %}
+    <h2>{% trans 'Invoices to organizers' %}</h2>
+    <p>{% trans 'The email shown is the current billing contact. Changes to status do not issue charges or refunds.' %}</p>
+  {% else %}
+    <h2>{% trans 'Event performance' %}</h2>
+    <p>{% trans 'Tickets count admissions on paid orders. Revenue includes each paid order once. Test orders are excluded.' %}</p>
+  {% endif %}
+
+  <div class="advanced-filter-search" data-advanced-filter-search>
+    <form method="get" class="filter-form advanced-filter-search-form">
+      <div class="advanced-filter-search-bar">
+        <div class="advanced-filter-search-query-group">
+          {% bootstrap_field filter_form.query layout='inline' %}
+        </div>
+        <div class="advanced-filter-field advanced-filter-field--inline">
+          {% bootstrap_field filter_form.status layout='inline' %}
+        </div>
+        <input type="hidden" name="sort" value="{{ current_sort }}" data-ajax-sync="sales-sort">
+        <div class="form-group">
+          <button type="submit" class="btn btn-primary">
+            <span class="fa fa-search" aria-hidden="true"></span> {% trans 'Search' %}
+          </button>
+          <a class="btn btn-default btn-clear-filter" href="{{ request.path }}">{% trans 'Clear filters' %}</a>
+          <button class="btn btn-default" type="submit" formaction="{{ request.path }}" name="export" value="csv">
+            <span class="fa fa-download" aria-hidden="true"></span> {% trans 'Export CSV' %}
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <div data-ajax-results-region>
+    {% if object_list %}
+      <div class="table-responsive" tabindex="0" role="region" aria-label="{% trans 'Sales results' %}">
+        <table class="table table-hover">
+          <thead>
+            <tr>
+              {% for key, field, label, kind in columns %}
+                <th scope="col">{{ label }} {% sort_links key label kind %}</th>
+              {% endfor %}
+              {% if invoices %}<th scope="col">{% trans 'Action' %}</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% if invoices %}
+              {% for invoice in object_list %}
+                {% url 'eventyay_admin:admin.sales.payment' event_id=invoice.event_id pk=invoice.pk as payment_url %}
+                <tr>
+                  <th scope="row">#{{ invoice.pk }}</th>
+                  <td>{{ invoice.event.name }}</td>
+                  <td>{{ invoice.invoice_date|date:'SHORT_DATE_FORMAT' }}</td>
+                  <td>{{ invoice.due_date|date:'SHORT_DATE_FORMAT' }}</td>
+                  <td class="text-nowrap">{{ invoice.final_ticket_fee|money:invoice.currency }}</td>
+                  <td>{{ invoice.recipient|default:'—' }}</td>
+                  <td>
+                    <form method="post" action="{{ payment_url }}{% querystring %}" class="form-inline">
+                      {% csrf_token %}
+                      <input type="hidden" name="previous_status" value="{{ invoice.status }}">
+                      {% blocktrans with number=invoice.pk asvar status_label %}Status for invoice #{{ number }}{% endblocktrans %}
+                      <select class="form-control input-sm" name="status" aria-label="{{ status_label }}" required>
+                        {% if invoice.sales_status not in editable_statuses %}
+                          <option value="" selected disabled>{{ invoice.status_label }}</option>
+                        {% endif %}
+                        {% for value, label in manual_statuses %}
+                          <option value="{{ value }}"{% if value == invoice.sales_status %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                      </select>
+                      <button type="submit" class="btn btn-default btn-sm">{% trans 'Save' %}</button>
+                    </form>
+                  </td>
+                  <td>
+                    <a class="btn btn-success btn-sm" href="{{ payment_url }}{% querystring %}">{% trans 'See payment' %}</a>
+                  </td>
+                </tr>
+              {% endfor %}
+            {% else %}
+              {% for event in object_list %}
+                <tr>
+                  <th scope="row">{{ event.name }}</th>
+                  <td>{{ event.organizer.name }}</td>
+                  <td>{{ event.tickets_sold }}</td>
+                  <td class="text-nowrap">{{ event.revenue|money:event.currency }}</td>
+                  <td>{{ event.sales_date|date:'SHORT_DATE_FORMAT' }}</td>
+                  <td>{{ event.status_label }}</td>
+                </tr>
+              {% endfor %}
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+      {% include 'pretixcontrol/pagination.html' %}
+    {% else %}
+      <div class="empty-collection">
+        <p>{% trans 'No results found.' %}</p>
+      </div>
+    {% endif %}
+  </div>
+{% endblock %}
