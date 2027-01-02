@@ -44027,7 +44027,7 @@ msgstr ""
 msgid "Subject: {subject}"
 msgstr ""
 
-#: eventyay/orga/views/mails.py:833 eventyay/orga/views/mails.py:1025
+#: eventyay/orga/views/mails.py:833
 #, python-brace-format
 msgid "{count} emails have been sent."
 msgstr ""
@@ -44046,7 +44046,24 @@ msgstr ""
 msgid "{count} emails have been saved as drafts."
 msgstr ""
 
-#: eventyay/orga/views/mails.py:1037
+#: eventyay/orga/views/mails.py:990
+msgid "No draft submissions found."
+msgstr ""
+
+#: eventyay/orga/views/mails.py:1026
+msgid ""
+"Reminder batch was saved, but queue confirmation failed. Delivery will be "
+"reconciled automatically; please do not resend to avoid duplicates."
+msgstr ""
+
+#: eventyay/orga/views/mails.py:1035
+#, python-brace-format
+msgid "{count} reminder email has been queued for sending."
+msgid_plural "{count} reminder emails have been queued for sending."
+msgstr[0] ""
+msgstr[1] ""
+
+#: eventyay/orga/views/mails.py:1050
 msgid ""
 "The template has been saved - note that already pending emails that are "
 "based on this template will not be changed!"

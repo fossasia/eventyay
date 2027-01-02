@@ -61,6 +61,7 @@ def record_usage(
     source_id: str,
     idempotency_key: str,
     event=None,
+    occurred_at=None,
     metadata: dict | None = None,
     **kwargs,
 ) -> None:
@@ -80,6 +81,7 @@ def record_usage(
         source_id=source_id,
         idempotency_key=idempotency_key,
         event=event,
+        occurred_at=occurred_at,
         metadata=metadata,
         **kwargs,
     )

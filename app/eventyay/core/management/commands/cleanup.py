@@ -1,4 +1,3 @@
-import logging
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand
@@ -9,8 +8,12 @@ from eventyay.base.models.auth import ShortToken
 from eventyay.base.models.event import EventView
 from eventyay.base.models.room import AnonymousInvite, RoomView
 from eventyay.base.models.storage_model import StoredFile
+from eventyay.common import tasks as common_tasks
 
-logger = logging.getLogger(__name__)
+
+def cleanup_draft_reminder_batches() -> int:
+    """Retention cleanup entry point for reconciled terminal draft reminder batches."""
+    return common_tasks.purge_expired_draft_reminder_batches()
 
 
 class Command(BaseCommand):
@@ -20,6 +23,10 @@ class Command(BaseCommand):
         self._cleanup_views()
         self._cleanup_files()
         self._cleanup_tokens()
+        self._cleanup_draft_reminder_batches()
+
+    def _cleanup_draft_reminder_batches(self):
+        cleanup_draft_reminder_batches()
 
     def _cleanup_files(self):
         for f in StoredFile.objects.filter(expires__isnull=False, expires__lt=now()):

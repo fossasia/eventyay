@@ -12,6 +12,7 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, 
 from eventyay.celery_app import app
 from eventyay.common.exceptions import SendMailException
 
+
 logger = logging.getLogger(__name__)
 
 
@@ -53,6 +54,37 @@ RETRY_ERRNOS = (101, 111)
 RETRY_SMTP_CODES = (421, 422, 431, 442, 447, 452)
 
 
+def log_send_mail_failure(exception: Exception, to: list, *, sensitive: bool) -> None:
+    if sensitive:
+        logger.error('Error sending email to [REDACTED]: %s', type(exception).__name__)
+    else:
+        logger.exception('Error sending email to %s', to)
+
+
+def raise_send_mail_failure(
+    exception: Exception,
+    to: list,
+    *,
+    sensitive: bool,
+    smtp_code: int | None = None,
+    errno: int | None = None,
+    already_logged: bool = False,
+) -> None:
+    if sensitive:
+        raise SendMailException(
+            f'Failed to send an email: {type(exception).__name__}',
+            smtp_code=smtp_code,
+            errno=errno,
+            already_logged=already_logged,
+        ) from None
+    raise SendMailException(
+        f'Failed to send an email to {to}: {exception}',
+        smtp_code=smtp_code,
+        errno=errno,
+        already_logged=already_logged,
+    ) from exception
+
+
 def send_mail_now(
     to: list,
     subject: str,
@@ -64,6 +96,7 @@ def send_mail_now(
     bcc: list = None,
     headers: dict = None,
     attachments: list = None,
+    sensitive: bool = False,
 ):
     """Hands an email to the configured backend and waits for the result.
 
@@ -80,12 +113,19 @@ def send_mail_now(
         # to the django test outbox.
         to = [addr for addr in to if not any([addr.endswith(domain) for domain in DEBUG_DOMAINS])]
     if not to:
-        return
+        return False
     if isinstance(reply_to, str):
         addrs = [addr.strip() for addr in reply_to.split(',') if addr.strip()]
         reply_to = addrs if addrs else None
     elif reply_to is not None:
         reply_to = [addr for addr in reply_to if addr] or None
+
+    if sensitive:
+        # Sensitive single-recipient reminders must never copy CC/BCC recipients
+        # (including event default BCC), preserving recipient privacy and ensuring
+        # backend send_messages() == 1 corresponds solely to the intended recipient.
+        cc = None
+        bcc = None
 
     if event:
         event = Event.objects.get(pk=event)
@@ -100,10 +140,11 @@ def send_mail_now(
             reply_to = [formataddr((str(event.name), reply_to))]
         reply_to = reply_to or []
 
-        effective_bcc = [addr for addr in (bcc or []) if addr and addr.strip()]
-        if not effective_bcc and event.settings.mail_bcc:
-            effective_bcc = [addr.strip() for addr in event.settings.mail_bcc.split(',') if addr.strip()]
-        bcc = effective_bcc or None
+        if not sensitive:
+            effective_bcc = [addr for addr in (bcc or []) if addr and addr.strip()]
+            if not effective_bcc and event.settings.mail_bcc:
+                effective_bcc = [addr.strip() for addr in event.settings.mail_bcc.split(',') if addr.strip()]
+            bcc = effective_bcc or None
 
         sender = formataddr((str(event.name), sender or settings.DEFAULT_FROM_EMAIL))
 
@@ -144,29 +185,108 @@ def send_mail_now(
                 )
 
     try:
-        backend.send_messages([email])
+        sent_count = backend.send_messages([email])
+        if sensitive and not sent_count:
+            log_event(
+                'mail',
+                'mail.send',
+                OUTCOME_FAILURE,
+                error_code='zero_sent',
+                event_id=event.pk if event else None,
+                mail_type='talk',
+            )
+            raise SendMailException('Mail backend did not send any message.', already_logged=True)
         log_event('mail', 'mail.send', OUTCOME_SUCCESS, event_id=event.pk if event else None, mail_type='talk')
+        return True
+    except SendMailException:
+        raise
     except SMTPRecipientsRefused as exception:
         smtp_codes = [item[0] for item in exception.recipients.values()]
         bounce_code = smtp_codes[0] if smtp_codes else None
-        logger.exception('Error sending email to %s', to)
+        log_send_mail_failure(exception, to, sensitive=sensitive)
         if bounce_code in (554, 571):
-            log_event('mail', 'mail.complaint', OUTCOME_FAILURE, error_code='policy_rejected', smtp_code=bounce_code, event_id=event.pk if event else None)
+            log_event(
+                'mail',
+                'mail.complaint',
+                OUTCOME_FAILURE,
+                error_code='policy_rejected',
+                smtp_code=bounce_code,
+                event_id=event.pk if event else None,
+            )
         else:
-            log_event('mail', 'mail.bounce', OUTCOME_FAILURE, error_code='recipient_refused', smtp_code=bounce_code, event_id=event.pk if event else None)
-        raise SendMailException(f'Failed to send an email to {to}: {exception}', already_logged=True) from exception
+            log_event(
+                'mail',
+                'mail.bounce',
+                OUTCOME_FAILURE,
+                error_code='recipient_refused',
+                smtp_code=bounce_code,
+                event_id=event.pk if event else None,
+            )
+        raise_send_mail_failure(
+            exception,
+            to,
+            sensitive=sensitive,
+            smtp_code=bounce_code,
+            already_logged=True,
+        )
     except SMTPResponseException as exception:
-        logger.exception('Error sending email to %s', to)
+        log_send_mail_failure(exception, to, sensitive=sensitive)
         if exception.smtp_code in (554, 571):
-            log_event('mail', 'mail.complaint', OUTCOME_FAILURE, error_code='policy_rejected', smtp_code=exception.smtp_code, event_id=event.pk if event else None)
-            raise SendMailException(f'Failed to send an email to {to}: {exception}', already_logged=True) from exception
+            log_event(
+                'mail',
+                'mail.complaint',
+                OUTCOME_FAILURE,
+                error_code='policy_rejected',
+                smtp_code=exception.smtp_code,
+                event_id=event.pk if event else None,
+            )
+            raise_send_mail_failure(
+                exception,
+                to,
+                sensitive=sensitive,
+                smtp_code=exception.smtp_code,
+                already_logged=True,
+            )
         if exception.smtp_code >= 500:
-            log_event('mail', 'mail.bounce', OUTCOME_FAILURE, error_code='recipient_refused', smtp_code=exception.smtp_code, event_id=event.pk if event else None)
-            raise SendMailException(f'Failed to send an email to {to}: {exception}', already_logged=True) from exception
-        raise SendMailException(f'Failed to send an email to {to}: {exception}') from exception
+            log_event(
+                'mail',
+                'mail.bounce',
+                OUTCOME_FAILURE,
+                error_code='recipient_refused',
+                smtp_code=exception.smtp_code,
+                event_id=event.pk if event else None,
+            )
+            raise_send_mail_failure(
+                exception,
+                to,
+                sensitive=sensitive,
+                smtp_code=exception.smtp_code,
+                already_logged=True,
+            )
+        raise_send_mail_failure(
+            exception,
+            to,
+            sensitive=sensitive,
+            smtp_code=exception.smtp_code,
+        )
+    except OSError as exception:
+        log_send_mail_failure(exception, to, sensitive=sensitive)
+        raise_send_mail_failure(
+            exception,
+            to,
+            sensitive=sensitive,
+            errno=getattr(exception, 'errno', None),
+            already_logged=sensitive,
+        )
     except Exception as exception:
-        logger.exception('Error sending email to %s', to)
-        raise SendMailException(f'Failed to send an email to {to}: {exception}') from exception
+        log_send_mail_failure(exception, to, sensitive=sensitive)
+        raise_send_mail_failure(
+            exception,
+            to,
+            sensitive=sensitive,
+            errno=getattr(exception, 'errno', None),
+            already_logged=sensitive,
+        )
 
 
 @app.task(bind=True, name='pretalx.common.send_mail')

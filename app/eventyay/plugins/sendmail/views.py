@@ -24,6 +24,7 @@ from eventyay.base.i18n import language
 from i18nfield.strings import LazyI18nString
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models.base import CachedFile
+from eventyay.base.models.draft_reminder import get_reserved_draft_reminder_count
 from eventyay.base.models.event import Event
 from eventyay.base.models.organizer import Organizer
 from eventyay.base.models.orders import OrderPosition
@@ -494,12 +495,13 @@ class SenderView(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyToMixin,
 
         with transaction.atomic():
             Organizer.objects.select_for_update().filter(pk=self.request.event.organizer_id).first()
+            reserved_count = get_reserved_draft_reminder_count(self.request.event.organizer_id)
 
             decision = check_entitlement(
                 self.request.event.organizer,
                 'email.bulk.monthly',
                 event=self.request.event,
-                quantity=recipients_count,
+                quantity=recipients_count + reserved_count,
             )
             if not decision.allowed:
                 if not is_existing_draft:
@@ -1659,12 +1661,13 @@ class ComposeTeamsMail(EventPermissionRequiredMixin, CopyDraftMixin, BulkReplyTo
 
         with transaction.atomic():
             Organizer.objects.select_for_update().filter(pk=event.organizer_id).first()
+            reserved_count = get_reserved_draft_reminder_count(event.organizer_id)
 
             decision = check_entitlement(
                 event.organizer,
                 'email.bulk.monthly',
                 event=event,
-                quantity=recipients_count,
+                quantity=recipients_count + reserved_count,
             )
             if not decision.allowed:
                 if not is_existing_draft:
