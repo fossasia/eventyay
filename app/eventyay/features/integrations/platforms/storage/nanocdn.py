@@ -10,6 +10,7 @@ from django.core.files import File
 from django.core.files.storage import Storage
 
 from eventyay.base.operational_logging import OUTCOME_FAILURE, log_event
+from eventyay.helpers.http import HTTP_REQUEST_TIMEOUT
 
 """
 This file contains a Django storage backend for the minimal CDN used by the eventyay SaaS service. The architecture
@@ -103,7 +104,7 @@ class NanoCDNStorage(Storage):
         return NanoCDNFile(name, self, mode)
 
     def _read(self, name):
-        resp = requests.get(urllib.parse.urljoin(self.base_url, name), stream=True)
+        resp = requests.get(urllib.parse.urljoin(self.base_url, name), stream=True, timeout=HTTP_REQUEST_TIMEOUT)
         if resp.status_code == 404:
             raise FileNotFoundError()
         _raise_cdn_status(resp, 'get')
@@ -137,6 +138,7 @@ class NanoCDNStorage(Storage):
             urllib.parse.urljoin(self.base_url, os.path.join("upload", name)),
             data=content,
             allow_redirects=False,
+            timeout=HTTP_REQUEST_TIMEOUT,
         )
         if resp.status_code != 409:
             _raise_cdn_status(resp, 'put')
@@ -158,21 +160,21 @@ class NanoCDNStorage(Storage):
     def delete(self, name):
         if isinstance(name, NanoCDNFile):
             name = name.name
-        resp = requests.delete(urllib.parse.urljoin(self.base_url, name))
+        resp = requests.delete(urllib.parse.urljoin(self.base_url, name), timeout=HTTP_REQUEST_TIMEOUT)
         if resp.status_code == 404:
             return resp  # That is fine
         _raise_cdn_status(resp, 'delete')
         return resp
 
     def exists(self, name):
-        resp = requests.head(urllib.parse.urljoin(self.base_url, name))
+        resp = requests.head(urllib.parse.urljoin(self.base_url, name), timeout=HTTP_REQUEST_TIMEOUT)
         if resp.status_code == 404:
             return False
         _raise_cdn_status(resp, 'head')
         return True
 
     def size(self, name):
-        resp = requests.head(urllib.parse.urljoin(self.base_url, name))
+        resp = requests.head(urllib.parse.urljoin(self.base_url, name), timeout=HTTP_REQUEST_TIMEOUT)
         _raise_cdn_status(resp, 'head')
         return resp["Content-Length"]
 

@@ -9,6 +9,10 @@ from django.utils.timezone import make_aware
 from lxml import etree
 
 
+# (connect, read) in seconds. A failed import is not retried, so a slow export gets longer than the default timeout.
+CONFTOOL_REQUEST_TIMEOUT = (5, 120)
+
+
 def escape_markdown(text):
     text = text.replace("*", r"\*")
     return text
@@ -23,7 +27,8 @@ def fetch_schedule_from_conftool(url, password):
         f"&form_export_sessions_options[]=presentations_abstracts&form_export_sessions_options[]=presentations_subpapers"
         f"&form_export_sessions_options[]=presentations_downloads"
         f"&export_form_export_sessions_options[]=presentations_authors_extended_firstname"
-        f"&form_export_sessions_options[]=all"
+        f"&form_export_sessions_options[]=all",
+        timeout=CONFTOOL_REQUEST_TIMEOUT,
     )
     r.encoding = "utf-8"
     root = etree.fromstring(r.text.encode())

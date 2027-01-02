@@ -21,6 +21,7 @@ from eventyay.base.operational_logging import OUTCOME_FAILURE, OUTCOME_SUCCESS, 
 from eventyay.base.services.tasks import ProfiledTask, TransactionAwareTask
 from eventyay.celery_app import app
 from eventyay.consts import SizeKey
+from eventyay.helpers.http import HTTP_REQUEST_TIMEOUT
 
 logger = logging.getLogger(__name__)
 _ALL_EVENTS = None
@@ -325,7 +326,9 @@ def send_webhook(self, logentry_id: int, action_type: str, webhook_id: int):
 
         try:
             try:
-                resp = requests.post(webhook.target_url, json=payload, allow_redirects=False)
+                resp = requests.post(
+                    webhook.target_url, json=payload, allow_redirects=False, timeout=HTTP_REQUEST_TIMEOUT
+                )
                 WebHookCall.objects.create(
                     webhook=webhook,
                     action_type=logentry.action_type,

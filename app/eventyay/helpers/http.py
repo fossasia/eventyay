@@ -9,6 +9,8 @@ from django.utils.http import url_has_allowed_host_and_scheme
 
 SMTP_REACHABLE_CACHE_TTL_BASE = 300
 SMTP_REACHABLE_CACHE_TTL_JITTER = 30
+# (connect, read) in seconds for outbound requests calls, so a silent server cannot block a worker forever
+HTTP_REQUEST_TIMEOUT = (5, 30)
 
 
 class ChunkBasedFileResponse(StreamingHttpResponse):
