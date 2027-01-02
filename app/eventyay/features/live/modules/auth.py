@@ -21,7 +21,7 @@ from eventyay.base.models import User
 from eventyay.base.models.auth import ShortToken
 from eventyay.base.settings import GlobalSettingsObject
 from eventyay.core.permissions import Permission
-from eventyay.base.services.announcement import get_announcements
+from eventyay.base.services.announcement import get_announcements, is_registered_attendee
 from eventyay.base.services.chat import ChatService
 from eventyay.base.services.connections import (
     get_user_connection_count,
@@ -321,6 +321,11 @@ class AuthModule(BaseModule):
         self.consumer.session_key = kwargs.get("session_key")
         self.consumer.platform_auth_checked = True
         self._current_view = login_result.view
+        # Also when announcements are off: they can be enabled while this client is connected.
+        # The session has the account of this browser, a ticket token only the email of the buyer.
+        self.consumer.is_registered_attendee = await database_sync_to_async(is_registered_attendee)(
+            self.consumer.scope.get("user"), self.consumer.event
+        )
 
         live_features = (getattr(self.consumer.event, "config", None) or {}).get("live_features", {})
         if self.consumer.user.type == User.UserType.KIOSK and not live_features.get("kiosks", False):
@@ -353,9 +358,7 @@ class AuthModule(BaseModule):
                     "chat.read_pointers": read_pointers,
                     "chat.notification_counts": login_result.chat_notification_counts,
                     "announcements": (
-                        await get_announcements(
-                            event=self.consumer.event.id, moderator=False
-                        )
+                        await get_announcements(event=self.consumer.event.id)
                         if announcements_enabled(login_result.event_config)
                         else []
                     ),

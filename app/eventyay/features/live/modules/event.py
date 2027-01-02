@@ -7,6 +7,7 @@ from channels.db import database_sync_to_async
 from django_scopes import scope
 
 from eventyay.core.permissions import Permission
+from eventyay.base.services.announcement import get_announcements
 from eventyay.base.services.event import (
     _config_serializer,
     generate_tokens,
@@ -96,6 +97,9 @@ class EventModule(BaseModule):
             self.consumer.user,
         )
         self.consumer.known_room_id_cache = {r["id"] for r in event_config["rooms"]}
+        if event_config["world"]["live_features"]["announcements"]:
+            # The feature may have been off when this client connected.
+            event_config["announcements"] = await get_announcements(event=self.consumer.event.id)
         await self.consumer.send_json(["event.updated", event_config])
 
     @command("client_log")

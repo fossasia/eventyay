@@ -6,9 +6,10 @@ from channels.layers import get_channel_layer
 from django.db import transaction
 from django.db.models import Q
 from django.utils.timezone import now
+from django_scopes import scope
 from redis.exceptions import RedisError
 
-from eventyay.base.models import Event
+from eventyay.base.models import Event, Order, OrderPosition
 from eventyay.base.models.announcement import Announcement
 
 
@@ -54,8 +55,11 @@ def send_to_event_after_commit(event_id, message):
     transaction.on_commit(send)
 
 
-def broadcast_announcement(announcement):
-    """Push an announcement change to everyone connected to the event."""
+def broadcast_announcement(announcement, is_new=False):
+    """Push an announcement change to everyone connected to the event.
+
+    Pass is_new when it was just activated, so registered attendees get a browser notification.
+    """
     payload = announcement.serialize_public()
     payload.pop('is_visible')
     send_to_event_after_commit(
@@ -63,49 +67,46 @@ def broadcast_announcement(announcement):
         {
             'type': 'announcement.created_or_updated',
             'announcement': payload,
+            'is_new': is_new,
         },
     )
 
 
-@database_sync_to_async
-def create_announcement(**kwargs):
-    return Announcement.objects.create(
-        **{key: value for key, value in kwargs.items() if value is not None}
-    ).serialize_public()
+def visible_announcements(event):
+    """Return the announcements that attendees of the event can currently see, newest first."""
+    return Announcement.objects.filter(
+        Q(show_until__isnull=True) | Q(show_until__gt=now()),
+        event=event,
+        state=Announcement.States.ACTIVE,
+    ).order_by('-timestamp')
+
+
+def is_registered_attendee(user, event) -> bool:
+    """Return True if the user has a valid ticket for the event, free tickets included.
+
+    user_has_event_ticket is stricter: it only counts the tickets that open the video area.
+    """
+    if not user or not user.is_authenticated or not user.email:
+        return False
+    with scope(organizer=event.organizer, event=event):
+        return OrderPosition.objects.filter(
+            Q(order__email__iexact=user.email) | Q(attendee_email__iexact=user.email),
+            order__event=event,
+            order__status=Order.STATUS_PAID,
+            product__admission=True,
+            addon_to__isnull=True,
+        ).exists()
+
+
+def can_get_notifications(user, event) -> bool:
+    """Return True if browser notifications about announcements of the event may go to the user."""
+    if not user.is_authenticated or not is_announcements_enabled(event):
+        return False
+    # None means never saved, which counts as on. The browser permission is still needed.
+    return user.desktop_notifications_enabled is not False and is_registered_attendee(user, event)
 
 
 @database_sync_to_async
-def get_announcements(event, moderator=False, **kwargs):
-    announcements = Announcement.objects.filter(event=event)
-
-    if not moderator:
-        announcements = announcements.filter(
-            Q(show_until__isnull=True) | Q(show_until__gt=now()),
-            state=Announcement.States.ACTIVE,
-        )
-    return [announcement.serialize_public() for announcement in announcements]
-
-
-@database_sync_to_async
-@transaction.atomic
-def update_announcement(**kwargs):
-    # Lock the row: the Home pages can change the state of the same announcement at the same time.
-    announcement = Announcement.objects.select_for_update().get(
-        pk=kwargs.pop("id"), event=kwargs.pop("event")
-    )
-    # Read under the lock, so the caller's broadcast decision matches what was changed.
-    was_visible = announcement.is_visible
-    permitted_fields = {
-        field.name
-        for field in Announcement._meta.get_fields()
-        if field.name not in ("id", "event")
-    }
-    new_state = kwargs.pop("state", None)
-    if new_state and new_state in announcement.allowed_states:
-        announcement.state = new_state
-    for key, value in kwargs.items():
-        if key in permitted_fields:
-            setattr(announcement, key, value)
-    announcement.save()
-    announcement.refresh_from_db()
-    return was_visible, announcement.serialize_public()
+def get_announcements(event):
+    with scope(event=event):
+        return [announcement.serialize_public() for announcement in visible_announcements(event)]
