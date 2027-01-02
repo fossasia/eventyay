@@ -1004,11 +1004,23 @@ class MailContentSettingsForm(SettingsForm):
                 self._set_field_placeholders(k, v)
 
 
+ALLOWED_ATTACHMENT_EXTENSIONS = ('.pdf', '.png', '.jpg', '.jpeg', '.gif', '.txt', '.csv', '.ics', '.pkpass')
+
+
+def _validate_attachment_extension(value):
+    import os
+
+    ext = os.path.splitext(value.name or '')[1].lower()
+    if ext not in ALLOWED_ATTACHMENT_EXTENSIONS:
+        raise ValidationError(_('Unsupported attachment file type: %(ext)s') % {'ext': ext or 'none'})
+
+
 class EmailQueueEditForm(ScheduledAtValidationMixin, forms.ModelForm):
     new_attachment = forms.FileField(
         required=False,
         label=_("New attachment"),
-        help_text=_("Upload a new file to replace the existing one.")
+        help_text=_("Upload a new file to replace the existing one."),
+        validators=[_validate_attachment_extension],
     )
 
     emails = forms.CharField(
