@@ -108,6 +108,7 @@ export default {
 			state.timeline = []
 			state.warnings = []
 			state.beforeCursor = beforeCursor
+			state.fetchingMessages = false
 			state.config = config
 			if (getters.activeJoinedChannel) {
 				getters.activeJoinedChannel.unread_pointer = notificationPointer
@@ -133,11 +134,13 @@ export default {
 		async fetchMessages({state, dispatch}) {
 			if (!state.beforeCursor || state.fetchingMessages) return
 			state.fetchingMessages = true
+			const channel = state.channel
+			// subscribing starts a new timeline, even for the same channel
+			const timeline = state.timeline
 			try {
-				const channel = state.channel
 				const {results, users} = await api.call('chat.fetch', {channel, count: 25, before_id: state.beforeCursor})
 				// have we left the channel already?
-				if (channel !== state.channel) return
+				if (channel !== state.channel || timeline !== state.timeline) return
 				// rely on the backend to have resolved all edits and deletes, filter deleted messages in view
 				state.timeline.unshift(...results)
 				// cache profiles the server sent us
@@ -167,8 +170,10 @@ export default {
 			} catch (e) {
 				console.error(e)
 				// TODO show error
+			} finally {
+				// a newer subscription has its own fetch running
+				if (timeline === state.timeline) state.fetchingMessages = false
 			}
-			state.fetchingMessages = false
 		},
 		async markChannelRead({state}) {
 			if (state.timeline.length === 0) return
