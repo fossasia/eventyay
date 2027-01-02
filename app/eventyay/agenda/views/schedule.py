@@ -46,8 +46,10 @@ from eventyay.schedule.ascii import draw_ascii_schedule
 from eventyay.schedule.exporters import ScheduleData
 from eventyay.talk_rules.agenda import (
     accepted_sessions_publicly_visible,
-    schedule_exposes_slot_times,
+    can_view_private_testmode_schedule,
+    can_view_private_testmode_speaker_names,
     require_wip_schedule_access,
+    schedule_exposes_slot_times,
 )
 from eventyay.talk_rules.submission import are_featured_submissions_visible, can_use_featured_exports
 
@@ -223,6 +225,16 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
             return super().has_permission()
         if super().has_permission():
             return True
+        if self.request.event.private_testmode_talks_enabled:
+            with scope(event=self.request.event):
+                return bool(
+                    self.request.event.current_schedule
+                    and can_view_private_testmode_schedule(
+                        self.request.user,
+                        self.request.event,
+                        request=self.request,
+                    )
+                )
         # Accepted sessions can appear on the schedule once a release exists.
         # The WIP preview URL stays on the organiser permission above.
         if not accepted_sessions_publicly_visible(self.request.event):
@@ -279,9 +291,21 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
             request.user,
             request.event,
             self.schedule,
+            request=request,
             preview=self.version == 'wip',
         )
         if not slots_public:
+            return super().get(request, **kwargs)
+
+        # Plain-text and calendar exports render speaker names directly (they
+        # bypass the widget redaction pipeline), so restricted viewers in
+        # private test mode must receive the redacted HTML schedule instead.
+        if (
+            request.event.private_testmode_talks_enabled
+            and not can_view_private_testmode_speaker_names(
+                request.user, request.event, request=request
+            )
+        ):
             return super().get(request, **kwargs)
 
         if not accept_header or request.accepts('text/plain'):
@@ -403,6 +427,7 @@ class ScheduleView(PermissionRequired, ScheduleMixin, TemplateView):
                 self.request.event,
                 self.schedule,
                 preview=wip_preview,
+                request=self.request,
             ),
             respect_public_visibility=not wip_preview,
         )

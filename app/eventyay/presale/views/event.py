@@ -974,7 +974,11 @@ class EventIndex(EventViewMixin, EventListMixin, CartMixin, TemplateView):
         context['featured_speakers_list_public'] = False
 
         event = self.request.event
-        schedule_data = get_or_build_landing_featured_widget_schedule(event, self.request.user)
+        schedule_data = get_or_build_landing_featured_widget_schedule(
+            event,
+            self.request.user,
+            request=self.request,
+        )
         if schedule_data:
             context['featured_speakers'] = schedule_data.get('speakers') or []
             context['featured_speakers_widget_schedule'] = schedule_data
@@ -982,6 +986,8 @@ class EventIndex(EventViewMixin, EventListMixin, CartMixin, TemplateView):
             context['featured_speakers_widget_schedule_json'] = serialize_widget_schedule_data(
                 schedule_data,
                 event=event,
+                user=self.request.user,
+                request=self.request,
             )
 
         return context

@@ -71,11 +71,20 @@ class PublicSpeakerView(TemplateView):
         appearances = []
         for event in events:
             with scope(event=event):
-                if not can_list_released_schedule_speakers(self.request.user, event):
+                if not can_list_released_schedule_speakers(
+                    self.request.user,
+                    event,
+                    request=self.request,
+                ):
                     continue
                 if not speaker.profiles.filter(event=event, removed_at__isnull=True).exists():
                     continue
-                slots = agenda_speaker_talks(event, self.request.user, speaker=speaker).filter(
+                slots = agenda_speaker_talks(
+                    event,
+                    self.request.user,
+                    speaker=speaker,
+                    request=self.request,
+                ).filter(
                     start__isnull=False, room__deleted=False, room__is_unscheduled=False
                 )
                 sessions = event.submissions.filter(

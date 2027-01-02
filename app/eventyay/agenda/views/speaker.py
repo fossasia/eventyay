@@ -55,9 +55,12 @@ from eventyay.common.views.mixins import (
 from eventyay.talk_rules.agenda import (
     agenda_speaker_talks,
     can_open_speakers_page,
+    can_view_private_testmode_schedule,
+    can_view_private_testmode_speaker_names,
     early_public_speaker_profiles,
     is_early_speakers_page_open,
     is_speaker_viewable,
+    is_viewable_profile,
     public_speaker_profile_order,
     should_hide_public_speaker_sessions,
     speaker_may_show_pending_sessions,
@@ -133,12 +136,16 @@ class SpeakerList(EventPermissionRequired, Filterable, ListView):
         return super().render_to_response(context, **response_kwargs)
 
     def has_permission(self):
-        return can_open_speakers_page(self.request.user, self.request.event)
+        return can_open_speakers_page(
+            self.request.user,
+            self.request.event,
+            request=self.request,
+        )
 
     def dispatch(self, request, *args, **kwargs):
         if is_public_speakers_list_empty(request):
             return redirect_to_presale_with_warning(request, _('No published speakers.'))
-        if not can_open_speakers_page(request.user, request.event):
+        if not can_open_speakers_page(request.user, request.event, request=request):
             return redirect_when_public_speakers_unavailable(request)
         return super().dispatch(request, *args, **kwargs)
 
@@ -251,6 +258,7 @@ class SpeakerView(PermissionRequired, TemplateView):
             self.request.user,
             self.request.event,
             wip_preview=self.wip_preview,
+            request=self.request,
         ):
             from eventyay.base.models import TalkSlot
 
@@ -261,6 +269,7 @@ class SpeakerView(PermissionRequired, TemplateView):
                 self.request.user,
                 speaker_code=self.kwargs['code'],
                 wip_preview=self.wip_preview,
+                request=self.request,
             )
             .select_related('submission', 'room', 'submission__event', 'submission__event__organizer')
             .prefetch_related('submission__speakers')
@@ -272,6 +281,30 @@ class SpeakerView(PermissionRequired, TemplateView):
 
     def get_permission_object(self):
         return self.profile
+
+    def has_permission(self):
+        if super().has_permission():
+            return True
+        event = self.request.event
+        return bool(
+            event.private_testmode_talks_enabled
+            and (
+                (getattr(self.request.user, 'is_authenticated', False) and self.request.user.pk == self.profile.user_id)
+                or (
+                    is_viewable_profile(self.request.user, self.profile)
+                    and can_view_private_testmode_schedule(
+                        self.request.user,
+                        event,
+                        request=self.request,
+                    )
+                    and can_view_private_testmode_speaker_names(
+                        self.request.user,
+                        event,
+                        request=self.request,
+                    )
+                )
+            )
+        )
 
     @context
     def answers(self):
@@ -335,6 +368,7 @@ class SpeakerTalksIcalView(PermissionRequired, DetailView):
             request.user,
             speaker=speaker.user,
             wip_preview=getattr(self, 'wip_preview', False),
+            request=request,
         ).select_related('room', 'submission', 'submission__event__cfp')
         if not slots.exists():
             raise Http404()
@@ -379,6 +413,7 @@ class SpeakerTalksExportView(EventPermissionRequired, View):
             request.user,
             speaker=speaker.user,
             wip_preview=getattr(self, 'wip_preview', False),
+            request=request,
         ).select_related(
             'room', 'submission', 'submission__track', 'submission__submission_type'
         ).prefetch_related('submission__speakers', 'submission__resources')
@@ -488,6 +523,7 @@ class SpeakerTalksCalendarRedirectView(EventPermissionRequired, View):
             request.user,
             speaker=speaker.user,
             wip_preview=getattr(self, 'wip_preview', False),
+            request=request,
         ).select_related('room', 'submission')
         if not slots.exists():
             raise Http404()

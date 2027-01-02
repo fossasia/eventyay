@@ -124,6 +124,7 @@ class TalkMixin(PermissionRequired):
             self.request.user,
             self.request.event,
             wip_preview=self.wip_preview,
+            request=self.request,
         )
 
 

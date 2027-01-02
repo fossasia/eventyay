@@ -3,7 +3,9 @@ from django.db.models import F, OuterRef, Q, Subquery
 from django.http import Http404
 from django_scopes import scope
 
-from .orga import can_view_speaker_names
+from eventyay.common.permissions import is_admin_mode_active
+
+from .orga import can_view_speaker_names, enforces_hide_speaker_names
 from .person import is_reviewer
 from .submission import (
     are_featured_speakers_visible,
@@ -184,7 +186,7 @@ def agenda_schedule_for_user(event, user, *, wip_preview=False):
     return event.current_schedule or event.wip_schedule
 
 
-def filter_agenda_slots(qs, user, event, *, wip_preview=False):
+def filter_agenda_slots(qs, user, event, *, wip_preview=False, request=None):
     """Public slot rows for talk and speaker pages.
 
     The WIP preview keeps every slot. With this feature off, rows stay on the
@@ -199,7 +201,7 @@ def filter_agenda_slots(qs, user, event, *, wip_preview=False):
             return qs.none()
         return qs.filter(is_visible=True)
     schedule = event.current_schedule or event.wip_schedule
-    if not schedule_exposes_slot_times(user, event, schedule):
+    if not schedule_exposes_slot_times(user, event, schedule, request=request):
         return qs.none()
     return qs.filter(public_talk_visibility_q(event))
 
@@ -209,15 +211,18 @@ def wip_preview_build_data(user, event, schedule):
     return bool(schedule and not schedule.version and can_view_wip_schedule(user, event))
 
 
-def can_access_schedule_widget(user, event):
-    return (
-        user.has_perm('base.view_widget_schedule', event)
-        or can_view_wip_schedule(user, event)
-        or accepted_sessions_publicly_visible(event)
-    )
+def can_access_schedule_widget(user, event, request=None):
+    with scope(event=event):
+        if event.private_testmode_talks_enabled:
+            return can_view_private_testmode_schedule(user, event, request=request)
+        return (
+            user.has_perm('base.view_widget_schedule', event)
+            or can_view_wip_schedule(user, event)
+            or accepted_sessions_publicly_visible(event)
+        )
 
 
-def agenda_speaker_talks(event, user, *, speaker=None, speaker_code=None, wip_preview=False):
+def agenda_speaker_talks(event, user, *, speaker=None, speaker_code=None, wip_preview=False, request=None):
     schedule = agenda_schedule_for_user(event, user, wip_preview=wip_preview)
     if not schedule:
         from eventyay.base.models import TalkSlot
@@ -228,7 +233,7 @@ def agenda_speaker_talks(event, user, *, speaker=None, speaker_code=None, wip_pr
         qs = qs.filter(submission__speakers=speaker)
     elif speaker_code is not None:
         qs = qs.filter(submission__speakers__code=speaker_code)
-    return filter_agenda_slots(qs, user, event, wip_preview=wip_preview)
+    return filter_agenda_slots(qs, user, event, wip_preview=wip_preview, request=request)
 
 
 @rules.predicate
@@ -321,8 +326,24 @@ def speaker_has_public_accepted_submissions(user, profile):
         ).exists()
 
 
+@rules.predicate
+def speaker_profile_visible_through_schedule(user, profile):
+    event = profile.event
+    with scope(event=event):
+        if event.private_testmode_talks_enabled:
+            return bool(
+                (getattr(user, 'is_authenticated', False) and user.pk == profile.user_id)
+                or (
+                    is_viewable_profile(user, profile)
+                    and can_view_private_testmode_schedule(user, event)
+                    and can_view_private_testmode_speaker_names(user, event)
+                )
+            )
+        return bool(is_viewable_profile(user, profile) and can_view_schedule(user, profile))
+
+
 is_speaker_viewable = (
-    (is_viewable_profile & can_view_schedule)
+    speaker_profile_visible_through_schedule
     | is_featured_speaker_profile
     | speaker_has_public_featured_submissions
     | speaker_has_public_accepted_submissions
@@ -339,35 +360,94 @@ def has_public_featured_speakers(user, event):
     return SpeakerProfile.objects.filter(event=event, is_featured=True).exists()
 
 
-def can_view_public_schedule_sessions(user, event, schedule=None):
-    """Whether real schedule times may be shown on public featured/speaker pages."""
+def can_view_public_schedule_sessions(user, event, schedule=None, request=None):
+    """Whether real schedule times may be shown to the user."""
     event_obj = getattr(event, 'event', event)
-    if schedule is None:
-        schedule = getattr(event_obj, 'current_schedule', None) or getattr(event_obj, 'wip_schedule', None)
-    if not schedule:
-        return False
+    with scope(event=event_obj):
+        if schedule is None:
+            schedule = getattr(event_obj, 'current_schedule', None) or getattr(event_obj, 'wip_schedule', None)
+        if not schedule:
+            return False
+        if event_obj.private_testmode_talks_enabled:
+            return can_view_private_testmode_schedule(user, event_obj, request=request)
     return can_list_released_schedule_speakers(user, event_obj)
 
 
-def can_list_released_schedule_speakers(user, event):
-    """Whether the public speakers overview is available.
+def can_view_private_testmode_schedule(user, event, request=None):
+    """Whether the user may view schedule data hidden by private talk test mode."""
+    event_obj = getattr(event, 'event', event)
+    if not event_obj:
+        return False
+    with scope(event=event_obj):
+        if not event_obj.private_testmode_talks_enabled:
+            return False
+        if request and not hasattr(request, 'session'):
+            request = None
+        if request and is_admin_mode_active(request):
+            return True
+        if getattr(user, 'admin_mode_active', False):
+            return True
+        return event_obj.user_can_view_talks(user, request=request)
 
-    Same gate for every visitor (including organisers): the schedule must be
-    publicly released (``talks_published``, ``show_schedule``, a released version)
-    and talk pages must not be limited to private test mode.
+
+def can_view_private_testmode_speaker_names(user, event, request=None):
+    """Whether private-mode speaker identities are visible to this user."""
+    event_obj = getattr(event, 'event', event)
+    if not event_obj:
+        return False
+    if not getattr(user, 'is_authenticated', False):
+        return False
+    if request and not hasattr(request, 'session'):
+        request = None
+    with scope(event=event_obj):
+        if enforces_hide_speaker_names(user, event_obj):
+            return False
+        if request and is_admin_mode_active(request):
+            return True
+        if (
+            request
+            and getattr(user, 'is_authenticated', False)
+            and user.has_active_staff_session(request.session.session_key)
+        ):
+            return True
+        if getattr(user, 'is_administrator', False) or getattr(user, 'admin_mode_active', False):
+            return True
+        permissions = user.get_permissions_for_event(event_obj)
+        if 'can_change_submissions' in permissions:
+            return True
+        if 'is_reviewer' not in permissions:
+            return False
+        review_phase = event_obj.active_review_phase
+        return bool(review_phase and review_phase.can_see_speaker_names)
+
+
+def can_list_released_schedule_speakers(user, event, request=None):
+    """Whether the released speakers overview is available.
+
+    Public mode follows the public agenda gate. Private talk test mode allows
+    users authorized to view private talks, but only when speaker-name privacy
+    rules also permit them to see identities.
     """
     event_obj = getattr(event, 'event', event)
-    if not event_obj or not event_obj.current_schedule:
+    if not event_obj:
         return False
-    if not event_obj.get_feature_flag('show_schedule'):
-        return False
-    return is_agenda_visible(user, event_obj)
+    with scope(event=event_obj):
+        if not event_obj.current_schedule or not event_obj.get_feature_flag('show_schedule'):
+            return False
+        if event_obj.private_testmode_talks_enabled:
+            return bool(
+                can_view_private_testmode_schedule(user, event_obj, request=request)
+                and can_view_private_testmode_speaker_names(user, event_obj, request=request)
+            )
+        return is_agenda_visible(user, event_obj)
 
 
-def can_open_speakers_page(user, event) -> bool:
+def can_open_speakers_page(user, event, request=None) -> bool:
     """Whether the speakers overview is open, through a public schedule or ahead of it."""
     event_obj = getattr(event, 'event', event)
-    return can_list_released_schedule_speakers(user, event_obj) or is_early_speakers_page_open(event_obj)
+    return can_list_released_schedule_speakers(user, event_obj, request=request) or is_early_speakers_page_open(
+        event_obj
+    )
 
 
 def _speaker_profile_by_code(event, speaker_code, *, select_related=()):
@@ -381,28 +461,28 @@ def _speaker_profile_by_code(event, speaker_code, *, select_related=()):
     return queryset.first()
 
 
-def public_speakers_list_available(user, event):
+def public_speakers_list_available(user, event, request=None):
     """Whether the full public speakers overview may be shown."""
     event_obj = getattr(event, 'event', event)
-    if is_early_speakers_page_open(event_obj):
-        with scope(event=event_obj):
+    with scope(event=event_obj):
+        if is_early_speakers_page_open(event_obj):
             return early_public_speaker_profiles(event_obj).exists()
-    if not can_list_released_schedule_speakers(user, event_obj):
-        return False
-    return event_obj.speakers.exists()
+        if not can_list_released_schedule_speakers(user, event_obj, request=request):
+            return False
+        return event_obj.speakers.exists()
 
 
-def public_speakers_nav_available(user, event):
+def public_speakers_nav_available(user, event, request=None):
     """Whether the Speakers header tab may be shown.
 
     The speakers page follows a released public schedule, or the setting that
     opens it early. Featured speakers on the info page use their own setting
     and do not open this list.
     """
-    return public_speakers_list_available(user, event)
+    return public_speakers_list_available(user, event, request=request)
 
 
-def agenda_speakers_page_reachable(user, event):
+def agenda_speakers_page_reachable(user, event, request=None):
     """Whether the speakers list view may run and show schedule-style redirects.
 
     A public released schedule opens the page, and so does the setting that
@@ -411,22 +491,27 @@ def agenda_speakers_page_reachable(user, event):
     page on their own.
     """
     event_obj = getattr(event, 'event', event)
-    if event_obj and is_early_speakers_page_open(event_obj):
-        return True
-    if not event_obj or not event_obj.get_feature_flag('show_schedule'):
+    if not event_obj:
         return False
-    if can_list_released_schedule_speakers(user, event):
-        return True
-    return bool(event_obj.current_schedule or event_obj.talks_published)
+    with scope(event=event_obj):
+        if is_early_speakers_page_open(event_obj):
+            return True
+        if not event_obj.get_feature_flag('show_schedule'):
+            return False
+        if can_list_released_schedule_speakers(user, event, request=request):
+            return True
+        return bool(event_obj.current_schedule or event_obj.talks_published)
 
 
-def should_hide_public_speaker_sessions(user, event, *, wip_preview=False):
+def should_hide_public_speaker_sessions(user, event, *, wip_preview=False, request=None):
     if wip_preview:
         return False
+    if event.private_testmode_talks_enabled:
+        return not can_view_private_testmode_schedule(user, event, request=request)
     return not is_agenda_visible(user, event) and not accepted_sessions_publicly_visible(event)
 
 
-def schedule_exposes_slot_times(user, event, schedule, *, preview=False) -> bool:
+def schedule_exposes_slot_times(user, event, schedule, *, preview=False, request=None) -> bool:
     """Whether a schedule response may include room and time assignments.
 
     Placed sessions keep those details when the timetable is published, and
@@ -435,12 +520,15 @@ def schedule_exposes_slot_times(user, event, schedule, *, preview=False) -> bool
     cards until the schedule is published. The embed widget has its own flag
     and must not unlock these times on the public schedule. The WIP preview
     URL passes ``preview=True``. Sessions that were never placed stay pending
-    either way. Private talk test mode hides both.
+    either way. Private talk test mode restricts these times to users with
+    private-talk access.
     """
     if preview:
         return True
     if schedule is None:
         return False
+    if event.private_testmode_talks_enabled:
+        return can_view_private_testmode_schedule(user, event, request=request)
     if is_agenda_visible(user, event) or can_view_schedule(user, event):
         return True
     if not accepted_sessions_publicly_visible(event):
@@ -458,8 +546,9 @@ def pending_public_submission_codes_for_speaker(event, user, speaker_code):
     if not profile:
         return set()
 
-    featured_speaker = profile.is_featured and are_featured_speakers_visible(user, event)
-    early_speaker = profile.removed_at is None and is_early_speakers_page_open(event)
+    private_talks_visible = not event.private_testmode_talks_enabled or can_view_private_testmode_schedule(user, event)
+    featured_speaker = private_talks_visible and profile.is_featured and are_featured_speakers_visible(user, event)
+    early_speaker = private_talks_visible and profile.removed_at is None and is_early_speakers_page_open(event)
     codes = set()
     with scope(event=event):
         submissions = (
@@ -484,7 +573,8 @@ def speaker_may_show_pending_sessions(user, event, speaker_code):
     profile = _speaker_profile_by_code(event, speaker_code)
     if not profile:
         return False
-    if profile.is_featured and are_featured_speakers_visible(user, event):
+    private_talks_visible = not event.private_testmode_talks_enabled or can_view_private_testmode_schedule(user, event)
+    if private_talks_visible and profile.is_featured and are_featured_speakers_visible(user, event):
         return True
     return bool(pending_public_submission_codes_for_speaker(event, user, speaker_code))
 
