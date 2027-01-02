@@ -1,5 +1,6 @@
 from logging import getLogger
 
+from allauth.account.models import EmailAddress
 from django.db.models import Q
 from django.shortcuts import redirect
 from django.utils.functional import cached_property
@@ -9,6 +10,7 @@ from eventyay.base.models import Order
 from eventyay.control.views import PaginationMixin
 
 from ..forms.filters import UserOrderFilterForm
+
 
 logger = getLogger(__name__)
 
@@ -23,6 +25,15 @@ class MyOrdersView(PaginationMixin, ListView):
 
     def get_queryset(self):
         user = self.request.user
+        if not user.is_authenticated or not user.email:
+            return Order.objects.none()
+        has_verified_email = EmailAddress.objects.filter(
+            user=user,
+            email__iexact=user.email,
+            verified=True,
+        ).exists()
+        if not has_verified_email:
+            return Order.objects.none()
         qs = Order.objects.filter(Q(email__iexact=user.email)).select_related('event').order_by('-datetime')
 
         if self.filter_form.is_valid():

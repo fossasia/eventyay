@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from allauth.account.models import EmailAddress
 from django.db.models import Q, QuerySet
 from django.http import HttpRequest
 from django.urls import reverse
@@ -15,6 +16,7 @@ from django_scopes import scope, scopes_disabled
 
 from eventyay.base.meetup import is_meetup_event
 from eventyay.base.models import Event, Order, Submission, User
+from eventyay.base.models.submission import SubmissionStates
 from eventyay.base.settings import is_event_series_creation_enabled, is_meetup_creation_enabled
 from eventyay.eventyay_common.permissions import (
     managed_event_entry_url,
@@ -27,6 +29,7 @@ from eventyay.eventyay_common.utils import EventCreatedFor
 from eventyay.helpers.daterange import daterange
 from eventyay.multidomain.urlreverse import eventreverse
 
+
 RECOMMENDED_EVENTS_LIMIT = 6
 MANAGED_EVENTS_LIMIT = 8
 
@@ -36,17 +39,24 @@ VIDEO_PERMISSION_DIALOG_ID = 'video-permission-dialog'
 
 
 def user_has_orders(user: User) -> bool:
-    if not user.email:
+    if not user.is_authenticated or not user.email:
+        return False
+    has_verified_email = EmailAddress.objects.filter(
+        user=user,
+        email__iexact=user.email,
+        verified=True,
+    ).exists()
+    if not has_verified_email:
         return False
     with scopes_disabled():
         return Order.objects.filter(email__iexact=user.email).exists()
 
 
 def user_has_sessions_or_proposals(user: User) -> bool:
-    if not user.email:
+    if not user.is_authenticated:
         return False
     with scopes_disabled():
-        return Submission.objects.filter(speakers__email__iexact=user.email).exists()
+        return Submission.objects.filter(speakers=user).exclude(state=SubmissionStates.DELETED).exists()
 
 
 def user_has_organised_events(user: User, request: HttpRequest | None = None) -> bool:

@@ -32,8 +32,11 @@
         <span>{{ card.location }}</span>
       </p>
     {% endif %}
-    {% if card.badges %}
+    {% if card.role_badges or card.badges %}
       <ul class="cd-event-card__badges">
+        {% for badge in card.role_badges %}
+          <li class="cd-badge cd-badge--{{ badge.tone }}">{{ badge.label }}</li>
+        {% endfor %}
         {% for badge in card.badges %}
           <li class="cd-badge cd-badge--{{ badge.tone }}">{{ badge.label }}</li>
         {% endfor %}
