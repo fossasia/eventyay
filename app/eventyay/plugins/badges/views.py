@@ -27,6 +27,7 @@ from eventyay.base.views.tasks import AsyncAction
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.pdf import BaseEditorView, open_stored_pdf_file
 from eventyay.helpers.models import modelcopy
+from eventyay.helpers.security import checkout_task_owner
 from eventyay.plugins.badges.forms import BadgeLayoutForm, BadgeLayoutSettingsForm, BadgeSettingsForm
 from eventyay.plugins.badges.tasks import badges_create_pdf
 from eventyay.plugins.badges.utils import (
@@ -491,7 +492,7 @@ class OrderPrintDo(BadgePluginEnabledMixin, EventPermissionRequiredMixin, AsyncA
 
     def post(self, request, *args, **kwargs):
         order = get_object_or_404(self.request.event.orders, code=request.GET.get('code'))
-        cf = CachedFile(web_download=True, session_key=self.request.session.session_key)
+        cf = CachedFile(web_download=True, session_key=checkout_task_owner(self.request))
         cf.date = now()
         cf.type = 'application/pdf'
         cf.expires = now() + timedelta(days=3)

@@ -1,22 +1,49 @@
 import logging
+import re
+import uuid
 
 import celery.exceptions
 from celery.result import AsyncResult
 from django.conf import settings
 from django.contrib import messages
-from django.core.exceptions import ValidationError
-from django.http import JsonResponse
+from django.core.cache import cache
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import HttpRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.test import RequestFactory
 from django.utils.translation import gettext as _
 from django.views.generic import FormView
 
 from eventyay.base.models import User
+from eventyay.helpers.security import checkout_task_owner
 from eventyay.base.services.tasks import ProfiledEventTask
 from eventyay.celery_app import app
 
 
 logger = logging.getLogger('pretix.base.tasks')
+RE_ASYNC_ID = re.compile(r'^[0-9a-fA-F-]{1,64}$')
+# Matches Celery's default result expiry.
+ASYNC_TASK_OWNER_TIMEOUT = 24 * 60 * 60
+
+
+def _async_task_owner_key(task_id: str) -> str:
+    return f'async_task_owner:{task_id}'
+
+
+def _register_session_task(request: HttpRequest, task_id: str) -> None:
+    # Stored per task outside the session, because concurrent requests overwrite each other's session writes.
+    if not task_id or not hasattr(request, 'session'):
+        return
+    cache.set(_async_task_owner_key(task_id), checkout_task_owner(request), ASYNC_TASK_OWNER_TIMEOUT)
+
+
+def _is_session_task(request: HttpRequest, task_id: str) -> bool:
+    if not task_id or not hasattr(request, 'session'):
+        return False
+    owner = checkout_task_owner(request)
+    if not owner:
+        return False
+    return cache.get(_async_task_owner_key(task_id)) == owner
 
 
 class AsyncMixin:
@@ -92,8 +119,14 @@ class AsyncMixin:
             )
         return data
 
+    def _is_authorized_task(self, request, async_id):
+        return _is_session_task(request, async_id)
+
     def get_result(self, request):
-        res = AsyncResult(request.GET.get('async_id'))
+        async_id = request.GET.get('async_id', '')
+        if not RE_ASYNC_ID.match(async_id) or not self._is_authorized_task(request, async_id):
+            raise PermissionDenied('Invalid or unauthorized async_id')
+        res = AsyncResult(async_id)
         if 'ajax' in self.request.GET:
             return JsonResponse(self._return_ajax_result(res, timeout=0.25))
         else:
@@ -155,7 +188,12 @@ class AsyncAction(AsyncMixin):
         if not isinstance(self.task, app.Task):
             raise TypeError('Method has no task attached')
 
-        options = {'headers': task_headers} if task_headers else {}
+        task_id = str(uuid.uuid4())
+        options = {'task_id': task_id}
+        if task_headers:
+            options['headers'] = task_headers
+        # Bind ownership before enqueueing so a cache failure cannot leave a running unbound task.
+        _register_session_task(self.request, task_id)
         try:
             res = self.task.apply_async(args=args, kwargs=kwargs, **options)
         except ConnectionError:
@@ -250,11 +288,13 @@ class AsyncFormView(AsyncMixin, FormView):
         if hasattr(self.request, 'event'):
             kwargs['event'] = self.request.event.pk
 
+        task_id = str(uuid.uuid4())
+        _register_session_task(self.request, task_id)
         try:
-            res = type(self).async_execute.apply_async(kwargs=kwargs)
+            res = type(self).async_execute.apply_async(kwargs=kwargs, task_id=task_id)
         except ConnectionError:
             # Task very likely not yet sent, due to redis restarting etc. Let's try once again
-            res = type(self).async_execute.apply_async(kwargs=kwargs)
+            res = type(self).async_execute.apply_async(kwargs=kwargs, task_id=task_id)
 
         if 'ajax' in self.request.GET or 'ajax' in self.request.POST:
             data = self._return_ajax_result(res)

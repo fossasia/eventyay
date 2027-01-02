@@ -1,4 +1,6 @@
 from datetime import timedelta
+import secrets
+import uuid
 
 from celery.result import AsyncResult
 from django.conf import settings
@@ -25,6 +27,22 @@ from eventyay.helpers.http import ChunkBasedFileResponse
 
 
 class ExportersMixin:
+    def _get_export_session_key(self):
+        req = self.request
+        if req.auth is not None:
+            principal = f'{type(req.auth).__name__}-{req.auth.pk}'
+        elif req.user.is_authenticated:
+            principal = f'User-{req.user.pk}'
+        else:
+            principal = 'anon'
+        event = getattr(req, 'event', None)
+        if event is not None:
+            scope = f'event-{event.pk}'
+        else:
+            organizer = getattr(req, 'organizer', None)
+            scope = f'organizer-{organizer.pk}' if organizer is not None else 'global'
+        return f'exporters-api-{principal}-{scope}'
+
     def list(self, request, *args, **kwargs):
         res = ExporterSerializer(self.exporters, many=True)
         return Response(
@@ -54,7 +72,13 @@ class ExportersMixin:
         url_path='download/(?P<asyncid>[^/]+)/(?P<cfid>[^/]+)',
     )
     def download(self, *args, **kwargs):
-        cf = get_object_or_404(CachedFile, id=kwargs['cfid'])
+        cf = get_object_or_404(CachedFile, id=kwargs['cfid'], web_download=False)
+        expected_key = f"{self._get_export_session_key()}:{kwargs['asyncid']}"
+        if not cf.session_key or not secrets.compare_digest(cf.session_key.encode('utf-8'), expected_key.encode('utf-8')):
+            return Response(
+                {'status': 'failed', 'message': 'Unknown file ID or export failed'},
+                status=status.HTTP_410_GONE,
+            )
         if cf.file:
             resp = ChunkBasedFileResponse(cf.file.file, content_type=cf.type)
             resp['Content-Disposition'] = 'attachment; filename="{}"'.format(cf.filename)
@@ -87,7 +111,8 @@ class ExportersMixin:
         serializer = JobRunSerializer(exporter=instance, data=self.request.data, **self.get_serializer_kwargs())
         serializer.is_valid(raise_exception=True)
 
-        cf = CachedFile(web_download=False)
+        task_id = str(uuid.uuid4())
+        cf = CachedFile(web_download=False, session_key=f'{self._get_export_session_key()}:{task_id}')
         cf.date = now()
         cf.expires = now() + timedelta(hours=24)
         cf.save()
@@ -95,7 +120,7 @@ class ExportersMixin:
         for k, v in d.items():
             if isinstance(v, set):
                 d[k] = list(v)
-        async_result = self.do_export(cf, instance, d)
+        async_result = self.do_export(cf, instance, d, task_id=task_id)
 
         url_kwargs = {
             'asyncid': str(async_result.id),
@@ -126,8 +151,8 @@ class EventExportersViewSet(ExportersMixin, viewsets.ViewSet):
             exporters.append(ex)
         return exporters
 
-    def do_export(self, cf, instance, data):
-        return export.apply_async(args=(self.request.event.id, str(cf.id), instance.identifier, data))
+    def do_export(self, cf, instance, data, task_id=None):
+        return export.apply_async(args=(self.request.event.id, str(cf.id), instance.identifier, data), task_id=task_id)
 
 
 class OrganizerExportersViewSet(ExportersMixin, viewsets.ViewSet):
@@ -157,8 +182,9 @@ class OrganizerExportersViewSet(ExportersMixin, viewsets.ViewSet):
             )
         }
 
-    def do_export(self, cf, instance, data):
+    def do_export(self, cf, instance, data, task_id=None):
         return multiexport.apply_async(
+            task_id=task_id,
             kwargs={
                 'organizer': self.request.organizer.id,
                 'user': self.request.user.id if self.request.user.is_authenticated else None,

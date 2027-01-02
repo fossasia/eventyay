@@ -2,6 +2,7 @@ import json
 import uuid
 
 from django.contrib.contenttypes.models import ContentType
+from django.core.cache import cache
 from django.db import models
 from django.db.models.constants import LOOKUP_SEP
 from django.db.models.signals import post_delete
@@ -19,6 +20,9 @@ def cachedfile_name(instance, filename: str) -> str:
     return 'cachedfiles/%s.%s.%s' % (instance.id, secret, filename.split('.')[-1])
 
 
+CACHED_FILE_GRANT_TIMEOUT = 24 * 60 * 60
+
+
 class CachedFile(models.Model):
     """
     An uploaded file, with an optional expiry date.
@@ -32,6 +36,34 @@ class CachedFile(models.Model):
     file = models.FileField(null=True, blank=True, upload_to=cachedfile_name, max_length=255)
     web_download = models.BooleanField(default=True)  # allow web download, True for backwards compatibility in plugins
     session_key = models.TextField(null=True, blank=True)  # only allow download in this session
+
+    def _session_grant_key(self, session_key: str) -> str:
+        return f'cachedfile_grant:{self.pk}:{session_key}'
+
+    def grant_session_access(self, principal: str) -> None:
+        """Temporarily let another browser principal use this file without revoking the owner's access."""
+        if principal and principal != self.session_key:
+            cache.set(self._session_grant_key(principal), True, CACHED_FILE_GRANT_TIMEOUT)
+
+    def is_allowed_for_session(
+        self,
+        principal: str | None,
+        *,
+        django_session_key: str | None = None,
+    ) -> bool:
+        if not principal and not django_session_key:
+            return False
+        if principal and cache.get(self._session_grant_key(principal)) is True:
+            return True
+        if django_session_key and cache.get(self._session_grant_key(django_session_key)) is True:
+            return True
+        if not self.session_key:
+            return False
+        if principal and self.session_key == principal:
+            return True
+        if django_session_key and self.session_key == django_session_key:
+            return True
+        return False
 
 
 @receiver(post_delete, sender=CachedFile)

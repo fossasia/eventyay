@@ -17,6 +17,7 @@ from eventyay.base.services.anonymization_export import export_anonymization_dat
 from eventyay.base.services.cleanup import clean_cached_files
 from eventyay.base.services.organizer_creation import create_core_team
 from eventyay.base.settings import GlobalSettingsObject
+from eventyay.helpers.security import CHECKOUT_TASK_OWNER_SESSION_KEY
 
 
 pytestmark = pytest.mark.django_db
@@ -73,6 +74,10 @@ def valid_post(event, **overrides):
 def make_order(event, code='AAAAA'):
     with scope(event=event, organizer=event.organizer):
         return Order.objects.create(event=event, code=code, email='buyer@example.org', total=0, expires=now())
+
+
+def cached_export_file(client):
+    return CachedFile.objects.get(session_key=client.session[CHECKOUT_TASK_OWNER_SESSION_KEY])
 
 
 def test_non_core_team_member_cannot_open_or_post(client, helper, ended_event):
@@ -421,7 +426,7 @@ def test_export_does_not_replace_completed_archive(client, owner, ended_event, m
     response = client.post(url(ended_event, 'anonymize/export'), {'ajax': '1', 'categories': ['contacts']})
     result = response.json()
     assert result['success'], result
-    cached_file = CachedFile.objects.get(session_key=client.session.session_key)
+    cached_file = cached_export_file(client)
     original_name = cached_file.file.name
     storage_save = mocker.patch.object(cached_file.file.storage, 'save')
     export_anonymization_data.apply(args=(ended_event.pk, str(cached_file.pk), ['contacts']), throw=True).get()
@@ -437,7 +442,7 @@ def test_export_rejects_running_anonymization(client, owner, ended_event):
     response = client.post(url(ended_event, 'anonymize/export'), {'ajax': '1', 'categories': ['contacts']})
     assert response.json()['success'] is False
     assert 'once anonymization has started' in response.json()['message']
-    assert not CachedFile.objects.get(session_key=client.session.session_key).file
+    assert not cached_export_file(client).file
 
 
 def test_large_json_export_requests_use_existing_export_page(client, owner, ended_event, monkeypatch):
@@ -474,7 +479,7 @@ def test_expired_archive_is_unavailable_before_cleanup(client, owner, ended_even
     result = response.json()
     assert result['success'], result
     assert client.get(result['redirect']).status_code == 200
-    cached_file = CachedFile.objects.get(session_key=client.session.session_key)
+    cached_file = cached_export_file(client)
     CachedFile.objects.filter(pk=cached_file.pk).update(expires=now() - timedelta(seconds=1))
     assert client.get(result['redirect']).status_code == 404
     assert client.get(result['redirect'], {'ajax': 1}).status_code == 404

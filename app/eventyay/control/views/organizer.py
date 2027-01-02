@@ -28,6 +28,7 @@ from eventyay.control.logdisplay import OVERVIEW_BANLIST
 from eventyay.control.permissions import OrganizerPermissionRequiredMixin
 from eventyay.control.views import PaginationMixin
 from eventyay.control.views.organizer_views import OrganizerDetailViewMixin
+from eventyay.helpers.security import checkout_task_owner
 
 
 class InviteForm(forms.Form):
@@ -134,7 +135,7 @@ class ExportDoView(OrganizerPermissionRequiredMixin, ExportMixin, AsyncAction, T
             )
             return self.get(request, *args, **kwargs)
 
-        cf = CachedFile(web_download=True, session_key=request.session.session_key)
+        cf = CachedFile(web_download=True, session_key=checkout_task_owner(request))
         cf.date = now()
         cf.expires = now() + timedelta(hours=24)
         cf.save()

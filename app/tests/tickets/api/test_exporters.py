@@ -147,11 +147,17 @@ def test_download_nonexisting(token_client, organizer, team, event):
 
 
 @pytest.mark.django_db
-def test_gone_without_celery(token_client, organizer, team, event):
-    cf = CachedFile.objects.create()
+def test_gone_without_celery(token_client, organizer, team, event, settings):
+    settings.HAS_CELERY = False
+    task_id = uuid.uuid4()
+    token = team.tokens.get()
+    cf = CachedFile.objects.create(
+        web_download=False,
+        session_key=f'exporters-api-TeamAPIToken-{token.pk}-event-{event.pk}:{task_id}',
+    )
     resp = token_client.get(
         '/api/v1/organizers/{}/events/{}/exporters/orderlist/download/{}/{}/'.format(
-            organizer.slug, event.slug, uuid.uuid4(), cf.id
+            organizer.slug, event.slug, task_id, cf.id
         )
     )
     assert resp.status_code == 410

@@ -8,6 +8,7 @@ from django.utils.translation import gettext_lazy as _
 
 from eventyay.base.models import CachedFile, Order, OrderPosition, Team
 from eventyay.base.models.event import SubEvent
+from eventyay.control.forms import bind_cached_file_session_key
 
 from .models import ComposingFor, EmailQueue, EmailQueueFilter
 
@@ -142,6 +143,9 @@ class CopyDraftMixin:
     Mixin to load a queued mail as an initial draft in a compose form via ?draft=<id> or ?copyToDraft=<id>.
     Supports both team and attendee email composition modes.
     """
+    def get_form(self, form_class=None):
+        return bind_cached_file_session_key(super().get_form(form_class), self.request)
+
     def load_copy_draft(self, request, form_kwargs, team_mode=False):
         draft_id = request.GET.get('draft')
         copy_id = request.GET.get('copyToDraft')

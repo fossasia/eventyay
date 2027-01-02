@@ -512,8 +512,19 @@ class CartAdd(EventViewMixin, CartActionMixin, AsyncAction, View):
             u += '&next_error=' + quote(self.request.GET.get('next_error'))
         if ajax:
             cart_id = get_or_create_cart_id(self.request)
+            widget_data_cache.set(f'cart_async_task_{task_id}', cart_id, 600)
             u += '&take_cart_id=' + cart_id
         return u
+
+    def _is_authorized_task(self, request, async_id):
+        if super()._is_authorized_task(request, async_id):
+            return True
+        take_cart_id = request.GET.get('take_cart_id')
+        if take_cart_id:
+            cached_cart_id = widget_data_cache.get(f'cart_async_task_{async_id}')
+            if cached_cart_id and cached_cart_id == take_cart_id:
+                return True
+        return False
 
     def post(self, request, *args, **kwargs):
         if request.sales_channel.identifier not in request.event.sales_channels:
