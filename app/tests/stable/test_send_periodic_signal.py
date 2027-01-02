@@ -1,7 +1,12 @@
 """Beat dispatches the single canonical periodic_task signal."""
 
+import logging
+
+from django.conf import settings
+
 # Import modules whose AppConfig.ready() may not load them, so the consolidation
 # still proves @receiver(periodic_task) attaches to the canonical signal.
+from eventyay.base.operational_logging import get_job_id
 from eventyay.base.services import auth as base_auth  # noqa: F401
 from eventyay.base.services import checkin as base_checkin  # noqa: F401
 from eventyay.base.services import cleanup as base_cleanup  # noqa: F401
@@ -13,6 +18,7 @@ from eventyay.base.services import telemetry as base_telemetry  # noqa: F401
 from eventyay.base.services import update_check as base_update_check  # noqa: F401
 from eventyay.base.services import waitinglist as base_waitinglist  # noqa: F401
 from eventyay.base.signals import periodic_task as base_periodic_task
+from eventyay.celery_app import app as celery_app
 from eventyay.common.signals import periodic_task as common_periodic_task
 from eventyay.common.tasks import send_periodic_signal
 from eventyay.core.management.commands.runperiodic import Command as RunPeriodicCommand
@@ -51,6 +57,37 @@ def connected_receiver_names(signal):
 
 def test_common_periodic_task_is_the_base_signal():
     assert common_periodic_task is base_periodic_task
+
+
+def test_beat_schedules_send_periodic_signal_every_minute():
+    entry = settings.CELERY_BEAT_SCHEDULE['eventyay-periodic-task-signal']
+    assert entry['task'] == send_periodic_signal.name
+    assert entry['schedule'] == 60.0
+
+
+def test_scheduled_task_dispatches_the_signal_within_a_logged_job(caplog):
+    job_ids = []
+
+    def receiver(signal, sender, **kwargs):
+        job_ids.append(get_job_id())
+
+    task_name = settings.CELERY_BEAT_SCHEDULE['eventyay-periodic-task-signal']['task']
+    base_periodic_task.connect(receiver, weak=False)
+    try:
+        with caplog.at_level(logging.INFO):
+            result = celery_app.tasks[task_name].apply_async()
+    finally:
+        base_periodic_task.disconnect(receiver)
+
+    assert result.successful()
+    assert job_ids == [result.id]
+    assert get_job_id() is None
+    events = [
+        record.action
+        for record in caplog.records
+        if getattr(record, 'action', '').startswith('job.') and record.job_id == result.id
+    ]
+    assert events == ['job.start', 'job.finish']
 
 
 def test_send_periodic_signal_reaches_receivers_from_either_import():
