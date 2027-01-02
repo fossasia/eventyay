@@ -1,0 +1,23 @@
+{% load i18n %}
+{% load presale_locale %}
+{% if venue_map_links or ev.location %}
+  <div class='venue-map-actions'>
+    {% if venue_map_links %}
+      <a class='btn btn-primary' href='{{ venue_map_links.directions }}' target='_blank' rel='noopener noreferrer'>
+        <span class='fa fa-location-arrow' aria-hidden='true'></span>
+        {% translate 'Get directions' %}
+        <span class='sr-only'>{% translate '(opens OpenStreetMap in a new tab)' %}</span>
+      </a>
+    {% endif %}
+    {% if ev.location %}
+      <button type='button' class='btn btn-default venue-copy-address' title="{% translate 'Copy address' %}"
+              data-address='{{ ev.location|event_localize }}'
+              data-copied-label="{% translate 'Address copied' %}"
+              data-failed-label="{% translate 'Could not copy the address' %}">
+        <span class='fa fa-clipboard' aria-hidden='true'></span>
+        <span class='sr-only'>{% translate 'Copy address' %}</span>
+      </button>
+      <span class='venue-copy-status' role='status' aria-live='polite'></span>
+    {% endif %}
+  </div>
+{% endif %}
