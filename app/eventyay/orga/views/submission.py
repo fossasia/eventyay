@@ -251,7 +251,10 @@ class SubmissionStateChange(SubmissionViewMixin, FormView):
     def do(self, force=False, pending=False):
         if pending:
             self.object.pending_state = self._target
-            self.object.save()
+            # Reload under a lock so the save and the slot update below use
+            # current values (invite link, slot count), not the request's copy.
+            self.object.refresh_for_update(['pending_state'])
+            self.object.save(update_fields=['pending_state', 'updated'])
             if self.object.pending_state in SubmissionStates.accepted_states:
                 # allow configureability of pending accepted/confirmed talks
                 self.object.update_talk_slots()

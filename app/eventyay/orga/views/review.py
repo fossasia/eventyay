@@ -354,7 +354,9 @@ class ReviewDashboard(EventPermissionRequired, BaseSubmissionList):
                 continue
             if pending:
                 submission.pending_state = SubmissionStates.ACCEPTED if value == 'accept' else SubmissionStates.REJECTED
-                submission.save()
+                # Write only the pending state, so a copy loaded before a speaker was
+                # removed cannot bring back the invite link that the removal replaced.
+                submission.save(update_fields=['pending_state', 'updated'])
             else:
                 getattr(submission, value)(person=request.user)
             total[value] += 1
