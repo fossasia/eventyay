@@ -1,14 +1,44 @@
 """Routing, locale selection and visibility on public event pages."""
 
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import pytest
+from django.test import override_settings
 from django_scopes import scope
 
-from eventyay.base.models import OrganizerFollower
+from eventyay.base.models import Event, OrganizerFollower
+from eventyay.presale.context import contextprocessor
 
 
 pytestmark = pytest.mark.django_db
+
+
+@override_settings(
+    CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'presale-social-image'}}
+)
+def test_presale_social_image_skips_thumbnail_lookup_until_invalidated(rf, event: Event) -> None:
+    def presale_context():
+        request = rf.get('/')
+        request.event = Event.objects.get(pk=event.pk)
+        return contextprocessor(request)
+
+    with scope(event=event), patch('eventyay.base.models.event.get_thumbnail') as get_thumbnail:
+        event.settings.presale_css_file = 'presale.css'
+        event.settings.og_image = 'file://pub/social.png'
+        original = 'https://example.com/original.png'
+        updated = 'https://example.com/updated.png'
+        get_thumbnail.return_value.thumb.url = original
+        assert presale_context()['social_image'] == original
+
+        get_thumbnail.return_value.thumb.url = updated
+        cached = presale_context()
+        assert cached['social_image'] == original
+        assert get_thumbnail.call_count == 1
+
+        cached['event'].cache.delete('social_image_url')
+        assert presale_context()['social_image'] == updated
+        assert get_thumbnail.call_count == 2
 
 
 @pytest.mark.parametrize(('target', 'destination'), [('/past/', '/past/'), ('https://example.org/', '/')])

@@ -318,7 +318,7 @@ const readResponseTextWithSignal = function(response, signal) {
     });
 };
 
-const fetchAndReplace = async function(url, replaceUrlParams, form, showLoadingState = false) {
+const fetchAndReplace = async function(url, replaceUrlParams, form, showLoadingState = false, options = {}) {
     let target;
     try {
         target = new URL(url, window.location.href);
@@ -329,7 +329,7 @@ const fetchAndReplace = async function(url, replaceUrlParams, form, showLoadingS
     if (!['http:', 'https:'].includes(target.protocol) || target.origin !== window.location.origin) {
         return;
     }
-    url = target.href;
+    url = target.origin + target.pathname + target.search + target.hash;
     const tabContext = getTabContextFromForm(form);
     let resultsContainer = getResultsContainer(tabContext.context);
     let requestController = null;
@@ -409,10 +409,23 @@ const fetchAndReplace = async function(url, replaceUrlParams, form, showLoadingS
             return;
         }
 
+        const hadFocusInsideResults = resultsContainer.contains(document.activeElement);
+
         resultsContainer.replaceWith(newResultsContainer);
         resultsContainer = newResultsContainer;
         resultsContainer.style.opacity = '1';
-        finishLoadingStatus(loadingStatus);
+        if (options.announcement) {
+            const statusEl = loadingStatus || getLoadingStatusRegion(resultsContainer);
+            if (statusEl) {
+                cancelLoadingStatusTimer();
+                statusEl.textContent = '';
+                window.requestAnimationFrame(function() {
+                    statusEl.textContent = options.announcement;
+                });
+            }
+        } else {
+            finishLoadingStatus(loadingStatus);
+        }
 
         syncFilterBadge(tabContext.context, newContext); 
         syncMarkedRegions(tabContext.context, newContext);
@@ -422,6 +435,18 @@ const fetchAndReplace = async function(url, replaceUrlParams, form, showLoadingS
         }
 
         reinitializeBehaviors(resultsContainer);
+
+        if (hadFocusInsideResults) {
+            const focusTarget = resultsContainer.querySelector(
+                'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            );
+            if (focusTarget) {
+                focusTarget.focus({ preventScroll: true });
+            } else {
+                resultsContainer.setAttribute('tabindex', '-1');
+                resultsContainer.focus({ preventScroll: true });
+            }
+        }
 
         if (replaceUrlParams) {
             history.pushState({}, '', url);
@@ -554,8 +579,12 @@ const handlePaginationClick = function(event) {
  * @param {MouseEvent} event - The click event.
  */
 const handleSortClick = function(event) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+    }
+
     const sortLink = event.target.closest(
-        'thead a[href], [data-ajax-results-region] th a[href], .table-sort a[href], .gc-sort-arrows a[href]'
+        'thead a[href], [data-ajax-results-region] th a[href], [data-ajax-results-region] a[data-ajax-sort-link][href], .table-sort a[href], .gc-sort-arrows a[href]'
     );
     if (!sortLink) {
         return;
@@ -575,7 +604,9 @@ const handleSortClick = function(event) {
     const tabPane = sortLink.closest('.tab-pane');
     const formInTab = tabPane ? tabPane.querySelector('form') : null;
     const defaultForm = getFilterForms()[0] || null;
-    fetchAndReplace(url, true, formInTab || tabPane || defaultForm);
+    const announcement = sortLink.dataset.ajaxAnnouncement
+        || (typeof window.gettext === 'function' ? window.gettext('Results updated.') : 'Results updated.');
+    fetchAndReplace(url, true, formInTab || tabPane || defaultForm, false, { announcement: announcement });
 };
 
 const syncSelectedEventTab = function(tabId) {
