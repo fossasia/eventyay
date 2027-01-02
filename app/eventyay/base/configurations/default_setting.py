@@ -457,6 +457,7 @@ DEFAULT_SETTINGS = {
                 'The part of your invoice number after your prefix will be filled up with leading zeros up to this '
                 'length, e.g. INV-001 or INV-00001.'
             ),
+            max_value=19,
         ),
     },
     'invoice_numbers_consecutive': {

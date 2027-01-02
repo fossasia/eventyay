@@ -184,6 +184,7 @@ class Invoice(models.Model):
         return '\n'.join([p.strip() for p in parts if p and p.strip()])
 
     def _get_numeric_invoice_number(self, c_length):
+        c_length = min(int(c_length or 5), 19)
         numeric_invoices = (
             Invoice.objects.filter(
                 event__organizer=self.event.organizer,

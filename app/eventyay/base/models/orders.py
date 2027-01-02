@@ -17,7 +17,7 @@ import pycountry
 from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
-from django.db import models, transaction
+from django.db import DatabaseError, models, transaction
 from django.db.models import (
     Case,
     Exists,
@@ -1141,7 +1141,7 @@ class Order(LockModel, LoggedModel):
     def ticket_download_available(self):
         return (
             self.event.settings.ticket_download
-            and (self.event.settings.ticket_download_date is None or now() > self.ticket_download_date)
+            and (self.ticket_download_date is None or now() > self.ticket_download_date)
             and (
                 self.status == Order.STATUS_PAID
                 or (
@@ -1773,7 +1773,7 @@ class AbstractPosition(models.Model):
             self.company,
             self.street,
             (self.zipcode or '') + ' ' + (self.city or '') + ' ' + (self.state_for_address or ''),
-            self.country.name,
+            self.country.name if self.country else '',
         ]
         lines = [r.strip() for r in lines if r]
         return '\n'.join(lines).strip()
@@ -2097,10 +2097,15 @@ class OrderPayment(models.Model):
                 invoices == 0 and self.order.event.settings.get('invoice_generate') in ('True', 'paid')
             ) or 0 < invoices <= cancellations
             if gen_invoice:
-                invoice = generate_invoice(
-                    self.order,
-                    trigger_pdf=not send_mail or not self.order.event.settings.invoice_email_attachment,
-                )
+                try:
+                    with transaction.atomic():
+                        invoice = generate_invoice(
+                            self.order,
+                            trigger_pdf=not send_mail or not self.order.event.settings.invoice_email_attachment,
+                        )
+                except (OSError, ValueError, RuntimeError, DatabaseError):
+                    logger.exception('Failed to generate invoice for order %s after payment confirm', self.order.code)
+                    invoice = None
 
         if send_mail and self.order.sales_channel in self.order.event.settings.mail_sales_channel_placed_paid:
             if is_meetup_event(self.order.event):
