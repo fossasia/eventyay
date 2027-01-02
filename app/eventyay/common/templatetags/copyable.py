@@ -1,24 +1,27 @@
-import django.utils.safestring
 from django import template
+from django.utils.html import escape, format_html
 from django.utils.translation import gettext_lazy as _
+
 
 register = template.Library()
 
 
 @register.filter
 def copyable(value):
-    value = str(value)
-    if '"' in value:
-        return value
+    escaped_value = escape(str(value))
     title = str(_('Copy'))
-    return django.utils.safestring.mark_safe(
-        f"""
+    return format_html(
+        """
     <span data-destination="{value}"
             class="copyable-text"
+            role="button"
+            tabindex="0"
             data-toggle="tooltip"
             data-placement="top"
             title="{title}"
     >
         {value}
-    </span>"""
+    </span>""",
+        value=escaped_value,
+        title=title,
     )
