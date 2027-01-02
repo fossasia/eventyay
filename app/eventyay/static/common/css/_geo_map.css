@@ -2,31 +2,18 @@
  * Shared size of the event geolocation map.
  *
  * Used by the map in the organizer event settings and by the maps on the
- * public event and meetup pages. Both pages must get the same box at the
- * same screen width, so that the saved zoom level shows the same area.
- *
- * The widths below are chosen so that the box fits in the narrowest of these
- * pages (the organizer settings form, next to the sidebar) at every width:
- *   - 1200 px and wider: 650 x 400 px
- *   - 768-1199 px: 570 x 351 px (the settings form is only ~577 px wide at 992 px)
- *   - narrower: the full width of the settings form (screen width minus its
- *     90 px of padding), in a taller 4:5 shape that suits phones
+ * public event and meetup pages. The map fills the width available on each
+ * page and has the same height on all of them at the same screen width. With
+ * the same center and saved zoom level, a wider map only shows more on the sides.
  */
 .geo-map-frame {
     width: 100%;
-    max-width: 650px;
-    aspect-ratio: 13 / 8;
+    height: 400px;
 }
 
-@media (max-width: 1199px) {
-    .geo-map-frame {
-        max-width: 570px;
-    }
-}
-
+/* Phones: a little shorter on small screens, so that visitors can scroll past the map. */
 @media (max-width: 767px) {
     .geo-map-frame {
-        max-width: min(650px, 100vw - 90px);
-        aspect-ratio: 4 / 5;
+        height: min(400px, 125vw - 112px);
     }
 }

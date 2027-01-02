@@ -208,15 +208,7 @@
     padding: 0 0 0.5rem;
   }
 
-  #page-wrapper .geodata-group > .col-md-4,
-  #page-wrapper .geodata-group > .col-md-1 {
-    width: 100%;
-    float: none;
-    padding: 0;
-    max-width: 100%;
-  }
-
-  #page-wrapper .geodata-group .col-md-9.col-md-offset-3 {
+  #page-wrapper .geodata-group > .col-md-9 {
     width: 100%;
     margin-left: 0;
     padding: 0;
