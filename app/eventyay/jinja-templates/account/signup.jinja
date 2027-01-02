@@ -5,6 +5,12 @@
   {{ _('Sign Up') }}
 {% endblock head_title %}
 
+{% block extra_head %}
+  {% if password_rules %}
+    <script type='module' src="{{ static_url('common/js/password_rules.js') }}"></script>
+  {% endif %}
+{% endblock extra_head %}
+
 {% block content %}
   <div class='signup-container'>
     <h1>{{ _('Create Account') }}</h1>
@@ -41,7 +47,15 @@
             {% endfor %}
           </div>
         {% endif %}
-        {% if form.password1.help_text %}
+        {% if password_rules %}
+          <div class='field-help'>
+            <ul class='password-rules-list'>
+              {% for rule in password_rules %}
+                <li{% if rule.key %} data-password-rule='{{ rule.key }}'{% endif %}{% if rule.min_length is not none %} data-min-length='{{ rule.min_length }}'{% endif %}{% if rule.max_similarity is not none %} data-max-similarity='{{ rule.max_similarity }}'{% endif %}{% if rule.user_attributes is not none %} data-user-attributes='{{ rule.user_attributes|join(",") }}'{% endif %}>{{ rule.help_text }}</li>
+              {% endfor %}
+            </ul>
+          </div>
+        {% elif form.password1.help_text %}
           <div class='field-help'>{{ form.password1.help_text|safe }}</div>
         {% endif %}
       </div>

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from functools import cached_property
+from typing import Literal, TypedDict
 
 from allauth.account import app_settings as allauth_settings
 from allauth.account.stages import EmailVerificationStage, LoginStageController
@@ -9,6 +10,12 @@ from allauth.account.views import SignupView as _SignupView
 from django import forms
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth.password_validation import (
+    MinimumLengthValidator,
+    NumericPasswordValidator,
+    UserAttributeSimilarityValidator,
+    get_default_password_validators,
+)
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.html import conditional_escape, format_html
@@ -140,6 +147,47 @@ class ConfirmEmailView(_ConfirmEmailView):
         return context
 
 
+PasswordRuleKey = Literal['similarity', 'min_length', 'numeric']
+
+
+class SignupPasswordRule(TypedDict):
+    key: PasswordRuleKey | None
+    help_text: str
+    min_length: int | None
+    max_similarity: float | None
+    user_attributes: tuple[str, ...] | None
+
+
+def get_signup_password_rules() -> tuple[SignupPasswordRule, ...]:
+    rules: list[SignupPasswordRule] = []
+    for validator in get_default_password_validators():
+        key: PasswordRuleKey | None = None
+        min_length: int | None = None
+        max_similarity: float | None = None
+        user_attributes: tuple[str, ...] | None = None
+
+        if type(validator) is UserAttributeSimilarityValidator:
+            key = 'similarity'
+            max_similarity = validator.max_similarity
+            user_attributes = tuple(validator.user_attributes)
+        elif type(validator) is MinimumLengthValidator:
+            key = 'min_length'
+            min_length = validator.min_length
+        elif type(validator) is NumericPasswordValidator:
+            key = 'numeric'
+
+        rules.append(
+            SignupPasswordRule(
+                key=key,
+                help_text=validator.get_help_text(),
+                min_length=min_length,
+                max_similarity=max_similarity,
+                user_attributes=user_attributes,
+            )
+        )
+    return tuple(rules)
+
+
 # Override to provide additional context for the signup page, such as pages that require confirmation.
 class SignupView(_SignupView):
     # Explicitly use the Jinja template override located in jinja-templates/account/
@@ -195,6 +243,7 @@ class SignupView(_SignupView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['confirmation_pages'] = self.confirmation_pages
+        ctx['password_rules'] = get_signup_password_rules()
         # TODO: django-allauth uses the "remember" field; migrate to that (in both login flow and signup flow)
         # instead of posting "keep_logged_in" directly.
         ctx['show_keep_logged_in'] = settings.EVENTYAY_LONG_SESSIONS

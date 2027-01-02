@@ -154,15 +154,28 @@
 
 .field-help li {
   margin: 0.25rem 0;
-  padding-left: 1.2rem;
+  padding-inline-start: 1.2rem;
   position: relative;
+  overflow-wrap: break-word;
+  transition: color 0.15s ease-in-out;
 }
 
 .field-help li:before {
   content: "•";
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
+  top: 0;
   color: #7f8c8d;
+}
+
+.field-help li.is-satisfied {
+  color: #1e7e34;
+}
+
+.field-help li.is-satisfied:before {
+  content: "✓";
+  color: #1e7e34;
+  font-weight: 700;
 }
 
 /* Description and message text */
