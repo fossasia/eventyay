@@ -93,6 +93,9 @@ class SpeakerSerializer(FlexFieldsSerializerMixin, PretalxSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        if self.context.get('early_public_read') and 'submissions' in data:
+            # Expanding submissions reads every proposal from the profile, including unconfirmed ones.
+            data['submissions'] = self.get_submissions(instance)
         request = self.context.get('request')
         team = get_request_team(request) if request else None
         if self.event and team is not None:

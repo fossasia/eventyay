@@ -131,6 +131,16 @@ h1 .btn-sm {
     color: #3c763d;
 }
 
+span.copyable-text[role="button"] {
+    cursor: pointer;
+
+    &:focus-visible {
+        outline: 2px solid $brand-primary;
+        outline-offset: 2px;
+        border-radius: 2px;
+    }
+}
+
 .flipped-scroll-wrapper {
     overflow-y: auto;
 }

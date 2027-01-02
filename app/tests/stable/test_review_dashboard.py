@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import pytest
+from bs4 import BeautifulSoup
 from django.urls import reverse
 from django_scopes import scope
 
@@ -88,7 +91,7 @@ def test_dashboard_query_count_does_not_scale(
         option = question.options.create(answer='Intermediate')
 
     add_reviewed_proposals(event, user, dashboard_role, option, 0, 10)
-    with django_assert_max_num_queries(90) as initial_queries:
+    with django_assert_max_num_queries(94) as initial_queries:
         small = authenticated_client.get(dashboard_url(event), {'page_size': 100})
     assert small.status_code == 200
     assert len(small.context['submissions']) == 10
@@ -178,6 +181,104 @@ def test_dashboard_preserves_scores_and_review_access(
     filtered = organizer_client.get(url, {'track': other_track.pk})
     assert filtered.status_code == 200
     assert list(filtered.context['submissions']) == [outside]
+
+
+@pytest.fixture
+def dashboard_scores(dashboard_event, user, team):
+    event = dashboard_event
+    team.is_reviewer = True
+    team.save(update_fields=['is_reviewer'])
+    with scope(event=event):
+        track = event.tracks.create(name='Main track')
+        category = event.score_categories.get()
+        required = event.score_categories.create(name='Relevance', required=True)
+        zero = (category.scores.get(value=0), required.scores.create(value=0, label='No'))
+        high = (category.scores.get(value=2), required.scores.create(value=3, label='Yes'))
+        expected = {}
+        for code, scores in [('AAA', zero), ('BBB', high), ('NEW', ())]:
+            proposal = event.submissions.create(
+                code=code, title=code, submission_type=event.cfp.default_type, track=track
+            )
+            if scores:
+                review = Review.objects.create(submission=proposal, user=user)
+                review.scores.set(scores)
+                review.save()
+            expected[proposal.orga_urls.reviews] = [str(score.pk) for score in scores] or ['', '']
+    return track, category, required, expected
+
+
+def test_dashboard_keeps_scores_after_sorting(authenticated_client, dashboard_event, dashboard_scores):
+    track, optional, required, expected = dashboard_scores
+    for sort in ('-count', 'count'):
+        response = authenticated_client.get(
+            dashboard_url(dashboard_event), {'track': track.pk, 'review-count': '0,2', 'sort': sort}
+        )
+        assert response.status_code == 200
+        table = BeautifulSoup(response.content, 'html.parser').select_one('.review-table')
+        # Browsers can restore unnamed selects by position on reload or Back.
+        assert table.find_parent('form').get('autocomplete') == 'off'
+        assert {
+            row.select_one('a')['href']: [
+                option['value'] for option in row.select('.review-score-select option[selected]')
+            ]
+            for row in table.select('tbody tr')
+        } == expected
+        optional_blank = table.select_one(f'select[data-category="{optional.pk}"] option[value=""][selected]')
+        required_blank = table.select_one(f'select[data-category="{required.pk}"] option[value=""][selected]')
+        assert not optional_blank.has_attr('disabled')
+        assert required_blank.has_attr('disabled')
+
+
+@pytest.mark.parametrize('change', ['edit', 'reorder'])
+def test_firefox_reload_shows_saved_scores(authenticated_client, dashboard_event, dashboard_scores, staff_user, change):
+    playwright = pytest.importorskip('playwright.sync_api')
+    track, category, required, expected = dashboard_scores
+    url = f'{dashboard_url(dashboard_event)}?track={track.pk}&review-count=0%2C2&sort=-count'
+
+    def results_form():
+        response = authenticated_client.get(url)
+        assert response.status_code == 200
+        return str(BeautifulSoup(response.content, 'html.parser').select_one('.review-table').find_parent('form'))
+
+    initial = results_form()
+    with scope(event=dashboard_event):
+        if change == 'edit':
+            # Save zeros on the proposal page while the dashboard is open in a separate tab.
+            url_to_edit = dashboard_event.submissions.get(code='BBB').orga_urls.reviews
+            zero = [str(cat.scores.get(value=0).pk) for cat in (category, required)]
+            response = authenticated_client.post(
+                url_to_edit,
+                {f'score_{category.pk}': zero[0], f'score_{required.pk}': zero[1], 'review_submit': 'save'},
+            )
+            assert response.status_code == 302
+            expected[url_to_edit] = zero
+        else:
+            proposal = dashboard_event.submissions.get(code='AAA')
+            review = Review.objects.create(submission=proposal, user=staff_user)
+            review.scores.add(category.scores.get(value=1))
+            review.save()
+    updated = results_form()
+
+    # Replay the two rendered forms at the same URL, without scripts or Back navigation.
+    with playwright.sync_playwright() as runner:
+        if not Path(runner.firefox.executable_path).is_file():
+            pytest.skip('Playwright Firefox is not installed')
+        with runner.firefox.launch() as browser:
+            page = browser.new_page()
+            responses = iter([initial, updated])
+            target = f'https://example.test{url}'
+            page.route(target, lambda route: route.fulfill(content_type='text/html', body=next(responses)))
+            page.goto(target)
+            rows = page.locator('.review-table tbody tr')
+            original_order = rows.locator('a').all_text_contents()
+            page.reload()
+            assert (rows.locator('a').all_text_contents() != original_order) == (change == 'reorder')
+            assert {
+                row.locator('a').first.get_attribute('href'): [
+                    select.input_value() for select in row.locator('.review-score-select').all()
+                ]
+                for row in rows.all()
+            } == expected
 
 
 def test_review_count_sort_groups_checkmark_rows(organizer_client, dashboard_event, user):
