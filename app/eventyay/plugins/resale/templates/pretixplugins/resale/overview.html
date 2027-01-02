@@ -20,20 +20,25 @@
           Monitor listings, reservations, sales, and seller refunds for this event marketplace.
         {% endblocktrans %}
       </p>
-      <div class="resale-toolbar-actions">
-        <a class="btn btn-default" href="{% url 'plugins:resale:settings' organizer=request.event.organizer.slug event=request.event.slug %}">
-          <span class="fa fa-wrench" aria-hidden="true"></span>
-          {% trans "Settings" %}
-        </a>
-      </div>
+      {% if can_change_resale_settings %}
+        <div class="resale-toolbar-actions">
+          <a class="btn btn-default" href="{% url 'plugins:resale:settings' organizer=request.event.organizer.slug event=request.event.slug %}">
+            <span class="fa fa-wrench" aria-hidden="true"></span>
+            {% trans "Settings" %}
+          </a>
+        </div>
+      {% endif %}
     </div>
 
     {% if not resale_enabled %}
       <div class="alert alert-warning">
-        {% trans "The ticket marketplace is currently disabled. Enable it in settings to accept listings." %}
-        <a class="btn btn-default btn-sm" href="{% url 'plugins:resale:settings' organizer=request.event.organizer.slug event=request.event.slug %}">
-          {% trans "Open settings" %}
-        </a>
+        {% trans "The ticket marketplace is currently disabled." %}
+        {% if can_change_resale_settings %}
+          {% trans "Enable it in settings to accept listings." %}
+          <a class="btn btn-default btn-sm" href="{% url 'plugins:resale:settings' organizer=request.event.organizer.slug event=request.event.slug %}">
+            {% trans "Open settings" %}
+          </a>
+        {% endif %}
       </div>
     {% elif resale_suspended %}
       <div class="alert alert-warning">
@@ -45,6 +50,14 @@
       <div class="resale-stat">
         <div class="resale-stat-value">{{ counts.available }}</div>
         <div class="resale-stat-label">{% trans "Available" %}</div>
+      </div>
+      <div class="resale-stat">
+        <div class="resale-stat-value">{{ counts.unavailable }}</div>
+        <div class="resale-stat-label">{% trans "Unavailable" %}</div>
+      </div>
+      <div class="resale-stat">
+        <div class="resale-stat-value">{{ counts.expired_reservations }}</div>
+        <div class="resale-stat-label">{% trans "Expired reservations (total)" %}</div>
       </div>
       <div class="resale-stat">
         <div class="resale-stat-value">{{ counts.reserved }}</div>
@@ -79,6 +92,9 @@
             <a href="?status=available" class="{% if status_filter == 'available' %}is-active{% endif %}">{% trans "Available" %}</a>
           </li>
           <li>
+            <a href="?status=unavailable" class="{% if status_filter == 'unavailable' %}is-active{% endif %}">{% trans "Unavailable" %}</a>
+          </li>
+          <li>
             <a href="?status=reserved" class="{% if status_filter == 'reserved' %}is-active{% endif %}">{% trans "Reserved" %}</a>
           </li>
           <li>
@@ -109,7 +125,11 @@
                   <tr>
                     <td>
                       {% if listing.status == "available" %}
-                        <span class="label label-success">{{ listing.get_status_display }}</span>
+                        {% if listing.eligible_available %}
+                          <span class="label label-success">{{ listing.get_status_display }}</span>
+                        {% else %}
+                          <span class="label label-default">{% trans "Unavailable" %}</span>
+                        {% endif %}
                       {% elif listing.status == "reserved" %}
                         <span class="label label-warning">{{ listing.get_status_display }}</span>
                       {% elif listing.status == "sold" %}
@@ -172,10 +192,12 @@
                 When ticket holders list tickets for sale, they will appear here.
               {% endblocktrans %}
             </p>
-            <a class="btn btn-default" href="{% url 'plugins:resale:settings' organizer=request.event.organizer.slug event=request.event.slug %}">
-              <span class="fa fa-wrench" aria-hidden="true"></span>
-              {% trans "Configure marketplace" %}
-            </a>
+            {% if can_change_resale_settings %}
+              <a class="btn btn-default" href="{% url 'plugins:resale:settings' organizer=request.event.organizer.slug event=request.event.slug %}">
+                <span class="fa fa-wrench" aria-hidden="true"></span>
+                {% trans "Configure marketplace" %}
+              </a>
+            {% endif %}
           </div>
         {% endif %}
       </div>

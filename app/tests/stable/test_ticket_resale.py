@@ -635,3 +635,113 @@ def test_order_expiry_releases_only_current_reservation(resale_event, paid_posit
         release_terminated_order_reservations(resale_event, order=current_order)
         current.refresh_from_db()
         assert current.status == ResaleListing.STATUS_AVAILABLE
+
+
+@pytest.mark.django_db
+def test_organizer_overview_availability_and_expiry_history(
+    resale_event, paid_position, ticket_product, organizer_client, settings, allow_all_entitlements
+):
+    from bs4 import BeautifulSoup
+    from django.urls import reverse
+
+    from eventyay.base.models import Event
+
+    settings.SITE_URL = 'https://testserver'
+
+    def listing_for(event, product, code):
+        order = Order.objects.create(
+            event=event,
+            status=Order.STATUS_PAID,
+            expires=now() + timedelta(days=1),
+            total=Decimal('200.00'),
+            code=code,
+            datetime=now(),
+        )
+        position = OrderPosition.objects.create(order=order, product=product, price=Decimal('200.00'))
+        return create_listing(event=event, position=position, price=Decimal('180.00'))
+
+    def expire(listing, event, session):
+        listing = reserve_listing(listing=listing, session_key=session)
+        ResaleListing.objects.filter(pk=listing.pk).update(reserved_until=now() - timedelta(seconds=1))
+        assert release_expired_reservations(event) == 1
+
+    event = resale_event
+    with scope(organizer=event.organizer, event=event):
+        active = create_listing(event=event, position=paid_position, price=Decimal('180.00'))
+        expire(active, event, 'expired-1')
+        expire(active, event, 'expired-2')
+        canceled = listing_for(event, ticket_product, 'CANCEL')
+        OrderPosition.all.filter(pk=canceled.position_id).update(canceled=True)
+        expired = listing_for(event, ticket_product, 'EXPIRE')
+        Order.objects.filter(pk=expired.seller_order_id).update(status=Order.STATUS_EXPIRED)
+        other = Event.objects.create(
+            organizer=event.organizer,
+            name='Other event',
+            slug='other',
+            date_from=now() + timedelta(days=30),
+            currency=event.currency,
+            locale='en',
+            is_public=True,
+            live=True,
+        )
+    with scope(organizer=other.organizer, event=other):
+        other.plugins = event.plugins
+        other.save(update_fields=['plugins'])
+        other.settings.set('resale_enabled', True)
+        product = Product.objects.create(event=other, name='Other ticket', default_price=200, admission=True)
+        unrelated = listing_for(other, product, 'OTHER')
+        expire(unrelated, other, 'expired-other')
+
+    url = reverse(
+        'plugins:resale:overview',
+        kwargs={'organizer': event.organizer.slug, 'event': event.slug},
+    )
+    response = organizer_client.get(url)
+    assert response.status_code == 200
+    counts = response.context['counts']
+    assert counts['available'] == 1
+    assert counts['unavailable'] == 2
+    assert counts['expired_reservations'] == 2
+    assert counts['reserved'] == 0
+    assert {listing.pk for listing in response.context['listings']} == {active.pk, canceled.pk, expired.pk}
+    soup = BeautifulSoup(response.content, 'html.parser')
+    rows = {
+        row.select('td')[3].get_text(strip=True): row.select_one('td .label').get_text(strip=True)
+        for row in soup.select('.resale-table tbody tr')
+    }
+    assert rows == {'SELLER1': 'Available', 'CANCEL': 'Unavailable', 'EXPIRE': 'Unavailable'}
+    for status, expected in [('available', {active.pk}), ('unavailable', {canceled.pk, expired.pk})]:
+        response = organizer_client.get(url, {'status': status})
+        assert response.status_code == 200
+        assert {listing.pk for listing in response.context['listings']} == expected
+        assert response.context['counts']['expired_reservations'] == 2
+    with scope(organizer=event.organizer, event=event):
+        canceled.refresh_from_db()
+        expired.refresh_from_db()
+        assert canceled.status == expired.status == ResaleListing.STATUS_AVAILABLE
+        assert set(available_listings_qs(event).values_list('pk', flat=True)) == {active.pk}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('can_change_settings', [False, True])
+def test_organizer_overview_settings_permission(
+    resale_event, organizer_client, team, can_change_settings, settings, allow_all_entitlements
+):
+    from bs4 import BeautifulSoup
+    from django.urls import reverse
+
+    settings.SITE_URL = 'https://testserver'
+    event = resale_event
+    with scope(organizer=event.organizer, event=event):
+        event.settings.set('resale_enabled', False)
+        team.can_change_event_settings = can_change_settings
+        team.can_change_orders = False
+        team.save(update_fields=['can_change_event_settings', 'can_change_orders'])
+    kwargs = {'organizer': event.organizer.slug, 'event': event.slug}
+    response = organizer_client.get(reverse('plugins:resale:overview', kwargs=kwargs))
+    assert response.status_code == 200
+    assert response.context['can_change_resale_settings'] is can_change_settings
+    soup = BeautifulSoup(response.content, 'html.parser')
+    links = soup.select(f'.resale-overview a[href="{reverse("plugins:resale:settings", kwargs=kwargs)}"]')
+    assert len(links) == (3 if can_change_settings else 0)
+    assert not soup.select('.resale-overview form button')

@@ -561,8 +561,8 @@ def _refund_seller(listing: ResaleListing) -> None:
     )
 
 
-def available_listings_qs(event):
-    release_expired_reservations(event)
+def eligible_available_listings_qs(event):
+    """Stored available listings whose original paid ticket remains eligible for display."""
     return (
         ResaleListing.objects.filter(
             event=event,
@@ -572,6 +572,13 @@ def available_listings_qs(event):
             seller_order_id=F('position__order_id'),
         )
         .exclude(position__checkins__isnull=False)
+    )
+
+
+def available_listings_qs(event):
+    release_expired_reservations(event)
+    return (
+        eligible_available_listings_qs(event)
         .select_related('position', 'position__product', 'position__variation')
         .order_by('price', 'created')
     )

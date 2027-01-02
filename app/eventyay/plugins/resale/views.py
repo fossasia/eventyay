@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -15,7 +15,7 @@ from django.utils.translation import gettext_lazy as _
 from django.views.generic import FormView, ListView, TemplateView, View
 from django_scopes import scope
 
-from eventyay.base.models import CartPosition, OrderPosition, OrderRefund, Voucher
+from eventyay.base.models import CartPosition, LogEntry, OrderPosition, OrderRefund, Voucher
 from eventyay.base.services.cart import CartError, CartManager
 from eventyay.control.permissions import EventPermissionRequiredMixin
 from eventyay.control.views.event import EventSettingsFormView, EventSettingsViewMixin
@@ -31,6 +31,7 @@ from .services import (
     available_listings_qs,
     calculate_seller_payout,
     create_listing,
+    eligible_available_listings_qs,
     is_position_eligible,
     marketplace_is_open,
     max_allowed_price,
@@ -60,9 +61,15 @@ class ResaleOverviewView(EventPermissionRequiredMixin, ListView):
     context_object_name = 'listings'
     paginate_by = 50
 
+    def _event_listings(self):
+        event = self.request.event
+        return ResaleListing.objects.filter(event=event).annotate(
+            eligible_available=Exists(eligible_available_listings_qs(event).filter(pk=OuterRef('pk')))
+        )
+
     def get_queryset(self):
         release_expired_reservations(self.request.event)
-        qs = ResaleListing.objects.filter(event=self.request.event).select_related(
+        qs = self._event_listings().select_related(
             'position',
             'position__product',
             'position__variation',
@@ -71,16 +78,24 @@ class ResaleOverviewView(EventPermissionRequiredMixin, ListView):
             'refund',
         )
         status = self.request.GET.get('status')
-        if status:
+        if status == ResaleListing.STATUS_AVAILABLE:
+            qs = qs.filter(eligible_available=True)
+        elif status == 'unavailable':
+            qs = qs.filter(status=ResaleListing.STATUS_AVAILABLE, eligible_available=False)
+        elif status:
             qs = qs.filter(status=status)
         return qs
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         event = self.request.event
-        qs = ResaleListing.objects.filter(event=event)
+        qs = self._event_listings()
         ctx['counts'] = {
-            'available': qs.filter(status=ResaleListing.STATUS_AVAILABLE).count(),
+            'available': qs.filter(eligible_available=True).count(),
+            'unavailable': qs.filter(status=ResaleListing.STATUS_AVAILABLE, eligible_available=False).count(),
+            'expired_reservations': LogEntry.objects.filter(
+                event=event, action_type='eventyay.plugins.resale.reservation.expired'
+            ).count(),
             'reserved': qs.filter(status=ResaleListing.STATUS_RESERVED).count(),
             'sold': qs.filter(status=ResaleListing.STATUS_SOLD).count(),
             'withdrawn': qs.filter(status=ResaleListing.STATUS_WITHDRAWN).count(),
@@ -105,6 +120,9 @@ class ResaleOverviewView(EventPermissionRequiredMixin, ListView):
         }
         ctx['can_withdraw_listings'] = self.request.user.has_event_permission(
             event.organizer, event, 'can_change_orders', self.request
+        )
+        ctx['can_change_resale_settings'] = self.request.user.has_event_permission(
+            event.organizer, event, 'can_change_event_settings', self.request
         )
         ctx['status_filter'] = self.request.GET.get('status', '')
         ctx['resale_enabled'] = bool(event.settings.get('resale_enabled', as_type=bool))
