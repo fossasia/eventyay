@@ -46,6 +46,9 @@
 						.ui-badge(v-for="badge in user.badges", :key="badge") {{ badge }}
 					.organization(:title="user.organization || ''") {{ user.organization || '–' }}
 					.email(:title="user.email || ''") {{ user.email || '–' }}
+					.currently_active
+						span.activity(v-if="typeof user.is_online === 'boolean'", :class="{'is-active': user.is_online}") {{ user.is_online ? $t('Active') : $t('Inactive') }}
+						template(v-else) –
 					.last_active {{ user.last_login ? moment(user.last_login).format('L LT') : '–' }}
 					.ticket
 						template(v-if="user.order_code && eventRouting.organizer && eventRouting.event")
@@ -134,6 +137,8 @@ import OrganiserModuleNav from 'components/OrganiserModuleNav'
 import PaginationBar from 'components/PaginationBar'
 import debounce from 'lodash/debounce'
 
+const ACTIVITY_REFRESH_INTERVAL = 20000
+
 // Survives leaving the page, so coming back from a user's details restores the same view.
 const savedView = {
 	search: '',
@@ -159,6 +164,7 @@ export default {
 			_isUnmounted: false,
 			debouncedSearch: null,
 			currentSearchRequestId: 0,
+			activityRefreshTimeout: null,
 			selectedUser: null,
 			userAction: null
 		}
@@ -175,9 +181,10 @@ export default {
 				{ key: 'id', label: this.$t('ID'), sortable: true },
 				{ key: 'name', label: this.$t('Name'), sortable: true },
 				{ key: 'organization', label: this.$t('Organization'), sortable: true },
-				{ key: 'email', label: this.$t('Email') },
+				{ key: 'email', label: this.$t('Email'), sortable: true },
+				{ key: 'currently_active', label: this.$t('Currently active'), sortable: this.tracksActivity },
 				{ key: 'last_active', label: this.$t('Last active'), sortable: true },
-				{ key: 'ticket', label: this.$t('Ticket code') },
+				{ key: 'ticket', label: this.$t('Ticket code'), sortable: true },
 				{ key: 'moderation_state', label: this.$t('Moderation state'), sortable: true },
 				{ key: 'actions', label: this.$t('Actions') }
 			]
@@ -195,6 +202,10 @@ export default {
 		},
 		canManage() {
 			return this.hasPermission('world:users.manage')
+		},
+		tracksActivity() {
+			// Who is connected comes from the event views, which events can turn off.
+			return this.world?.track_event_views !== false
 		}
 	},
 	watch: {
@@ -203,18 +214,25 @@ export default {
 			this.currentSearchRequestId++
 			this.page = 1
 			this.debouncedSearch()
+		},
+		tracksActivity() {
+			// Tracking can be turned off while the page is open.
+			if (this.dropActivitySort()) this.loadFirstPage()
 		}
 	},
 	async created() {
 		this.debouncedSearch = debounce(this.loadFirstPage, 300)
+		this.dropActivitySort()
 		await this.loadUsers()
 		if (!this.users) {
 			this.watchConnectedForLoad()
 		}
+		this.scheduleActivityRefresh()
 	},
 	beforeUnmount() {
 		this._isUnmounted = true
 		this.clearConnectedWatcher()
+		window.clearTimeout(this.activityRefreshTimeout)
 		this.debouncedSearch.cancel()
 		this.currentSearchRequestId++
 		for (const key of Object.keys(savedView)) {
@@ -222,6 +240,13 @@ export default {
 		}
 	},
 	methods: {
+		dropActivitySort() {
+			// Sorting by Currently active is not offered without activity tracking.
+			if (this.tracksActivity || this.orderBy !== 'currently_active') return false
+			this.orderBy = 'last_active'
+			this.order = 'desc'
+			return true
+		},
 		clearConnectedWatcher() {
 			if (!this._unwatchConnected) return
 			this._unwatchConnected()
@@ -271,6 +296,32 @@ export default {
 					this.loading = false
 				}
 			}
+		},
+		scheduleActivityRefresh() {
+			if (this._isUnmounted) return
+			this.activityRefreshTimeout = window.setTimeout(this.refreshActivity, ACTIVITY_REFRESH_INTERVAL)
+		},
+		async refreshActivity() {
+			// Updates the rows in place: reloading the page could move rows away from the organizer.
+			const ids = (this.users || []).map(user => user.id)
+			if (ids.length && this.connected) {
+				const requestId = this.currentSearchRequestId
+				try {
+					const {results} = await api.call('user.list.table', {ids})
+					// Rows loaded meanwhile already have newer values.
+					const current = this.currentSearchRequestId === requestId
+					for (const activity of current ? results : []) {
+						const row = this.users?.find(user => user.id === activity.id)
+						if (row) {
+							row.last_login = activity.last_login
+							row.is_online = activity.is_online
+						}
+					}
+				} catch (e) {
+					console.error('Failed to refresh user activity', e)
+				}
+			}
+			this.scheduleActivityRefresh()
 		},
 		async goToPage(page) {
 			this.debouncedSearch.cancel()
@@ -376,9 +427,10 @@ export default {
 		-webkit-overflow-scrolling: touch
 		> .header, .tbody
 			width: 100%
-			min-width: 0
+			// The narrowest columns that keep every heading word in one piece.
+			min-width: 932px
 			+below('m')
-				min-width: 940px
+				min-width: 1050px
 		.tbody
 			overflow-x: hidden
 		> .header > *, .tbody .table-row > *
@@ -430,17 +482,28 @@ export default {
 				border-radius: 2px
 
 		> .header > .id, .tbody .table-row > .id
-			flex: 0 0 64px
+			flex: 0 1 64px
+			min-width: 58px
+			padding-left: 8px
+		> .header > .name, .tbody .table-row > .name
+			min-width: 90px
 		> .header > .name, .tbody .table-row > .name, > .header > .organization, .tbody .table-row > .organization
 			flex-grow: 1.2
 		> .header > .organization, .tbody .table-row > .organization
 			min-width: 126px
 		> .header > .email, .tbody .table-row > .email
 			flex-grow: 1.4
+			min-width: 78px
+		> .header > .ticket, .tbody .table-row > .ticket
+			min-width: 84px
+		> .header > .currently_active, .tbody .table-row > .currently_active
+			flex: 0 1 110px
+			min-width: 104px
 		> .header > .last_active, .tbody .table-row > .last_active
 			flex: 0 0 136px
 		> .header > .moderation_state, .tbody .table-row > .moderation_state
-			flex: 0 0 156px
+			flex: 0 1 156px
+			min-width: 120px
 		> .header > .actions, .tbody .table-row > .actions
 			flex: 0 0 136px
 
@@ -451,6 +514,8 @@ export default {
 			.avatar
 				flex: none
 			.identity
+				display: flex
+				flex-direction: column
 				min-width: 0
 				line-height: 1.3
 			.display-name, .account-name
@@ -474,6 +539,26 @@ export default {
 				font-family: ui-monospace, monospace
 				font-size: 11px
 				ellipsis()
+
+		.tbody .currently_active
+			display: flex
+			align-items: center
+		.activity
+			display: inline-flex
+			align-items: center
+			gap: 6px
+			color: $clr-secondary-text-light
+			&::before
+				content: ''
+				flex: none
+				width: 8px
+				height: 8px
+				border-radius: 50%
+				background-color: $clr-disabled-text-light
+			&.is-active
+				color: inherit
+				&::before
+					background-color: $clr-success
 
 		.state-pill
 			padding: 3px 8px
