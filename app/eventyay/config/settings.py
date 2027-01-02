@@ -15,7 +15,7 @@ from django.contrib.messages import constants as messages
 from django.utils.translation import gettext_lazy as _
 from kombu import Queue
 from pycountry import currencies
-from pydantic import Field, HttpUrl
+from pydantic import Field, HttpUrl, IPvAnyNetwork
 from pydantic_settings import BaseSettings as _BaseSettings
 from pydantic_settings import PydanticBaseSettingsSource, SettingsConfigDict, TomlConfigSettingsSource
 from redis.asyncio.retry import Retry
@@ -124,6 +124,9 @@ class BaseSettings(_BaseSettings):
     allowed_hosts: list[str] = []
     csrf_trusted_origins: list[str] = ['https://eventyay.com']
     cors_allowed_origins: list[str] = []
+    # Proxies in front of the local reverse proxy whose X-Forwarded-For entries are trusted.
+    trust_cloudflare: bool = True
+    trusted_proxies: list[IPvAnyNetwork] = []
     # Used by "Talk" (pretalx). Not sure why it is named like this.
     core_modules: Annotated[tuple[str, ...], Field(default_factory=tuple)]
     # The MultiDomainMiddleware is depending on SITE_URL.
@@ -1268,6 +1271,8 @@ SESSION_COOKIE_HTTPONLY = True
 # TODO: Remove. We always use Nginx or we are even behind CloudFlare,
 # so trusting X-Forwarded-For is a must, if we want to get real client IP.
 TRUST_X_FORWARDED_FOR = True
+TRUST_CLOUDFLARE = conf.trust_cloudflare
+TRUSTED_PROXIES = tuple(conf.trusted_proxies)
 
 WSGI_APPLICATION = 'eventyay.config.wsgi.application'
 ASGI_APPLICATION = 'eventyay.config.asgi.application'

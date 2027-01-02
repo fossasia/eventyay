@@ -22,7 +22,6 @@ from eventyay.features.live.exceptions import ConsumerException
 from eventyay.features.live.modules import chat as chat_live
 from eventyay.features.live.modules import room as room_module
 from eventyay.features.live.modules.room import RoomModule
-from eventyay.storage import external
 
 
 URL = "https://hooks.example.invalid/webhook/channel/abc"
@@ -161,7 +160,7 @@ async def test_challenge_pins_checked_addresses_without_resolving_again(settings
         assert dns_calls == 1
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
 
-    monkeypatch.setattr(external.socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
     monkeypatch.setattr(
         room_module.http_requests,
         "get",

@@ -76,7 +76,7 @@ from eventyay.eventyay_common.video.permissions import (
 )
 from eventyay.helpers.database import GroupConcat
 from eventyay.helpers.daterange import daterange
-from eventyay.helpers.http import smtp_reachable
+from eventyay.helpers.http import pick_smtp_connection_target, smtp_reachable
 from eventyay.helpers.json import safe_string
 from eventyay.helpers.thumb import ThumbnailError, get_thumbnail
 from eventyay.talk_rules.event import (
@@ -1154,15 +1154,25 @@ class Event(
                     return backend
             if self.settings.email_vendor == 'sendgrid':
                 return SendGridEmail(api_key=self.settings.send_grid_api_key)
-            if not force_custom and not smtp_reachable(self.settings.smtp_host, self.settings.smtp_port, timeout=timeout):
+            if force_custom:
+                # Test exactly what delivery would use, and never connect to a non-public host.
+                if not smtp_reachable(self.settings.smtp_host, self.settings.smtp_port, timeout=timeout, refresh=True):
+                    raise ConnectionError('Event SMTP server is not public or not reachable')
+            elif not smtp_reachable(self.settings.smtp_host, self.settings.smtp_port, timeout=timeout):
                 logger.warning(
                     'Event SMTP %s:%s is not reachable, falling back to system email backend',
                     self.settings.smtp_host,
                     self.settings.smtp_port,
                 )
                 return get_connection(fail_silently=False, timeout=timeout)
+            smtp_host = self.settings.smtp_host
+            connection_host = pick_smtp_connection_target(smtp_host, self.settings.smtp_port)
+            if not connection_host:
+                if force_custom:
+                    raise ConnectionError('Event SMTP server is not public or not reachable')
+                return get_connection(fail_silently=False, timeout=timeout)
             return CustomSMTPBackend(
-                host=self.settings.smtp_host,
+                host=smtp_host,
                 port=self.settings.smtp_port,
                 username=self.settings.smtp_username,
                 password=self.settings.smtp_password,
@@ -1170,6 +1180,7 @@ class Event(
                 use_ssl=self.settings.smtp_use_ssl,
                 fail_silently=False,
                 timeout=timeout,
+                connection_host=connection_host,
             )
         elif gs.settings.email_vendor is not None:
             if gs.settings.email_vendor == 'gmail_api':
@@ -1178,7 +1189,7 @@ class Event(
                     return backend
             if gs.settings.email_vendor == 'sendgrid':
                 return SendGridEmail(api_key=gs.settings.send_grid_api_key)
-            if not smtp_reachable(gs.settings.smtp_host, gs.settings.smtp_port, timeout=timeout):
+            if not smtp_reachable(gs.settings.smtp_host, gs.settings.smtp_port, timeout=timeout, allow_private=True):
                 logger.warning(
                     'Global SMTP %s:%s is not reachable, falling back to system email backend',
                     gs.settings.smtp_host,

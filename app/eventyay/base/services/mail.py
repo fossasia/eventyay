@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from email.mime.image import MIMEImage
 from email.utils import formataddr
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import ParseResult, unquote, urljoin, urlparse
 
 import datetime
 from zoneinfo import ZoneInfo
@@ -20,6 +20,10 @@ from bs4 import BeautifulSoup
 from celery import chain
 from celery.exceptions import MaxRetriesExceededError
 from django.conf import settings
+from django.contrib.staticfiles import finders
+from django.contrib.staticfiles.storage import staticfiles_storage
+from django.core.exceptions import SuspiciousFileOperation
+from django.core.files.storage import default_storage
 from django.core.mail import (
     EmailMultiAlternatives,
     SafeMIMEMultipart,
@@ -68,6 +72,7 @@ from eventyay.base.templatetags.rich_text import (
     markdown_compile_email,
 )
 from eventyay.celery_app import app
+from eventyay.common.image import ALLOWED_IMAGE_EXTENSIONS
 from eventyay.common.mail import get_reply_to_address
 from eventyay.consts import SizeKey
 from eventyay.helpers.anonymization import is_anonymized_email, without_anonymized_emails
@@ -75,6 +80,7 @@ from eventyay.helpers.http import smtp_reachable
 from eventyay.helpers.placeholders import escape_stray_braces
 from eventyay.multidomain.urlreverse import build_absolute_uri
 from eventyay.presale.ical import get_ical
+from eventyay.storage.external import safe_outbound_request
 
 
 logger = logging.getLogger(__name__)
@@ -898,22 +904,25 @@ def convert_image_to_cid(image_src: str, cid_id: str, verify_ssl: bool = True) -
         path = urlparse(image_src).path
         guess_subtype = os.path.splitext(path)[1][1:]
 
-        try:
-            response = requests.get(image_src, verify=verify_ssl, timeout=15)
-        except requests.RequestException:
-            log_event('mail', 'connection.get', OUTCOME_FAILURE, error_code='request_error', backend='cid_image')
-            return None
-        if response.status_code >= 500:
-            log_event(
-                'mail',
-                'connection.get',
-                OUTCOME_FAILURE,
-                error_code='http_error',
-                status=response.status_code,
-                backend='cid_image',
-            )
-            return None
-        mime_image = MIMEImage(response.content, _subtype=guess_subtype)
+        content = read_local_image(image_src)
+        if content is None:
+            try:
+                response = safe_outbound_request('GET', image_src, verify=verify_ssl, timeout=15, allow_redirects=True)
+            except requests.RequestException:
+                log_event('mail', 'connection.get', OUTCOME_FAILURE, error_code='request_error', backend='cid_image')
+                return None
+            if response.status_code >= 500:
+                log_event(
+                    'mail',
+                    'connection.get',
+                    OUTCOME_FAILURE,
+                    error_code='http_error',
+                    status=response.status_code,
+                    backend='cid_image',
+                )
+                return None
+            content = response.content
+        mime_image = MIMEImage(content, _subtype=guess_subtype)
 
     mime_image.add_header('Content-ID', f'<{cid_id}>')
 
@@ -921,6 +930,51 @@ def convert_image_to_cid(image_src: str, cid_id: str, verify_ssl: bool = True) -
     mime_image.add_header('Content-Disposition', 'inline', filename=filename)
 
     return mime_image
+
+
+def url_origin(parsed: ParseResult) -> tuple[str, str | None, int | None]:
+    return parsed.scheme, parsed.hostname, parsed.port or {'http': 80, 'https': 443}.get(parsed.scheme)
+
+
+def read_local_image(url: str) -> bytes | None:
+    """
+    Read an image hosted on this site directly from storage, without an HTTP request.
+
+    This keeps email logos working when ``SITE_URL`` resolves to a private address.
+    Returns ``None`` if ``url`` is not a public media image or a static image of this site.
+    """
+    try:
+        parsed = urlparse(url)
+        if (parsed.scheme or parsed.netloc) and url_origin(parsed) != url_origin(urlparse(settings.SITE_URL)):
+            return None
+        # Templates join SITE_URL, which ends in a slash, with paths that start with one.
+        path = '/' + unquote(parsed.path).lstrip('/')
+        if (
+            os.path.splitext(path)[1].lower() not in ALLOWED_IMAGE_EXTENSIONS
+            or any(part in ('', '.', '..') for part in path[1:].split('/'))
+            or '\\' in path
+            or '\0' in path
+        ):
+            return None
+
+        if '://' not in settings.MEDIA_URL and path.startswith(settings.MEDIA_URL):
+            name = path[len(settings.MEDIA_URL):]
+            # Other directories in MEDIA_ROOT hold private files such as invoices.
+            if not name.startswith('pub/'):
+                return None
+            with default_storage.open(name, 'rb') as image:
+                return image.read()
+        if '://' not in settings.STATIC_URL and path.startswith(settings.STATIC_URL):
+            name = path[len(settings.STATIC_URL):]
+            if staticfiles_storage.exists(name):
+                with staticfiles_storage.open(name, 'rb') as image:
+                    return image.read()
+            if found := finders.find(name):
+                with open(found, 'rb') as image:
+                    return image.read()
+    except (OSError, SuspiciousFileOperation, ValueError):
+        return None
+    return None
 
 
 def normalize_image_url(url: str) -> str:
@@ -966,7 +1020,7 @@ def get_mail_backend(timeout=None):
                 return backend
         if gs.settings.email_vendor == 'sendgrid':
             return SendGridEmail(api_key=gs.settings.send_grid_api_key)
-        if smtp_reachable(smtp_host, smtp_port, timeout=timeout):
+        if smtp_reachable(smtp_host, smtp_port, timeout=timeout, allow_private=True):
             return CustomSMTPBackend(
                 host=smtp_host,
                 port=smtp_port,

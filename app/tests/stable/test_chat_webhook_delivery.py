@@ -10,7 +10,6 @@ import pytest
 import requests
 
 from eventyay.features.live import tasks
-from eventyay.storage import external
 
 
 PUBLIC_IP = '93.184.216.34'
@@ -33,7 +32,7 @@ def resolve_to(mapping):
 def dns(monkeypatch, settings):
     settings.DEBUG = False
     mapping = {'hooks.example': [PUBLIC_IP]}
-    monkeypatch.setattr(external.socket, 'getaddrinfo', resolve_to(mapping))
+    monkeypatch.setattr(socket, 'getaddrinfo', resolve_to(mapping))
     return mapping
 
 
