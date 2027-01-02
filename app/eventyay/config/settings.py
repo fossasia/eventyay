@@ -3,6 +3,7 @@ import os
 import sys
 from datetime import timedelta
 from enum import StrEnum
+from functools import cache
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Annotated, cast
@@ -217,7 +218,9 @@ class BaseSettings(_BaseSettings):
     response_size_webhook: int = 1
 
 
-def discover_toml_files() -> list[Path]:
+# Cached so that LOADED_FILES has the same files that the settings were loaded from.
+@cache
+def discover_toml_files() -> tuple[Path, ...]:
     """Discover TOML configuration files to be loaded.
 
     Where to search:
@@ -238,7 +241,7 @@ def discover_toml_files() -> list[Path]:
     # Sort the files so that the "local" file is loaded last,
     # and the one in the deepest directory is loaded first.
     toml_files.sort(key=lambda p: (1 if 'local' in p.name else 0, -len(p.parts)))
-    return toml_files
+    return tuple(toml_files)
 
 
 def increase_redis_db(url: str, increment: int) -> str:
@@ -259,6 +262,9 @@ def increase_redis_db(url: str, increment: int) -> str:
 conf = BaseSettings()
 
 # --- Now, provide values to Django's settings. ---
+
+# Shown to admins on the System information page.
+LOADED_FILES = tuple(str(p) for p in discover_toml_files())
 
 # Note: DEBUG doesn't mean "development".
 # Sometimes we need "debug" in production for troubleshooting,

@@ -38,7 +38,7 @@
     <h2>{% translate "Settings" %}</h2>
 
     <p>
-        {% if settings %}
+        {% if settings.LOADED_FILES %}
             {% translate "Settings have been loaded from:" %}
             {% for config_file in settings.LOADED_FILES %}
                 <code>{{ config_file|copyable }}</code>{% if not forloop.last %},{% endif %}
