@@ -1767,15 +1767,15 @@ wheels = [
 
 [[package]]
 name = "fakeredis"
-version = "2.42.0"
+version = "2.42.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "redis" },
     { name = "sortedcontainers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1b/2c/45e69261bbaf3cc5e8ba13b6e66c437c6672dc714724650dcccad65bad23/fakeredis-2.42.0.tar.gz", hash = "sha256:d61574efa23a72cd8e67c1c15a36fea793d379f33d31c7dc1c027f4b977582fa", size = 363828, upload-time = "2026-12-21T14:46:20.028Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/45/48/da98e7e1fd2e4bee9c099c7fc733aeed87a370764f7cf639ebeb0815e7a7/fakeredis-2.42.1.tar.gz", hash = "sha256:bf331e11129a98bc7023f5781bf746115d80f012b6bd3dccb7deb3af06f15824", size = 402071, upload-time = "2026-12-28T18:36:02.477Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f0/dc/abce1984509e4094ca76b41b2a5d1d5b4afea20ec10e9c90c9cfc5749b68/fakeredis-2.42.0-py3-none-any.whl", hash = "sha256:79d20d3721e84ea7f6703b315d6868acefcea16a4aabd2e60d6a25324ecfd5b7", size = 217233, upload-time = "2026-12-21T14:46:18.736Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/47/908acd67d67ba801b4f4c2689b3e7de7d9290b792eae72638af73b6e6b6f/fakeredis-2.42.1-py3-none-any.whl", hash = "sha256:10ef338dba186cadaca2ca350f28317f625bcef2e38e4138a6fa805f00566cf0", size = 240823, upload-time = "2026-12-28T18:36:00.807Z" },
 ]
 
 [[package]]
