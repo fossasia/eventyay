@@ -1,0 +1,146 @@
+{% extends 'eventyay_common/base.html' %}
+{% load i18n %}
+{% load bootstrap3 %}
+{% load safelink %}
+
+{% block title %}{% trans "Privacy & Cookies" %}{% endblock %}
+
+{% block nav_top_header %}
+    <a href="{% url 'eventyay_common:account' %}" class="dropdown-toggle">
+        <span class="fa-stack fa-lg">
+            <i class="fa fa-circle fa-stack-2x"></i>
+            <i class="fa fa-user fa-stack-1x fa-inverse"></i>
+        </span>
+        <div class="context-indicator">
+            <span class="context-name">{% trans "Account" %}</span>
+        </div>
+    </a>
+{% endblock nav_top_header %}
+
+{% block content %}
+    <h1>{% trans "Privacy & Cookies" %}</h1>
+    <p class="text-muted">
+        {% trans "Manage your cookie and third-party service preferences. Saved choices sync across sessions when you are signed in." %}
+    </p>
+
+    {% if privacy_policy_url or cookie_policy_url or terms_url %}
+        <p>
+            {% if privacy_policy_url %}
+                <a href="{% safelink privacy_policy_url %}">{% trans "Privacy Policy" %}</a>
+            {% endif %}
+            {% if cookie_policy_url %}
+                {% if privacy_policy_url %} · {% endif %}
+                <a href="{% safelink cookie_policy_url %}">{% trans "Cookie Policy" %}</a>
+            {% endif %}
+            {% if terms_url %}
+                {% if privacy_policy_url or cookie_policy_url %} · {% endif %}
+                <a href="{% safelink terms_url %}">{% trans "Terms of Service" %}</a>
+            {% endif %}
+        </p>
+    {% endif %}
+
+    {% if not klaro_active %}
+        <div class="alert alert-info">
+            {% trans "The built-in cookie consent manager is not currently active on this instance." %}
+        </div>
+    {% else %}
+        <form action="" method="post" class="form-horizontal">
+            {% csrf_token %}
+            {% bootstrap_form_errors form %}
+
+            <fieldset>
+                <legend>{% trans "Consent categories" %}</legend>
+
+                <div class="form-group">
+                    <div class="col-md-3 control-label">
+                        <strong>{% trans "Strictly necessary" %}</strong>
+                    </div>
+                    <div class="col-md-9">
+                        <div class="checkbox">
+                            <label>
+                                <input type="checkbox" checked disabled>
+                                {% trans "Always active (required for core functionality and security)" %}
+                            </label>
+                        </div>
+                        {% if necessary_services %}
+                            <p class="help-block">
+                                {% trans "Services:" %}
+                                {% for service in necessary_services %}
+                                    {{ service.title }}{% if not forloop.last %}, {% endif %}
+                                {% endfor %}
+                            </p>
+                        {% endif %}
+                    </div>
+                </div>
+
+                {% for row in category_rows %}
+                    <div class="form-group">
+                        <label class="col-md-3 control-label" for="{{ row.field.id_for_label }}">
+                            {{ row.label }}
+                        </label>
+                        <div class="col-md-9">
+                            <div class="checkbox">
+                                <label>
+                                    {{ row.field }}
+                                    {% trans "Allow this category" %}
+                                </label>
+                            </div>
+                            {% if row.services %}
+                                <p class="help-block">
+                                    {% trans "Services:" %}
+                                    {% for service in row.services %}
+                                        {{ service.title }}{% if not forloop.last %}, {% endif %}
+                                    {% endfor %}
+                                </p>
+                            {% endif %}
+                        </div>
+                    </div>
+                {% empty %}
+                    <p class="help-block">
+                        {% trans "No optional cookie categories are currently enabled by the administrator." %}
+                    </p>
+                {% endfor %}
+            </fieldset>
+
+            <div class="form-group submit-group">
+                <div class="col-md-offset-3 col-md-9">
+                    <button type="submit" class="btn btn-primary btn-save">
+                        {% trans "Save preferences" %}
+                    </button>
+                </div>
+            </div>
+        </form>
+    {% endif %}
+
+    <h2>{% trans "Consent history" %}</h2>
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>{% trans "Date" %}</th>
+                <th>{% trans "Granted categories" %}</th>
+                <th>{% trans "Consent version" %}</th>
+                <th>{% trans "Policy version" %}</th>
+                <th>{% trans "Locale" %}</th>
+                <th>{% trans "Source page" %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for record in consent_history %}
+                <tr>
+                    <td>{{ record.timestamp }}</td>
+                    <td>{{ record.granted_categories|join:", " }}</td>
+                    <td>{{ record.consent_version }}</td>
+                    <td>{{ record.policy_version|default:"—" }}</td>
+                    <td>{{ record.locale }}</td>
+                    <td>{{ record.source_page|default:"—" }}</td>
+                </tr>
+            {% empty %}
+                <tr>
+                    <td colspan="6" class="text-muted">
+                        {% trans "No saved consent decisions yet." %}
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% endblock %}

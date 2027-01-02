@@ -3284,6 +3284,20 @@ DEFAULT_SETTINGS.update(
             'serializer_class': serializers.URLField,
             'form_kwargs': dict(required=False, label=_('Terms of Service URL')),
         },
+        'privacy_consent_version': {
+            'default': '1',
+            'type': str,
+            'form_class': forms.CharField,
+            'serializer_class': serializers.CharField,
+            'form_kwargs': dict(required=False, max_length=50, label=_('Consent version')),
+        },
+        'privacy_policy_version': {
+            'default': '1',
+            'type': str,
+            'form_class': forms.CharField,
+            'serializer_class': serializers.CharField,
+            'form_kwargs': dict(required=False, max_length=50, label=_('Policy version')),
+        },
     }
 )
 

@@ -15,6 +15,10 @@ from eventyay.eventyay_common.views import (
     team,
 )
 from eventyay.eventyay_common.views.account.email import EmailAddressManagementView
+from eventyay.eventyay_common.views.account.privacy import (
+    ConsentPreferencesAPIView,
+    PrivacySettingsAccountView,
+)
 from eventyay.eventyay_common.views.orders import MyOrdersView
 from eventyay.eventyay_common.views.sessions import MySessionsView
 
@@ -191,6 +195,8 @@ urlpatterns = [
     path('account/general', account.GeneralSettingsView.as_view(), name='account.general'),
     path('account/email', EmailAddressManagementView.as_view(), name='account.email'),
     path('account/notifications', account.NotificationSettingsView.as_view(), name='account.notifications'),
+    path('account/privacy', PrivacySettingsAccountView.as_view(), name='account.privacy'),
+    path('account/privacy/api/', ConsentPreferencesAPIView.as_view(), name='account.privacy.api'),
     path(
         'account/notification/off/<int:id>/<str:token>',
         account.NotificationFlipOffView.as_view(),

@@ -80,7 +80,7 @@ from .organizer import (
 )
 from .organizer_follower import OrganizerFollower
 from .poll import Poll, PollOption, PollVote
-from .privacy import ConsentCategory, ConsentProvider, ThirdPartyService
+from .privacy import ConsentCategory, ConsentProvider, ConsentRecord, ThirdPartyService, has_consent
 from .product import (
     Product,
     ProductAddOn,
@@ -137,7 +137,9 @@ __all__ = [
     'Announcement',
     'ConsentCategory',
     'ConsentProvider',
+    'ConsentRecord',
     'ThirdPartyService',
+    'has_consent',
     'Answer',
     'AnswerOption',
     'AuditLog',

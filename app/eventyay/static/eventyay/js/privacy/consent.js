@@ -144,4 +144,81 @@ if (configElement && klaro) {
 
     manager.watch({ update: syncConsentedEmbeds });
     syncConsentedEmbeds();
+
+    // Authenticated server-side sync: anonymous visitors never trigger requests.
+    const syncConfig = config.eventyaySync;
+    if (syncConfig?.apiUrl) {
+        let suppressingSync = false;
+
+        const readCsrfToken = () => {
+            const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+            return match ? decodeURIComponent(match[1]) : '';
+        };
+
+        const collectCategoryMap = () => {
+            const categories = { necessary: true };
+            (config.services || []).forEach((service) => {
+                (service.purposes || []).forEach((purpose) => {
+                    if (purpose === 'necessary') {
+                        return;
+                    }
+                    const allowed = Boolean(manager.getConsent(service.name));
+                    categories[purpose] = Boolean(categories[purpose]) || allowed;
+                });
+            });
+            return categories;
+        };
+
+        // Hydrate local Klaro state from the user's saved server record once.
+        if (syncConfig.savedCategories && typeof syncConfig.savedCategories === 'object') {
+            suppressingSync = true;
+            try {
+                (config.services || []).forEach((service) => {
+                    if (service.required) {
+                        manager.updateConsent(service.name, true);
+                        return;
+                    }
+                    const purpose = (service.purposes || [])[0];
+                    if (purpose && Object.prototype.hasOwnProperty.call(syncConfig.savedCategories, purpose)) {
+                        manager.updateConsent(service.name, Boolean(syncConfig.savedCategories[purpose]));
+                    }
+                });
+                if (typeof manager.saveConsents === 'function') {
+                    manager.saveConsents('save');
+                }
+            } finally {
+                suppressingSync = false;
+            }
+            syncConsentedEmbeds();
+        }
+
+        const pushConsentDecision = () => {
+            if (suppressingSync) {
+                return;
+            }
+            const csrfToken = readCsrfToken();
+            fetch(syncConfig.apiUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': csrfToken,
+                },
+                body: JSON.stringify({
+                    categories: collectCategoryMap(),
+                    source_page: window.location.pathname,
+                }),
+            }).catch(() => {
+                // Keep UI responsive even if background sync fails.
+            });
+        };
+
+        manager.watch({
+            update: (_obj, name) => {
+                if (name === 'saveConsents') {
+                    pushConsentDecision();
+                }
+            },
+        });
+    }
 }
