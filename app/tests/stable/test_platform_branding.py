@@ -44,6 +44,20 @@ from eventyay.jinja import environment as jinja_environment
 from eventyay.multidomain.views import VideoSPAView
 
 
+@pytest.fixture(scope='module', autouse=True)
+def isolate_branding_settings_cache():
+    # Hierarkey clears dirty keys in on_commit callbacks. Test transactions roll
+    # back instead, so isolate their queue and restore it after all rollbacks.
+    token = dirty_cache_keys.set(set())
+    try:
+        yield
+    finally:
+        dirty_cache_keys.reset(token)
+        # Some tests explicitly simulate another worker populating this cache.
+        # Do not expose those rolled-back values to later test modules.
+        cache.delete('hierarkey_global__global')
+
+
 def make_raster_icon(fmt: str, filename: str, size=(64, 32)) -> SimpleUploadedFile:
     buf = BytesIO()
     img = Image.new('RGBA', size, (33, 133, 208, 255))

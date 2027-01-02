@@ -553,6 +553,18 @@ def perform_checkin(
         # Lock order positions
         op = OrderPosition.all.select_for_update().select_related('product').get(pk=op.pk)
 
+        # Recheck after locking: resale completion may have cancelled this
+        # position since it was first loaded. Listing creation uses the same
+        # position lock, so online admission cannot race an active listing.
+        if op.canceled or op.order.status == Order.STATUS_CANCELED:
+            raise CheckInError(
+                _('This ticket has been canceled and cannot be used for check-in.'),
+                'canceled' if canceled_supported else 'unpaid',
+            )
+        listing = getattr(op, 'resale_listing', None)
+        if type == Checkin.TYPE_ENTRY and listing is not None and listing.is_active:
+            raise CheckInError(_('This ticket is currently listed for resale.'), 'unpaid')
+
         if type == Checkin.TYPE_ENTRY and not force and not op.product.admission:
             raise CheckInError(
                 _('This product does not grant admission.'),
