@@ -1,5 +1,6 @@
 from .basic import (
     GeneralSettingsView,
+    DesktopNotificationSettingsView,
     NotificationSettingsView,
     NotificationFlipOffView,
     HistoryView,

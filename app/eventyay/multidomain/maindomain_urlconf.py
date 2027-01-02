@@ -107,7 +107,6 @@ live_patterns = [
 ]
 
 from .views import (
-    AnonymousInviteRedirectView,
     VideoAdminRedirectView,
     VideoAssetView,
     VideoSPAView,
@@ -169,12 +168,13 @@ unified_event_patterns = [
     ),
 ]
 
-# Anonymous room invite short token pattern (6 characters)
+# Anonymous room invite links are issued as /<token>, without a trailing slash. /<token>/ is an
+# organizer page, and EventPermissionMiddleware checks it for a live invite first.
 # The token uses characters: abcdefghijklmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ123456789
 # (excludes visually confusing characters: l, o, I, O, 0)
 anonymous_invite_patterns = [
     re_path(
-        r'^(?P<token>[a-km-np-zA-HJ-NP-Z1-9]{6})/?$',
+        r'^(?P<token>[a-km-np-zA-HJ-NP-Z1-9]{6})$',
         AnonymousInviteRedirectView.as_view(),
         name='anonymous.invite.redirect',
     ),
@@ -188,7 +188,7 @@ urlpatterns = (
     + video_attendee_patterns
     # The plugins patterns must be before presale_patterns_main
     # to avoid misdetection of plugin prefixes and organizer/event slugs.
-    # Anonymous invite short token redirects (before presale to avoid slug conflict)
+    # Anonymous invite links without a trailing slash (before presale to avoid slug conflict)
     + anonymous_invite_patterns
     + plugin_patterns
     + presale_patterns_main

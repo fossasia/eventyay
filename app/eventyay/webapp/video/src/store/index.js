@@ -329,6 +329,12 @@ export default new Vuex.Store({
 				state.fatalConnectionError = null
 				state.fatalError = null
 				state.user = serverState['user.config']
+				if (state.user?.desktop_notification_scope) {
+					dispatch('notifications/setAccountScope', state.user.desktop_notification_scope)
+				}
+				if (state.user?.desktop_notification_settings) {
+					dispatch('notifications/applyAccountSettings', state.user.desktop_notification_settings)
+				}
 				// state.user.profile = {}
 				state.world = serverState['world.config'].world
 				state.permissions = serverState['world.config'].permissions
@@ -756,6 +762,12 @@ export default new Vuex.Store({
 			}
 			// Replace nested objects (e.g. profile/slides) so Vue tracks kiosk setting changes.
 			state.user = Object.assign({}, state.user, effectiveUpdate)
+			if (effectiveUpdate?.desktop_notification_scope) {
+				dispatch('notifications/setAccountScope', effectiveUpdate.desktop_notification_scope)
+			}
+			if (effectiveUpdate?.desktop_notification_settings) {
+				dispatch('notifications/applyAccountSettings', effectiveUpdate.desktop_notification_settings)
+			}
 			dispatch('chat/updateUser', {id: state.user.id, update: effectiveUpdate})
 		},
 		'api::room.viewer.added'({state}, {user}) {

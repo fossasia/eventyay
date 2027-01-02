@@ -14,7 +14,7 @@ def test_turning_notifications_off_logs_disabled(client):
     client.force_login(user)
     assert user.notifications_send
 
-    response = client.post(reverse('eventyay_common:account.notifications'), {'notifications_send': 'off'})
+    response = client.post(reverse('eventyay_common:account.email-options'), {'notifications_send': 'off'})
 
     assert response.status_code == 302
     user.refresh_from_db()
@@ -29,7 +29,7 @@ def test_turning_notifications_on_logs_enabled(client):
     user.save(update_fields=['notifications_send'])
     client.force_login(user)
 
-    response = client.post(reverse('eventyay_common:account.notifications'), {'notifications_send': 'on'})
+    response = client.post(reverse('eventyay_common:account.email-options'), {'notifications_send': 'on'})
 
     assert response.status_code == 302
     user.refresh_from_db()
