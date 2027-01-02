@@ -2,7 +2,7 @@ from urllib.parse import urlsplit
 
 from django import template
 from django.utils.html import json_script
-from django.utils.translation import gettext
+from django.utils.translation import get_language, gettext
 
 from eventyay.base.models.privacy import (
     ConsentCategory,
@@ -34,6 +34,95 @@ def public_http_url(value):
     return ''
 
 
+def build_klaro_translations(lang):
+    """
+    Build Klaro's ``translations`` mapping from active Django gettext strings.
+    """
+    return {
+        lang: {
+            'acceptAll': gettext('Accept all'),
+            'acceptSelected': gettext('Accept selected'),
+            'decline': gettext('Reject non-essential'),
+            'ok': gettext('Accept all'),
+            'close': gettext('Close'),
+            'save': gettext('Save'),
+            'consentNotice': {
+                'title': gettext('Privacy settings'),
+                'description': gettext(
+                    'We use essential cookies to keep this site working, and optional cookies '
+                    'only with your consent. You can change your choices at any time.'
+                ),
+                'learnMore': gettext('Customize'),
+                'imprint': gettext('Legal notice'),
+            },
+            'consentModal': {
+                'title': gettext('Privacy settings'),
+                'description': gettext(
+                    'Choose which categories of cookies and third-party services you allow.'
+                ),
+                'privacyPolicy': {
+                    'name': gettext('Privacy Policy'),
+                    'text': gettext('To learn more, please read our {privacyPolicy}.'),
+                },
+            },
+            'purposes': {
+                ConsentCategory.NECESSARY.value: {
+                    'title': gettext('Strictly necessary'),
+                    'description': gettext('Required for core site functionality and security.'),
+                },
+                ConsentCategory.FUNCTIONAL.value: {
+                    'title': gettext('Functional'),
+                    'description': gettext('Remembers preferences and optional interface features.'),
+                },
+                ConsentCategory.ANALYTICS.value: {
+                    'title': gettext('Analytics'),
+                    'description': gettext('Helps us understand how visitors use the platform.'),
+                },
+                ConsentCategory.MARKETING.value: {
+                    'title': gettext('Marketing'),
+                    'description': gettext('Supports promotional measurement and campaigns.'),
+                },
+                ConsentCategory.EMBED.value: {
+                    'title': gettext('Embedded content'),
+                    'description': gettext('Loads external videos, livestreams, and widgets.'),
+                },
+            },
+            'purposeItem': {
+                'service': gettext('service'),
+                'services': gettext('services'),
+            },
+            'service': {
+                'required': {
+                    'title': gettext('(always active)'),
+                    'description': gettext('This service is always required.'),
+                },
+                'purposes': gettext('Categories'),
+                'purpose': gettext('Category'),
+            },
+        }
+    }
+
+
+def _active_provider(settings):
+    """Return the active consent provider slug, defaulting to ``disabled``."""
+    return settings.get('privacy_consent_provider') or ConsentProvider.DISABLED
+
+
+def _legal_links_from_settings(settings):
+    """Return validated legal links rendered by consent.js."""
+    links = []
+    privacy_url = public_http_url(settings.get('privacy_policy_url'))
+    if privacy_url:
+        links.append({'url': privacy_url, 'label': gettext('Privacy Policy'), 'inModal': False})
+    cookie_policy_url = public_http_url(settings.get('privacy_cookie_policy_url'))
+    if cookie_policy_url:
+        links.append({'url': cookie_policy_url, 'label': gettext('Cookie Policy'), 'inModal': True})
+    terms_url = public_http_url(settings.get('privacy_terms_url'))
+    if terms_url:
+        links.append({'url': terms_url, 'label': gettext('Terms of Service'), 'inModal': True})
+    return links
+
+
 def build_consent_config():
     """
     Build the Klaro configuration from admin settings and the service registry.
@@ -43,15 +132,17 @@ def build_consent_config():
     """
     gs = GlobalSettingsObject()
     settings = gs.settings
-    provider = settings.get('privacy_consent_provider') or ConsentProvider.DISABLED
+    provider = _active_provider(settings)
 
     if provider != ConsentProvider.KLARO:
         return None
 
+    lang = (get_language() or 'en').split('-')[0]
     config = {
         'elementID': 'klaro',
         'storageMethod': 'cookie',
         'cookieName': 'eventyay_consent',
+        'lang': lang,
         # Klaro links this from the preference modal.
         'privacyPolicy': public_http_url(settings.get('privacy_policy_url')),
         # Opt-in: Klaro reports no consent for optional services until accepted.
@@ -61,13 +152,18 @@ def build_consent_config():
         'hideDeclineAll': False,
         'purposes': [ConsentCategory.NECESSARY.value] + enabled_consent_categories(settings),
         'services': [service.serialize_public() for service in published_services(settings)],
+        'translations': build_klaro_translations(lang),
     }
 
-    # Klaro has no cookie policy option, so consent.js adds this link to the
-    # notice and the preference modal itself. Klaro ignores keys it does not know.
+    # Klaro has no built-in cookie policy or terms option, so consent.js adds
+    # these links to the notice and preference modal. Klaro ignores unknown keys.
     cookie_policy_url = public_http_url(settings.get('privacy_cookie_policy_url'))
     if cookie_policy_url:
         config['eventyayCookiePolicy'] = {'url': cookie_policy_url, 'label': gettext('Cookie Policy')}
+
+    legal_links = _legal_links_from_settings(settings)
+    if legal_links:
+        config['eventyayLegalLinks'] = legal_links
 
     return config
 
@@ -90,9 +186,15 @@ def consent_config():
 
 @register.simple_tag
 def consent_provider():
-    """consent_provider method."""
+    """Return the active consent provider key."""
+    return _active_provider(GlobalSettingsObject().settings)
+
+
+@register.simple_tag
+def privacy_policy_url():
+    """The Privacy Policy URL, if it is safe to link to from a public page."""
     gs = GlobalSettingsObject()
-    return gs.settings.get('privacy_consent_provider') or ConsentProvider.DISABLED
+    return public_http_url(gs.settings.get('privacy_policy_url'))
 
 
 @register.simple_tag
@@ -103,16 +205,23 @@ def cookie_policy_url():
 
 
 @register.simple_tag
-def external_cmp_script():
-    """external_cmp_script method."""
+def terms_url():
+    """The Terms of Service URL, if it is safe to link to from a public page."""
     gs = GlobalSettingsObject()
-    if (gs.settings.get('privacy_consent_provider') or '') != ConsentProvider.EXTERNAL:
+    return public_http_url(gs.settings.get('privacy_terms_url'))
+
+
+@register.simple_tag
+def external_cmp_script():
+    """Return the external CMP script URL when External CMP mode is active."""
+    settings = GlobalSettingsObject().settings
+    if _active_provider(settings) != ConsentProvider.EXTERNAL:
         return ''
-    return gs.settings.get('privacy_cmp_script_url') or ''
+    return public_http_url(settings.get('privacy_cmp_script_url'))
 
 
 @register.inclusion_tag('eventyay/privacy/embed_placeholder.html')
-def consent_embed(service, src, title=''):
+def consent_embed(service, src, title='', frame_id='', frame_class='', allow='', hidden=False):
     """
     Render a third-party embed behind contextual consent.
 
@@ -138,5 +247,38 @@ def consent_embed(service, src, title=''):
         'service': service,
         'src': src,
         'title': title,
+        'frame_id': frame_id,
+        'frame_class': frame_class,
+        'allow': allow,
+        'hidden': hidden,
+        'blocked': blocked,
+    }
+
+
+@register.inclusion_tag('eventyay/privacy/consent_script.html')
+def consent_script(service, src, is_async=True, defer=False):
+    """
+    Render an external script tag gated on Klaro consent when applicable.
+
+    Optional scripts belonging to a published service in Klaro mode are emitted
+    with ``type="text/plain"`` and ``data-name="<service>"`` so the browser does
+    not fetch or execute them before consent is granted. Strictly necessary
+    services, disabled mode, external CMP mode, and unpublished services render
+    as normal ``<script>`` tags so scripts cannot get stuck blocked.
+    """
+    gs = GlobalSettingsObject()
+    provider = gs.settings.get('privacy_consent_provider') or ConsentProvider.DISABLED
+    safe_src = public_http_url(src)
+    service_obj = (
+        published_services(gs.settings).filter(name=service).first()
+        if provider == ConsentProvider.KLARO
+        else None
+    )
+    blocked = bool(service_obj and not service_obj.required)
+    return {
+        'service': service,
+        'src': safe_src,
+        'is_async': is_async,
+        'defer': defer,
         'blocked': blocked,
     }

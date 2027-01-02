@@ -3277,6 +3277,13 @@ DEFAULT_SETTINGS.update(
             'serializer_class': serializers.URLField,
             'form_kwargs': dict(required=False, label=_('Cookie Policy URL')),
         },
+        'privacy_terms_url': {
+            'default': '',
+            'type': str,
+            'form_class': forms.URLField,
+            'serializer_class': serializers.URLField,
+            'form_kwargs': dict(required=False, label=_('Terms of Service URL')),
+        },
     }
 )
 

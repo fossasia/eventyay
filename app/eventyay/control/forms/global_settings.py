@@ -1049,6 +1049,7 @@ class PrivacySettingsForm(SettingsForm):
         'privacy_cmp_script_url',
         'privacy_policy_url',
         'privacy_cookie_policy_url',
+        'privacy_terms_url',
         'privacy_category_functional_enabled',
         'privacy_category_analytics_enabled',
         'privacy_category_marketing_enabled',

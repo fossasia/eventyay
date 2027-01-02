@@ -9,6 +9,14 @@
 const configElement = document.getElementById('klaro-config');
 const klaro = window.klaro;
 
+const parseSafeHttpUrl = (raw) => {
+    if (!raw || !URL.canParse(raw, window.location.href)) {
+        return null;
+    }
+    const parsed = new URL(raw, window.location.href);
+    return ['https:', 'http:'].includes(parsed.protocol) ? parsed : null;
+};
+
 if (configElement && klaro) {
     const config = JSON.parse(configElement.textContent);
 
@@ -16,48 +24,71 @@ if (configElement && klaro) {
     window.klaroConfig = config;
     klaro.setup(config);
 
-    // Klaro only knows how to link a privacy policy, so the cookie policy link
-    // is added to the notice and to the preference modal here. Klaro re-renders
-    // its own markup, so the link is restored whenever it is dropped.
-    const cookiePolicy = config.eventyayCookiePolicy;
-    const cookiePolicyUrl = cookiePolicy?.url && URL.canParse(cookiePolicy.url, window.location.href)
-        ? new URL(cookiePolicy.url, window.location.href)
-        : null;
-    if (cookiePolicyUrl && ['https:', 'http:'].includes(cookiePolicyUrl.protocol)) {
-        const buildCookiePolicyLink = () => {
-            const paragraph = document.createElement('p');
-            paragraph.className = 'eventyay-cookie-policy';
-            const link = document.createElement('a');
-            link.href = cookiePolicyUrl.href;
-            link.textContent = cookiePolicy.label;
-            paragraph.appendChild(link);
-            return paragraph;
+    // Klaro only knows how to link a privacy policy natively, so supplemental
+    // legal links (Cookie Policy, Terms of Service) are added to both the
+    // notice and the preference modal here. Klaro re-renders its own markup,
+    // so the links are restored whenever dropped.
+    const rawLinks = Array.isArray(config.eventyayLegalLinks) && config.eventyayLegalLinks.length
+        ? config.eventyayLegalLinks
+        : (config.eventyayCookiePolicy ? [config.eventyayCookiePolicy] : []);
+
+    const legalLinks = rawLinks
+        .map((entry) => {
+            const parsed = parseSafeHttpUrl(entry?.url);
+            if (!parsed || !entry?.label) {
+                return null;
+            }
+            return {
+                href: parsed.href,
+                label: String(entry.label),
+                inModal: entry.inModal !== false,
+            };
+        })
+        .filter(Boolean);
+
+    if (legalLinks.length) {
+        const buildLegalLinksBar = (items) => {
+            const container = document.createElement('p');
+            container.className = 'eventyay-cookie-policy eventyay-legal-links';
+            items.forEach((item) => {
+                const link = document.createElement('a');
+                link.href = item.href;
+                link.textContent = item.label;
+                container.appendChild(link);
+            });
+            return container;
         };
 
-        const ensureCookiePolicyLinks = () => {
+        const modalLinks = legalLinks.filter((item) => item.inModal);
+
+        const ensureLegalLinks = () => {
             const noticeText = document.getElementById('id-cookie-notice');
             if (noticeText && !noticeText.parentElement.querySelector('.eventyay-cookie-policy')) {
-                noticeText.after(buildCookiePolicyLink());
+                noticeText.after(buildLegalLinksBar(legalLinks));
             }
-            document.querySelectorAll('.cm-header').forEach((header) => {
-                if (!header.querySelector('.eventyay-cookie-policy')) {
-                    header.appendChild(buildCookiePolicyLink());
-                }
-            });
+            if (modalLinks.length) {
+                document.querySelectorAll('.cm-header').forEach((header) => {
+                    if (!header.querySelector('.eventyay-cookie-policy')) {
+                        header.appendChild(buildLegalLinksBar(modalLinks));
+                    }
+                });
+            }
         };
 
         const klaroRoot = document.getElementById(config.elementID) || document.body;
-        new MutationObserver(ensureCookiePolicyLinks).observe(klaroRoot, { childList: true, subtree: true });
-        ensureCookiePolicyLinks();
+        new MutationObserver(ensureLegalLinks).observe(klaroRoot, { childList: true, subtree: true });
+        ensureLegalLinks();
     }
 
-    // Footer "Privacy settings" entry point, and the button inside every
-    // blocked-embed placeholder.
-    document.querySelectorAll('[data-privacy-settings]').forEach((trigger) => {
-        trigger.addEventListener('click', (event) => {
-            event.preventDefault();
-            klaro.show(config);
-        });
+    // Event delegation covers the footer "Privacy settings" link as well as
+    // buttons inside dynamically rendered embed placeholders.
+    document.addEventListener('click', (event) => {
+        const trigger = event.target.closest?.('[data-privacy-settings]');
+        if (!trigger) {
+            return;
+        }
+        event.preventDefault();
+        klaro.show(config);
     });
 
     // Contextual consent: the wrapper stays in the DOM for the life of the page
@@ -66,9 +97,22 @@ if (configElement && klaro) {
     const manager = klaro.getManager(config);
 
     const buildEmbed = (wrapper) => {
+        const safeUrl = parseSafeHttpUrl(wrapper.dataset.consentSrc);
+        if (!safeUrl) {
+            return null;
+        }
         const iframe = document.createElement('iframe');
-        iframe.src = wrapper.dataset.consentSrc;
+        iframe.src = safeUrl.href;
         iframe.title = wrapper.dataset.consentTitle || '';
+        if (wrapper.dataset.consentFrameId) {
+            iframe.id = wrapper.dataset.consentFrameId;
+        }
+        if (wrapper.dataset.consentFrameClass) {
+            iframe.className = wrapper.dataset.consentFrameClass;
+        }
+        if (wrapper.dataset.consentAllow) {
+            iframe.setAttribute('allow', wrapper.dataset.consentAllow);
+        }
         iframe.loading = 'lazy';
         iframe.allowFullscreen = true;
         return iframe;
@@ -81,9 +125,12 @@ if (configElement && klaro) {
             const consented = manager.getConsent(wrapper.dataset.consentEmbed);
 
             if (consented && !iframe) {
-                wrapper.appendChild(buildEmbed(wrapper));
-                if (placeholder) {
-                    placeholder.hidden = true;
+                const newFrame = buildEmbed(wrapper);
+                if (newFrame) {
+                    wrapper.appendChild(newFrame);
+                    if (placeholder) {
+                        placeholder.hidden = true;
+                    }
                 }
             } else if (!consented && iframe) {
                 // Withdrawal: drop the frame so the third party stops loading.

@@ -219,13 +219,16 @@ def test_service_without_cookie_names_serializes_empty_list(gs):
 def test_footer_link_and_consent_layer_ship_together():
     """
     The footer's "Privacy settings" link is inert unless the consent layer is
-    loaded, so the include lives in the same shared partial as the link.
+    loaded, so the shared footer partial and consent layer ship together.
     """
     partial = Path(settings.BASE_DIR) / 'common/templates/common/includes/core_footer.html'
     footer = partial.read_text(encoding='utf-8')
+    links_partial = Path(settings.BASE_DIR) / 'base/templates/eventyay/privacy/footer_links.html'
+    links = links_partial.read_text(encoding='utf-8')
 
-    assert 'data-privacy-settings' in footer
     assert 'eventyay/privacy/consent.html' in footer
+    assert 'eventyay/privacy/footer_links.html' in footer
+    assert 'data-privacy-settings' in links
 
 
 @pytest.mark.django_db

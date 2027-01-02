@@ -1,0 +1,14 @@
+{% if src %}
+    {% if blocked %}
+        <script type="text/plain"
+                data-type="application/javascript"
+                data-name="{{ service }}"
+                data-src="{{ src }}"
+                {% if is_async %}async{% endif %}
+                {% if defer %}defer{% endif %}></script>
+    {% else %}
+        <script src="{{ src }}"
+                {% if is_async %}async{% endif %}
+                {% if defer %}defer{% endif %}></script>
+    {% endif %}
+{% endif %}

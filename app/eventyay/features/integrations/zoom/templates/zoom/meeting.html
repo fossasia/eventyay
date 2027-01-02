@@ -1,4 +1,5 @@
 {% load static %}
+{% load privacy_consent %}
 <!DOCTYPE html>
 <html lang="{{ lang|default:'en-US' }}">
 <head>
@@ -58,13 +59,7 @@
     <div id="zmmtg-root"></div>
     {% endif %}
 
-    <iframe id="zoom-embedded-frame"
-            class="zoom-embedded-frame"
-            src="{{ zoom_web_url }}"
-            {% if has_sdk_credentials %}style="display: none;"{% endif %}
-            allow="camera *; microphone *; fullscreen *; display-capture *; autoplay *; clipboard-write *; clipboard-read *"
-            allowfullscreen>
-    </iframe>
+    {% consent_embed 'zoom' zoom_web_url title='Zoom meeting' frame_id='zoom-embedded-frame' frame_class='zoom-embedded-frame' allow='camera *; microphone *; fullscreen *; display-capture *; autoplay *; clipboard-write *; clipboard-read *' hidden=has_sdk_credentials %}
   </main>
 </div>
 
@@ -83,5 +78,6 @@
 {% endif %}
 
 <script type="module" src="{% static 'zoom/meeting.js' %}"></script>
+{% include "eventyay/privacy/consent.html" %}
 </body>
 </html>
