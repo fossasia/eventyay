@@ -29,6 +29,69 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (input && label) {
       label.dataset.original = label.textContent.trim();
+
+      const picker = input.closest('.eventyay-file-pick-wrapper');
+      if (picker) {
+        picker.addEventListener('click', (event) => {
+          if (event.target === input || event.target.closest('label')) return;
+          input.click();
+        });
+      }
+
+      // Selecting a file starts an asynchronous read. Resetting the form or
+      // selecting again must discard it, or a read finishing late would write
+      // the discarded file back to sessionStorage and a later validation-error
+      // re-render would restore it. readGeneration makes every stale reader a
+      // no-op, even when its load event was queued before the abort.
+      let readGeneration = 0;
+      let activeReaders = [];
+
+      function cancelPendingReads() {
+        readGeneration++;
+        const readers = activeReaders;
+        activeReaders = [];
+        readers.forEach(reader => {
+          if (reader.readyState === FileReader.LOADING) {
+            try {
+              reader.abort();
+            } catch (e) {
+              console.warn('Failed to abort a pending slide file read', e);
+            }
+          }
+        });
+      }
+
+      function releaseReader(reader) {
+        const index = activeReaders.indexOf(reader);
+        if (index !== -1) {
+          activeReaders.splice(index, 1);
+        }
+      }
+
+      // fileInput.js blanks every file name on form reset in its own animation
+      // frame, so restore ours only after those frames have run. Invalidating
+      // pending reads stays synchronous, so a read completing between the reset
+      // event and the next frame is already discarded.
+      if (input.form) {
+        input.form.addEventListener('reset', () => {
+          cancelPendingReads();
+          requestAnimationFrame(() => {
+            setTimeout(() => {
+              label.textContent = label.dataset.original;
+              label.classList.add('text-muted');
+              errorMsg.style.display = 'none';
+              if (storageWarningMsg) {
+                storageWarningMsg.style.display = 'none';
+              }
+              try {
+                sessionStorage.removeItem(storageKey);
+              } catch (e) {
+                console.warn('Failed to clear stored slide after reset', e);
+              }
+            }, 0);
+          });
+        });
+      }
       
       // Restore from sessionStorage on load if re-rendering due to errors
       try {
@@ -55,6 +118,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       input.addEventListener('change', () => {
+        cancelPendingReads();
         if (input.files && input.files.length > 0) {
           const maxSize = parseInt(input.getAttribute('data-maxsize'), 10);
           let exceedsMaxSize = false;
@@ -104,10 +168,16 @@ document.addEventListener('DOMContentLoaded', () => {
           const filesData = [];
           const filesToProcess = input.files.length;
           let processed = 0;
+          const currentGeneration = readGeneration;
           
           Array.from(input.files).forEach(file => {
               const reader = new FileReader();
+              activeReaders.push(reader);
               reader.onload = e => {
+                  releaseReader(reader);
+                  if (currentGeneration !== readGeneration) {
+                      return;
+                  }
                   const base64 = e.target.result.split(',')[1];
                   filesData.push({
                       name: file.name,
@@ -129,6 +199,8 @@ document.addEventListener('DOMContentLoaded', () => {
                       }
                   }
               };
+              reader.onerror = () => releaseReader(reader);
+              reader.onabort = () => releaseReader(reader);
               reader.readAsDataURL(file);
           });
         } else {

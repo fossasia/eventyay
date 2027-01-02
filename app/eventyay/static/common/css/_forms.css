@@ -413,6 +413,10 @@ input[type="number"]:not(.show-spinner) {
   padding: 0;
 }
 
+.form-image-preview.d-none + br {
+  display: none;
+}
+
 .form-image-preview {
   max-width: 180px;
   background-size: 21px 21px;
