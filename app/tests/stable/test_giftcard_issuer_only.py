@@ -64,6 +64,9 @@ def test_acceptance_link_does_not_enable_gift_cards(organizer, other_organizer):
 def test_checkout_rejects_foreign_card(event, own_card, foreign_card):
     request = MagicMock()
     request.POST = {'giftcard': foreign_card.secret}
+    request.event = event
+    request.META = {'REMOTE_ADDR': '127.0.0.1'}
+    request.headers = {}
     cs = {}
     with (
         patch('eventyay.base.payment.get_cart', return_value=[]),
