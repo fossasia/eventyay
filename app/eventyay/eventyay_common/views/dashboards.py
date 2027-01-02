@@ -50,7 +50,6 @@ from eventyay.control.signals import (
     event_dashboard_widgets,
     user_dashboard_widgets,
 )
-from eventyay.plugins.statistics.views import get_statistics_context
 from eventyay.helpers.daterange import daterange
 from eventyay.helpers.plugin_enable import is_video_enabled
 from eventyay.multidomain.urlreverse import eventreverse
@@ -58,6 +57,7 @@ from eventyay.multidomain.urlreverse import eventreverse
 from .meetup import get_meetup_analytics_context
 
 from ...base.models.orders import CancellationRequest
+from ..event_dashboard import build_event_dashboard, restrict_dashboard_logs
 from ..onboarding import build_onboarding_context, build_organiser_dashboard_context, user_needs_onboarding
 from ..permissions import (
     filter_timeline_entry_for_ticket_access,
@@ -266,7 +266,7 @@ class EventIndexView(TemplateView):
             ),
         }
 
-    def _collect_dashboard_widgets(self, subevent: Optional[SubEvent]) -> List[Dict[str, Any]]:
+    def _collect_dashboard_widgets(self, subevent: Optional[SubEvent], *, include_core=True) -> List[Dict[str, Any]]:
         """
         Collect and filter dashboard widgets based on permissions.
 
@@ -281,6 +281,8 @@ class EventIndexView(TemplateView):
             lazy=True,
             request=request,
         ):
+            if not include_core and caller.__module__ == 'eventyay.control.views.dashboards':
+                continue
             widgets.extend(
                 filter_event_dashboard_widgets_for_request(request, result, widget_permissions)
             )
@@ -364,7 +366,7 @@ class EventIndexView(TemplateView):
         permissions = self._get_user_permissions()
 
         # Collect widgets
-        widgets = self._collect_dashboard_widgets(subevent)
+        widgets = self._collect_dashboard_widgets(subevent, include_core=is_meetup_event(request.event))
 
         # Filter log entries
         qs = (
@@ -403,8 +405,6 @@ class EventIndexView(TemplateView):
             if can_view_orders:
                 tz = ZoneInfo(request.event.timezone)
                 context.update(get_meetup_analytics_context(request.event, tz=tz))
-        elif can_view_orders:
-            context.update(get_statistics_context(request, subevent=subevent))
 
         # Process actions
         for action in context['actions']:
@@ -423,6 +423,13 @@ class EventIndexView(TemplateView):
         context['today'] = now().astimezone(ZoneInfo(request.event.timezone)).date()
         context['nearly_now'] = now().astimezone(ZoneInfo(request.event.timezone)) - timedelta(seconds=20)
         context['organizer_teams'] = request.event.teams.values_list('id', 'name')
+        if not is_meetup_event(request.event):
+            context['home_dashboard'] = build_event_dashboard(
+                request, subevent, permissions, access, context['timeline']
+            )
+            context['logs'] = restrict_dashboard_logs(
+                request, qs, permissions, access, context['home_dashboard']['plugin_modules']
+            )[:8]
         return context
 
     def post(self, request, *args, **kwargs):

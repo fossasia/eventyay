@@ -1,0 +1,46 @@
+{% load i18n %}
+<article class="td-analytics-card home-analytics-{{ chart_theme }}">
+  <div class="td-analytics-card-header"><h3 class="td-analytics-card-title"><i class="fa fa-area-chart" aria-hidden="true"></i> {{ title }}</h3></div>
+  <div class="td-analytics-chart-wrap">
+    <p class="td-ts-value">{{ chart.total }}</p>
+    <p class="home-chart-caption">{{ caption }}</p>
+    {% if chart.points %}
+      <div class="home-daily-chart" aria-label="{{ unit }}">
+        <div class="home-chart-axis" aria-hidden="true"><span>{{ chart.axis_high }}</span><span>{{ chart.axis_low }}</span></div>
+        <svg viewBox="0 0 300 100" width="100%" height="120" preserveAspectRatio="none" role="img" aria-label="{{ title }}" class="home-chart-line">
+          <defs>
+            <linearGradient id="home-area-{{ chart_theme }}" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stop-color="currentColor" stop-opacity="0.45"/>
+              <stop offset="100%" stop-color="currentColor" stop-opacity="0.05"/>
+            </linearGradient>
+          </defs>
+          <line x1="10" x2="290" y1="10" y2="10" stroke="#e5e7eb" stroke-dasharray="3 3"/>
+          <line x1="10" x2="290" y1="50" y2="50" stroke="#e5e7eb" stroke-dasharray="3 3"/>
+          <line x1="10" x2="290" y1="90" y2="90" stroke="#e5e7eb" stroke-dasharray="3 3"/>
+          <line x1="10" x2="290" y1="{{ chart.zero_y }}" y2="{{ chart.zero_y }}" stroke="currentColor" stroke-opacity=".3"/>
+          {% for area in chart.areas %}
+            <path d="{{ area.fill }}" fill="url(#home-area-{{ chart_theme }})"/>
+            <path d="{{ area.line }}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+          {% endfor %}
+          {% for point in chart.points %}
+            <circle cx="{{ point.x }}" cy="{{ point.y }}" r="1.4" fill="currentColor"><title>{{ point.day|date:"SHORT_DATE_FORMAT" }}: {{ point.value }}</title></circle>
+          {% endfor %}
+        </svg>
+      </div>
+      <div class="home-chart-dates text-muted"><span>{{ chart.first|date:"SHORT_DATE_FORMAT" }}</span>{% if chart.middle != chart.first and chart.middle != chart.last %}<span>{{ chart.middle|date:"SHORT_DATE_FORMAT" }}</span>{% endif %}<span>{{ chart.last|date:"SHORT_DATE_FORMAT" }}</span></div>
+      <p class="home-chart-caption">{% trans "The shaded areas connect consecutive recorded days. Gaps indicate dates without recorded values." %}</p>
+      <details>
+        <summary>{% trans "View recent daily values" %}</summary>
+        <table class="td-stats-table">
+          <thead><tr><th>{% trans "Date" %}</th><th class="td-st-count">{{ unit }}</th></tr></thead>
+          <tbody>
+            {% for day, value in chart.values %}<tr><th scope="row">{{ day|date:"SHORT_DATE_FORMAT" }}</th><td class="td-st-count">{{ value }}</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </details>
+    {% else %}
+      <p class="td-analytics-empty">{% trans "No recorded values in this period." %}</p>
+    {% endif %}
+  </div>
+  <a class="td-analytics-view-all" href="{{ detail_url }}">{% trans "View ticket analytics" %}</a>
+</article>
