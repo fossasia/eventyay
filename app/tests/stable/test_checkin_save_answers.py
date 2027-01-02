@@ -59,6 +59,7 @@ def test_clearing_text_answer_deletes_without_resaving(checkin_setup, cleared_va
         ask_during_checkin=True,
         required=False,
     )
+    question.products.add(position.product)
     position.answers.create(question=question, answer='Vegan')
 
     perform_checkin(position, clist, {question: cleared_value}, questions_supported=True, force=True)
@@ -76,6 +77,7 @@ def test_clearing_multiple_choice_answer_deletes_without_resaving(checkin_setup)
         ask_during_checkin=True,
         required=False,
     )
+    question.products.add(position.product)
     option = QuestionOption.objects.create(question=question, answer='Morning')
     qa = position.answers.create(question=question, answer='Morning')
     qa.options.add(option)
