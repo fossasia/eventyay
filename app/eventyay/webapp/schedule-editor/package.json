@@ -52,7 +52,7 @@
     "stylelint-config-standard": "^41.1.0",
     "stylelint-stylus": "^1.0.0",
     "stylus": "^0.64.0",
-    "typescript": "^6.0.3",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
     "vite": "^8.4.6",
     "vite-bundle-visualizer": "^1.2.1",
     "vite-plugin-checker": "^1.2.0",
