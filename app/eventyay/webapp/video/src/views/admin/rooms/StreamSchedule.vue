@@ -8,7 +8,7 @@
 				:title="$t('Interpretation channels')"
 				:entries="pluginLanguageStreamEntries"
 				:roomId="roomId"
-				:settingsRoute="{ name: 'admin:interpretation', query: { room: roomId } }"
+				:settingsUrl="interpretationSettingsUrl"
 				:fallbackEntries="pluginLanguageStreamEntries"
 				:interpreter="currentInterpreter"
 				:autoPopulateWhep="currentInterpreter === 'voxbento'"
@@ -64,6 +64,7 @@
 						bunt-button.btn-cancel(@click="closeForm") {{ $t('Cancel') }}
 </template>
 <script>
+import { interpretationRoomLink } from 'lib/interpretation-room-link';
 import { useVuelidate } from '@vuelidate/core';
 import { helpers } from '@vuelidate/validators';
 import { required, url, normalizeYoutubeVideoId, toYoutubeWatchUrl } from 'lib/validators';
@@ -123,6 +124,9 @@ export default {
 		};
 	},
 	computed: {
+		interpretationSettingsUrl() {
+			return interpretationRoomLink(window.eventyay?.interpretationUrl, this.roomId, window.location.origin);
+		},
 		currentInterpreter() {
 			return this.interpretationAdmin?.interpreter || this.config?.interpretation_interpreter || ''
 		},

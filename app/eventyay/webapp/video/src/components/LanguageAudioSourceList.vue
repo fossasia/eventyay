@@ -13,9 +13,12 @@
 			bunt-button.btn-add-entry(@click="addEntry", :disabled="disabled")
 				i.mdi.mdi-plus(aria-hidden="true")
 				span {{ $t('Add another language') }}
-			router-link.btn-settings-link(
-				v-if="settingsRoute"
-				:to="settingsRoute"
+			a.btn-settings-link(
+				v-if="settingsUrl"
+				:href="settingsUrl"
+				target="_blank"
+				rel="noopener noreferrer"
+				:aria-label="$t('Manage Interpretation')"
 				:title="$t('Manage Interpretation')"
 			)
 				i.mdi.mdi-cog(aria-hidden="true")
@@ -115,8 +118,8 @@ export default {
 			type: [String, Number],
 			default: null,
 		},
-		settingsRoute: {
-			type: Object,
+		settingsUrl: {
+			type: String,
 			default: null,
 		},
 		translationModelSetup: {
