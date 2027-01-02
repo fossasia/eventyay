@@ -262,6 +262,28 @@ def extend_order(order: Order, new_date: datetime, force: bool = False, user: Us
     order_modified.send(order.event, order=order)
 
 
+def mark_order_pending(order: Order, *, reset_expires: bool = False):
+    """Persist a direct transition to pending and notify listeners after commit."""
+    changed = order.status != Order.STATUS_PENDING
+    order.status = Order.STATUS_PENDING
+    fields = ['status']
+    if reset_expires:
+        order.set_expires(
+            now(), order.event.subevents.filter(id__in=order.positions.values_list('subevent_id', flat=True))
+        )
+        fields.append('expires')
+    order.save(update_fields=fields)
+
+    if changed:
+        # A dashboard request must not refill the invalidated cache with the
+        # old status while the transaction is still uncommitted.
+        def notify():
+            with scope(organizer=order.event.organizer, event=order.event):
+                order_modified.send(order.event, order=order)
+
+        transaction.on_commit(notify, using=order._state.db)
+
+
 @transaction.atomic
 def mark_order_refunded(order, user=None, auth=None, api_token=None):
     oautha = auth.pk if isinstance(auth, OAuthApplication) else None

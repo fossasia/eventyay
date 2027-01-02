@@ -5,13 +5,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from bs4 import BeautifulSoup
-from django.db import connection
+from django.db import connection, transaction
 from django.test import RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone, translation
 from django.utils.timezone import now
 from django_scopes import scope
+from rest_framework.test import APIClient
 
 from eventyay.base.models import (
     CartPosition,
@@ -24,7 +25,7 @@ from eventyay.base.models import (
     SubEventProductVariation,
     WaitingListEntry,
 )
-from eventyay.base.services.orders import OrderError, deny_order, extend_order, reactivate_order
+from eventyay.base.services.orders import OrderError, deny_order, extend_order, mark_order_pending, reactivate_order
 from eventyay.control.signals import event_dashboard_top, event_dashboard_widgets
 from eventyay.control.ticket_dashboard import _checkin_rows, _quota_rows, filter_statistics_range
 
@@ -960,3 +961,88 @@ def test_filtered_product_chart_reads_names_and_counts_from_same_snapshot(event)
             row['item']: (row['ordered'], row['paid'], row['pending']) for row in json.loads(context['stats_obp_data'])
         }
         assert rows == {'Eintritt': (1, 1, 0), 'New internal name': (1, 1, 0)}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('via_refund', [False, True])
+def test_pending_analytics_refresh_after_direct_transition(
+    client, event, user, team, settings, django_capture_on_commit_callbacks, via_refund, allow_all_entitlements
+):
+    settings.CACHES = {
+        **settings.CACHES,
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'ticket-pending-analytics-direct',
+        },
+    }
+    client.force_login(user)
+    event = Event.objects.get(pk=event.pk)
+    with scope(organizer=event.organizer, event=event):
+        token = team.tokens.create(name='Dashboard regression')
+        event.has_subevents = True
+        event.save(update_fields=['has_subevents'])
+        first = event.subevents.create(name='First date', date_from=event.date_from)
+        second = event.subevents.create(name='Second date', date_from=event.date_to)
+        product = event.products.create(name='Admission', admission=True, default_price=10)
+        order = event.orders.create(status=Order.STATUS_PAID, datetime=now(), expires=now(), total=10)
+        OrderPosition.objects.create(order=order, product=product, subevent=first, price=10)
+        if via_refund:
+            payment = order.payments.create(provider='manual', amount=10, state=OrderPayment.PAYMENT_STATE_CONFIRMED)
+            refund = payment.create_external_refund(amount=Decimal('5'))
+
+    def pending_counts(date=None):
+        response = client.get(dashboard_url(event), {'subevent': date.pk} if date else {})
+        assert response.status_code == 200
+        return (
+            sum(row['pending'] for row in json.loads(response.context['stats_obd_data'])),
+            sum(row['pending'] for row in json.loads(response.context['stats_obp_data'])),
+            response.context['ticket_dashboard']['order_counts']['pending'],
+        )
+
+    keys = [
+        f'{chart}{suffix}'
+        for chart in ('statistics_obd_data_v2_', 'statistics_obp_data_v2_')
+        for suffix in ('all', first.pk, second.pk)
+    ]
+    for date in (None, first, second):
+        assert pending_counts(date) == (0, 0, 0)
+    with scope(organizer=event.organizer, event=event):
+        assert all(event.cache.get(key) is not None for key in keys)
+        # A rollback must not invalidate any warmed cache.
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            with transaction.atomic():
+                mark_order_pending(order)
+                assert all(event.cache.get(key) is not None for key in keys)
+                transaction.set_rollback(True)
+        assert callbacks == []
+        order.refresh_from_db()
+        assert order.status == Order.STATUS_PAID
+        assert all(event.cache.get(key) is not None for key in keys)
+
+    api = APIClient()
+    api.credentials(HTTP_AUTHORIZATION='Token ' + token.token)
+    order_url = f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/{order.code}/'
+    if via_refund:
+        action_url = (
+            f'/api/v1/organizers/{event.organizer.slug}/events/{event.slug}/orders/'
+            f'{order.pk}/refunds/{refund.local_id}/process/'
+        )
+    else:
+        action_url = f'{order_url}mark_pending/'
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        response = api.post(action_url, {'mark_refunded': False}, format='json')
+        assert response.status_code == 200, response.content
+        assert all(event.cache.get(key) is not None for key in keys)
+    assert callbacks
+    assert all(event.cache.get(key) is None for key in keys)
+    order.refresh_from_db()
+    assert order.status == Order.STATUS_PENDING
+    assert pending_counts() == (1, 1, 1)
+    assert pending_counts(first) == (1, 1, 1)
+    assert pending_counts(second) == (0, 0, 0)
+
+    with scope(organizer=event.organizer, event=event):
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            mark_order_pending(order, reset_expires=True)
+        assert callbacks == []
+        assert all(event.cache.get(key) is not None for key in keys)

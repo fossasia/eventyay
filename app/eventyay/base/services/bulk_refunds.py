@@ -32,7 +32,7 @@ from eventyay.base.models import (
 from eventyay.base.payment import PaymentException
 from eventyay.base.services.locking import LockTimeoutException
 from eventyay.base.services.mail import SendMailException
-from eventyay.base.services.orders import OrderError, mark_order_refunded
+from eventyay.base.services.orders import OrderError, mark_order_pending, mark_order_refunded
 from eventyay.base.services.tasks import ProfiledEventTask
 from eventyay.base.templatetags.money import money_filter
 from eventyay.celery_app import app
@@ -683,14 +683,7 @@ def finalize_item(
                     order_action_error = str(exc)
             elif batch.order_action == OrderRefundBatch.ACTION_MARK_PENDING:
                 if not (locked_order.status == Order.STATUS_PAID and locked_order.pending_sum <= Decimal('0.00')):
-                    locked_order.status = Order.STATUS_PENDING
-                    locked_order.set_expires(
-                        now(),
-                        locked_order.event.subevents.filter(
-                            id__in=locked_order.positions.values_list('subevent_id', flat=True)
-                        ),
-                    )
-                    locked_order.save(update_fields=['status', 'expires'])
+                    mark_order_pending(locked_order, reset_expires=True)
 
         # Exclude CREATED refunds from refunded_amount so pending manual to-dos are reported separately.
         refunded_total = sum(

@@ -109,6 +109,7 @@ from eventyay.base.services.orders import (
     deny_order,
     extend_order,
     mark_order_expired,
+    mark_order_pending,
     mark_order_refunded,
     reactivate_order,
 )
@@ -685,8 +686,7 @@ class OrderViewSet(viewsets.ModelViewSet):
         if order.status != Order.STATUS_PAID:
             return Response({'detail': 'The order is not paid.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        order.status = Order.STATUS_PENDING
-        order.save(update_fields=['status'])
+        mark_order_pending(order)
         order.log_action(
             'eventyay.event.order.unpaid',
             user=request.user if request.user.is_authenticated else None,
@@ -1692,14 +1692,7 @@ class PaymentViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                         auth=self.request.auth,
                     )
                 else:
-                    payment.order.status = Order.STATUS_PENDING
-                    payment.order.set_expires(
-                        now(),
-                        payment.order.event.subevents.filter(
-                            id__in=payment.order.positions.values_list('subevent_id', flat=True)
-                        ),
-                    )
-                    payment.order.save(update_fields=['status', 'expires'])
+                    mark_order_pending(payment.order, reset_expires=True)
             return Response(OrderRefundSerializer(r).data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['POST'])
@@ -1815,14 +1808,7 @@ class RefundViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                 auth=self.request.auth,
             )
         elif not (refund.order.status == Order.STATUS_PAID and refund.order.pending_sum <= 0):
-            refund.order.status = Order.STATUS_PENDING
-            refund.order.set_expires(
-                now(),
-                refund.order.event.subevents.filter(
-                    id__in=refund.order.positions.values_list('subevent_id', flat=True)
-                ),
-            )
-            refund.order.save(update_fields=['status', 'expires'])
+            mark_order_pending(refund.order, reset_expires=True)
         return self.retrieve(request, [], **kwargs)
 
     @action(detail=True, methods=['POST'])
@@ -1878,12 +1864,7 @@ class RefundViewSet(CreateModelMixin, viewsets.ReadOnlyModelViewSet):
                     raise ValidationError(str(e))
             elif mark_pending:
                 if r.order.status == Order.STATUS_PAID and r.order.pending_sum > 0:
-                    r.order.status = Order.STATUS_PENDING
-                    r.order.set_expires(
-                        now(),
-                        r.order.event.subevents.filter(id__in=r.order.positions.values_list('subevent_id', flat=True)),
-                    )
-                    r.order.save(update_fields=['status', 'expires'])
+                    mark_order_pending(r.order, reset_expires=True)
 
         headers = self.get_success_headers(serializer.data)
         return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
